@@ -146,11 +146,14 @@ class ProbeSteps(unittest.TestCase):
                     self.assert_public((self.work.path / "issue").read_text(), "the issue")
 
     def test_only_a_probe_that_found_the_fault_opens_its_issue_and_only_a_healthy_one_closes_it(self):
-        every = steps("ssh-edge-liveness", "request-logs-liveness")
-        for step_id, script, stub, fault, label in (
-                ("wildcard", "wildcard-delegation-liveness.sh", PROBE, "broken", "wildcard-certificates-down"),
-                ("volumes", "hcloud_volumes.py", PYTHON_PROBE, "missing", "volume-missing")):
+        for job, step_id, script, stub, fault, label in (
+                ("public-edge-liveness", "domains", "domain-registration-liveness.sh", PROBE, "broken",
+                 "domain-registration-expiring"),
+                ("request-logs-liveness", "wildcard", "wildcard-delegation-liveness.sh", PROBE, "broken",
+                 "wildcard-certificates-down"),
+                ("request-logs-liveness", "volumes", "hcloud_volumes.py", PYTHON_PROBE, "missing", "volume-missing")):
             with self.subTest(step=step_id):
+                every = steps("ssh-edge-liveness", job)
                 probe = next(s for s in every if s.get("id") == step_id)
                 self.work.script(self.work.path / "scripts/ops" / script, stub)
                 for code, status in (("0", "ok"), ("1", fault), ("2", "unknown"), ("127", "unknown")):

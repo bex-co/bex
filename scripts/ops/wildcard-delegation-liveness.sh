@@ -23,59 +23,18 @@
 #          1 = one does not: wildcard certificates will stop, or have stopped
 #          2 = neither is known to be broken, but one could not be asked
 #
-# No `set -e`: exit 1 is a claim about production, so nothing but the last lines
+# No `set -e`: exit 1 is a claim about production, so nothing but the last line
 # may make it.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 # shellcheck source=scripts/ops/lib/curl-auth.sh
 . scripts/ops/lib/curl-auth.sh
+# shellcheck source=scripts/ops/lib/domain-registration.sh
+. scripts/ops/lib/domain-registration.sh
 
 # scripts/gitops-checks/wildcard-domains-use-their-own-dns01-zone.sh keeps this
 # the domain of production's BEX_ACME_DELEGATION_ZONE.
 ZONE=bexdns.com
-MIN_DAYS=30
-
-answer="$(mktemp)" || exit 2
-trap 'rm -f "$answer"' EXIT
-broken=0 unknown=0
-broken() { echo "FAIL: $1"; broken=1; }
-unknown() { echo "UNKNOWN: $1"; unknown=1; }
-
-# fetch <curl or a bex_curl_bearer call> <url>: the answer's body to $answer,
-# its HTTP status to stdout. curl itself retries a timeout, a 429 and a 5xx.
-fetch() {
-  "$@" -sS --max-time 20 --retry 3 --retry-delay 10 --retry-connrefused -o "$answer" -w '%{http_code}'
-}
-
-check_registration() {
-  local http fields days expires registrar states servers
-  http="$(fetch curl "https://rdap.verisign.com/com/v1/domain/$ZONE")" \
-    || { unknown "the .com registry did not answer about $ZONE"; return; }
-  if [ "$http" = 404 ]; then
-    broken "$ZONE is not registered any more"
-    return
-  fi
-  fields="$([ "$http" = 200 ] && jq -er '
-    (.events[] | select(.eventAction == "expiration") | .eventDate) as $expires
-    | [((($expires | fromdateiso8601) - now) / 86400 | floor),
-       $expires,
-       ([.entities[]? | select(.roles | index("registrar")) | .vcardArray[1][] | select(.[0] == "fn") | .[3]][0] // "its registrar"),
-       # The registry renews a lapsed domain by itself and takes that back when
-       # the registrar gives it up, so "auto renew period" is a lapse too, with
-       # an expiry date a year away.
-       ([.status[]? | select(IN("client hold", "server hold", "auto renew period", "redemption period", "pending delete"))] | join(", ") | if . == "" then "none" else . end),
-       ([.nameservers[]?.ldhName | ascii_downcase] | sort | join(" ") | if . == "" then "none" else . end)]
-    | @tsv' "$answer" 2>/dev/null)" \
-    || { unknown "the .com registry gave no usable answer about $ZONE (HTTP $http)"; return; }
-  IFS=$'\t' read -r days expires registrar states servers <<<"$fields"
-
-  echo "$ZONE: registered until $expires ($days days) at $registrar; name servers: $servers"
-  [ "$days" -gt "$MIN_DAYS" ] || broken "$ZONE has $days days of registration left; renew it at $registrar"
-  [ "$states" = none ] || broken "the registry reports $ZONE as: $states; renew it at $registrar"
-  if [ "$servers" = none ] || grep -qvE '\.ns\.cloudflare\.com$' <<<"${servers// /$'\n'}"; then
-    broken "$ZONE is not delegated to Cloudflare; set its name servers back at $registrar"
-  fi
-}
 
 check_token() {
   local encoded token http verdict
@@ -105,8 +64,6 @@ check_token() {
   esac
 }
 
-check_registration
+check_registration "$ZONE" https://rdap.verisign.com/com/v1 broken
 check_token
-if [ "$broken" = 1 ]; then exit 1; fi
-if [ "$unknown" = 1 ]; then exit 2; fi
-echo "PASS: wildcard custom domains can issue and renew their certificates"
+finish "wildcard custom domains can issue and renew their certificates"
