@@ -930,10 +930,19 @@ type TTLCache[V any] struct {
 	mu     sync.Mutex
 	m      map[string]ttlEntry[V]
 	flight singleflight.Group
-	// loading holds each key whose load runs (one at a time: the flight); an
-	// eviction that matches it removes it, and a load whose key is gone by
-	// the time it ends does not cache its value.
-	loading map[string]struct{}
+	// loading holds each key whose load runs, valued by the key's epoch at
+	// the load's start. An eviction that matches a loading key bumps its
+	// epoch, drops the mark and forgets the flight, so a caller arriving
+	// after the eviction starts a load of its own instead of joining the
+	// pre-eviction flight, and that flight's value caches nothing when it
+	// ends (its epoch no longer matches the mark, if a newer load has set
+	// one). Callers of the overtaken flight keep its answer: they began
+	// before the eviction.
+	loading map[string]uint64
+	// epoch is a key's eviction count for loads overtaken while loading;
+	// entries exist only for keys an eviction overtook, so the map stays
+	// bounded by the keys under load at a revocation, not by CacheMax.
+	epoch map[string]uint64
 }
 
 type ttlEntry[V any] struct {
@@ -1018,29 +1027,66 @@ func (c *TTLCache[V]) Load(ctx context.Context, key string, ttl time.Duration, l
 // ended, takes the value it cached rather than loading again; an entry
 // evicted in between is gone, so it loads. A load that an eviction of its key
 // overtakes answers its callers and caches nothing, so the cache never answers
-// from a load older than the eviction; an eviction of other keys leaves it be.
+// from a load older than the eviction; and a caller arriving after that
+// eviction does not join the overtaken flight at all (the eviction forgot
+// it), so it loads afresh rather than taking the pre-eviction answer. An
+// eviction of other keys leaves a load be.
 func (c *TTLCache[V]) loadMissed(ctx context.Context, key string, ttl time.Duration, load func(context.Context) (V, error)) (V, error) {
+	// Mark the load's intent under the lock, before joining or starting the
+	// flight: an eviction can then always see the key as loading, however
+	// soon it lands. The mark carries the key's epoch, which the flight's
+	// own epoch must still match when the load ends for its value to cache.
+	c.mu.Lock()
+	if c.loading == nil {
+		c.loading = map[string]uint64{}
+	}
+	epoch := c.epoch[key]
+	if _, present := c.loading[key]; !present {
+		c.loading[key] = epoch
+	}
+	c.mu.Unlock()
 	return SingleFlight(ctx, &c.flight, key, func(ctx context.Context) (V, error) {
 		c.mu.Lock()
 		if v, ok := c.getLocked(key); ok {
+			if marked, present := c.loading[key]; present && marked == epoch {
+				delete(c.loading, key)
+			}
 			c.mu.Unlock()
 			return v, nil
 		}
-		if c.loading == nil {
-			c.loading = map[string]struct{}{}
-		}
-		c.loading[key] = struct{}{}
 		c.mu.Unlock()
 		v, err := load(ctx)
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		_, current := c.loading[key]
-		delete(c.loading, key)
+		marked, present := c.loading[key]
+		current := present && marked == epoch
+		if current {
+			delete(c.loading, key)
+		}
 		if err == nil && current {
 			c.put(key, v, c.now().Add(ttl))
 		}
 		return v, err
 	})
+}
+
+// overtakeLocked forgets a loading key's flight and bumps its epoch, so the
+// load it overtakes caches nothing and no later caller joins it. It reports
+// whether the key was loading. c.mu must be held, and the Forget happens
+// under it: a caller joining a flight marks its intent under the same lock,
+// so it either joined before the eviction (its answer linearizes before it)
+// or arrives after the Forget and starts a load of its own.
+func (c *TTLCache[V]) overtakeLocked(key string) bool {
+	if _, loading := c.loading[key]; !loading {
+		return false
+	}
+	if c.epoch == nil {
+		c.epoch = map[string]uint64{}
+	}
+	c.epoch[key]++
+	delete(c.loading, key)
+	c.flight.Forget(key)
+	return true
 }
 
 // Delete evicts key immediately, regardless of its expiry — the counterpart to
@@ -1050,7 +1096,7 @@ func (c *TTLCache[V]) loadMissed(ctx context.Context, key string, ttl time.Durat
 func (c *TTLCache[V]) Delete(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.loading, key)
+	c.overtakeLocked(key)
 	delete(c.m, key)
 }
 
@@ -1060,7 +1106,11 @@ func (c *TTLCache[V]) Delete(key string) {
 func (c *TTLCache[V]) DeleteIf(match func(V) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	clear(c.loading) // a value still loading cannot be matched: none of them caches
+	// A value still loading cannot be matched: every loading key is
+	// overtaken, so none of them caches and no later caller joins them.
+	for key := range c.loading {
+		c.overtakeLocked(key)
+	}
 	for key, entry := range c.m {
 		if match(entry.v) {
 			delete(c.m, key)
@@ -1077,7 +1127,7 @@ func (c *TTLCache[V]) DeleteKeyIf(match func(string) bool) {
 	defer c.mu.Unlock()
 	for key := range c.loading {
 		if match(key) {
-			delete(c.loading, key)
+			c.overtakeLocked(key)
 		}
 	}
 	for key := range c.m {

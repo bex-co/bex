@@ -418,6 +418,54 @@ func TestTTLCacheEvictionDuringALoadKeepsItsValueOut(t *testing.T) {
 	}
 }
 
+// A caller arriving after an eviction, while the overtaken load still runs,
+// does not join that flight: it loads afresh and its value is the one cached.
+// The overtaken load's own caller keeps its answer, and its value caches
+// nothing — not under the fresh load's value either.
+func TestTTLCacheCallerAfterEvictionDuringALoadLoadsAfresh(t *testing.T) {
+	for name, evict := range map[string]func(*TTLCache[int]){
+		"Delete":      func(c *TTLCache[int]) { c.Delete("k") },
+		"DeleteIf":    func(c *TTLCache[int]) { c.DeleteIf(func(int) bool { return true }) },
+		"DeleteKeyIf": func(c *TTLCache[int]) { c.DeleteKeyIf(func(string) bool { return true }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := NewTTLCache[int]()
+			entered, release := make(chan struct{}), make(chan struct{})
+			first := make(chan int, 1)
+			go func() {
+				v, _ := c.Load(context.Background(), "k", time.Minute, func(context.Context) (int, error) {
+					close(entered)
+					<-release
+					return 1, nil
+				})
+				first <- v
+			}()
+			<-entered
+			evict(c)
+			second := make(chan int, 1)
+			go func() {
+				v, _ := c.Load(context.Background(), "k", time.Minute, func(context.Context) (int, error) { return 2, nil })
+				second <- v
+			}()
+			select {
+			case v := <-second:
+				if v != 2 {
+					t.Fatalf("the post-eviction caller got %d, want its own load's 2", v)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("the post-eviction caller joined the overtaken flight instead of loading afresh")
+			}
+			close(release)
+			if v := <-first; v != 1 {
+				t.Fatalf("the overtaken load's caller got %d, want its value 1", v)
+			}
+			if v, ok := c.Get("k"); !ok || v != 2 {
+				t.Fatalf("Get(k) = %d, %v after both loads, want the fresh load's 2", v, ok)
+			}
+		})
+	}
+}
+
 // An eviction of another key while a load runs leaves that load's value to
 // the cache: the sandbox ports proxy deletes and reloads each open port's key
 // every 2 s, side by side, and a cache-wide guard cached almost none of them.
