@@ -5085,7 +5085,7 @@ func lastStallDiagnosis(app *appv1alpha1.App) (string, string) {
 	}
 	switch c.Reason {
 	case reasonHealthCheckFailing, crashLoopBackOff, imagePullBackOff, reasonInvalidImageName, createContainerConfigError,
-		appv1alpha1.ReasonUnschedulable, appv1alpha1.ReasonContainerCreating, reasonRolloutBlockedByQuota:
+		createContainerError, appv1alpha1.ReasonUnschedulable, appv1alpha1.ReasonContainerCreating, reasonRolloutBlockedByQuota:
 		return c.Reason, c.Message
 	}
 	return "", ""
@@ -8193,12 +8193,32 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, app *appv1alpha1.Ap
 				return crashLoopBackOff, crashLoopMessage(p, cs, port)
 			case imagePullBackOff, "ErrImagePull":
 				return imagePullBackOff, r.pullFailureMessage(ctx, p, cs)
-			case reasonInvalidImageName:
+			case reasonInvalidImageName, createContainerError:
 				if cs.Name != appContainerName || p.DeletionTimestamp != nil || dep.Spec.Template.Labels[labelRevision] == "" ||
 					p.Labels[labelRevision] != dep.Spec.Template.Labels[labelRevision] {
 					continue
 				}
-				return reasonInvalidImageName, "image reference is invalid: " + w.Message
+				if w.Reason == reasonInvalidImageName {
+					return reasonInvalidImageName, "image reference is invalid: " + w.Message
+				}
+				// The image was pulled, but the runtime cannot create the
+				// container, for example because the image sets a USER that it
+				// does not have. The kubelet keeps retrying on this pod, so it
+				// never crash-loops or pulls badly, and the deploy timed out
+				// with no cause.
+				//
+				// It can also pass: on a new node the container fails this way
+				// until the node has its seccomp profile
+				// (deploy/gitops/base/seccomp-profiles.yaml). bex-api records an
+				// outage for this reason within seconds, so it is named only
+				// once the pod has been on its node as long as a container still
+				// being created. The kubelet's text can name the node's own
+				// paths, so the message leaves it out.
+				if at := boundAt(p); at.IsZero() || time.Since(at) <= containerCreatingStallAfter {
+					continue
+				}
+				return createContainerError,
+					"The image was pulled, but its container could not be created. " + uncreatedContainerAdvice + "."
 			case createContainerConfigError:
 				// The pod's configuration cannot be resolved — almost always an
 				// env var or file whose Secret/ConfigMap is absent from the
@@ -8215,17 +8235,6 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, app *appv1alpha1.Ap
 					"container configuration cannot be resolved: " + w.Message +
 						" — a referenced Secret or ConfigMap must exist in this service's own namespace and carry the referenced key. " +
 						"A linked Postgres or Key Value provides its Secret once the instance is provisioned."
-			case createContainerError:
-				// The image was pulled but the runtime cannot create the
-				// container (its USER is not in the image, or the node lacks
-				// the seccomp profile the image needs): the kubelet retries
-				// on this pod for as long as it lives, so the container never
-				// starts, crash-loops or pulls badly — the same no-signal gap
-				// as CreateContainerConfigError above, and what cron runs and
-				// one-off jobs already end on. The kubelet's text can name
-				// the node's own paths, so it stays out of the message.
-				return appv1alpha1.ReasonCreateContainerError,
-					"The image was pulled, but its container could not be created. " + uncreatedContainerAdvice + "."
 			}
 		}
 	}
@@ -8281,7 +8290,8 @@ func containerMemoryLimit(pod *corev1.Pod, name string) string {
 }
 
 // pendingStallGrace and containerCreatingStallAfter keep a merely slow start
-// from being reported: a scheduling retry, an ordinary image download. Live on
+// from being reported: a scheduling retry, an ordinary image download, a new
+// node that does not have its seccomp profile yet (stuckPodMessage). Live on
 // 2026-10-20 new starter-plan pods sat unstarted for the whole 900s budget and
 // the deploy closed with only the bare progress deadline: the scheduler's
 // verdict lived on the pod and reached no tenant surface (w6/080).

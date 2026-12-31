@@ -3720,11 +3720,6 @@ func abandonedDeployReason(status string) string {
 // ordinary progress. Only these count as a truthful failed-instance observation
 // while a deploy is still open and retrying.
 //
-// CreateContainerError belongs here with it: the runtime cannot create the
-// container on this pod and the kubelet's retries stay on it, so it will
-// never start either (a node still gaining its seccomp profile clears in
-// seconds, inside the debounce).
-//
 // CreateContainerConfigError belongs here for the same reason the others do:
 // a pod that cannot resolve its Secret/ConfigMap reference will never start, so
 // treating it as ordinary progress means the instance is silently unobserved
@@ -3733,6 +3728,11 @@ func abandonedDeployReason(status string) string {
 // handled one layer up by debounceUnhealthy, which requires two consecutive
 // passes — so a Secret that simply has not been materialised yet costs one
 // tick, not a false alarm.
+//
+// CreateContainerError can pass too, on a new node that does not have its
+// seccomp profile yet, and that outlasts the debounce. The operator writes it
+// only for a container that still cannot be created minutes after its pod was
+// placed (stuckPodMessage).
 func concreteContainerFailure(reason string) bool {
 	switch reason {
 	case appv1alpha1.ReasonImagePullBackOff, appv1alpha1.ReasonInvalidImageName,
