@@ -51,15 +51,16 @@ export function CreateEnvGroupFields({
   const { t } = useTranslations();
   // Unlink removes the button pressed, so focus moves to the picker that
   // offers the group again instead of falling back to the page; a row whose
-  // group changes is keyed by it, so it remounts and keeps the focus. Either
-  // picker can be on the page before that, so the row has to go first.
+  // group changes is keyed by it, so it remounts and keeps the focus. The
+  // empty picker goes with the last group to link, and its row gets the focus.
+  // The next picker can be on the page before that, so the old one goes first.
   const focusNext = useFocusNext();
-  const focusOnceRowGone = (index: number, nextId: string) => {
-    const row = document.getElementById(rowId(index));
-    if (!row) return;
-    const after = controlAfter(row);
+  const focusOnceGone = (pickerId: string, nextId: string) => {
+    const picker = document.getElementById(pickerId);
+    if (!picker) return;
+    const after = controlAfter(picker);
     focusNext(() =>
-      row.isConnected ? null : (document.getElementById(nextId) ?? after()),
+      picker.isConnected ? null : (document.getElementById(nextId) ?? after()),
     );
   };
 
@@ -93,7 +94,7 @@ export function CreateEnvGroupFields({
               taken={value}
               onOpen={onOpen}
               onPick={(next) => {
-                focusOnceRowGone(index, rowId(index));
+                focusOnceGone(rowId(index), rowId(index));
                 onChange(value.map((id, i) => (i === index ? next : id)));
               }}
             />
@@ -108,7 +109,7 @@ export function CreateEnvGroupFields({
                 // Safari focuses no button pressed by mouse, and useFocusNext
                 // moves only a focus that went with its button.
                 event.currentTarget.focus();
-                focusOnceRowGone(index, ADD_ID);
+                focusOnceGone(rowId(index), ADD_ID);
                 onChange(value.filter((_, i) => i !== index));
               }}
             >
@@ -126,7 +127,10 @@ export function CreateEnvGroupFields({
               selected=""
               taken={value}
               onOpen={onOpen}
-              onPick={(groupId) => onChange([...value, groupId])}
+              onPick={(groupId) => {
+                focusOnceGone(ADD_ID, rowId(value.length));
+                onChange([...value, groupId]);
+              }}
             />
           </li>
         ) : null}
