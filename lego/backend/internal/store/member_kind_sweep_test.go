@@ -69,6 +69,9 @@ func TestEveryMemberQueryDecidesAboutKind(t *testing.T) {
 		"SELECT m.role, r.role IS NOT NULL FROM tenant_members m": "" +
 			"MembershipRole: what OpenFGA owes ONE named subject — an API key's role is queued and " +
 			"written the same way as its creator's",
+		"SELECT m.role FROM membership_role_reconciliations r": "" +
+			"QueuedRole: the same question where ONE named subject's permission is decided, an API " +
+			"key's own as well as its creator's",
 		"LEFT JOIN tenant_members m ON m.tenant_id = c.tenant_id AND m.subject = c.subject": "" +
 			"the push-delivery claim query reads the recipient's role; the recipient is already " +
 			"constrained to a registered device/browser subscription, which only a human has",
