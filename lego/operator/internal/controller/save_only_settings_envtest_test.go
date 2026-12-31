@@ -432,7 +432,7 @@ var _ = Describe("Saved settings wait for the next deploy (w8/m135)", func() {
 			Expect(getApp().Status.UndeployedChangesApplying).To(BeFalse(), "neither the build in progress nor the queued deploy carries the save")
 
 			By("the build in progress serves, then the queued deploy builds its own branch and runs its own delay")
-			Expect(serveBuild(building).RequeueAfter).To(Equal(pendingReleaseRequeue), "the pass that serves comes back for the queued deploy")
+			Expect(serveBuild(building).RequeueAfter).To(Equal(settledReleaseRequeue), "the pass that serves comes back for the queued deploy")
 			pass(1)
 			Expect(getApp().Status.ReleaseGeneration).To(Equal(queued), "the queued deploy is adopted once the build ahead serves")
 			Expect(ref(queued)).To(Equal("main"), "the queued deploy builds the branch it was requested with")

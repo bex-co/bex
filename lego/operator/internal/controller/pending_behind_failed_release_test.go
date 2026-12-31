@@ -102,6 +102,8 @@ func TestReleaseWaitingBehindAFailedFirstReleaseRunsItsOwnRollout(t *testing.T) 
 				t.Fatalf("Rollout = %+v, want release 1 settled failed", v)
 			}
 
+			stopReleaseOne(t, r, cl, nn)
+
 			// Each later pass adopts release 2 and rolls it. No status the
 			// deploy reconciler reads may report release 2 failed before its
 			// own rollout has run: Failed beside release 2's generation closes
@@ -167,6 +169,16 @@ func TestReleaseWaitingBehindAFailedFirstReleaseRunsItsOwnRollout(t *testing.T) 
 				t.Fatalf("phase %q, active %q: want release 2 live", got.Status.Phase, got.Status.ActiveRevision)
 			}
 		})
+	}
+}
+
+// stopReleaseOne runs the pass that stops the failed release 1, whose instance
+// would otherwise go on starting until release 2's is ready (w3-routine/365).
+func stopReleaseOne(t *testing.T, r *AppReconciler, cl client.Client, nn types.NamespacedName) {
+	t.Helper()
+	reconcileOnce(t, r, nn)
+	if got, gen := deploymentReplicas(t, cl, nn), liveApp(t, cl, nn).Status.ReleaseGeneration; got != 0 || gen != 1 {
+		t.Fatalf("replicas = %d with release %d current, want release 1 stopped before release 2 is adopted", got, gen)
 	}
 }
 

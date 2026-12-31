@@ -26,6 +26,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -64,6 +65,34 @@ func withObjects(objs ...client.Object) fixtureOption {
 // withInterceptor routes the store's calls through funcs.
 func withInterceptor(funcs interceptor.Funcs) fixtureOption {
 	return func(c *fixtureConfig) { c.funcs = &funcs }
+}
+
+// deploymentGenerations moves a Deployment's generation with its spec, as the
+// API server does and the fake client does not: a status set before a write is
+// then one the deployment controller has not brought up to date.
+var deploymentGenerations = interceptor.Funcs{
+	Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+		return withSpecGeneration(ctx, c, obj, func() error { return c.Update(ctx, obj, opts...) })
+	},
+	Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+		return withSpecGeneration(ctx, c, obj, func() error { return c.Patch(ctx, obj, patch, opts...) })
+	},
+}
+
+func withSpecGeneration(ctx context.Context, c client.WithWatch, obj client.Object, write func() error) error {
+	dep, ok := obj.(*appsv1.Deployment)
+	if !ok {
+		return write()
+	}
+	var stored appsv1.Deployment
+	if err := c.Get(ctx, client.ObjectKeyFromObject(dep), &stored); err != nil {
+		return err
+	}
+	if err := write(); err != nil || equality.Semantic.DeepEqual(stored.Spec, dep.Spec) {
+		return err
+	}
+	dep.Generation = stored.Generation + 1
+	return c.Update(ctx, dep)
 }
 
 // withLaggingCache gives the reconciler a laggingClient over the store. Drive

@@ -859,9 +859,15 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	// still only an in-memory status mutation on the success path — the normal
 	// runtime/status write persists it later in the reconcile.
 	dispatched := app.Status.ReleaseGeneration
+	failedRevision := failedFirstRevision(&app)
 	releaseDecision, view, err := r.decideRelease(ctx, &app)
 	if err != nil {
 		return ctrl.Result{}, err
+	}
+	if releaseDecision.releaseChanged {
+		if res, halted, err := r.stopReplacedFirstRelease(ctx, &app, failedRevision); halted {
+			return res, err
+		}
 	}
 	stampReleaseStart(&app, dispatched, time.Now())
 	if view != nil && (releaseDecision.pinned || releaseDecision.requested != nil) {
@@ -4340,9 +4346,10 @@ func (r *AppReconciler) reportKubernetesRunning(ctx context.Context, app *appv1a
 	return ctrl.Result{}, false, nil
 }
 
-// pendingReleaseRequeue is how soon the pass that settles a release comes back
-// when a newer one is waiting in the pending slot.
-const pendingReleaseRequeue = time.Second
+// settledReleaseRequeue is how soon the pass that settles a release comes back
+// when a newer one is waiting in the pending slot, or to stop a first release
+// that failed.
+const settledReleaseRequeue = time.Second
 
 // owedReleaseRequeue brings the reconcile straight back when a deploy that
 // arrived while the current release was in flight is waiting in the pending
@@ -4355,7 +4362,7 @@ func owedReleaseRequeue(app *appv1alpha1.App) (res ctrl.Result, ok bool) {
 	if !pendingReleaseOwed(app) {
 		return ctrl.Result{}, false
 	}
-	return ctrl.Result{RequeueAfter: pendingReleaseRequeue}, true
+	return ctrl.Result{RequeueAfter: settledReleaseRequeue}, true
 }
 
 // runningRequeue picks the steady-state requeue for a Running app.
@@ -5070,6 +5077,36 @@ func stopsFirstRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
 		(dep.Status.ReadyReplicas == 0 || releaseWindowPassed(app, dep, time.Now()) != nil)
 }
 
+// stopReplacedFirstRelease stops the first release that settled failed, which
+// revision names ("" for none, failedFirstRevision), before the newer release
+// that waited for it takes its place. The newer one's template alone does not
+// end it: it is written only once that release has built, and a rolling update
+// then keeps the old instance until a new one is ready, so the failed command
+// kept starting all that time (w3-routine/365). The pass halts until the
+// deployment controller has acted on the scale, since it would read a template
+// written before that as an ordinary rolling update from one instance. Nothing
+// of the halted pass's release decision is stored: a later one takes it again.
+func (r *AppReconciler) stopReplacedFirstRelease(ctx context.Context, app *appv1alpha1.App, revision string) (res ctrl.Result, halted bool, err error) {
+	if revision == "" || !app.RollsDeployment() {
+		return ctrl.Result{}, false, nil
+	}
+	dep := &appsv1.Deployment{}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(app), dep); err != nil {
+		err = client.IgnoreNotFound(err)
+		return ctrl.Result{}, err != nil, err
+	}
+	if dep.Spec.Template.Labels[labelRevision] != revision {
+		return ctrl.Result{}, false, nil
+	}
+	if ptr.Deref(dep.Spec.Replicas, 1) == 0 && dep.Status.ObservedGeneration >= dep.Generation {
+		return ctrl.Result{}, false, nil
+	}
+	if err := r.scaleDeploymentToZero(ctx, app); err != nil {
+		return ctrl.Result{}, true, err
+	}
+	return ctrl.Result{RequeueAfter: settledReleaseRequeue}, true, nil
+}
+
 // lastStallDiagnosis keeps the previous reconcile's stall diagnosis until the
 // terminal (w8/039). The startupProbe budget and progressDeadlineSeconds are
 // both 900s, but the probe counts from container start, so kubelet routinely
@@ -5159,6 +5196,14 @@ func (r *AppReconciler) settleFailedRolloutMessage(ctx context.Context, app *app
 	if err := updateStatusIfChanged(ctx, r.Client, app); err != nil {
 		return ctrl.Result{}, err
 	}
+	if failedFirstRelease(app) {
+		// The stop is the next pass's (releasePlan.stopped), which reads the
+		// stored verdict: in this one, a pass on an App cached before the
+		// verdict would start the release again. Status wakes no reconcile, so
+		// without this the next event was the kubelet starting the failed
+		// command once more (w3-routine/365).
+		return ctrl.Result{RequeueAfter: settledReleaseRequeue}, nil
+	}
 	// A release that failed frees the slot as one that serves does.
 	res, _ := owedReleaseRequeue(app)
 	return res, nil
@@ -5208,10 +5253,7 @@ func (r *AppReconciler) recordRolloutExit(ctx context.Context, app *appv1alpha1.
 			if cs.Name != appContainerName {
 				continue
 			}
-			t := cs.LastTerminationState.Terminated
-			if t == nil {
-				t = cs.State.Terminated
-			}
+			t, _ := lastExit(cs)
 			switch {
 			case t == nil:
 			case !exitedClean(t):
@@ -5337,16 +5379,21 @@ func (r *AppReconciler) notePullError(ctx context.Context, pod *corev1.Pod, imag
 }
 
 // crashSettleRestarts is the restart floor before a startup crash is final:
-// two restarts is the kubelet's own CrashLoopBackOff verdict (10 s, then 20 s
-// back-off), about 30-40 s after the first start (w4/454).
+// after two restarts the kubelet waits out a 20 s back-off, its own
+// CrashLoopBackOff verdict (w4/454).
+//
+// The exit that begins that back-off settles the rollout. The kubelet names the
+// back-off in the pod's status a second later, or, for a command that exits at
+// once, only as it starts the command again: a settle that waited for the name
+// came with one start too many (w3-routine/365).
 const crashSettleRestarts = 2
 
 // permanentRolloutCrash settles a rollout whose start command exits during
 // startup, as Render fails a deploy whose process "exited or crashed during
 // startup", instead of holding update_in_progress for the whole progress
 // deadline. Only current-revision, non-deleting pods count, and every such
-// pod must be crash-looping on its app container with a restart floor and
-// must never have been Ready: a process that served and later died is a
+// pod's app container must have exited past a restart floor, with no run since,
+// and must never have been Ready: a process that served and later died is a
 // runtime failure that keeps the deadline path, as does a running pod whose
 // health check fails (ADR004's three-timer contract). Never-Ready is read
 // from the pod's Ready condition, which the kubelet stamps False at first
@@ -5375,10 +5422,10 @@ func (r *AppReconciler) permanentRolloutCrash(ctx context.Context, dep *appsv1.D
 			if cs.Name != appContainerName {
 				continue
 			}
-			crashed = cs.State.Waiting != nil && cs.State.Waiting.Reason == crashLoopBackOff &&
-				cs.RestartCount >= crashSettleRestarts && !podEverReady(pod)
+			exited := cs.State.Terminated != nil || cs.State.Waiting != nil && cs.State.Waiting.Reason == crashLoopBackOff
+			crashed = exited && cs.RestartCount >= crashSettleRestarts && !podEverReady(pod)
 			if crashed && (msg == "" || clean) {
-				t := cs.LastTerminationState.Terminated
+				t, _ := lastExit(cs)
 				msg, clean = crashLoopMessage(pod, cs, port), t != nil && exitedClean(t)
 			}
 		}
@@ -8257,7 +8304,7 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, app *appv1alpha1.Ap
 // logs nor the port hint apply (w4/630). An exit with code 0 is Render's
 // early exit (appv1alpha1.StartupCrashReason).
 func crashLoopMessage(pod *corev1.Pod, cs corev1.ContainerStatus, port int) string {
-	t := cs.LastTerminationState.Terminated
+	t, _ := lastExit(cs)
 	if t == nil {
 		msg := "Container exited " + appv1alpha1.CrashStallWaiting + " — check the service logs for the crash output."
 		if port > 0 {

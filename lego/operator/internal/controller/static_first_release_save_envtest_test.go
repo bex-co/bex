@@ -295,7 +295,7 @@ var _ = Describe("A static site's first deploy with a save during its build (w8/
 		finishFirst(nn)
 		res := passes(nn, 3)
 		expectLive(nn)
-		Expect(res.RequeueAfter).NotTo(Equal(pendingReleaseRequeue), "a settings save owes no release: no 1s requeue loop")
+		Expect(res.RequeueAfter).NotTo(Equal(settledReleaseRequeue), "a settings save owes no release: no 1s requeue loop")
 		Expect(envtestApp(nn).Status.PendingReleaseGeneration).To(BeZero())
 		_, err := buildJobFor(nn.Name, "gen-2")
 		Expect(err).To(HaveOccurred(), "a save must not build until a deploy requests it")
@@ -804,7 +804,7 @@ var _ = Describe("A static site's first deploy with a save during its build (w8/
 		res := passes(nn, 3)
 		expectLive(nn)
 		Expect(envtestApp(nn).Status.PendingReleaseGeneration).To(BeZero(), "the save coalesced while it built is owed nothing")
-		Expect(res.RequeueAfter).NotTo(Equal(pendingReleaseRequeue))
+		Expect(res.RequeueAfter).NotTo(Equal(settledReleaseRequeue))
 
 		By("the saved directory waits for a deploy, and reads as an undeployed change")
 		different, reason := undeployed(nn)
@@ -885,7 +885,7 @@ var _ = Describe("A static site's first deploy with a save during its build (w8/
 		Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseRunning), "status: %+v", app.Status)
 		Expect(app.Status.ActiveRevision).To(Equal("rev-1"))
 		Expect(app.Status.PendingReleaseGeneration).To(BeZero())
-		Expect(res.RequeueAfter).NotTo(Equal(pendingReleaseRequeue))
+		Expect(res.RequeueAfter).NotTo(Equal(settledReleaseRequeue))
 	})
 
 	// t004: every release input a static site has, saved the way bex-api's
@@ -1193,7 +1193,7 @@ var _ = Describe("A static site's first deploy with a save during its build (w8/
 			By("completing the restore copy: it goes live and immediately queues the waiting deploy")
 			completeEnvtestJob(publishJob(nn.Name, restartRev), metav1.Now())
 			res = pass(nn)
-			Expect(res.RequeueAfter).To(Equal(pendingReleaseRequeue))
+			Expect(res.RequeueAfter).To(Equal(settledReleaseRequeue))
 			Expect(envtestApp(nn).Status.ActiveRevision).To(Equal(restartRev))
 
 			passes(nn, 2)

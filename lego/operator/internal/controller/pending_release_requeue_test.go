@@ -42,7 +42,7 @@ func TestTheSettlingPassComesStraightBackForAWaitingDeploy(t *testing.T) {
 	if res, _ := r.runningRequeue(context.Background(), waiting, true); res.RequeueAfter > time.Second {
 		t.Errorf("an autoscaled app with a deploy waiting requeues after %v, want at most 1s", res.RequeueAfter)
 	}
-	if res, owed := owedReleaseRequeue(waiting); !owed || res.RequeueAfter != pendingReleaseRequeue {
+	if res, owed := owedReleaseRequeue(waiting); !owed || res.RequeueAfter != settledReleaseRequeue {
 		t.Errorf("owedReleaseRequeue = %v, %v", res, owed)
 	}
 

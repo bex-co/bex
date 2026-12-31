@@ -669,6 +669,10 @@ var _ = Describe("The operator records each release's rollout (w32/m560)", func(
 		Expect(rollout(nn).FirstExit.FinishedAt.Unix()).To(Equal(firstEnd.Unix()))
 		Expect(rollout(nn).FirstExit.ExitCode).To(Equal(int32(1)))
 
+		By("the Deployment controller observes that the failed release is stopped")
+		Expect(envtestDeployment(nn).Spec.Replicas).To(HaveValue(BeZero()))
+		markEnvtestDeploymentReady(nn)
+
 		By("a newer release clears FirstExit and records its own")
 		app = envtestApp(nn)
 		app.Spec.Tier = "pro"

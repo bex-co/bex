@@ -27,8 +27,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -119,18 +121,13 @@ func TestFailedFirstReleaseOfAFreeServiceStaysFailed(t *testing.T) {
 
 // A newer release moves the release generation past the verdict and rolls.
 func TestNewerReleaseRollsAStoppedFirstRelease(t *testing.T) {
-	r, cl, nn := lifecycleFixture(t, firstReleaseApp(appv1alpha1.TypePrivateService, ""))
+	r, cl, nn := lifecycleFixture(t, firstReleaseApp(appv1alpha1.TypePrivateService, ""), withInterceptor(deploymentGenerations))
 	stopFailedFirstRelease(t, r, cl, nn)
+	setDeploymentStatus(t, cl, nn, statusRolloutFailedAt(0, time.Now().Add(-time.Minute)))
 
 	deployImageAt(t, cl, nn, "nginx:2", 2)
 	// The pass that writes the new template reads the old rollout's verdict:
-	// the deployment controller has not observed the new generation yet. The
-	// fake client never bumps generation, so the test does it.
-	dep := liveDeployment(t, cl, nn)
-	dep.Generation = dep.Status.ObservedGeneration + 1
-	if err := cl.Update(context.Background(), &dep); err != nil {
-		t.Fatal(err)
-	}
+	// the deployment controller has not observed the new generation yet.
 	reconcileOnce(t, r, nn)
 	if got := deploymentReplicas(t, cl, nn); got != 1 {
 		t.Fatalf("replicas = %d after a new deploy, want 1", got)
@@ -311,6 +308,122 @@ func TestStartupCrashStopsAFirstReleaseBeforeTheDeadline(t *testing.T) {
 	}
 }
 
+// runAsAsked runs one pass over nn, then only the passes that a result asks
+// for, as the controller does when no event arrives. It fails when they never
+// stop asking.
+func runAsAsked(t *testing.T, r *AppReconciler, nn types.NamespacedName) {
+	t.Helper()
+	for range 5 {
+		res, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: nn})
+		if err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		if res.IsZero() {
+			return
+		}
+	}
+	t.Fatal("the App still asks for another pass after 5")
+}
+
+// w3-routine/365: the settle writes status only, which the App watch ignores,
+// so the pass that stops the release came with the next pod event: the kubelet
+// starting the failed command once more. Every settle now asks for that pass,
+// and once the release is stopped nothing asks for another.
+func TestFailedFirstReleaseIsStoppedWithNoFurtherEvent(t *testing.T) {
+	sched := metav1.NewTime(time.Now().Add(-3 * time.Minute))
+	unpullable := corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", Image: "example.org/web:1",
+		State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ErrImagePull", Message: "manifest unknown"}}}}}
+	// A command that exits at once: the kubelet reports the exit, and the
+	// back-off only as it starts the command again.
+	exitedAgain := crashLoopPodStatus(sched, crashSettleRestarts)
+	exitedAgain.ContainerStatuses[0].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 4}}
+	unavailable := statusUnavailableSince(time.Now().Add(-time.Minute), "")
+	for _, settle := range []struct {
+		name string
+		pod  corev1.PodStatus
+		dep  appsv1.DeploymentStatus
+		exit int32 // the exit the deploy names, 0 for none
+	}{
+		{"startup crash", crashLoopPodStatus(sched, crashSettleRestarts), unavailable, 3},
+		{"startup crash before the kubelet names its back-off", exitedAgain, unavailable, 4},
+		{"image that cannot be pulled", unpullable, unavailable, 0},
+		{"deadline", corev1.PodStatus{Phase: corev1.PodRunning}, statusRolloutFailedAt(0, time.Now().Add(-time.Minute)), 0},
+	} {
+		for _, service := range []struct{ name, serviceType, tier string }{
+			{"private service", appv1alpha1.TypePrivateService, ""},
+			{"background worker", appv1alpha1.TypeBackgroundWorker, ""},
+			{"free web service", appv1alpha1.TypeWebService, "free"},
+		} {
+			t.Run(settle.name+"/"+service.name, func(t *testing.T) {
+				r, cl, nn := lifecycleFixture(t, firstReleaseApp(service.serviceType, service.tier))
+				reconcileTwice(t, r, nn)
+				putReleasePod(t, cl, nn, settle.pod)
+				setDeploymentStatus(t, cl, nn, settle.dep)
+
+				runAsAsked(t, r, nn)
+
+				live := liveApp(t, cl, nn)
+				if got := deploymentReplicas(t, cl, nn); got != 0 || live.Status.Phase != appv1alpha1.PhaseFailed || !failedFirstRelease(&live) {
+					t.Fatalf("replicas %d phase %q, want the failed release stopped before its pod starts again", got, live.Status.Phase)
+				}
+				var exit int32
+				if f := live.Status.RolloutFailure; f != nil {
+					exit = ptr.Deref(f.ExitCode, 0)
+				}
+				if exit != settle.exit {
+					t.Fatalf("the deploy names exit %d, want the last run's %d", exit, settle.exit)
+				}
+			})
+		}
+	}
+}
+
+// w3-routine/365: a newer release that waited for a failed first one takes its
+// place only once that one has stopped. A rolling update keeps the old instance
+// until a new one is ready, so the failed command kept starting beside the new
+// one, and through its whole build.
+func TestWaitingReleaseRollsOnceTheFailedFirstReleaseHasStopped(t *testing.T) {
+	r, cl, nn := lifecycleFixture(t, firstReleaseApp(appv1alpha1.TypePrivateService, ""), withInterceptor(deploymentGenerations))
+	reconcileTwice(t, r, nn)
+	deployImageAt(t, cl, nn, "nginx:2", 2)
+	putReleasePod(t, cl, nn, crashLoopPodStatus(metav1.NewTime(time.Now().Add(-3*time.Minute)), crashSettleRestarts))
+	setDeploymentStatus(t, cl, nn, statusUnavailableSince(time.Now().Add(-time.Minute), ""))
+
+	pass := func(when, revision string, replicas int32, release int64) {
+		t.Helper()
+		res, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: nn})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.RequeueAfter <= 0 {
+			t.Fatalf("%s: nothing asks for the next pass", when)
+		}
+		if got, gen := deploymentTemplateRevision(t, cl, nn), liveApp(t, cl, nn).Status.ReleaseGeneration; got != revision ||
+			gen != release || deploymentReplicas(t, cl, nn) != replicas {
+			t.Fatalf("%s: template %s at %d replicas with release %d current, want %s at %d with %d",
+				when, got, deploymentReplicas(t, cl, nn), gen, revision, replicas, release)
+		}
+	}
+	pass("the settle", "rev-1", 1, 1)
+	pass("the stop", "rev-1", 0, 1)
+	pass("before the deployment controller has scaled it down", "rev-1", 0, 1)
+	setDeploymentStatus(t, cl, nn, statusDrained)
+	unadopted := liveApp(t, cl, nn).Status
+	pass("once it has", "rev-2", 1, 2)
+	if got := appPhase(t, cl, nn); got != appv1alpha1.PhaseDeploying {
+		t.Fatalf("phase = %q, want the waiting release Deploying", got)
+	}
+
+	// A pass that still reads the App from before the adoption leaves the
+	// newer release's instance alone.
+	live := liveApp(t, cl, nn)
+	live.Status = unadopted
+	if err := cl.Status().Update(context.Background(), &live); err != nil {
+		t.Fatal(err)
+	}
+	pass("a stale read of the App", "rev-2", 1, 2)
+}
+
 // The settle's own floor still holds for a first release: a crash with fewer
 // than crashSettleRestarts restarts, and a pod that was once Ready before it
 // crashed, keep their deadline budget and keep running.
@@ -318,12 +431,15 @@ func TestUnsettledCrashKeepsAFirstReleaseRolling(t *testing.T) {
 	sched := metav1.NewTime(time.Now().Add(-3 * time.Minute))
 	wasReady := crashLoopPodStatus(sched, 5)
 	wasReady.Conditions[1].LastTransitionTime = metav1.NewTime(sched.Add(90 * time.Second))
+	startedAgain := crashLoopPodStatus(sched, crashSettleRestarts)
+	startedAgain.ContainerStatuses[0].State = corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
 	for _, tc := range []struct {
 		name   string
 		status corev1.PodStatus
 	}{
 		{"too few restarts", crashLoopPodStatus(sched, crashSettleRestarts-1)},
 		{"was ready once", wasReady},
+		{"its last run has not exited", startedAgain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, cl, nn := lifecycleFixture(t, firstReleaseApp(appv1alpha1.TypePrivateService, ""))

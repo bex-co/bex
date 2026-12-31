@@ -1014,7 +1014,8 @@ func stampDiskRestoreDowntime(app *appv1alpha1.App) {
 
 // scaleDeploymentToZero takes the service to zero without touching
 // spec.replicas, so the owner's own instance count is what it comes back to —
-// for a disk restore, and for a canceled release nothing served (w1/132).
+// for a disk restore, for a canceled release nothing served (w1/132), and for a
+// failed first release that a newer one replaces (stopReplacedFirstRelease).
 func (r *AppReconciler) scaleDeploymentToZero(ctx context.Context, app *appv1alpha1.App) error {
 	dep := &appsv1.Deployment{}
 	key := client.ObjectKey{Namespace: app.Namespace, Name: app.Name}

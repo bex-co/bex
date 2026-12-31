@@ -17,7 +17,6 @@ limitations under the License.
 package controller
 
 import (
-	"context"
 	"strconv"
 	"testing"
 
@@ -53,7 +52,7 @@ func TestSavedPolicyKeepsAStoppedFirstReleaseStopped(t *testing.T) {
 			app := firstReleaseApp(appv1alpha1.TypeWebService, "starter")
 			// bex-api's create stamps the first release, as on production.
 			app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "1"
-			r, cl, nn := lifecycleFixture(t, app)
+			r, cl, nn := lifecycleFixture(t, app, withInterceptor(deploymentGenerations))
 			tc.stop(t, r, cl, nn)
 			setDeploymentStatus(t, cl, nn, statusDrained)
 			reconcileTwice(t, r, nn)
@@ -84,11 +83,6 @@ func TestSavedPolicyKeepsAStoppedFirstReleaseStopped(t *testing.T) {
 
 			// The next deploy runs the service, under the saved policy.
 			deployImageAt(t, cl, nn, "nginx:2", liveApp(t, cl, nn).Generation+1)
-			dep := liveDeployment(t, cl, nn)
-			dep.Generation = dep.Status.ObservedGeneration + 1
-			if err := cl.Update(context.Background(), &dep); err != nil {
-				t.Fatal(err)
-			}
 			reconcileOnce(t, r, nn)
 			if got := deploymentReplicas(t, cl, nn); got != 1 {
 				t.Fatalf("replicas = %d after the next deploy, want 1", got)

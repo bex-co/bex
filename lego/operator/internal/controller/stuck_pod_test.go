@@ -559,7 +559,7 @@ func TestInvalidImageNameRolloutScope(t *testing.T) {
 			}
 			if tc.wantFail {
 				ready := meta.FindStatusCondition(stored.Status.Conditions, appv1alpha1.ConditionReady)
-				if stored.Status.Phase != appv1alpha1.PhaseFailed || result.RequeueAfter != 0 || ready == nil ||
+				if stored.Status.Phase != appv1alpha1.PhaseFailed || result.RequeueAfter != settledReleaseRequeue || ready == nil ||
 					ready.Reason != "InvalidImageName" || !strings.Contains(ready.Message, message) {
 					t.Fatalf("first-release failure = %+v, result=%+v", stored.Status, result)
 				}
