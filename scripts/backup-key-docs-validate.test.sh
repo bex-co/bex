@@ -25,7 +25,7 @@ assert() {
 {
   assert "a Secret made from the state key fails and names file:line" 1 docs/a.md \
     '    AWS_ACCESS_KEY_ID "$TF_STATE_ACCESS_KEY" AWS_SECRET_ACCESS_KEY "$TF_STATE_SECRET_KEY" |' docs/a.md:2
-  assert "so does the secret half alone, as a literal" 1 docs/a.md '--from-literal=AWS_SECRET_ACCESS_KEY="${TF_STATE_SECRET_KEY}"'
+  assert "so does the secret half alone, in a manifest" 1 docs/a.md '  AWS_SECRET_ACCESS_KEY: "${TF_STATE_SECRET_KEY}"'
   assert "and a command run with it" 1 .pm/w1/001.md 'AWS_ACCESS_KEY_ID=$TF_STATE_ACCESS_KEY aws s3 ls' .pm/w1/001.md:2
   assert "a store's own reader passes" 0 docs/a.md 'AWS_ACCESS_KEY_ID="$BEX_BACKUP_READER_ETCD_ACCESS_KEY_ID" aws s3 ls'
   assert "prose that names both keys passes" 0 docs/a.md '`AWS_ACCESS_KEY_ID` stands in; `TF_STATE_ACCESS_KEY` never does.'
