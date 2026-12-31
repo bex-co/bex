@@ -58,7 +58,8 @@ func mustPrefix(cidr string) net.IPNet {
 // gateway's proxies refuse the same ranges from a list of their own: add a
 // range to both, with a sample in TestRefusedAddressListsAgree
 // (lego/backend/internal/sshgateway). The dashboard's forms mirror this list
-// too (static-rule-validation.ts, unreachable-destination.ts).
+// too, through one shared classifier
+// (dashboard/src/common/lib/unsafe-origin-ip.ts).
 var specialPurposePrefixes = []net.IPNet{
 	mustPrefix("0.0.0.0/8"),       // "this network" (IsUnspecified matches only 0.0.0.0 itself)
 	mustPrefix("100.64.0.0/10"),   // RFC 6598 shared CGNAT space
