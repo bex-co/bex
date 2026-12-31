@@ -289,7 +289,7 @@ jobs:
             echo "down=false" >> "$GITHUB_OUTPUT"
           elif [ "$code" = 2 ]; then
             echo "down=untested" >> "$GITHUB_OUTPUT"
-            echo "::notice::sandbox credential-brokering isolation leg could not run (exit 2 — missing tool or unreachable echo host); see the step log. Not treated as an isolation failure."
+            echo "::notice::sandbox credential-brokering isolation leg did not run in full (exit 2 — missing tool or unreachable echo host); see the step log. Not treated as an isolation failure."
           else
             echo "down=true" >> "$GITHUB_OUTPUT"
           fi

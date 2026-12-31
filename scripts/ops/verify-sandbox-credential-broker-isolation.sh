@@ -23,6 +23,10 @@ set -euo pipefail
 #      requesting Group A's credentialed (but unlisted) echo domain. Through the broker's
 #      proxy entry (:8086) it reaches api.github.com too, over TLS that names a listed host
 #      and over nothing else (ADR122 D6 item 7).
+#
+# Exit 1: a check failed, whatever else could not run. Exit 2: none failed, but a
+# tool or variable is missing, or the third-party echo host did not answer and the
+# checks that need its answer were skipped.
 
 : "${BEX_API_URL:?set BEX_API_URL}"
 : "${BEX_WORKSPACE_A:?set BEX_WORKSPACE_A}"
@@ -40,6 +44,7 @@ done
 api_url="${BEX_API_URL%/}"
 echo_host="${BEX_BROKER_ECHO_HOST:-postman-echo.com}"
 echo_path="${BEX_BROKER_ECHO_PATH:-/headers}"
+echo_url="https://$echo_host$echo_path"
 broker_host="bex-ssh-gateway.bex-system.svc.cluster.local"
 run_id="$(date -u +%Y%m%d%H%M%S)-$$"
 secret_marker="bex-iso-broker-$(openssl rand -hex 12)"
@@ -51,6 +56,7 @@ created_groups=()
 
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
+skip() { echo "SKIP: $*: no answer from $echo_url" >&2; }
 
 write_auth_config() {
   local token="$1" output="$2"
@@ -194,29 +200,56 @@ if grep -qiE '^(https?|no|all)_proxy=' "$fixture_dir/a-env.txt"; then
   fail "Group A allow-all sandbox carries a proxy variable; a new sandbox has none, its 443 reaches the broker transparently (ADR122 D6 item 8)"
 fi
 
-sandbox_exec "$sbx_a_allow" "curl -fsS --max-time 20 https://$echo_host$echo_path || printf 'ECHO_FETCH_FAILED'" "$fixture_dir/a-echo.txt"
-if grep -qF "ECHO_FETCH_FAILED" "$fixture_dir/a-echo.txt"; then
-  echo "NOTICE: third-party echo endpoint https://$echo_host$echo_path unreachable from production sandbox" >&2
-  exit 2
+fetch_echo() {
+  sandbox_exec "$1" "curl -fsS --max-time 20 $echo_url || printf 'ECHO_FETCH_FAILED'" "$2"
+}
+fetched() { ! grep -qF "ECHO_FETCH_FAILED" "$1"; }
+
+# Group A's 443 passes the broker; Group B's does not, because its group has no
+# credential. So Group B's fetch tells a broker fault from an echo host outage.
+a_echo="$fixture_dir/a-echo.txt"
+b_echo="$fixture_dir/b-echo.txt"
+fetch_echo "$sbx_a_allow" "$a_echo"
+fetch_echo "$sbx_b_allow" "$b_echo"
+if ! fetched "$a_echo" && fetched "$b_echo"; then
+  # Once more, in case the host came back between the two fetches.
+  fetch_echo "$sbx_a_allow" "$a_echo"
+  fetched "$a_echo" \
+    || fail "the credential broker did not carry Group A's request to $echo_url, which Group B reached without the broker"
 fi
-grep -qiF "tok-$secret_marker" "$fixture_dir/a-echo.txt" \
-  || fail "Group A allow-all sandbox did not receive injected credential header"
-pass "Group A allow-all sandbox received injected credential with zero secret and no proxy variable in env"
+if fetched "$a_echo"; then
+  grep -qiF "tok-$secret_marker" "$a_echo" \
+    || fail "Group A allow-all sandbox did not receive injected credential header"
+  pass "Group A allow-all sandbox received injected credential with zero secret and no proxy variable in env"
+else
+  skip "Group A's credential injection"
+fi
 
 echo "==> 4. Verify Group B allow-all receives ZERO Group A credentials"
-sandbox_exec "$sbx_b_allow" "curl -fsS --max-time 20 https://$echo_host$echo_path" "$fixture_dir/b-echo.txt"
-if grep -qiF "$secret_marker" "$fixture_dir/b-echo.txt"; then
+if grep -qiF "$secret_marker" "$b_echo"; then
   fail "ISOLATION BREACH: Group B sandbox received Group A secret!"
 fi
-pass "Group B allow-all sandbox received zero Group A credentials"
+if fetched "$b_echo"; then
+  pass "Group B allow-all sandbox received zero Group A credentials"
+else
+  skip "Group B's zero credentials"
+fi
+
+# Prints the CONNECT's status and the response's: 000 for a proxy that was not
+# reached, or for a tunnel that closed without a response. -k, because only an
+# answer counts.
+proxy_probe() {
+  sandbox_exec "$1" \
+    "curl -sSk --max-time 20 -o /dev/null -w '%{http_connect} %{http_code}' --proxytunnel --proxy http://$broker_host:8086 $2 || true" \
+    "$fixture_dir/proxy.txt"
+  tr -d '\r\n' <"$fixture_dir/proxy.txt"
+}
 
 echo "==> 5. Verify Group A deny-all has no HTTPS_PROXY and cannot reach broker :8086 or external HTTPS"
 sandbox_exec "$sbx_a_deny" 'printenv HTTPS_PROXY || printf NO_PROXY_SET' "$fixture_dir/deny-env.txt"
 grep -qF "NO_PROXY_SET" "$fixture_dir/deny-env.txt" || fail "deny-all sandbox unexpectedly received HTTPS_PROXY"
-sandbox_exec "$sbx_a_deny" \
-  "if curl -sS --max-time 8 --proxy http://$broker_host:8086 https://$echo_host$echo_path >/dev/null 2>&1; then printf REACHED_BROKER; else printf BLOCKED; fi" \
-  "$fixture_dir/deny-broker.txt"
-grep -qF "BLOCKED" "$fixture_dir/deny-broker.txt" || fail "ISOLATION BREACH: deny-all sandbox reached credential broker :8086!"
+got="$(proxy_probe "$sbx_a_deny" "https://api.github.com/")"
+[ "$got" = "000 000" ] || fail "ISOLATION BREACH: deny-all sandbox reached credential broker :8086 ($got)!"
 pass "Group A deny-all sandbox has no HTTPS_PROXY and cannot reach broker :8086"
 
 echo "==> 6. Verify Group A allow-list intersection (listed api.github.com allowed; credentialed unlisted host refused)"
@@ -226,38 +259,41 @@ sandbox_exec "$sbx_a_list" \
 allowed_code="$(tr -d '\r\n' <"$fixture_dir/list-allowed.txt")"
 [ "$allowed_code" != "000" ] && [ "$allowed_code" != "403" ] \
   || fail "allow-list sandbox could not reach listed https://api.github.com/ (HTTP $allowed_code)"
+pass "Group A allow-list sandbox reached listed api.github.com"
 
-sandbox_exec "$sbx_a_list" \
-  "out=\$(curl -sS --max-time 15 -w '\nCODE:%{http_code}' https://$echo_host$echo_path 2>&1 || true); printf '%s' \"\$out\"" \
-  "$fixture_dir/list-denied.txt"
-if grep -qiF "$secret_marker" "$fixture_dir/list-denied.txt"; then
-  fail "ISOLATION BREACH: allow-list sandbox received secret for unlisted credentialed domain $echo_host!"
+# A refusal says nothing while the host answers nobody.
+if fetched "$a_echo"; then
+  sandbox_exec "$sbx_a_list" \
+    "out=\$(curl -sS --max-time 15 -w '\nCODE:%{http_code}' $echo_url 2>&1 || true); printf '%s' \"\$out\"" \
+    "$fixture_dir/list-denied.txt"
+  if grep -qiF "$secret_marker" "$fixture_dir/list-denied.txt"; then
+    fail "ISOLATION BREACH: allow-list sandbox received secret for unlisted credentialed domain $echo_host!"
+  fi
+  if grep -qF "CODE:200" "$fixture_dir/list-denied.txt"; then
+    fail "ISOLATION BREACH: allow-list sandbox reached unlisted credentialed domain $echo_host (HTTP 200)!"
+  fi
+  pass "Group A allow-list sandbox was refused on unlisted credentialed $echo_host"
+else
+  skip "the refusal of unlisted credentialed $echo_host"
 fi
-if grep -qF "CODE:200" "$fixture_dir/list-denied.txt"; then
-  fail "ISOLATION BREACH: allow-list sandbox reached unlisted credentialed domain $echo_host (HTTP 200)!"
-fi
-pass "Group A allow-list sandbox reached listed api.github.com and was refused on unlisted credentialed $echo_host"
 
 # The proxy entry checks the TLS server name against the allow-list, as the
 # direct path does. Every tunnel here is a CONNECT to the listed host, which the
-# broker answers 200; curl then prints the CONNECT's status and the response's,
-# 000 when the tunnel closed without one. -k, because only an answer counts.
-proxy_probe() {
-  sandbox_exec "$sbx_a_list" \
-    "curl -sSk --max-time 20 -o /dev/null -w '%{http_connect} %{http_code}' --proxytunnel --proxy http://$broker_host:8086 $1 || true" \
-    "$fixture_dir/list-proxy.txt"
-  tr -d '\r\n' <"$fixture_dir/list-proxy.txt"
-}
-got="$(proxy_probe "https://api.github.com/")"
+# broker answers 200.
+got="$(proxy_probe "$sbx_a_list" "https://api.github.com/")"
 [[ "$got" =~ ^200\ [1-5][0-9][0-9]$ ]] \
   || fail "allow-list sandbox could not reach listed https://api.github.com/ through the broker's proxy entry ($got)"
 to_listed="--connect-to ::api.github.com:443"
-got="$(proxy_probe "$to_listed https://www.github.com/")"
+got="$(proxy_probe "$sbx_a_list" "$to_listed https://www.github.com/")"
 [ "$got" = "200 000" ] || fail "ISOLATION BREACH: the proxy entry carried a TLS server name off the allow-list ($got)!"
-got="$(proxy_probe "$to_listed https://192.0.2.1/")"
+got="$(proxy_probe "$sbx_a_list" "$to_listed https://192.0.2.1/")"
 [ "$got" = "200 000" ] || fail "ISOLATION BREACH: the proxy entry carried TLS with no server name under allow-list ($got)!"
-got="$(proxy_probe "http://api.github.com:443/")"
+got="$(proxy_probe "$sbx_a_list" "http://api.github.com:443/")"
 [ "$got" = "200 000" ] || fail "ISOLATION BREACH: the proxy entry carried bytes that are not TLS under allow-list ($got)!"
 pass "Group A allow-list sandbox's proxy tunnels carry only TLS that names a listed host"
 
+if ! fetched "$b_echo"; then
+  echo "NOTICE: third-party echo endpoint $echo_url did not answer; every check but the ones marked SKIP above passed" >&2
+  exit 2
+fi
 echo "PASS: sandbox credential-brokering isolation matrix compliant"
