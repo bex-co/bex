@@ -940,11 +940,11 @@ spec:
 YAML
 }
 
-# static_store_egress_policy prints the mock-only allowance for the publish and
-# purge Jobs to reach the store. bex-build's own policy (build-boundary.yaml)
-# allows public object stores on :443 and refuses every private range, which
-# is right for Wasabi and leaves an in-cluster store unreachable. NetworkPolicy
-# allows add up, so this widens nothing else.
+# static_store_egress_policy prints the mock-only allowance for the publish,
+# image pass and purge Jobs to reach the store. bex-build's own policy
+# (build-boundary.yaml) allows public object stores on :443 and refuses every
+# private range, which is right for Wasabi and leaves an in-cluster store
+# unreachable. NetworkPolicy allows add up, so this widens nothing else.
 static_store_egress_policy() {
   cat <<YAML
 apiVersion: networking.k8s.io/v1
@@ -953,7 +953,7 @@ metadata: {name: allow-local-static-store-egress, namespace: $STATIC_PUBLISH_NS}
 spec:
   podSelector:
     matchExpressions:
-      - {key: app.bex.co/component, operator: In, values: [publish, static-purge]}
+      - {key: app.bex.co/component, operator: In, values: [publish, static-images, static-purge]}
   policyTypes: [Egress]
   egress:
     - to:
@@ -2060,6 +2060,11 @@ require "static-site store (MinIO in $STATIC_NS)" install_static_store
 # gets it from deploy/gitops/base/datastore-priority.yaml through Argo CD.
 require "datastore PriorityClass" \
   env KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f deploy/gitops/base/datastore-priority.yaml
+
+# The bex-background PriorityClass (w8-routine/m1003): a static site's image pass
+# runs under it, so it yields its room to every other Pod.
+require "background PriorityClass" \
+  env KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f deploy/gitops/base/background-priority.yaml
 
 # The render-v1 Localhost seccomp profile (w6/m150): bex-api creates every new
 # Docker/image service as render-v1 by default (w6/090), and those pods ask the

@@ -1100,11 +1100,11 @@ check "the root credential comes only from its Secret" \
 check "the Service is the endpoint's host and port" \
   "$(yq 'select(.kind == "Service") | .metadata.name + "." + .metadata.namespace + ".svc.cluster.local:" + (.spec.ports[0].port|tostring)' <<<"$manifest")" "${STATIC_ENDPOINT#http://}"
 netpol="$(static_store_egress_policy)"
-check "only publish/purge pods in bex-build may reach the store, on :9000" \
+check "only publish/image pass/purge pods in bex-build may reach the store, on :9000" \
   "$(yq '.metadata.namespace + " " + (.spec.podSelector.matchExpressions[0].values | join(",")) + " " + .spec.egress[0].to[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"] + ":" + (.spec.egress[0].ports[0].port|tostring)' <<<"$netpol")" \
-  "bex-build publish,static-purge bex-static-store:9000"
-check "the allowed components are the labels publish and purge Jobs carry" \
-  "$(grep -c 'Component = "publish"' lego/operator/internal/publish/publish.go) $(grep -c '"static-purge"' lego/operator/internal/publish/publish.go)" "1 1"
+  "bex-build publish,static-images,static-purge bex-static-store:9000"
+check "the allowed components are the labels publish, image pass and purge Jobs carry" \
+  "$(grep -c 'Component = "publish"' lego/operator/internal/publish/publish.go) $(grep -c 'ImagesComponent = "static-images"' lego/operator/internal/publish/images.go) $(grep -c '"static-purge"' lego/operator/internal/publish/publish.go)" "1 1 1"
 check "the publish policy writes and deletes objects in the bucket only" \
   "$(static_policy s3:PutObject s3:DeleteObject | jq -r '[.Statement[] | (.Action | join(",")) + "@" + (.Resource | join(","))] | join(" ")')" \
   "s3:ListBucket,s3:GetBucketLocation@arn:aws:s3:::bex-static s3:PutObject,s3:DeleteObject@arn:aws:s3:::bex-static/*"

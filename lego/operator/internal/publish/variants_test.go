@@ -135,6 +135,7 @@ func checkVariantsStep(t *testing.T, step corev1.Container, beside bool) {
 	wantArgs := []string{
 		"-site " + outMount, "-out " + variantsTree, "-staging " + variantsStaging, "-running " + variantsRunning, "-prefix mysite/rev-3/",
 		"-max-bytes " + strconv.Itoa(variantsMaxBytes), "-max-duration " + variantsTimeout.String(),
+		"-termination-log /dev/termination-log",
 	}
 	if beside {
 		wantArgs = append(wantArgs, "-staged "+stagedForVariants)
@@ -227,7 +228,7 @@ func TestNoHelperImageLeavesThePublishJobAsItWas(t *testing.T) {
 }
 
 // publishPods is the pod of every Job a publish can dispatch, by source and
-// uploader, and the purge's.
+// uploader, the image pass's that may follow it, and the purge's.
 func publishPods(t *testing.T) map[string]corev1.PodSpec {
 	t.Helper()
 	clone := testOptions()
@@ -240,6 +241,7 @@ func publishPods(t *testing.T) map[string]corev1.PodSpec {
 		pods[source+" with bex's image"] = variantsJob(o)
 	}
 	pods["a carrier's extract with bex's image"] = variantsJob(carrierOptions())
+	pods["image pass"] = ImagesJob(imagesOptions(), time.Now()).Spec.Template.Spec
 	return pods
 }
 
@@ -288,8 +290,9 @@ func TestEveryPublishStepIsRestricted(t *testing.T) {
 		})
 	}
 	// The purge; extract, clone and fetch, each with its upload; extract
-	// before and beside bex's steps, and clone before them; the restore.
-	if steps != 1+3*2+3*3+1 {
+	// before and beside bex's steps, and clone before them; the restore; the
+	// image pass's three.
+	if steps != 1+3*2+3*3+1+3 {
 		t.Errorf("checked %d steps", steps)
 	}
 }

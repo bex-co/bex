@@ -23,6 +23,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 )
 
 // The bodies of the tests' images: the server sends a form as stored, so they
@@ -40,7 +42,7 @@ const browserAccept = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/
 func imageObjects(rel string, forms ...string) map[string]Object {
 	objs := map[string]Object{key(rel): {Body: publishedImage, LastModified: time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)}}
 	for _, form := range forms {
-		objs[testSite.variantKeyFor(form, "/"+rel)] = Object{Body: map[string][]byte{ImageWebP: webpImage, ImageSmaller: smallerImage}[form]}
+		objs[testSite.variantKeyFor(form, "/"+rel)] = Object{Body: map[string][]byte{staticmanifest.ImageWebP: webpImage, staticmanifest.ImageSmaller: smallerImage}[form]}
 	}
 	return objs
 }
@@ -86,7 +88,7 @@ func TestAnImageGoesOutInTheFormTheRequestTakes(t *testing.T) {
 	const both, polished = "accept, accept-encoding", "ok, orig_size=200"
 	for _, path := range []string{"/a/photo.jpeg", "/a/logo.png"} {
 		ownType := renderType(path)
-		h, _ := newManifestHandler(t, Site{}, imageObjects(path[1:], ImageWebP, ImageSmaller))
+		h, _ := newManifestHandler(t, Site{}, imageObjects(path[1:], staticmanifest.ImageWebP, staticmanifest.ImageSmaller))
 		for _, value := range []string{browserAccept, webpType, "IMAGE/WEBP", "image/webp;q=0.1,image/png", "image/png, image/webp", "image/webp;foo=bar"} {
 			assertImageAnswer(t, h, http.MethodGet, path, accept(value), webpImage, webpType, both, polished)
 			assertImageAnswer(t, h, http.MethodHead, path, accept(value), webpImage, webpType, both, polished)
@@ -111,8 +113,8 @@ func TestAnImageWithoutAFormGoesOutAsPublished(t *testing.T) {
 		browserType    string
 		vary, polished string
 	}{
-		"the WebP alone": {[]string{ImageWebP}, webpImage, publishedImage, webpType, "accept, accept-encoding", "ok, orig_size=200"},
-		"the PNG alone":  {[]string{ImageSmaller}, smallerImage, smallerImage, "image/png", "Accept-Encoding", "webp_bigger"},
+		"the WebP alone": {[]string{staticmanifest.ImageWebP}, webpImage, publishedImage, webpType, "accept, accept-encoding", "ok, orig_size=200"},
+		"the PNG alone":  {[]string{staticmanifest.ImageSmaller}, smallerImage, smallerImage, "image/png", "Accept-Encoding", "webp_bigger"},
 		"neither":        {nil, publishedImage, publishedImage, "image/png", "Accept-Encoding", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -122,10 +124,10 @@ func TestAnImageWithoutAFormGoesOutAsPublished(t *testing.T) {
 		})
 	}
 	t.Run("no manifest", func(t *testing.T) {
-		h, origin := newTestHandler(t, Site{}, imageObjects("logo.png", ImageWebP, ImageSmaller))
+		h, origin := newTestHandler(t, Site{}, imageObjects("logo.png", staticmanifest.ImageWebP, staticmanifest.ImageSmaller))
 		h.UseManifests()
 		assertImageAnswer(t, h, http.MethodGet, path, accept(browserAccept), publishedImage, "image/png", "Accept-Encoding", "")
-		for _, form := range ImageForms {
+		for _, form := range staticmanifest.ImageForms {
 			if k := testSite.variantKeyFor(form, path); storeGets(origin)[k] != 0 {
 				t.Errorf("%s was asked of the store", k)
 			}
@@ -136,7 +138,7 @@ func TestAnImageWithoutAFormGoesOutAsPublished(t *testing.T) {
 // A Range counts the bytes of the form the request is sent, and the published
 // file's tag matches in every form.
 func TestAnImagesRangesAndConditionsGoByItsForm(t *testing.T) {
-	h, _ := newManifestHandler(t, Site{}, imageObjects("logo.png", ImageWebP, ImageSmaller))
+	h, _ := newManifestHandler(t, Site{}, imageObjects("logo.png", staticmanifest.ImageWebP, staticmanifest.ImageSmaller))
 	tag := contentETag(publishedImage, "image/png")
 	for _, tc := range []struct {
 		accept string
@@ -175,7 +177,7 @@ func TestAnImagesRangesAndConditionsGoByItsForm(t *testing.T) {
 // transforming, encode or vary goes out as published, with their headers. A
 // rewrite to an image, and another rule on one, change nothing.
 func TestAHeaderRuleKeepsAnImageAsPublished(t *testing.T) {
-	objs := imageObjects("logo.png", ImageWebP, ImageSmaller)
+	objs := imageObjects("logo.png", staticmanifest.ImageWebP, staticmanifest.ImageSmaller)
 	for name, tc := range map[string]struct {
 		rule StaticHeader
 		want []byte
@@ -206,12 +208,12 @@ func TestAHeaderRuleKeepsAnImageAsPublished(t *testing.T) {
 // A form the store has lost, or cannot be read just then, leaves the visitor
 // with the published file, under its own type.
 func TestALostFormGoesOutAsPublished(t *testing.T) {
-	webpKey := testSite.variantKeyFor(ImageWebP, "/logo.png")
+	webpKey := testSite.variantKeyFor(staticmanifest.ImageWebP, "/logo.png")
 	for name, lose := range map[string]func(*fakeOrigin){
 		"gone":       func(o *fakeOrigin) { delete(o.objs, webpKey) },
 		"unreadable": func(o *fakeOrigin) { o.errs[webpKey] = errors.New("the store is down") },
 	} {
-		h, origin := newManifestHandler(t, Site{}, imageObjects("logo.png", ImageWebP, ImageSmaller))
+		h, origin := newManifestHandler(t, Site{}, imageObjects("logo.png", staticmanifest.ImageWebP, staticmanifest.ImageSmaller))
 		lose(origin)
 		assertImageAnswer(t, h, http.MethodGet, "/logo.png", accept(browserAccept), publishedImage, "image/png", "accept, accept-encoding", "ok, orig_size=200")
 		if t.Failed() {
@@ -223,14 +225,14 @@ func TestALostFormGoesOutAsPublished(t *testing.T) {
 // Two visitors who take different forms share one cached file: each form, and
 // the published file whose tag they carry, is read from the store once.
 func TestVisitorsWithDifferentAcceptsShareTheCache(t *testing.T) {
-	h, origin := newManifestHandler(t, Site{}, imageObjects("logo.png", ImageWebP, ImageSmaller))
+	h, origin := newManifestHandler(t, Site{}, imageObjects("logo.png", staticmanifest.ImageWebP, staticmanifest.ImageSmaller))
 	for range 3 {
 		assertImageAnswer(t, h, http.MethodGet, "/logo.png", accept(browserAccept), webpImage, webpType, "accept, accept-encoding", "ok, orig_size=200")
 		assertImageAnswer(t, h, http.MethodGet, "/logo.png", accept("*/*"), smallerImage, "image/png", "accept, accept-encoding", "ok, orig_size=200")
 	}
 	assertStoreGets(t, origin, map[string]int{
 		testManifestKey: 1, key("logo.png"): 1,
-		testSite.variantKeyFor(ImageWebP, "/logo.png"): 1, testSite.variantKeyFor(ImageSmaller, "/logo.png"): 1,
+		testSite.variantKeyFor(staticmanifest.ImageWebP, "/logo.png"): 1, testSite.variantKeyFor(staticmanifest.ImageSmaller, "/logo.png"): 1,
 	})
 }
 
@@ -238,7 +240,7 @@ func TestVisitorsWithDifferentAcceptsShareTheCache(t *testing.T) {
 // image's has its last two fields after Cache-Control, and stores either:
 // its Vary opts no image out of the cache.
 func TestAReencodedImagesFieldOrder(t *testing.T) {
-	h, _ := newManifestHandler(t, Site{}, imageObjects("logo.png", ImageWebP, ImageSmaller))
+	h, _ := newManifestHandler(t, Site{}, imageObjects("logo.png", staticmanifest.ImageWebP, staticmanifest.ImageSmaller))
 	conditional := accept(browserAccept, "If-None-Match", contentETag(publishedImage, "image/png"))
 	for _, row := range []struct {
 		name, want string

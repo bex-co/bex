@@ -39,6 +39,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/stagesignal"
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 )
 
@@ -200,7 +201,7 @@ func decode(t *testing.T, coding string, encoded []byte) []byte {
 }
 
 // A 20 MiB JSON file and a 60 MiB .wasm get a br and a gzip variant that
-// decode to the file, at staticserver.VariantPath; a file at the bound, a
+// decode to the file, at staticmanifest.VariantPath; a file at the bound, a
 // small .js and an .mp4 get none, and the step prints nothing.
 func TestTheStepWritesVariantsOfLargeCompressibleFilesOnly(t *testing.T) {
 	d := newDirs(t)
@@ -225,7 +226,7 @@ func TestTheStepWritesVariantsOfLargeCompressibleFilesOnly(t *testing.T) {
 	want := make([]string, 0, 3*len(staticserver.VariantCodings))
 	for _, rel := range []string{"Build/WebBuild.wasm", "a dir/naïve file.txt", "data/large.json"} {
 		for _, coding := range staticserver.VariantCodings {
-			want = append(want, staticserver.VariantPath(coding, rel))
+			want = append(want, staticmanifest.VariantPath(coding, rel))
 		}
 	}
 	slices.Sort(want)
@@ -237,7 +238,7 @@ func TestTheStepWritesVariantsOfLargeCompressibleFilesOnly(t *testing.T) {
 	}
 	for _, rel := range []string{"Build/WebBuild.wasm", "data/large.json"} {
 		for _, coding := range staticserver.VariantCodings {
-			encoded, err := os.ReadFile(filepath.Join(d.out, filepath.FromSlash(staticserver.VariantPath(coding, rel))))
+			encoded, err := os.ReadFile(filepath.Join(d.out, filepath.FromSlash(staticmanifest.VariantPath(coding, rel))))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -271,7 +272,7 @@ func TestTheStepNeverFollowsASymlink(t *testing.T) {
 	}
 	writeFile(t, d.site, "real.json", compressible(threshold+1))
 	d.runStep(t)
-	want := []string{staticserver.VariantPath("br", "real.json"), staticserver.VariantPath("gzip", "real.json")}
+	want := []string{staticmanifest.VariantPath("br", "real.json"), staticmanifest.VariantPath("gzip", "real.json")}
 	slices.Sort(want)
 	if got := d.written(t); !slices.Equal(got, want) {
 		t.Fatalf("variants written = %q, want only the regular file's %q", got, want)
@@ -481,10 +482,10 @@ func TestTheStepNamesOnlyKeysTheStoreCanName(t *testing.T) {
 		writeFile(t, d.site, rel, large)
 	}
 	d.runStep(t)
-	if got, want := d.written(t), []string{staticserver.VariantPath("br", brOnly)}; !slices.Equal(got, want) {
+	if got, want := d.written(t), []string{staticmanifest.VariantPath("br", brOnly)}; !slices.Equal(got, want) {
 		t.Fatalf("variants written = %.60q, want only the br variant of the file whose br key fits", got)
 	}
-	if key := variantPrefix + staticserver.VariantPath("br", brOnly); len(key) != identity.MaxStaticKeyBytes {
+	if key := variantPrefix + staticmanifest.VariantPath("br", brOnly); len(key) != identity.MaxStaticKeyBytes {
 		t.Fatalf("the br variant's key is %d bytes, want exactly %d", len(key), identity.MaxStaticKeyBytes)
 	}
 	want := d.variantSizes(t, map[string]int64{brOnly: int64(len(large)), noVariant: int64(len(large))})
@@ -505,7 +506,7 @@ func TestTheStepSkipsAnUnreadableFile(t *testing.T) {
 	}
 	writeFile(t, d.site, "open.json", compressible(threshold+1))
 	d.runStep(t)
-	want := []string{staticserver.VariantPath("br", "open.json"), staticserver.VariantPath("gzip", "open.json")}
+	want := []string{staticmanifest.VariantPath("br", "open.json"), staticmanifest.VariantPath("gzip", "open.json")}
 	if got := d.written(t); !slices.Equal(got, want) {
 		t.Fatalf("variants written = %q, want only open.json's %q", got, want)
 	}
@@ -550,7 +551,7 @@ func TestTheStepEncodesNoFileSwappedInAfterTheListing(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				done <- encodeAll(site, large, identity.StaticVariantPrefix(testPrefix), d.out, d.staging,
-					&budget{left: 512 << 20, deadline: time.Now().Add(time.Minute)}, &staticserver.Manifest{})
+					&budget{left: 512 << 20, deadline: time.Now().Add(time.Minute)}, &staticmanifest.Manifest{})
 			}()
 			select {
 			case err := <-done:
@@ -560,7 +561,7 @@ func TestTheStepEncodesNoFileSwappedInAfterTheListing(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				t.Fatal("the step waited on a file swapped in")
 			}
-			want := []string{staticserver.VariantPath("br", "b.json"), staticserver.VariantPath("gzip", "b.json")}
+			want := []string{staticmanifest.VariantPath("br", "b.json"), staticmanifest.VariantPath("gzip", "b.json")}
 			if got := d.written(t); !slices.Equal(got, want) {
 				t.Errorf("variants written = %q, want only b.json's %q", got, want)
 			}

@@ -28,15 +28,19 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/image/webp"
 	"golang.org/x/sync/semaphore"
 
+	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
-	"github.com/bex-co/bex/lego/operator/internal/staticserver"
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 )
 
 // The step runs its image pass as itself, which in a test is the test binary:
@@ -47,7 +51,35 @@ const (
 	// passEnds is how the pass ends once its forms are in place: "outgrown"
 	// takes memory until the kernel refuses, "stuck" never ends.
 	passEnds = "BEX_TEST_IMAGE_PASS_ENDS"
+	// passHolds names images, separated by commas, the pass never gets past
+	// beginning, and passKilled, if set, kills it once it holds this many.
+	passHolds  = "BEX_TEST_IMAGE_PASS_HOLDS"
+	passKilled = "BEX_TEST_IMAGE_PASS_KILLED_HOLDING"
 )
+
+// held is the standard output of a pass that never gets past beginning some
+// of its images.
+type held struct {
+	images []string
+	killed int
+	mu     sync.Mutex
+	holds  int
+}
+
+func (h *held) Write(b []byte) (int, error) {
+	n, err := os.Stdout.Write(b)
+	if b[0] != byte(stageBegun) || !slices.Contains(h.images, string(b[1:len(b)-1])) {
+		return n, err
+	}
+	h.mu.Lock()
+	h.holds++
+	if h.holds == h.killed {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	}
+	h.mu.Unlock()
+	time.Sleep(time.Hour)
+	return n, err
+}
 
 func TestMain(m *testing.M) {
 	if len(os.Args) < 2 || os.Args[1] != imagesMode {
@@ -56,7 +88,13 @@ func TestMain(m *testing.M) {
 	if started := os.Getenv(passStarted); started != "" {
 		_ = os.WriteFile(started, nil, 0o600)
 	}
-	code := variants(os.Args[1:], os.Stderr)
+	var code int
+	if images := os.Getenv(passHolds); images != "" {
+		killed, _ := strconv.Atoi(os.Getenv(passKilled))
+		code = imagePass(os.Args[2:], os.Stdin, &held{images: strings.Split(images, ","), killed: killed}, os.Stderr)
+	} else {
+		code = variants(os.Args[1:], os.Stderr)
+	}
 	switch os.Getenv(passEnds) {
 	case "outgrown":
 		for held := [][]byte{}; ; {
@@ -155,8 +193,8 @@ func TestTheStepReencodesImages(t *testing.T) {
 	}
 	var want []string
 	for _, rel := range []string{"img/photo.jpg", "img/a photo é.jpeg", "logo.PNG"} {
-		for _, form := range staticserver.ImageForms {
-			want = append(want, staticserver.VariantPath(form, rel))
+		for _, form := range staticmanifest.ImageForms {
+			want = append(want, staticmanifest.VariantPath(form, rel))
 			b, err := os.ReadFile(variantFile(d.out, form, rel))
 			if err != nil {
 				t.Fatal(err)
@@ -165,7 +203,7 @@ func TestTheStepReencodesImages(t *testing.T) {
 				t.Errorf("%s form of %s has %d bytes, the file %d", form, rel, len(b), len(files[rel]))
 			}
 			decode := webp.Decode
-			if form == staticserver.ImageSmaller {
+			if form == staticmanifest.ImageSmaller {
 				if decode = jpeg.Decode; rel == "logo.PNG" {
 					decode = png.Decode
 				}
@@ -241,6 +279,7 @@ func TestTheStepSkipsImagesPastItsTime(t *testing.T) {
 	if got := d.written(t); len(got) != 0 || !strings.Contains(printed, "time budget for images") {
 		t.Errorf("wrote %q and printed %q, want nothing written and the time named", got, printed)
 	}
+	listed["/left/a.png"] = listed["a.png"]
 	if got := d.manifest(t); !maps.Equal(got, listed) {
 		t.Errorf("manifest = %v, want %v", got, listed)
 	}
@@ -261,6 +300,9 @@ func TestImagesKeepToTheByteBudget(t *testing.T) {
 	for _, size := range d.variantSizes(t, map[string]int64{}) {
 		total += size
 	}
+	if left := d.imagesLeft(t); !slices.Equal(left, []string{"large.png"}) {
+		t.Errorf("images left = %q, want the one the budget kept from its forms", left)
+	}
 	got := d.written(t)
 	if total > budget || !slices.Contains(got, "webp/small.png") || slices.Contains(got, "webp/large.png") {
 		t.Errorf("wrote %q, %d bytes, want the small image's forms within %d", got, total, budget)
@@ -271,17 +313,15 @@ func TestImagesKeepToTheByteBudget(t *testing.T) {
 // The images that weigh the most come first, as the time may not reach all.
 func TestTheLargestImagesComeFirst(t *testing.T) {
 	d := newDirs(t)
-	d.writeSite(t, map[string][]byte{
-		"a.png": make([]byte, 10), "b.jpg": make([]byte, 30), "c/d.png": make([]byte, 20), "e.webp": make([]byte, 40),
-	})
+	d.writeSite(t, map[string][]byte{"a.png": make([]byte, 10), "b.jpg": make([]byte, 30), "c/d.png": make([]byte, 20)})
 	site, err := os.OpenRoot(d.site)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = site.Close() }()
-	files := pictures(site, testPrefix)
+	files, _ := list(site, testPrefix)
 	got := make([]string, len(files))
-	for i, f := range files {
+	for i, f := range largestFirst(files) {
 		got[i] = f.rel
 	}
 	if want := []string{"b.jpg", "c/d.png", "a.png"}; !slices.Equal(got, want) {
@@ -302,14 +342,13 @@ func TestAnImageWaitsForItsMemory(t *testing.T) {
 	if err := os.MkdirAll(d.staging, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	files, _ := list(site, testPrefix)
 	memory := semaphore.NewWeighted(maxImageMemory)
 	if !memory.TryAcquire(maxImageMemory) {
 		t.Fatal("new memory is taken")
 	}
 	done := make(chan error)
 	go func() {
-		done <- writeForms(site, files[0], testPrefix, d.out, d.staging, &budget{left: 1 << 30}, memory)
+		done <- writeForms(site, "a.png", testPrefix, d.out, d.staging, &budget{left: 1 << 30}, memory)
 	}()
 	select {
 	case err := <-done:
@@ -357,5 +396,93 @@ func TestAFormTheStoreCannotNameIsLeftOut(t *testing.T) {
 	d.runStep(t)
 	if got := d.written(t); len(got) != 0 {
 		t.Errorf("wrote %q", got)
+	}
+}
+
+// imagesLeft is every image the step's manifest lists as left.
+func (d dirs) imagesLeft(t *testing.T) []string {
+	t.Helper()
+	gz, err := os.ReadFile(filepath.Join(d.out, identity.StaticManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := staticmanifest.Parse(gz, staticmanifest.MaxBytes, func(int64) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for rel, size := range m.ImagesLeft() {
+		if published, ok := m.Size(rel); !ok || published != size {
+			t.Errorf("%s is left at %d bytes, published at %d", rel, size, published)
+		}
+		left = append(left, rel)
+	}
+	return left
+}
+
+// A pass the step ends for its time, or that dies, leaves exactly the images
+// it was not done with: those it had in hand and those after them. The step
+// tells the operator how many, and an image that gets no form is not one.
+func TestTheManifestListsTheImagesAPassLeft(t *testing.T) {
+	files := map[string][]byte{"index.html": []byte("hi"), "broken.png": bytes.Repeat([]byte("no image"), 1<<17)}
+	for i, name := range []string{"1.png", "2.png", "3.png", "4.png", "5.png"} {
+		files[name] = pngFile(t, picture(200-10*i, 180, 12))
+	}
+	for name, env := range map[string]map[string]string{
+		"its time": {passHolds: "2.png,4.png"},
+		"a crash":  {passHolds: "2.png,4.png", passKilled: "2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			d := newDirs(t)
+			d.writeSite(t, files)
+			report := filepath.Join(t.TempDir(), "termination-log")
+			d.runStep(t, "-max-image-duration", "3s", "-termination-log", report)
+			if got, want := d.imagesLeft(t), []string{"2.png", "4.png", "5.png"}; !slices.Equal(got, want) {
+				t.Errorf("images left = %q, want %q", got, want)
+			}
+			want := []string{"smaller/1.png", "smaller/3.png", "webp/1.png", "webp/3.png"}
+			if got := d.written(t); !slices.Equal(got, want) {
+				t.Errorf("forms = %q, want %q", got, want)
+			}
+			if b, _ := os.ReadFile(report); identity.ParseImagesLeftReport(string(b)) != 3 {
+				t.Errorf("reported %q, want 3 images left", b)
+			}
+		})
+	}
+	t.Run("nothing", func(t *testing.T) {
+		d := newDirs(t)
+		d.writeSite(t, files)
+		report := filepath.Join(t.TempDir(), "termination-log")
+		d.runStep(t, "-termination-log", report)
+		if got := d.imagesLeft(t); len(got) != 0 {
+			t.Errorf("images left = %q, want none", got)
+		}
+		if _, err := os.Stat(report); err == nil {
+			t.Error("a run with no image left reported some")
+		}
+	})
+}
+
+// The pass decodes a customer's files, so what it says of an image it was not
+// given, or in a form it never uses, changes nothing, however much it says.
+func TestOnlyReportsOfTheImagesGivenCount(t *testing.T) {
+	p := newProgress([]siteFile{{rel: "a.png"}, {rel: "b.png"}, {rel: "c.png"}})
+	flood := bytes.Repeat([]byte("x"), 1<<20)
+	for _, said := range []string{
+		"\x02a.p", "ng\x00\x01b.png\x00", // in two writes
+		"\x02other.png\x00\x00", "\x09c.png\x00", string(flood), "\x00", "\x01a.png\x00",
+	} {
+		if n, err := p.Write([]byte(said)); n != len(said) || err != nil {
+			t.Fatalf("Write = %d, %v", n, err)
+		}
+	}
+	if want := map[string]stage{"a.png": stageDone, "b.png": stageBegun, "c.png": stageWaiting}; !maps.Equal(p.at, want) {
+		t.Errorf("progress = %v, want %v", p.at, want)
+	}
+	if cap(p.part) > 8<<10 {
+		t.Errorf("a report with no end holds %d bytes", cap(p.part))
 	}
 }

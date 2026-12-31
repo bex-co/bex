@@ -687,7 +687,8 @@ func TestCopyRestoresTheRetainedPublicationInTheStore(t *testing.T) {
 	}
 	reqs := store.requests()
 	for _, r := range reqs {
-		if strings.HasPrefix(r, "GET ") || strings.HasPrefix(r, "PUT ") {
+		// It reads the manifest alone, for the images its publish left.
+		if strings.HasPrefix(r, "GET ") && r != "GET "+sourceEncoded+"manifest.gz" || strings.HasPrefix(r, "PUT ") {
 			t.Errorf("copy moved bytes through itself: %q", r)
 		}
 	}
@@ -807,6 +808,8 @@ func TestRunRefusesMalformedArguments(t *testing.T) {
 		{"upload", "-endpoint", "http://s", "-bucket", "b", "-prefix", "p/"},
 		{"upload", "-endpoint", "http://s", "-bucket", "b", "-prefix", "no-slash", "-site", "/out"},
 		{"copy", "-endpoint", "http://s", "-bucket", "b", "-prefix", "p/", "-source", "q"},
+		{"fetch-left", "-endpoint", "http://s", "-bucket", "b", "-prefix", "p/"},
+		{"store-late", "-endpoint", "http://s", "-bucket", "b", "-prefix", "p/"},
 	} {
 		if code := run(context.Background(), args, func(string) string { return "" }, &bytes.Buffer{}); code != 1 {
 			t.Errorf("run(%q) = %d, want 1", args, code)

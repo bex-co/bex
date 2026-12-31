@@ -608,15 +608,16 @@ func (r *AppReconciler) endBuildReach(ctx context.Context, app *appv1alpha1.App,
 	}
 }
 
-// buildReachIdentity is the App lifetime every build-reach policy belongs to.
-func buildReachIdentity(app *appv1alpha1.App) execution.ArtifactIdentity {
+// artifactIdentity is the App lifetime its objects in the build namespace, and
+// its build-reach policies, belong to.
+func artifactIdentity(app *appv1alpha1.App) execution.ArtifactIdentity {
 	return execution.ArtifactIdentity{Name: app.Name, UID: string(app.UID),
 		Workspace: app.Labels[labelWorkspace], Namespace: app.Namespace}
 }
 
 // deleteBuildIngress removes one workspace-side half this App lifetime owns.
 func (r *AppReconciler) deleteBuildIngress(ctx context.Context, app *appv1alpha1.App, name string) error {
-	if _, err := deleteOwnedObject(ctx, r.Client, app.Namespace, name, &networkingv1.NetworkPolicy{}, buildReachIdentity(app)); err != nil {
+	if _, err := deleteOwnedObject(ctx, r.Client, app.Namespace, name, &networkingv1.NetworkPolicy{}, artifactIdentity(app)); err != nil {
 		return fmt.Errorf("removing build reach ingress policy %s: %w", name, err)
 	}
 	return nil
@@ -628,7 +629,7 @@ func (r *AppReconciler) deleteBuildIngress(ctx context.Context, app *appv1alpha1
 func (r *AppReconciler) revokeBuildReach(ctx context.Context, app *appv1alpha1.App, buildNs string) error {
 	var errs []error
 	if buildNs != "" && buildNs != app.Namespace {
-		if _, err := deleteOwnedObject(ctx, r.buildPlaneClient(), buildNs, buildEgressPolicyName(app.Name), &networkingv1.NetworkPolicy{}, buildReachIdentity(app)); err != nil {
+		if _, err := deleteOwnedObject(ctx, r.buildPlaneClient(), buildNs, buildEgressPolicyName(app.Name), &networkingv1.NetworkPolicy{}, artifactIdentity(app)); err != nil {
 			errs = append(errs, fmt.Errorf("removing build reach egress policy: %w", err))
 		}
 	}

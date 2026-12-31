@@ -187,13 +187,13 @@ var _ = Describe("Application container policy admission", func() {
 				// The datastore PriorityClass exempts a Pod from the workspace
 				// compute quota (w2/m247, w2/057): only workloads controlled by a
 				// KeyValue or Database, and the datastores' unowned delete-time
-				// purge Jobs, may carry it, and no operator workload may name any
-				// other class.
+				// purge Jobs, may carry it, and none of these workloads may name any
+				// other class: bex-background is a static site's image pass's alone.
 				datastoreOwned := slices.ContainsFunc(workload.GetOwnerReferences(), func(o metav1.OwnerReference) bool {
 					return o.APIVersion == appv1alpha1.SchemeGroupVersion.String() && (o.Kind == "KeyValue" || o.Kind == "Database") && o.Controller != nil && *o.Controller
 				})
 				purgeLabel := admissionDatastorePurgeLabel(workload)
-				priorities := []struct{ name, class string }{{"foreign-priority", "system-cluster-critical"}}
+				priorities := []struct{ name, class string }{{"foreign-priority", "system-cluster-critical"}, {"background-priority", publish.BackgroundPriorityClass}}
 				switch {
 				case datastoreOwned:
 					Expect(admissionPodTemplate(workload).Spec.PriorityClassName).To(Equal(appv1alpha1.DatastorePriorityClassName), scenario)
@@ -767,6 +767,20 @@ var _ = Describe("Application container policy admission", func() {
 			expectSiteReadersAlone(shared, shape.name+" in the App's namespace", func(job client.Object) error {
 				return operator.Create(ctx, job, client.DryRunAll)
 			}, expectDenied)
+			// The image pass alone runs under bex-background, by its name and
+			// its component together.
+			background := admissionFreshWorkload(shape.job)
+			admissionPodTemplate(background).Spec.PriorityClassName = publish.BackgroundPriorityClass
+			if shape.name != admissionImagePass {
+				expectDenied(operator.Create(ctx, background, client.DryRunAll), shape.name+" under bex-background")
+				continue
+			}
+			renamed := admissionFreshWorkload(shape.job)
+			renamed.SetName("pub-site-rev-2")
+			expectDenied(operator.Create(ctx, renamed, client.DryRunAll), "an image pass by a publish's name")
+			relabelled := admissionFreshWorkload(shape.job)
+			admissionPodTemplate(relabelled).Labels[execution.LabelComponent] = publish.Component
+			expectDenied(operator.Create(ctx, relabelled, client.DryRunAll), "an image pass labelled a publish")
 		}
 		// A build's projection may carry Secrets alone. The operator policies
 		// also admit a ConfigMap and the downward API, so admissionPrivilegePaths
@@ -1318,8 +1332,8 @@ type admissionPublishJobShape struct {
 
 // admissionPublishJobShapes covers every source a publish stages a site from
 // (the built image, a static carrier or not, a clone, a retained
-// publication), each with bex's own image and with aws-cli alone, and the
-// purge.
+// publication), each with bex's own image and with aws-cli alone, the image
+// pass that may follow one, and the purge.
 func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJobShape {
 	GinkgoHelper()
 	base := publish.Options{
@@ -1338,6 +1352,8 @@ func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJo
 	}
 	purge, err := publish.PurgeJob("site", "uid-site", workspace, workspace, base.Store, namespace, "bex-registry-pull", "")
 	Expect(err).NotTo(HaveOccurred())
+	left := base
+	left.HelperImage = "ghcr.io/bex-co/bex:test"
 	return []admissionPublishJobShape{
 		{"publish of a built image", withHelper(built)},
 		{"publish of a static carrier", withHelper(carrier)},
@@ -1346,9 +1362,13 @@ func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJo
 		{"publish of a built image with aws-cli", publish.PublishJob(built)},
 		{"publish of a clone with aws-cli", publish.PublishJob(cloned)},
 		{"restore of a retained publication with aws-cli", publish.PublishJob(retained)},
+		{admissionImagePass, publish.ImagesJob(left, time.Now())},
 		{"purge", purge},
 	}
 }
+
+// admissionImagePass names the image pass among admissionPublishJobShapes.
+const admissionImagePass = "image pass"
 
 // Collect actual producer output through fake storage, then submit those exact
 // objects to the real API server. This keeps unrelated release/status machinery

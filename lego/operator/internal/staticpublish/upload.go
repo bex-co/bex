@@ -170,26 +170,31 @@ func (s *store) syncDir(ctx context.Context, dir, prefix, last string, stderr io
 		return left, fmt.Errorf("list %s: %w", prefix, err)
 	}
 	keep := make(map[string]bool, len(files))
-	var held []localFile
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(workers)
+	var first, held []localFile
 	for _, f := range files {
 		keep[prefix+f.rel] = true
 		if f.rel == last {
 			held = append(held, f)
-			continue
+		} else {
+			first = append(first, f)
 		}
-		g.Go(func() error { return s.put(gctx, root, f, prefix) })
 	}
-	if err := g.Wait(); err != nil {
-		return left, err
-	}
-	for _, f := range held {
-		if err := s.put(ctx, root, f, prefix); err != nil {
+	for _, batch := range [][]localFile{first, held} {
+		if err := s.putAll(ctx, root, batch, prefix); err != nil {
 			return left, err
 		}
 	}
 	return left, s.prune(ctx, stored, keep)
+}
+
+// putAll stores each of files under prefix, several at once.
+func (s *store) putAll(ctx context.Context, root *os.Root, files []localFile, prefix string) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(workers)
+	for _, f := range files {
+		g.Go(func() error { return s.put(gctx, root, f, prefix) })
+	}
+	return g.Wait()
 }
 
 // walk lists the regular files under root that the store can name under
@@ -273,13 +278,7 @@ func (s *store) put(ctx context.Context, root *os.Root, f localFile, prefix stri
 	size := f.listed.Size()
 	key := prefix + f.rel
 	if size < partSize {
-		return s.request(ctx, func() error {
-			_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
-				Bucket: aws.String(s.bucket), Key: aws.String(key),
-				Body: io.NewSectionReader(file, 0, size), ContentLength: aws.Int64(size),
-			})
-			return err
-		})
+		return s.putObject(ctx, key, io.NewSectionReader(file, 0, size), size)
 	}
 	return s.inParts(ctx, key, size, func(ctx context.Context, id *string, number int32, offset, length int64) (*string, error) {
 		out, err := s.client.UploadPart(ctx, &s3.UploadPartInput{
@@ -290,6 +289,16 @@ func (s *store) put(ctx context.Context, root *os.Root, f localFile, prefix stri
 			return nil, err
 		}
 		return out.ETag, nil
+	})
+}
+
+// putObject stores the size bytes of body as key, in one request.
+func (s *store) putObject(ctx context.Context, key string, body io.ReadSeeker, size int64) error {
+	return s.request(ctx, func() error {
+		_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+			Bucket: aws.String(s.bucket), Key: aws.String(key), Body: body, ContentLength: aws.Int64(size),
+		})
+		return err
 	})
 }
 

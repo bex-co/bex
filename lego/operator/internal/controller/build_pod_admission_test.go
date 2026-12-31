@@ -57,7 +57,7 @@ func podStep(p *corev1.Pod, name string) *corev1.Container {
 var _ = Describe("Build Pod admission", func() {
 	It("holds each Pod of bex-build to the limits of a build's Job, as mutation left it", func() {
 		const workspace = "tea-00000000000000000000"
-		admin, instead := podAdmissionServer("gitops/base/build-pod-admission.yaml", "gitops/base/build-boundary.yaml")
+		admin, instead := podAdmissionServer("gitops/base/build-pod-admission.yaml", "gitops/base/build-boundary.yaml", "gitops/base/background-priority.yaml")
 		create := func(pod *corev1.Pod) string {
 			return operatorRefusal(admin.Create(ctx, pod.DeepCopy(), client.DryRunAll))
 		}

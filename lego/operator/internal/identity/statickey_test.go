@@ -193,3 +193,18 @@ func TestParseUnpublishedReportIgnoresWhatItCannotRead(t *testing.T) {
 		t.Fatalf("read %v, %d more; want only the well-formed line and its count", files, more)
 	}
 }
+
+// The number of images left reads back, and any other text reads as none.
+func TestImagesLeftReport(t *testing.T) {
+	for _, n := range []int{1, 166, 130000} {
+		if got := ParseImagesLeftReport(ImagesLeftReport(n)); got != n {
+			t.Errorf("report of %d reads back as %d", n, got)
+		}
+	}
+	for _, text := range []string{"", ImagesLeftReport(0), ImagesLeftReport(-3), "166", "imagesLeft", "imagesLeft x\n", "imagesLeft 1 2\n",
+		"imagesLeft 1\nimagesLeft 2\n", "imagesLeft 99999999999999999999\n", UnpublishedReport([]UnpublishedFile{{"a", StaticKeyTooLong}})} {
+		if got := ParseImagesLeftReport(text); got != 0 {
+			t.Errorf("%q reads as %d images left", text, got)
+		}
+	}
+}

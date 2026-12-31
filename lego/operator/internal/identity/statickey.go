@@ -203,3 +203,20 @@ func ParseUnpublishedReport(report string) (files []UnpublishedFile, more int) {
 	}
 	return files, more
 }
+
+// imagesLeft opens ImagesLeftReport's one line.
+const imagesLeft = "imagesLeft "
+
+// ImagesLeftReport is how the step of a static publish that knows it tells
+// the operator that the revision's manifest lists n images the publish did not
+// get to, whose forms are still to be made (w8-routine/m1003).
+func ImagesLeftReport(n int) string { return imagesLeft + strconv.Itoa(n) + "\n" }
+
+// ParseImagesLeftReport reads ImagesLeftReport's text back, 0 for any other.
+func ParseImagesLeftReport(report string) int {
+	digits, ok := strings.CutPrefix(strings.TrimSuffix(report, "\n"), imagesLeft)
+	if n, err := strconv.Atoi(digits); ok && err == nil && n > 0 {
+		return n
+	}
+	return 0
+}

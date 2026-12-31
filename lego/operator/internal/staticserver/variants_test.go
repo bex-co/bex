@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 )
 
 func TestPrecompressedSelectsCompressibleFilesPastTheServerEncodeBound(t *testing.T) {
@@ -61,7 +62,7 @@ func TestPrecompressedSelectsCompressibleFilesPastTheServerEncodeBound(t *testin
 }
 
 func TestVariantKeysSitBesideTheRevision(t *testing.T) {
-	if got, want := VariantPath(codingBrotli, "/Build/WebBuild.wasm"), "br/Build/WebBuild.wasm"; got != want {
+	if got, want := staticmanifest.VariantPath(codingBrotli, "/Build/WebBuild.wasm"), "br/Build/WebBuild.wasm"; got != want {
 		t.Errorf("VariantPath = %q, want %q", got, want)
 	}
 	for _, tc := range []struct {
@@ -86,7 +87,7 @@ func TestNoRequestPathResolvesToAVariantKey(t *testing.T) {
 		variants := identity.StaticVariantPrefix(site.revisionPrefix())
 		for _, raw := range []string{
 			"/", "/data.json", "/../rev-1.encoded/br/data.json", "/%2e%2e/rev-3.encoded/br/data.json",
-			"/..%2frev-1.encoded/br/data.json", "/" + VariantPath(codingBrotli, "data.json"),
+			"/..%2frev-1.encoded/br/data.json", "/" + staticmanifest.VariantPath(codingBrotli, "data.json"),
 		} {
 			if k := site.keyFor(normalizePath(raw)); strings.HasPrefix(k, variants) {
 				t.Errorf("keyFor(%+v, %q) = %q is a variant key", site, raw, k)

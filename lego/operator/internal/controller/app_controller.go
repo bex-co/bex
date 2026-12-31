@@ -1772,7 +1772,7 @@ func (r *AppReconciler) deleteSiblingBuildJobs(ctx context.Context, app *appv1al
 		if jobs.Items[i].Name == keep {
 			continue
 		}
-		if err := build.StopBuildJob(ctx, r.buildPlaneClient(), &jobs.Items[i]); err != nil {
+		if err := build.StopJob(ctx, r.buildPlaneClient(), &jobs.Items[i]); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -6053,7 +6053,7 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	case publish.PhaseSucceeded:
 		// Rides the status write that records the published revision.
 		recordUnpublished(app, obs)
-		return ctrl.Result{}, nil
+		return ctrl.Result{}, r.recordStaticImagesLeft(ctx, app, rev, obs.ImagesLeft)
 	case publish.PhaseWaiting:
 		// A direct publish's clone is a build that has not started: Render's
 		// static deploy builds from its clone (w32/028).
@@ -6333,14 +6333,13 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 	// Skip the write when nothing changed, the same guard markRunning and
 	// hibernated already use — a re-published static site otherwise re-stamps a
 	// byte-identical status (and logs) on every event.
-	if statusUnchanged(ctx, r.Client, app) {
-		return next, nil
+	if !statusUnchanged(ctx, r.Client, app) {
+		if err := r.writeAppStatus(ctx, app); err != nil {
+			return ctrl.Result{}, err
+		}
+		logf.FromContext(ctx).Info("static site running", "name", app.Name, "revision", rev, "image", image)
 	}
-	if err := r.writeAppStatus(ctx, app); err != nil {
-		return ctrl.Result{}, err
-	}
-	logf.FromContext(ctx).Info("static site running", "name", app.Name, "revision", rev, "image", image)
-	return next, nil
+	return r.followWithStaticImages(ctx, app, rev, published, next), nil
 }
 
 // staticHostMissing reports a static site that has no host though its owner

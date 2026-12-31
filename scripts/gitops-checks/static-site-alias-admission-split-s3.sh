@@ -59,6 +59,8 @@ for required_operator_workload_guard in \
   "['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETGID', 'SETUID', 'SYS_CHROOT']" \
   "['DAC_OVERRIDE', 'CHOWN', 'FOWNER']" \
   "variables.pod.priorityClassName == 'bex-datastore'" \
+  "variables.pod.priorityClassName == 'bex-background' &&" \
+  "variables.podMetadata.?labels['app.bex.co/component'].orValue('') == 'static-images'" \
   "o.apiVersion == 'app.bex.co/v1alpha1' && o.kind in ['KeyValue', 'Database'] && o.?controller.orValue(false)" \
   "variables.target.metadata.name.startsWith('purge-db-')" \
   "variables.target.metadata.?labels['app.bex.co/database-uid'].orValue('') != ''" \

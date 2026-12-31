@@ -21,6 +21,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 )
 
 // An image's forms (w8-routine/m1002, docs/ADR029-static-sites.md § Images,
@@ -59,10 +61,10 @@ func (h *Handler) imageForms(ctx context.Context, site Site, servedPath string, 
 		}
 	}
 	stored := func(form string) bool {
-		size, ok := h.listed(ctx, site, manifestName(form, servedPath))
+		size, ok := h.listed(ctx, site, staticmanifest.Name(form, servedPath))
 		return ok && size >= 0
 	}
-	return imageForms{webp: stored(ImageWebP), smaller: stored(ImageSmaller)}
+	return imageForms{webp: stored(staticmanifest.ImageWebP), smaller: stored(staticmanifest.ImageSmaller)}
 }
 
 // mark gives the answer for an image of size published bytes what Polish says
@@ -85,9 +87,9 @@ func (f imageForms) mark(hdr http.Header, size int64) {
 func (f imageForms) pick(header http.Header) string {
 	switch {
 	case f.webp && acceptsWebP(header):
-		return ImageWebP
+		return staticmanifest.ImageWebP
 	case f.smaller:
-		return ImageSmaller
+		return staticmanifest.ImageSmaller
 	}
 	return ""
 }
@@ -105,7 +107,7 @@ func (h *Handler) imageBody(r *http.Request, hdr http.Header, site Site, servedP
 	if !ok {
 		return obj, release
 	}
-	if form == ImageWebP {
+	if form == staticmanifest.ImageWebP {
 		hdr.Set("Content-Type", webpType)
 	}
 	return out, release

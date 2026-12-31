@@ -20,11 +20,11 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/andybalholm/brotli"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 )
 
 // Publish-time variants (w6/m744, ADR029 § Files above the in-memory bound).
@@ -37,9 +37,8 @@ import (
 // other object, buffered up to maxOriginObjectBytes and streamed above it.
 //
 // This file is the contract both sides share: which files get variants
-// (Precompressed), where they live under identity.StaticVariantPrefix
-// (VariantPath) and how they are encoded (EncodeVariant, with the server's own
-// settings).
+// (Precompressed) and how they are encoded (EncodeVariant, with the server's
+// own settings). Package staticmanifest has where they live.
 
 // VariantCodings are the codings a publish stores a variant in.
 var VariantCodings = []string{codingBrotli, codingGzip}
@@ -52,19 +51,6 @@ var VariantCodings = []string{codingBrotli, codingGzip}
 func Precompressed(sitePath string, size int64) bool {
 	return size > maxBrotliBytes && compressionOf(renderType(sitePath)) != uncompressed
 }
-
-// The forms of an image a publish stores beside its codings (w8-routine/m1002,
-// ADR029 § Images). Each is there only if it is smaller than what it is sent
-// in place of, so the manifest says which bodies a request can get: the WebP
-// is smaller than the other form and the published file, and the other form,
-// in the image's own format, than the published file.
-const (
-	ImageWebP    = "webp"
-	ImageSmaller = "smaller"
-)
-
-// ImageForms are the forms of an image a publish may store.
-var ImageForms = []string{ImageWebP, ImageSmaller}
 
 // maxReencodedBytes is the largest image a publish re-encodes, the largest
 // Cloudflare's documentation has its Polish take.
@@ -80,17 +66,10 @@ func reencodedType(contentType string) bool {
 	return contentType == "image/png" || contentType == "image/jpeg"
 }
 
-// VariantPath is where the coding variant of the file at sitePath lives
-// under its revision's identity.StaticVariantPrefix: "<coding>/<site path>".
-// An image's form goes by its name as a coding does.
-func VariantPath(coding, sitePath string) string {
-	return coding + "/" + strings.TrimPrefix(sitePath, "/")
-}
-
 // variantKeyFor is the store key of the coding variant of the file a request
 // is served from servedPath on s.
 func (s Site) variantKeyFor(coding, servedPath string) string {
-	return identity.StaticVariantPrefix(s.revisionPrefix()) + VariantPath(coding, servedPath)
+	return identity.StaticVariantPrefix(s.revisionPrefix()) + staticmanifest.VariantPath(coding, servedPath)
 }
 
 // EncodeVariant writes src encoded in coding to dst, with the encoder

@@ -139,6 +139,8 @@ func TestReclaimAppArtifactsNamesWhatCanStillWriteToTheStaticStore(t *testing.T)
 		"a running pod without its Job":   {[]client.Object{pod("pub-1-a", "publish", corev1.PodRunning)}, "pod pub-1-a"},
 		"a publish between its two tries": {[]client.Object{job("pub-1", "publish", ""), pod("pub-1-a", "publish", corev1.PodFailed)}, "Job pub-1"},
 		"a publish that has ended":        {[]client.Object{job("pub-1", "publish", batchv1.JobComplete), pod("pub-1-a", "publish", corev1.PodSucceeded)}, ""},
+		"an image pass":                   {[]client.Object{job("img-1", "static-images", ""), pod("img-1-a", "static-images", corev1.PodRunning)}, "pod img-1-a"},
+		"an image pass that has ended":    {[]client.Object{job("img-1", "static-images", batchv1.JobFailed), pod("img-1-a", "static-images", corev1.PodFailed)}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, listing, err := ReclaimAppArtifacts(context.Background(), identity, "build", fakeClient(tc.held...))

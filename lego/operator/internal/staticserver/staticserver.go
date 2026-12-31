@@ -58,6 +58,7 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 	"github.com/bex-co/bex/lego/types/netutil"
 	"github.com/bex-co/bex/lego/types/routepattern"
 )
@@ -149,14 +150,20 @@ type Object struct {
 	// every request, and from letting those misses exhaust the per-site fetch
 	// slots real objects need.
 	negative bool
+	// expires is when a cached object stops holding, zero for one that never
+	// does (lateManifestOf).
+	expires time.Time
 	// file holds the body of an object the cache keeps on disk (cache.go),
 	// opened for the one request that read it, which closes it once it is
 	// answered (requestFiles). Body is then empty.
 	file *cachedFile
 	// manifest is a revision's manifest, read from its manifest key
 	// (manifest.go). The cache keeps it in memory.
-	manifest *manifestIndex
+	manifest *staticmanifest.Index
 }
+
+// missing is a confirmed miss.
+var missing = Object{negative: true}
 
 // size is the length of obj's bytes, buffered, filed or streamed.
 func (obj Object) size() int64 {
@@ -1097,7 +1104,7 @@ func (h *Handler) get(ctx context.Context, site Site, reqPath string) (Object, e
 		// No rewrite destination reaches git metadata either.
 		return Object{}, ErrNotFound
 	}
-	return h.getKey(ctx, site, manifestName("", reqPath), site.keyFor(reqPath), func(_ context.Context, obj Object) (Object, error) {
+	return h.getKey(ctx, site, staticmanifest.Name("", reqPath), site.keyFor(reqPath), func(_ context.Context, obj Object) (Object, error) {
 		if servedType := contentType(reqPath, obj.ContentType); obj.Open != nil {
 			obj.etag = streamETag(obj.StoreETag, servedType)
 		} else {
@@ -1119,7 +1126,7 @@ func (h *Handler) getKey(ctx context.Context, site Site, name, key string, finis
 		if !ok {
 			return unlisted, nil
 		}
-		return h.fetchKey(ctx, site.AppID, key, ck, size, finish, recheck)
+		return h.fetchKey(ctx, storeRead{site: site, key: key, size: size, finish: finish, miss: missing}, recheck)
 	})
 	if errors.Is(err, errCachedMeanwhile) {
 		return Object{}, ErrOverloaded // evicted as soon as it was cached, twice over
@@ -1131,20 +1138,31 @@ func (h *Handler) getKey(ctx context.Context, site Site, name, key string, finis
 	return obj, negativeErr(obj)
 }
 
-// fetchKey is getKey's miss: one origin fetch for ck, shared by every request
-// that misses it meanwhile, which reads it as fetched. size is what the
-// revision's manifest lists for key, -1 when unknown (read). finish, when set,
-// makes what the store sent into what is cached, still holding the fetch's
-// bytes (reserveFetchBytes); an error it returns is the fetch's, and nothing
-// is cached. recheck first looks whether a prior fetch for the key has just
-// cached it.
-func (h *Handler) fetchKey(ctx context.Context, appID, key, ck string, size int64, finish func(context.Context, Object) (Object, error), recheck bool) (Object, error) {
-	client := clientFrom(ctx)
+// storeRead is one object to fetch from the store and cache.
+type storeRead struct {
+	site Site   // the site its fetch and its cache entry are charged to
+	key  string // the object's key in the store
+	// size is what the revision's manifest lists for key, -1 when unknown
+	// (read).
+	size int64
+	// finish, when set, makes what the store sent into what is cached, still
+	// holding the fetch's bytes (reserveFetchBytes); an error it returns is the
+	// fetch's, and nothing is cached.
+	finish func(context.Context, Object) (Object, error)
+	// miss is what a key the store does not hold is cached as.
+	miss Object
+}
+
+// fetchKey is a cache miss for o: one origin fetch, shared by every request
+// that misses it meanwhile, which reads it as fetched. recheck first looks
+// whether a prior fetch for the key has just cached it.
+func (h *Handler) fetchKey(ctx context.Context, o storeRead, recheck bool) (Object, error) {
+	client, ck := clientFrom(ctx), o.site.cacheKeyOf(o.key)
 	return h.fetches.do(ctx, ck, func(fetchCtx context.Context) (Object, error) {
 		if recheck && h.cache.has(ck) {
 			return Object{}, errCachedMeanwhile
 		}
-		release, ok := h.admit(fetchCtx, appID, client)
+		release, ok := h.admit(fetchCtx, o.site.AppID, client)
 		if !ok {
 			return Object{}, ErrOverloaded
 		}
@@ -1155,7 +1173,7 @@ func (h *Handler) fetchKey(ctx context.Context, appID, key, ck string, size int6
 		defer lease.release()
 		leased := withFetchLease(fetchCtx, lease)
 		start := time.Now()
-		obj, gerr := h.read(leased, key, size)
+		obj, gerr := h.read(leased, o.key, o.size)
 		// The store has answered: caching what it sent, a file write
 		// included, holds no fetch slot.
 		release()
@@ -1168,25 +1186,24 @@ func (h *Handler) fetchKey(ctx context.Context, appID, key, ck string, size int6
 		h.metrics.originFetch(fetchCtx, originGet, gerr, time.Since(start))
 		h.metrics.originRead(originGet, len(obj.Body))
 		if errors.Is(gerr, ErrNotFound) {
-			// A confirmed miss is immutable within the revision too; cache it
-			// so it stops costing origin round trips and fetch-gate slots.
-			// Only ErrNotFound: a denial, timeout, or overload is transient
-			// and must be re-asked.
-			miss := Object{negative: true}
-			h.cache.put(appID, ck, miss)
-			return miss, nil
+			// A confirmed miss is immutable within the revision too, but for
+			// the late manifest's; cache it so it stops costing origin round
+			// trips and fetch-gate slots. Only ErrNotFound: a denial, timeout,
+			// or overload is transient and must be re-asked.
+			h.cache.put(o.site.AppID, ck, o.miss)
+			return o.miss, nil
 		}
 		if gerr != nil {
 			return Object{}, gerr
 		}
-		if finish != nil {
-			if obj, gerr = finish(leased, obj); gerr != nil {
+		if o.finish != nil {
+			if obj, gerr = o.finish(leased, obj); gerr != nil {
 				return Object{}, gerr
 			}
 		}
 		// A streamed object caches its metadata only; its bytes stay in the
 		// store.
-		h.cache.put(appID, ck, obj)
+		h.cache.put(o.site.AppID, ck, obj)
 		return obj, nil
 	})
 }

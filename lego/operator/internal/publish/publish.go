@@ -20,7 +20,8 @@ limitations under the License.
 // <bucket>/<appID>/<revision>/. It is the "different output sink" a static_site
 // uses instead of running the image as a Deployment (w1/m21): the shared
 // static-server then serves that prefix. Like the build plane it dispatches an
-// in-cluster Job and waits — no docker daemon, no host tools, no S3 client in
+// in-cluster Job and observes it (nobody waits for the image pass that may
+// follow, images.go) — no docker daemon, no host tools, no S3 client in
 // the manager (the Job's store step holds the credentials via the S3 Secret,
 // exactly the etcd/OpenBao/CNPG backup pattern, docs/ADR029-static-sites.md).
 package publish
@@ -119,7 +120,7 @@ const (
 	variantsVolume = "variants"
 	variantsMount  = "/variants"
 	// variantsTree holds the finished variants, laid out as
-	// staticserver.VariantPath; variantsStaging holds the one being written;
+	// staticmanifest.VariantPath; variantsStaging holds the one being written;
 	// variantsRunning is the file the step holds locked while it runs, which
 	// the upload beside it waits on.
 	variantsTree    = variantsMount + "/encoded"
@@ -129,7 +130,8 @@ const (
 	VariantsBinary = "/static-variants"
 	// PublishBinary is the store step's entrypoint in bex's image
 	// (cmd/static-publish, w37/m1138): it stores the site and its variants,
-	// or copies a retained publication in the store.
+	// copies a retained publication in the store, or runs the image pass's
+	// two steps there (ImagesJob).
 	PublishBinary = "/static-publish"
 	// variantsMaxBytes bounds the variants one publish writes, within
 	// variantsEmptyDirLimit with room for filesystem overhead, and the upload
@@ -241,11 +243,37 @@ func (s Store) uri(prefix string) string {
 	return "s3://" + s.Bucket + "/" + prefix
 }
 
+// env names the store's region to a step, where the Secret does not.
+func (s Store) env() []corev1.EnvVar {
+	if s.Region == "" {
+		return []corev1.EnvVar{}
+	}
+	return []corev1.EnvVar{{Name: "AWS_DEFAULT_REGION", Value: s.Region}}
+}
+
 // envFrom injects the store credential Secret.
 func (s Store) envFrom() []corev1.EnvFromSource {
 	return []corev1.EnvFromSource{{
 		SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: s.Secret}},
 	}}
+}
+
+// labels are those of a Job, or its pod, that component runs for o's App.
+func (o Options) labels(component string, verifyImage bool) map[string]string {
+	appNamespace := ""
+	if o.AppNamespace != o.Namespace {
+		appNamespace = o.AppNamespace
+	}
+	return execution.PodLabels(o.AppID, o.AppUID, component, o.Workspace, appNamespace, verifyImage)
+}
+
+// prefixFlag names the revision's prefix to each of bex's binaries.
+const prefixFlag = "-prefix"
+
+// storeStep is the command of PublishBinary's mode over o's revision in the
+// store.
+func (o Options) storeStep(mode string, args ...string) []string {
+	return append([]string{PublishBinary, mode, "-endpoint", o.Store.Endpoint, "-bucket", o.Store.Bucket, prefixFlag, o.Prefix()}, args...)
 }
 
 // destURI is the s3:// sync target for this publish.
@@ -361,6 +389,9 @@ type Observation struct {
 	// (unpublishedFiles), with no generation; nil for none, and for a
 	// restore, which copies what the store holds.
 	Unpublished *appv1alpha1.UnpublishedFilesStatus
+	// ImagesLeft is how many images a succeeded publish left without their
+	// smaller forms, for an ImagesJob to make (imagesLeft).
+	ImagesLeft int
 }
 
 // NextLook is how long the reconciler waits before it observes an in-flight
@@ -425,6 +456,7 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		}
 		if stored >= 0 {
 			obs.Unpublished = unpublishedFiles(&pods[stored])
+			obs.ImagesLeft = imagesLeft(&pods[stored])
 		}
 		return obs, nil
 	case execution.JobHasCondition(cur, batchv1.JobFailed):
@@ -934,20 +966,10 @@ func PublishJob(o Options) *batchv1.Job {
 	backoff := int32(1) // one attempt; a failed publish is a user/config error, not a flake
 	ttl := int32(3600)  // reap the finished Job after an hour
 
-	uploadEnv := []corev1.EnvVar{}
-	if o.Store.Region != "" {
-		uploadEnv = append(uploadEnv, corev1.EnvVar{Name: "AWS_DEFAULT_REGION", Value: o.Store.Region})
-	}
-
-	appNamespace := ""
-	if o.AppNamespace != "" && o.AppNamespace != o.Namespace {
-		appNamespace = o.AppNamespace
-	}
+	uploadEnv := o.Store.env()
 	verifyImage := o.VerifyImage && o.Image != ""
-	labels := execution.PodLabels(o.AppID, o.AppUID, Component, o.Workspace, appNamespace, verifyImage)
-	labels["app.bex.co/publish"] = o.AppID
-	podLabels := execution.PodLabels(o.AppID, o.AppUID, Component, o.Workspace, appNamespace, verifyImage)
-	podLabels["app.bex.co/publish"] = o.AppID
+	labels, podLabels := o.labels(Component, verifyImage), o.labels(Component, verifyImage)
+	labels["app.bex.co/publish"], podLabels["app.bex.co/publish"] = o.AppID, o.AppID
 
 	var podSpec corev1.PodSpec
 	var failurePolicy *batchv1.PodFailurePolicy
@@ -1037,12 +1059,9 @@ func stagedPod(o Options, awsImage string, uploadEnv []corev1.EnvVar, stage core
 		EnableServiceLinks: new(false),
 		RestartPolicy:      corev1.RestartPolicyNever,
 		ImagePullSecrets:   pullSecrets,
-		Volumes: []corev1.Volume{{
-			Name:         outVolume,
-			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: mustSizeLimit(publishEmptyDirLimit)}},
-		}},
-		InitContainers: []corev1.Container{stage},
-		Containers:     []corev1.Container{upload},
+		Volumes:            []corev1.Volume{emptyDir(outVolume, publishEmptyDirLimit)},
+		InitContainers:     []corev1.Container{stage},
+		Containers:         []corev1.Container{upload},
 	}
 	if o.HelperImage != "" {
 		addVariantsStep(&podSpec, o)
@@ -1072,10 +1091,7 @@ func (o Options) stagesBeside() bool {
 // (stagesBeside), and beside the site the FIFOs are all it shares with the
 // upload.
 func stageBeside(pod *corev1.PodSpec) {
-	pod.Volumes = append(pod.Volumes, corev1.Volume{
-		Name:         stagedVolume,
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: mustSizeLimit(stagedEmptyDirLimit)}},
-	})
+	pod.Volumes = append(pod.Volumes, emptyDir(stagedVolume, stagedEmptyDirLimit))
 	signals := map[string]string{variantsStep: stagedForVariants, uploadStep: stagedForUpload}
 	for i := range pod.Containers {
 		c := &pod.Containers[i]
@@ -1119,15 +1135,11 @@ func stageBeside(pod *corev1.PodSpec) {
 // (unpublishedFiles). That is its own report, never a quote of the store, so
 // the default ReadFile policy keeps the credentials it holds out of it.
 func addVariantsStep(pod *corev1.PodSpec, o Options) {
-	pod.Volumes = append(pod.Volumes, corev1.Volume{
-		Name:         variantsVolume,
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: mustSizeLimit(variantsEmptyDirLimit)}},
-	})
+	pod.Volumes = append(pod.Volumes, emptyDir(variantsVolume, variantsEmptyDirLimit))
 	upload := &pod.Containers[0]
 	upload.Image = o.HelperImage
-	upload.Command = []string{PublishBinary, "upload", "-endpoint", o.Store.Endpoint, "-bucket", o.Store.Bucket,
-		"-prefix", o.Prefix(), "-site", outMount, "-variants", variantsTree, "-variants-running", variantsRunning,
-		"-termination-log", "/dev/termination-log"}
+	upload.Command = o.storeStep("upload", "-site", outMount, "-variants", variantsTree, "-variants-running", variantsRunning,
+		"-termination-log", "/dev/termination-log")
 	upload.Args = nil
 	upload.SecurityContext = readAnyFile(helperSecurityContext())
 	upload.VolumeMounts = append(upload.VolumeMounts, corev1.VolumeMount{Name: variantsVolume, MountPath: variantsMount, ReadOnly: true})
@@ -1140,8 +1152,9 @@ func addVariantsStep(pod *corev1.PodSpec, o Options) {
 		Name:  variantsStep,
 		Image: o.HelperImage,
 		Command: []string{
-			VariantsBinary, "-site", outMount, "-out", variantsTree, "-staging", variantsStaging, "-running", variantsRunning, "-prefix", o.Prefix(),
+			VariantsBinary, "-site", outMount, "-out", variantsTree, "-staging", variantsStaging, "-running", variantsRunning, prefixFlag, o.Prefix(),
 			"-max-bytes", strconv.Itoa(variantsMaxBytes), "-max-duration", variantsTimeout.String(),
+			"-termination-log", "/dev/termination-log",
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: outVolume, MountPath: outMount, ReadOnly: true},
@@ -1158,8 +1171,9 @@ func addVariantsStep(pod *corev1.PodSpec, o Options) {
 // (w4/m197, w37/m1138): one step, bex's PublishBinary, so no byte of the site
 // is downloaded or uploaded again, and each object keeps the metadata the
 // original publish stored, its variants and manifest included. Like `clone`
-// it holds credentials, so it writes only fixed sentences, the fetch's own,
-// to /dev/termination-log under the default ReadFile policy. It keeps the
+// it holds credentials, so it writes only fixed sentences, the fetch's own, or
+// the number of images left (imagesLeft) to /dev/termination-log, under the
+// default ReadFile policy. It keeps the
 // fetch's name, so a failure reads as the fetch's did. It reads and writes no
 // file, so it runs as the image's non-root user with no capability;
 // bex-build-job-shape admits no pod without a volume, so it carries an empty
@@ -1172,15 +1186,11 @@ func restorePod(o Options, env []corev1.EnvVar) corev1.PodSpec {
 		// No legacy Docker-link env vars (w4/m123) — a platform maintenance pod.
 		EnableServiceLinks: new(false),
 		RestartPolicy:      corev1.RestartPolicyNever,
-		Volumes: []corev1.Volume{{
-			Name:         outVolume,
-			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: mustSizeLimit(restoreEmptyDirLimit)}},
-		}},
+		Volumes:            []corev1.Volume{emptyDir(outVolume, restoreEmptyDirLimit)},
 		Containers: []corev1.Container{{
-			Name:  restoreStep,
-			Image: o.HelperImage,
-			Command: []string{PublishBinary, "copy", "-endpoint", o.Store.Endpoint, "-bucket", o.Store.Bucket,
-				"-source", o.SourcePrefix, "-prefix", o.Prefix(), "-termination-log", "/dev/termination-log"},
+			Name:            restoreStep,
+			Image:           o.HelperImage,
+			Command:         o.storeStep("copy", "-source", o.SourcePrefix, "-termination-log", "/dev/termination-log"),
 			Env:             env,
 			EnvFrom:         o.Store.envFrom(),
 			SecurityContext: security,
@@ -1496,10 +1506,9 @@ const (
 	publishEmptyDirLimit    = "2Gi"
 )
 
-// mustSizeLimit parses s into a *resource.Quantity for an emptyDir SizeLimit.
-func mustSizeLimit(s string) *resource.Quantity {
-	q := resource.MustParse(s)
-	return &q
+// emptyDir is a volume of the pod's own that holds up to limit.
+func emptyDir(name, limit string) corev1.Volume {
+	return corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse(limit))}}}
 }
 
 // modestResources bounds the publish Job so a large upload can't starve the node
@@ -1574,10 +1583,7 @@ func PurgeJob(appName, appUID, workspace, appNamespace string, store Store, name
 	}
 	deadline := int64((15 * time.Minute) / time.Second)
 	backoff := int32(3)
-	env := []corev1.EnvVar{{Name: "ENDPOINT", Value: store.Endpoint}}
-	if store.Region != "" {
-		env = append(env, corev1.EnvVar{Name: "AWS_DEFAULT_REGION", Value: store.Region})
-	}
+	env := append([]corev1.EnvVar{{Name: "ENDPOINT", Value: store.Endpoint}}, store.env()...)
 	sum := sha256.Sum256([]byte(appUID))
 	// Same budget math as controller.cleanupJobName: the short form is
 	// purge-<app>-<8 hex>; on overflow truncate the parent so

@@ -53,6 +53,7 @@ resources:
   - tenant-namespace.yaml # PSS baseline + restricted warn/audit on the tenant apps namespace (w7/m2/t001)
   - tenant-quotas.yaml # ResourceQuota + LimitRange for the tenant apps namespace (w7/m2/t003)
   - datastore-priority.yaml # bex-datastore PriorityClass (value 0): datastore Pods carry it so the workspace compute quota excludes them (w2/m247)
+  - background-priority.yaml # bex-background PriorityClass (value -20): a static site's image pass yields its room to every other Pod (w8-routine/m1003)
   - bex-api-apps-rbac.yaml # bex-api's apps-namespace-scoped secrets/pods/logs/metrics grants (w6/002)
   - bex-ssh-apps-rbac.yaml # SSH gateway's namespace-scoped pod read + exec grant
   - log-forwarder-rbac.yaml # the log stream forwarder's read-only App/Database/KeyValue list (ADR129, w6/m1002)

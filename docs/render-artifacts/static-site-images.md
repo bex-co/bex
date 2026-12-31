@@ -61,7 +61,7 @@ The published file's strong `ETag`, `Last-Modified` and `Cache-Control` come wit
 
 [ADR029 § Images](../ADR029-static-sites.md#images-w8-routinem1002) has the design. bex's static server sends the forms by these rules, with `ETag`, `Last-Modified`, `Cache-Control`, `Vary` and `cf-polished` as above, and by name in the `304`. `TestAnImageGoesOutInTheFormTheRequestTakes`, `TestAnImageWithoutAFormGoesOutAsPublished`, `TestAnImagesRangesAndConditionsGoByItsForm`, `TestAHeaderRuleKeepsAnImageAsPublished` and `TestAReencodedImagesFieldOrder` pin them. It differs in four places ([ADR018 § Services & lifecycle](../ADR018/services-lifecycle.md)):
 
-- **From the first answer:** a publish has made the forms before the site is live, where Render's first answer is the published file.
-- **Not every image:** a publish spends at most five seconds on them, and an image it does not reach goes out as published until a later deploy ([w8-routine/m1003](../../.pm/w8-routine/m1003/README.md)).
+- **From the first answer:** a publish has made the forms of the largest images before the site is live, where Render's first answer is the published file.
+- **The rest a few minutes later:** a publish spends at most five seconds on images. A Job makes the forms of those it did not reach once the deploy is live ([ADR029 § Images left](../ADR029-static-sites.md#images-left-w8-routinem1003)), whether or not anyone has asked for them, where Render makes an image's within about a minute of its first request. One that Job cannot make stays as published until the next deploy.
 - **A GIF goes out as published** ([w8-routine/609](../../.pm/w8-routine/609.md)).
 - **No `cf-bgj` and no `priority`:** they describe Cloudflare's own ordering of an image's bytes, which bex's edge does not do ([w8-routine/609](../../.pm/w8-routine/609.md)).

@@ -160,6 +160,7 @@ network_failed() {
 . scripts/gitops-checks/bex-api-reads-openbao-through-active-node.sh
 . scripts/gitops-checks/tenant-rollout-headroom-stays-preemptible.sh
 . scripts/gitops-checks/datastore-priorityclass-changes-nothing-but.sh
+. scripts/gitops-checks/background-priorityclass-yields-to-every-pod.sh
 . scripts/gitops-checks/render-v1-seccomp-profile-keeps-exact-delta.sh
 . scripts/gitops-checks/namespace-config-prod-renders-bex-platform.sh
 . scripts/gitops-checks/egress-routed-image-pull-proxy-hardening.sh

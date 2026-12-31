@@ -37,6 +37,7 @@ var staticServerBexPackages = []string{
 	"github.com/bex-co/bex/lego/operator/internal/hostingdomain",
 	"github.com/bex-co/bex/lego/operator/internal/identity",
 	"github.com/bex-co/bex/lego/operator/internal/notserving",
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest",
 	"github.com/bex-co/bex/lego/operator/internal/staticserver",
 	"github.com/bex-co/bex/lego/types/env",
 	"github.com/bex-co/bex/lego/types/netutil",

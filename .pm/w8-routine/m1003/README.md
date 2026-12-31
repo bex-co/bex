@@ -1,20 +1,20 @@
 # w8-routine · m1003 — A static site's images past the publish's five seconds get their smaller forms after the deploy is live
 
-**Worker:** worker8 **Goal:** every image of a site goes out smaller a few minutes after a deploy, however many it has, and no deploy takes longer for it. **Status:** todo (t002 done)
+**Worker:** worker8 **Goal:** every image of a site goes out smaller a few minutes after a deploy, however many it has, and no deploy takes longer for it. **Status:** todo (t001 to t006, t008 and t009 done; t007 waits for a production pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | ADR029 says how the images left over are named, made, bounded and found | 30m | — |
+| [t001](done/t001.md) | ADR029 says how the images left over are named, made, bounded and found — **DONE** | 30m | — |
 | [t002](done/t002.md) | A deleted static site's purge starts once no Job that writes to the store is left — **DONE** | 45m | — |
-| [t003](t003.md) | A publish says which images it did not reach | 1h | t001 |
-| [t004](t004.md) | One pod makes the forms left over, and decodes away from the store's credential | 1h30m | t003 |
-| [t005](t005.md) | The operator starts that pod once the revision is live, one per site, and only when images are left | 1h15m | t002, t004 |
-| [t006](t006.md) | The static server sends the late forms without a restart or a new deploy | 1h | t003 |
+| [t003](done/t003.md) | A publish says which images it did not reach — **DONE** | 1h | t001 |
+| [t004](done/t004.md) | One pod makes the forms left over, and decodes away from the store's credential — **DONE** | 1h30m | t003 |
+| [t005](done/t005.md) | The operator starts that pod once the revision is live, one per site, and only when images are left — **DONE** | 1h15m | t002, t004 |
+| [t006](done/t006.md) | The static server sends the late forms without a restart or a new deploy — **DONE** | 1h | t003 |
 | [t007](t007.md) | Render parity, with a production walk | 45m | t005, t006 |
-| [t008](t008.md) | Simplify | 20m | t007 |
-| [t009](t009.md) | Test coverage | 45m | t007 |
+| [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
 
 Total: **10 tasks, about 8h**.

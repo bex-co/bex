@@ -104,7 +104,8 @@ func storeWriter(jobs []*batchv1.Job, pods []*corev1.Pod) string {
 // writesToStore reports whether obj, a Job or a pod, holds the static-site
 // store's credential to write with.
 func writesToStore(obj client.Object) bool {
-	return obj.GetLabels()[execution.LabelComponent] == publish.Component
+	component := obj.GetLabels()[execution.LabelComponent]
+	return component == publish.Component || component == publish.ImagesComponent
 }
 
 type artifactObjects struct {
@@ -230,7 +231,7 @@ func PruneKpackRevisions(ctx context.Context, cl client.Client, namespace string
 }
 
 // StopRevision deletes one build revision's work while it may still run: its
-// build Job, unless the Job has finished (StopBuildJob), and its kpack Image. A canceled
+// build Job, unless the Job has finished (StopJob), and its kpack Image. A canceled
 // release's build otherwise runs to the end and holds a build-cap slot,
 // though it can never promote (w5/149). Only identity's objects go: a
 // namesake App's build of the same revision carries another UID. kpack's
@@ -247,7 +248,7 @@ func StopRevision(ctx context.Context, cl client.Client, namespace string, ident
 	case err != nil:
 		errs = append(errs, fmt.Errorf("get build Job: %w", err))
 	case appArtifactOwned(identity, job):
-		errs = append(errs, StopBuildJob(ctx, cl, job))
+		errs = append(errs, StopJob(ctx, cl, job))
 	}
 	images, err := listKpackImages(ctx, cl, namespace, client.MatchingLabels(appv1alpha1.ReleaseBuildLabels(identity.Name, identity.UID, kpackRevision(Options{Revision: revision}))))
 	errs = append(errs, err)
@@ -259,15 +260,15 @@ func StopRevision(ctx context.Context, cl client.Client, namespace string, ident
 	return errors.Join(errs...)
 }
 
-// StopBuildJob deletes job unless it has finished. A Job between retries is
-// still running and still holds a build-cap slot, so it goes too; a finished
-// one stays for its history.
-func StopBuildJob(ctx context.Context, cl client.Client, job *batchv1.Job) error {
+// StopJob deletes job, a build's or a static site's image pass, unless it has
+// finished. A Job between retries is still running and still holds a build-cap
+// slot, so it goes too; a finished one stays for its history.
+func StopJob(ctx context.Context, cl client.Client, job *batchv1.Job) error {
 	if execution.JobFinished(job) {
 		return nil
 	}
 	uid := job.UID
-	return deleteArtifact(ctx, cl, "build Job", job, client.Preconditions{UID: &uid}, client.PropagationPolicy(metav1.DeletePropagationBackground))
+	return deleteArtifact(ctx, cl, "Job", job, client.Preconditions{UID: &uid}, client.PropagationPolicy(metav1.DeletePropagationBackground))
 }
 
 func inspectAppArtifacts(ctx context.Context, identity execution.ArtifactIdentity, namespace string, cl client.Client) (artifactObjects, []client.Object, []client.Object, error) {
@@ -283,7 +284,7 @@ func appArtifactOwned(identity execution.ArtifactIdentity, obj client.Object) bo
 		return false
 	}
 	switch obj.GetLabels()[execution.LabelComponent] {
-	case "build", "predeploy", "publish", "copied-secret", "clone-secret", "build-registry-secret", "native-env-secret", "native-files-secret", "execution-network-policy":
+	case "build", "predeploy", publish.Component, publish.ImagesComponent, "copied-secret", "clone-secret", "build-registry-secret", "native-env-secret", "native-files-secret", "execution-network-policy":
 		return true
 	default:
 		return false

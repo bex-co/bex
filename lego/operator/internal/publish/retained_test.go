@@ -225,7 +225,7 @@ func TestRetainedCopyWithBexsImageCopiesInTheStore(t *testing.T) {
 	}
 	step := pod.Containers[0]
 	want := []string{PublishBinary, "copy", "-endpoint", o.Store.Endpoint, "-bucket", "bex-static",
-		"-source", "mysite/rev-1/", "-prefix", "mysite/rev-4/", "-termination-log", "/dev/termination-log"}
+		"-prefix", "mysite/rev-4/", "-source", "mysite/rev-1/", "-termination-log", "/dev/termination-log"}
 	if step.Image != testHelperImage || !slices.Equal(step.Command, want) {
 		t.Fatalf("step runs %s %q, want bex's image's %q", step.Image, step.Command, want)
 	}

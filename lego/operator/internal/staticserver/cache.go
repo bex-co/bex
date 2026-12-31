@@ -30,12 +30,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 )
 
 // cache is a byte-budgeted object cache. Keys are Site.cacheKey: the App's
 // UID, then "<appID>/<revision>/<path>". Within one App a revision prefix is
 // immutable, so an entry is never stale and needs no TTL (a new deploy is a
-// new revision => a new key); the UID keeps a site recreated under the same
+// new revision => a new key), but for a late manifest that is not there yet
+// (Object.expires); the UID keeps a site recreated under the same
 // name, whose revisions restart at rev-1, off its predecessor's entries
 // (w8/146). When an insert would exceed a budget, the least recently used
 // entries are evicted until it fits, then the object is stored if it fits at
@@ -120,7 +122,7 @@ const (
 func entryCharge(key string, obj Object) int64 {
 	charge := int64(cap(obj.Body)) + int64(len(key)) + int64(len(obj.ContentType)) + int64(len(obj.etag)) + int64(len(obj.StoreETag)) + entryOverhead
 	if obj.manifest != nil {
-		charge += obj.manifest.charge()
+		charge += obj.manifest.Charge()
 	}
 	return charge
 }
@@ -264,7 +266,7 @@ func (c *cache) get(key string) (Object, bool) {
 		return Object{}, false
 	}
 	c.mu.Lock()
-	e := c.entries[key]
+	e := c.entry(key)
 	if e == nil {
 		c.mu.Unlock()
 		return Object{}, false
@@ -292,12 +294,12 @@ func (c *cache) get(key string) (Object, bool) {
 }
 
 // manifestBudget is the most a revision's manifest may cost the cache
-// (manifestIndex.charge): a quarter of its site's share, within
-// maxManifestBytes, so a site's manifest leaves room for its objects. It is
+// (staticmanifest.Index.Charge): a quarter of its site's share, within
+// staticmanifest.MaxBytes, so a site's manifest leaves room for its objects. It is
 // 0 when the cache keeps nothing, and no manifest is read then: each would be
 // read again for every miss.
 func (c *cache) manifestBudget() int64 {
-	return min(maxManifestBytes, c.perSiteBudget/4)
+	return min(staticmanifest.MaxBytes, c.perSiteBudget/4)
 }
 
 // has reports whether key is cached, without opening its file.
@@ -307,7 +309,19 @@ func (c *cache) has(key string) bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.entries[key] != nil
+	return c.entry(key) != nil
+}
+
+// entry is the entry under key, or nil. One that holds only for a while is
+// dropped once that is over.
+func (c *cache) entry(key string) *cacheEntry {
+	e := c.entries[key]
+	if e == nil || e.obj.expires.IsZero() || time.Now().Before(e.obj.expires) {
+		return e
+	}
+	c.evict(e, nil) // it has no file to remove
+	c.report()
+	return nil
 }
 
 func (c *cache) put(site, key string, obj Object) {

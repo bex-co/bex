@@ -202,11 +202,12 @@ func TestStaticDeletionWithCredentialPurgesAPublishedSite(t *testing.T) {
 	}
 }
 
-// staticPublishRun is app's publish Job and its pod in phase, the pod held by a
-// finalizer so its deletion waits, as a real one's does for its containers.
-func staticPublishRun(app *appv1alpha1.App, phase corev1.PodPhase) (*batchv1.Job, *corev1.Pod) {
-	labels := execution.PodLabels(app.Name, string(app.UID), publish.Component, "", "", false)
-	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: publish.JobName(app.Name, "rev-2"), Namespace: app.Namespace, Labels: labels}}
+// staticPublishRun is app's publish Job, or its image pass by component, and its
+// pod in phase, the pod held by a finalizer so its deletion waits, as a real
+// one's does for its containers.
+func staticPublishRun(app *appv1alpha1.App, component string, phase corev1.PodPhase) (*batchv1.Job, *corev1.Pod) {
+	labels := execution.PodLabels(app.Name, string(app.UID), component, "", "", false)
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: component + "-" + app.Name, Namespace: app.Namespace, Labels: labels}}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-x7k2p", Namespace: app.Namespace, Labels: labels, Finalizers: []string{"test/hold"}},
 		Status:     corev1.PodStatus{Phase: phase},
@@ -219,11 +220,18 @@ func staticPublishRun(app *appv1alpha1.App, phase corev1.PodPhase) (*batchv1.Job
 
 // The purge lists the store once, so an object a publish stores after that
 // outlives the site: its Job waits for the publish's pod to be gone, and
-// starts on the pass that finds it gone (w8-routine/m1003).
+// starts on the pass that finds it gone (w8-routine/m1003). So it is for the
+// image pass that follows a publish.
 func TestStaticDeletionStartsThePurgeOnlyOnceNoPublishCanWrite(t *testing.T) {
+	for _, component := range []string{publish.Component, publish.ImagesComponent} {
+		t.Run(component, func(t *testing.T) { purgeWaitsFor(t, component) })
+	}
+}
+
+func purgeWaitsFor(t *testing.T, component string) {
 	ctx := context.Background()
 	app := staticPurgeDecisionApp("static-publishing", nil)
-	job, pod := staticPublishRun(app, corev1.PodRunning)
+	job, pod := staticPublishRun(app, component, corev1.PodRunning)
 	cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).
 		WithObjects(app, staticPurgeCreds(app.Namespace), job, pod).
 		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
@@ -266,7 +274,7 @@ func TestStaticDeletionStartsThePurgeOnlyOnceNoPublishCanWrite(t *testing.T) {
 // the purge starts in the first pass, as for a site with no Job at all.
 func TestStaticDeletionPurgesAtOnceBesideAFinishedPublish(t *testing.T) {
 	app := staticPurgeDecisionApp("static-just-published", nil)
-	job, pod := staticPublishRun(app, corev1.PodSucceeded)
+	job, pod := staticPublishRun(app, publish.Component, corev1.PodSucceeded)
 	cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).
 		WithObjects(app, staticPurgeCreds(app.Namespace), job, pod).
 		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
@@ -283,7 +291,7 @@ func TestStaticDeletionPurgesAtOnceBesideAFinishedPublish(t *testing.T) {
 func TestStaticDeletionLetsAStartedPurgeFinishBesideAPublish(t *testing.T) {
 	ctx := context.Background()
 	app := staticPurgeDecisionApp("static-purging", nil)
-	job, pod := staticPublishRun(app, corev1.PodRunning)
+	job, pod := staticPublishRun(app, publish.Component, corev1.PodRunning)
 	purge := staticPurgeJob(t, app, staticPurgeStore)
 	purge.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
 	cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).

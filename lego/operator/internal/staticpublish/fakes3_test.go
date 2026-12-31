@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeStore is an in-memory S3 endpoint, path-style, for one bucket. It
@@ -208,10 +209,12 @@ func (f *fakeStore) get(w http.ResponseWriter, r *http.Request, key string, _ []
 	o := f.objects[key]
 	if o == nil {
 		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `<Error><Code>NoSuchKey</Code></Error>`)
 		return
 	}
 	w.Header().Set("Content-Type", o.contentType)
 	w.Header().Set("ETag", o.etag)
+	w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
 	w.Header().Set("Content-Length", strconv.Itoa(len(o.body)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {

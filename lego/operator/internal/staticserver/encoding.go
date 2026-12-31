@@ -31,6 +31,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/byterange"
 	"github.com/bex-co/bex/lego/operator/internal/edgetypes"
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 )
 
 // Automatic Brotli (w8/m79, Render's documented static-site behavior) and gzip
@@ -407,7 +408,7 @@ func (h *Handler) leaseVariant(r *http.Request, variant Object) (release func(),
 // file past the publish's bounds), or the fetch was shed or failed. Only a
 // confirmed miss is cached.
 func (h *Handler) storedVariant(ctx context.Context, site Site, servedPath, coding string) (variant Object, ok bool) {
-	variant, err := h.getKey(ctx, site, manifestName(coding, servedPath), site.variantKeyFor(coding, servedPath), nil)
+	variant, err := h.getKey(ctx, site, staticmanifest.Name(coding, servedPath), site.variantKeyFor(coding, servedPath), nil)
 	return variant, err == nil
 }
 

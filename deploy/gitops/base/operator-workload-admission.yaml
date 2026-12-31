@@ -215,7 +215,9 @@ spec:
     # CronJob) or a Database (the logical export and export-expiry Jobs), and
     # the two delete-time purge Jobs, which are deliberately unowned (their
     # parent is being finalized) and are identified by name prefix plus the
-    # parent-UID label the operator adopts them by. Every other
+    # parent-UID label the operator adopts them by. bex-background makes a Pod
+    # evictable by every other, so only a static site's image pass, a Job of
+    # bex's own image, may carry it (w8-routine/m1003). Every other
     # operator-authored workload, App Pods above all, runs with no class.
     # CNPG-generated Postgres Pods and bootstrap Jobs get theirs from the
     # Cluster spec and are not authored through this identity.
@@ -229,9 +231,13 @@ spec:
            ((variables.target.metadata.name.startsWith('purge-db-') &&
              variables.target.metadata.?labels['app.bex.co/database-uid'].orValue('') != '') ||
             (variables.target.metadata.name.startsWith('purge-kv-') &&
-             variables.target.metadata.?labels['app.bex.co/keyvalue-uid'].orValue('') != '')))))
+             variables.target.metadata.?labels['app.bex.co/keyvalue-uid'].orValue('') != ''))))) ||
+        (variables.pod.priorityClassName == 'bex-background' &&
+         request.resource.resource == 'jobs' &&
+         variables.target.metadata.name.startsWith('img-') &&
+         variables.podMetadata.?labels['app.bex.co/component'].orValue('') == 'static-images')
       reason: Forbidden
-      message: operator-authored workloads may not set a priorityClassName; only datastore-owned workloads may run under bex-datastore
+      message: operator-authored workloads may not set a priorityClassName; only datastore-owned workloads may run under bex-datastore, and only a static site's image pass under bex-background
     - expression: >-
         request.operation == 'DELETE' ||
         (!variables.pod.?hostNetwork.orValue(false) &&

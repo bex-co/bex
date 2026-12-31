@@ -16,7 +16,8 @@ limitations under the License.
 
 // Command static-publish is the static-site publish Job's object-store step,
 // an entrypoint of the bex image: it stores a staged site, or copies a
-// retained publication in the store (internal/staticpublish, w37/m1138).
+// retained publication in the store (internal/staticpublish, w37/m1138). It
+// is the image pass Job's two store steps too (w8-routine/m1003).
 package main
 
 import (

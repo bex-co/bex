@@ -192,7 +192,8 @@ func servedPods(namespace string) []*corev1.Pod {
 }
 
 // buildPods is every Pod created in bex-build: a build's, from BuildKit or
-// kpack, a static site's publish and purge, and a build cache's purge.
+// kpack, a static site's publish, image pass and purge, and a build cache's
+// purge.
 func buildPods(workspace string) []*corev1.Pod {
 	GinkgoHelper()
 	const namespace = "bex-build"
@@ -285,7 +286,7 @@ var _ = Describe("Tenant Pod admission", func() {
 	It("keeps each Pod of a workspace, a build and the legacy namespace off its node and on the tenant pools, as mutation left it", func() {
 		const workspace = "tea-00000000000000000000"
 		admin, instead := podAdmissionServer("gitops/base/tenant-pod-admission.yaml", "gitops/base/datastore-priority.yaml",
-			"gitops/base/build-boundary.yaml", "opensandbox/gvisor-runtimeclass.yaml")
+			"gitops/base/background-priority.yaml", "gitops/base/build-boundary.yaml", "opensandbox/gvisor-runtimeclass.yaml")
 		// No Pod Security here, so that every refusal below is the policy's.
 		for name, regime := range map[string]string{workspace: "hosting", workspace + "-sandbox": "sandbox", "bex-system": ""} {
 			Expect(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"app.bex.co/regime": regime}}})).To(Succeed())

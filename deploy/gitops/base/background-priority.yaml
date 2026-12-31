@@ -1,0 +1,37 @@
+# bex-background — the PriorityClass of bex's own work that nobody waits for: a
+# static site's image pass, which makes the smaller forms of the images its
+# publish did not get to once the deploy is live (w8-routine/m1003,
+# docs/ADR029-static-sites.md § Images left). lego/operator/internal/publish
+# BackgroundPriorityClass names it.
+#
+# Such a Pod runs on the tenant pool beside customers' services, builds and
+# publishes, and must cost them no room:
+#
+# WHY VALUE -20: below every other Pod (0, and -1 for the rollout headroom
+# placeholder of tenant-headroom.yaml), so the scheduler takes its room for any
+# Pod that has none, and the kubelet evicts it first. Also below Cluster
+# Autoscaler's --expendable-pods-priority-cutoff default, -10: a Pod below that
+# never has a node added for it, and never keeps one from being removed.
+#
+# WHY preemptionPolicy Never: it takes only room that is free.
+#
+# Its Job counts a Pod that lost its room as no failure and starts another one
+# while its deadline lasts. operator-workload-admission.yaml admits the class on
+# such a Job alone: a customer's workload under it would be evicted at will.
+#
+# The operator does not create this class (it would need cluster-wide
+# PriorityClass write). GitOps applies it early, and scripts/mock-cluster.sh
+# applies this file on the local cluster. A Pod that names a missing class is
+# refused at admission, which leaves the images as published.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: bex-background
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+value: -20
+globalDefault: false
+preemptionPolicy: Never
+description: >-
+  bex's own work that nobody waits for, a static site's image pass. Every other
+  Pod takes its room, it takes no Pod's, and no node is added for it.

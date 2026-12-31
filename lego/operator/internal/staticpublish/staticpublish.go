@@ -15,13 +15,15 @@ limitations under the License.
 */
 
 // Package staticpublish is the static-site publish Job's object-store step
-// (w37/m1138, docs/ADR029-static-sites.md), cmd/static-publish in the bex
-// image.
+// (w37/m1138, docs/ADR029-static-sites.md), and two of the image pass's that
+// may follow it: cmd/static-publish in the bex image.
 // It replaces `aws s3 sync`, which stored a site ten files at a time behind
 // a Python start-up, and the rollback's download and re-upload of every byte.
 //
 //	static-publish upload -endpoint E -bucket B -prefix P -site DIR [-staged FIFO] [-variants DIR [-variants-running F]] [-termination-log F]
 //	static-publish copy   -endpoint E -bucket B -prefix P -source S [-termination-log F]
+//	static-publish fetch-left -endpoint E -bucket B -prefix P -site DIR
+//	static-publish store-late -endpoint E -bucket B -prefix P -variants DIR
 //
 // upload stores the staged site under the revision prefix P as the sync did:
 // every regular file, symlinks skipped, and every other key under P removed.
@@ -46,7 +48,11 @@ limitations under the License.
 // copy restores the retained publication S as the revision P, in the store:
 // each object is copied server-side, and its variants and manifest after it,
 // best effort. An empty or unreadable S fails in a fixed sentence on
-// -termination-log, as the fetch it replaces did.
+// -termination-log, as the fetch it replaces did. A copy that leaves images
+// without their forms says how many there (identity.ImagesLeftReport).
+//
+// fetch-left and store-late are the first and the last step of the pass over
+// the images a publish left (late.go, w8-routine/m1003).
 //
 // Credentials come from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and
 // AWS_SESSION_TOKEN, and the region from AWS_DEFAULT_REGION, all from the
@@ -87,46 +93,57 @@ func Main() int {
 
 // config is one run's arguments.
 type config struct {
-	endpoint, bucket, prefix                string
-	site, staged, variants, variantsRunning string // upload
-	source                                  string // copy
-	terminationLog                          string
+	endpoint, bucket, prefix string
+	site, variants           string // upload, fetch-left and store-late
+	staged, variantsRunning  string // upload
+	source                   string // copy
+	terminationLog           string
 }
 
 // run carries out one mode and returns the process's exit status: 0, 1 for a
 // store or site failure, 3 for an empty retained publication, and
 // stagesignal.NotStagedExit (4) for a site the staging step did not stage.
 func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
-	if len(args) == 0 || (args[0] != "upload" && args[0] != "copy") {
-		_, _ = fmt.Fprintln(stderr, "usage: static-publish upload|copy -endpoint E -bucket B -prefix P ...")
+	modes := map[string]struct {
+		do func(context.Context, *store, config, io.Writer) int
+		// complete reports whether c holds what the mode needs beside the store
+		// and the prefix.
+		complete func(c config) bool
+	}{
+		"upload":     {upload, func(c config) bool { return c.site != "" }},
+		"copy":       {restore, func(c config) bool { return strings.HasSuffix(c.source, "/") }},
+		"fetch-left": {fetchLeft, func(c config) bool { return c.site != "" }},
+		"store-late": {storeLate, func(c config) bool { return c.variants != "" }},
+	}
+	name := ""
+	if len(args) > 0 {
+		name = args[0]
+	}
+	mode, known := modes[name]
+	if !known {
+		_, _ = fmt.Fprintln(stderr, "usage: static-publish upload|copy|fetch-left|store-late -endpoint E -bucket B -prefix P ...")
 		return 1
 	}
-	mode := args[0]
-	flags := flag.NewFlagSet("static-publish "+mode, flag.ContinueOnError)
+	flags := flag.NewFlagSet("static-publish "+name, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var c config
 	flags.StringVar(&c.endpoint, "endpoint", "", "the store's endpoint URL")
 	flags.StringVar(&c.bucket, "bucket", "", "the static-site bucket")
 	flags.StringVar(&c.prefix, "prefix", "", "the revision's key prefix, ending in /")
-	flags.StringVar(&c.site, "site", "", "upload: the staged site")
+	flags.StringVar(&c.site, "site", "", "upload: the staged site; fetch-left: where the images are written")
 	flags.StringVar(&c.staged, "staged", "", "upload: the FIFO to make and wait on for the staging step beside the upload")
-	flags.StringVar(&c.variants, "variants", "", "upload: the variants step's output")
+	flags.StringVar(&c.variants, "variants", "", "upload: the variants step's output; store-late: the forms")
 	flags.StringVar(&c.variantsRunning, "variants-running", "", "upload: the file the variants step holds locked while it runs")
 	flags.StringVar(&c.source, "source", "", "copy: the retained publication's prefix, ending in /")
-	flags.StringVar(&c.terminationLog, "termination-log", "", "copy: where a failure's sentence is written; upload: where the files left out are listed")
+	flags.StringVar(&c.terminationLog, "termination-log", "", "copy: where a failure's sentence, or the number of images left, is written; upload: where the files left out are listed")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1
 	}
-	if c.endpoint == "" || c.bucket == "" || !strings.HasSuffix(c.prefix, "/") ||
-		(mode == "upload" && c.site == "") || (mode == "copy" && !strings.HasSuffix(c.source, "/")) {
-		_, _ = fmt.Fprintf(stderr, "static-publish %s: missing or malformed arguments\n", mode)
+	if c.endpoint == "" || c.bucket == "" || !strings.HasSuffix(c.prefix, "/") || !mode.complete(c) {
+		_, _ = fmt.Fprintf(stderr, "static-publish %s: missing or malformed arguments\n", name)
 		return 1
 	}
-	s := newStore(c.endpoint, c.bucket, getenv)
-	if mode == "upload" {
-		return upload(ctx, s, c, stderr)
-	}
-	return restore(ctx, s, c, stderr)
+	return mode.do(ctx, newStore(c.endpoint, c.bucket, getenv), c, stderr)
 }
 
 // store is the static-site bucket, with a bound on the requests in flight.

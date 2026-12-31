@@ -20,18 +20,17 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 )
 
 // testSite is the site newTestHandler serves.
@@ -40,8 +39,11 @@ var testSite = Site{AppID: appID, Revision: rev}
 // testManifestKey is the store key of the test site's manifest.
 var testManifestKey = testSite.manifestKey()
 
+// manifestHeader starts a manifest's decompressed bytes.
+const manifestHeader = "bex-static-manifest 1\n"
+
 // writeManifest is m gzipped, as the publish stores it.
-func writeManifest(t *testing.T, m *Manifest) []byte {
+func writeManifest(t *testing.T, m *staticmanifest.Manifest) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	if err := m.Write(&out); err != nil {
@@ -55,7 +57,7 @@ func writeManifest(t *testing.T, m *Manifest) []byte {
 // variant, each with its size.
 func manifestOf(t *testing.T, objs map[string]Object) []byte {
 	t.Helper()
-	var m Manifest
+	var m staticmanifest.Manifest
 	files, variants := testSite.revisionPrefix(), identity.StaticVariantPrefix(testSite.revisionPrefix())
 	for k, obj := range objs {
 		if rel, ok := strings.CutPrefix(k, files); ok {
@@ -222,7 +224,7 @@ func TestAManifestReadsOnlyTheStoredVariantsItLists(t *testing.T) {
 // A name the manifest lists that the store lacks (a variants upload that
 // failed part way) is asked of the store, and its miss cached as before.
 func TestAListedNameTheStoreLacksIsAnOrdinaryMiss(t *testing.T) {
-	var m Manifest
+	var m staticmanifest.Manifest
 	m.AddFile("index.html", 4)
 	m.AddFile("gone.css", 10)
 	h, origin := newTestHandler(t, Site{}, map[string]Object{key("index.html"): htmlFile("home"), testManifestKey: {Body: writeManifest(t, &m)}})
@@ -363,97 +365,13 @@ func TestADiskCacheKeepsTheManifestInMemory(t *testing.T) {
 	h.cache.mu.Lock()
 	e := h.cache.entries[testSite.cacheKeyOf(testManifestKey)]
 	h.cache.mu.Unlock()
-	if e == nil || e.obj.manifest == nil || e.file != "" || e.ram < entryOverhead+e.obj.manifest.charge() {
+	if e == nil || e.obj.manifest == nil || e.file != "" || e.ram < entryOverhead+e.obj.manifest.Charge() {
 		t.Fatalf("manifest entry = %+v, want it held in memory and charged", e)
 	}
 	if files := cacheFiles(t, dir); len(files) != 1 {
 		t.Errorf("cache files = %q, want index.html's alone", files)
 	}
 	assertStoreGets(t, origin, map[string]int{testManifestKey: 1, key("index.html"): 1})
-}
-
-// A manifest's charge covers the heap it holds.
-func TestTheManifestChargeCoversItsMemory(t *testing.T) {
-	var m Manifest
-	for i := range 20000 {
-		m.AddFile(fmt.Sprintf("docs/v%d/reference/section-%02d/page-%05d.html", i%5, i%40, i), int64(i*37))
-	}
-	gz := writeManifest(t, &m)
-	var ms runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&ms)
-	before := ms.HeapAlloc
-	parsed, err := parseManifest(t.Context(), gz, maxManifestBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime.GC()
-	runtime.ReadMemStats(&ms)
-	if held := int64(ms.HeapAlloc) - int64(before); held > parsed.charge() {
-		t.Fatalf("a manifest holds %d bytes of heap, more than the %d it is charged", held, parsed.charge())
-	}
-	runtime.KeepAlive(parsed)
-}
-
-// The manifest a publish writes is the one the server reads: each name it
-// added, file or variant, with its size, and no other, whatever the name
-// holds.
-func TestAManifestReadsBackWhatThePublishListed(t *testing.T) {
-	files := map[string]int64{
-		"index.html": 12, "a": 1, "a/b": 2, "ab": 3, "a b/naïve file.txt": 4, "line\nfeed.txt": 5,
-		"404.html": 0, "big.wasm": maxOriginObjectBytes + 1, "-dash": 6, "~tilde": 7,
-	}
-	var m Manifest
-	for name, size := range files {
-		m.AddFile("/"+name, size)
-	}
-	m.AddVariant(codingBrotli, "/big.wasm", 9_000_000)
-	m.AddVariant(codingGzip, "big.wasm", 11_000_000)
-	parsed, err := parseManifest(t.Context(), writeManifest(t, &m), maxManifestBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, size := range files {
-		if got, ok := parsed.size(manifestName("", "/"+name)); !ok || got != size {
-			t.Errorf("size(%q) = %d, %t; want %d", name, got, ok, size)
-		}
-	}
-	for coding, size := range map[string]int64{codingBrotli: 9_000_000, codingGzip: 11_000_000} {
-		if got, ok := parsed.size(manifestName(coding, "/big.wasm")); !ok || got != size {
-			t.Errorf("%s variant size = %d, %t; want %d", coding, got, ok, size)
-		}
-	}
-	for _, name := range []string{"", "/", "b", "a/", "a/b/c", "index.htm", "index.html\x00", "big.wasm.br", "/br/index.html", "br/big.wasm"} {
-		if got, ok := parsed.size(name); ok {
-			t.Errorf("size(%q) = %d, listed; want unlisted", name, got)
-		}
-	}
-}
-
-// The publish writes no manifest it cannot describe the site with.
-func TestAManifestThatCannotDescribeTheSiteIsNotWritten(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		add  func(*Manifest)
-	}{
-		{"a path that is not UTF-8", func(m *Manifest) { m.AddFile("caf\xe9.html", 1) }},
-		{"a NUL", func(m *Manifest) { m.AddFile("a\x00b", 1) }},
-		{"past its bound", func(m *Manifest) {
-			for i := range maxManifestBytes / 16 {
-				m.AddFile(fmt.Sprintf("%010d", i), 1)
-			}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var m Manifest
-			m.AddFile("index.html", 1)
-			tc.add(&m)
-			m.AddFile("later.html", 1)
-			if err := m.Write(io.Discard); !errors.Is(err, errNoManifest) {
-				t.Errorf("Write = %v, want errNoManifest", err)
-			}
-		})
-	}
 }
 
 // gzipped is text as a gzip stream.
@@ -470,71 +388,6 @@ func gzipped(t *testing.T, text string) []byte {
 	return out.Bytes()
 }
 
-// withISize is gz with its trailer's recorded size replaced by n.
-func withISize(gz []byte, n uint32) []byte {
-	out := bytes.Clone(gz)
-	binary.LittleEndian.PutUint32(out[len(out)-4:], n)
-	return out
-}
-
-// A manifest that is not exactly what a publish writes is refused, and one
-// past the budget is refused before a byte of it is decompressed.
-func TestParseManifestRefusesAnythingButAWellFormedManifest(t *testing.T) {
-	good := gzipped(t, manifestHeader+"a.html\x001\nb.html\x002\n")
-	bomb := gzipped(t, manifestHeader+strings.Repeat("a", 64<<20))
-	for _, tc := range []struct {
-		name string
-		gz   []byte
-		want error
-	}{
-		{"empty", nil, errManifestUnreadable},
-		{"truncated", append(bytes.Clone(good[:12]), good[len(good)-8:]...), errManifestUnreadable},
-		{"no header", gzipped(t, "a.html\x001\n"), errManifestUnreadable},
-		{"a later format", gzipped(t, "bex-static-manifest 2\na.html\x001\n"), errManifestUnreadable},
-		{"unsorted", gzipped(t, manifestHeader+"b.html\x001\na.html\x002\n"), errManifestUnreadable},
-		{"a name twice", gzipped(t, manifestHeader+"a.html\x001\na.html\x001\n"), errManifestUnreadable},
-		{"an empty name", gzipped(t, manifestHeader+"\x001\n"), errManifestUnreadable},
-		{"no size", gzipped(t, manifestHeader+"a.html\x00\n"), errManifestUnreadable},
-		{"a padded size", gzipped(t, manifestHeader+"a.html\x0001\n"), errManifestUnreadable},
-		{"a negative size", gzipped(t, manifestHeader+"a.html\x00-1\n"), errManifestUnreadable},
-		{"a size past int64", gzipped(t, manifestHeader+"a.html\x0099999999999999999999\n"), errManifestUnreadable},
-		{"no final line feed", gzipped(t, manifestHeader+"a.html\x001"), errManifestUnreadable},
-		{"a second gzip member", append(bytes.Clone(good), good...), errManifestUnreadable},
-		{"a trailer that understates", withISize(good, 10), errManifestUnreadable},
-		{"a trailer that overstates", withISize(good, uint32(len(manifestHeader)+64)), errManifestUnreadable},
-		{"a gzip bomb", bomb, errManifestTooLarge},
-		{"a gzip bomb that understates", withISize(bomb, 64), errManifestUnreadable},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if m, err := parseManifest(t.Context(), tc.gz, maxManifestBytes); !errors.Is(err, tc.want) {
-				t.Errorf("parseManifest = %v, %v; want %v", m, err, tc.want)
-			}
-		})
-	}
-	if _, err := parseManifest(t.Context(), good, 16); !errors.Is(err, errManifestTooLarge) {
-		t.Errorf("parseManifest over a 16-byte budget = %v, want errManifestTooLarge", err)
-	}
-	if m, err := parseManifest(t.Context(), good, maxManifestBytes); err != nil || len(m.starts) != 2 {
-		t.Errorf("parseManifest(well-formed) = %v, %v; want its two records", m, err)
-	}
-}
-
-// A manifest whose gzip trailer records more than the budget is refused
-// before a byte of it is decompressed, however much it would decompress to.
-func TestAGzipBombIsRefusedBeforeItIsDecompressed(t *testing.T) {
-	bomb := gzipped(t, manifestHeader+strings.Repeat("a", 64<<20))
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	_, err := parseManifest(t.Context(), bomb, maxManifestBytes)
-	runtime.ReadMemStats(&after)
-	if !errors.Is(err, errManifestTooLarge) {
-		t.Fatalf("parseManifest(bomb) = %v, want errManifestTooLarge", err)
-	}
-	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 1<<20 {
-		t.Errorf("parseManifest allocated %d bytes for a 64 MiB bomb, want it refused before decompressing", allocated)
-	}
-}
-
 // What a manifest decompresses into is reserved from its fetch's byte
 // budget first.
 func TestParseManifestReservesItsBytesFromTheFetch(t *testing.T) {
@@ -542,7 +395,7 @@ func TestParseManifestReservesItsBytesFromTheFetch(t *testing.T) {
 	gate := newFetchGate(1, 1024)
 	lease := gate.lease()
 	defer lease.release()
-	if _, err := parseManifest(withFetchLease(t.Context(), lease), gz, maxManifestBytes); !errors.Is(err, ErrOverloaded) {
+	if _, err := parseManifest(withFetchLease(t.Context(), lease), gz, staticmanifest.MaxBytes); !errors.Is(err, ErrOverloaded) {
 		t.Errorf("parseManifest past the fetch budget = %v, want ErrOverloaded", err)
 	}
 }

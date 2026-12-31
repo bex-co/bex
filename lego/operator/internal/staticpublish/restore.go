@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -71,7 +72,7 @@ func restore(ctx context.Context, s *store, c config, stderr io.Writer) int {
 	if err := s.remove(ctx, identity.StaticManifestKey(c.prefix)); err != nil {
 		return fail(1, restoreFailed, err)
 	}
-	if err := s.copyTree(ctx, c.source, c.prefix, source, ""); err != nil {
+	if err := s.copyTree(ctx, c.source, c.prefix, source); err != nil {
 		return fail(1, restoreFailed, err)
 	}
 	// The variants and the manifest are best effort, as the upload's: a
@@ -79,19 +80,47 @@ func restore(ctx context.Context, s *store, c config, stderr io.Writer) int {
 	// served identity.
 	from, to := identity.StaticVariantPrefix(c.source), identity.StaticVariantPrefix(c.prefix)
 	variants, err := s.list(ctx, from)
-	if err == nil {
-		err = s.copyTree(ctx, from, to, variants, identity.StaticManifestName)
-	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "static-publish: copy the variants: %v\n", err)
+		return 0
+	}
+	// The pass over the images the source's publish left stored its manifest
+	// last, so a source without it has them still to do, whether that pass was
+	// running, failed or never ran. Its first one says how many, read beside
+	// the copy, which someone waits for.
+	left := make(chan int, 1)
+	go func() {
+		_, listed := variants[from+identity.StaticManifestName]
+		_, late := variants[from+identity.StaticLateManifestName]
+		if !listed || late {
+			left <- 0
+			return
+		}
+		manifest, err := s.manifest(ctx, c.source)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "static-publish: read the images left: %v\n", err)
+		}
+		left <- len(imagesLeft(manifest))
+	}()
+	// Each manifest after what it lists.
+	err = s.copyTree(ctx, from, to, variants, identity.StaticLateManifestName, identity.StaticManifestName)
+	n := <-left
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "static-publish: copy the variants: %v\n", err)
+		return 0
+	}
+	if n > 0 && c.terminationLog != "" {
+		if err := os.WriteFile(c.terminationLog, []byte(identity.ImagesLeftReport(n)), 0o644); err != nil {
+			_, _ = fmt.Fprintf(stderr, "static-publish: report the images left: %v\n", err)
+		}
 	}
 	return 0
 }
 
 // copyTree makes the objects under to the objects under from: each copied in
-// the store, the one named last after every other, and every other key under
-// to removed.
-func (s *store) copyTree(ctx context.Context, from, to string, objects map[string]int64, last string) error {
+// the store, those named last after every other, in turn, and every other key
+// under to removed.
+func (s *store) copyTree(ctx context.Context, from, to string, objects map[string]int64, last ...string) error {
 	stored, err := s.list(ctx, to)
 	if err != nil {
 		return fmt.Errorf("list %s: %w", to, err)
@@ -102,7 +131,7 @@ func (s *store) copyTree(ctx context.Context, from, to string, objects map[strin
 	for key, size := range objects {
 		name := strings.TrimPrefix(key, from)
 		keep[to+name] = true
-		if last != "" && name == last {
+		if slices.Contains(last, name) {
 			continue
 		}
 		g.Go(func() error { return s.copyObject(gctx, key, to+name, size) })
@@ -110,9 +139,11 @@ func (s *store) copyTree(ctx context.Context, from, to string, objects map[strin
 	if err := g.Wait(); err != nil {
 		return err
 	}
-	if size, ok := objects[from+last]; last != "" && ok {
-		if err := s.copyObject(ctx, from+last, to+last, size); err != nil {
-			return err
+	for _, name := range last {
+		if size, ok := objects[from+name]; ok {
+			if err := s.copyObject(ctx, from+name, to+name, size); err != nil {
+				return err
+			}
 		}
 	}
 	return s.prune(ctx, stored, keep)

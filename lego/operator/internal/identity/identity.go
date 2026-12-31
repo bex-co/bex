@@ -179,6 +179,18 @@ func StaticManifestKey(revisionPrefix string) string {
 	return StaticVariantPrefix(revisionPrefix) + StaticManifestName
 }
 
+// StaticLateManifestName is the name of a revision's late manifest
+// (w8-routine/m1003, docs/ADR029-static-sites.md § Images left), beside the
+// first: the list of the image forms made after the publish, stored once they all
+// are. It sorts before their trees, so a listing of the prefix that finds it
+// goes on to find every form it names.
+const StaticLateManifestName = "late.gz"
+
+// StaticLateManifestKey is where the late manifest of a revision is stored.
+func StaticLateManifestKey(revisionPrefix string) string {
+	return StaticVariantPrefix(revisionPrefix) + StaticLateManifestName
+}
+
 // ServedStaticPrefix is the object-key prefix a published static revision is
 // served from: the one its publish recorded in status, else the bare
 // "<name>/<revision>/" of a site published before status recorded one
