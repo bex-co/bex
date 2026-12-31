@@ -4,10 +4,14 @@
 # mounted from an existing Secret and are never read or printed by this script.
 #
 # Required environment:
-#   PROOF_JOB               completed adversarial BuildKit Job in bex-build
-#   PROOF_APP               Running App produced by that Job
+#   PROOF_JOB               completed BuildKit Job of PROOF_APP in bex-build
+#   PROOF_APP               Running App built from scripts/fixtures/build-isolation
+#                           (rootDir) by an operator that signs what it builds
+#                           (BEX_TENANT_SIGNING_KEY_SECRET) and stores no S3
+#                           build cache; give it a cloneSecret, or the clone
+#                           token's check has nothing to find
 #   REGISTRY_AUTH_SECRET    build-namespace docker config (key config.json)
-#   OWN_IMAGE               image that credential may read
+#   OWN_IMAGE               PROOF_APP's signed image, which that credential may read
 #   OTHER_IMAGE             existing repository that credential must not read
 #   UNSIGNED_IMAGE          unsigned image in the tenant registry
 #   TAMPERED_IMAGE          signed tag whose manifest was replaced after signing
@@ -416,11 +420,12 @@ echo "==> m59 tenant-image admission"
 VWC_JSON="$(kubectl get validatingwebhookconfiguration bex-validating-webhook-configuration -o json)"
 assert_eq "webhook-failure-policy-fail" "$(yq -r '.webhooks[] | select(.name == "vpod.kb.io") | .failurePolicy' <<<"$VWC_JSON")" "Fail"
 assert_eq "webhook-selects-verified-pods" "$(yq -r '.webhooks[] | select(.name == "vpod.kb.io") | .objectSelector.matchLabels."app.bex.co/verify-image"' <<<"$VWC_JSON")" "enabled"
+# The two refusals below are the signature's only if the same Pod passes with a signed image.
+image=$OWN_IMAGE server_dry_run "allow-signed-tenant-image" "    app.bex.co/verify-image: enabled" allow
 image=$UNSIGNED_IMAGE server_dry_run "deny-unsigned-tenant-image" "    app.bex.co/verify-image: enabled" deny
 image=$TAMPERED_IMAGE server_dry_run "deny-tampered-tenant-image" "    app.bex.co/verify-image: enabled" deny
 image=busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0 \
   server_dry_run "exclude-unselected-platform-pod" "" allow
-pass "allow-signed-tenant-image [positive=adversarial-app-running]"
 
 echo "==> Results: $PASS passed, $FAIL failed"
 if [ "$FAIL" -ne 0 ]; then
