@@ -26,3 +26,12 @@ bex_ssh_public_ingress_addresses() {
     select(. != null and . != "")
   ' <<<"$response" | sort -u
 }
+
+# bex_ssh_known_hosts_match <known_hosts file> <SHA256 fingerprint>: succeed
+# only when the file holds at least one key and every key in it has that
+# fingerprint. The gateway serves one host key, and ssh trusts each line.
+bex_ssh_known_hosts_match() {
+  local observed
+  observed="$(ssh-keygen -lf "$1" 2>/dev/null | awk '{print $2}' | sort -u)" || return 1
+  [[ -n "$observed" && "$observed" == "$2" ]]
+}

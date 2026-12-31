@@ -51,14 +51,13 @@ if [[ -z "$edge_addresses" || "$dns_addresses" != "$edge_addresses" ]]; then
   exit 1
 fi
 
-actual="$(ssh-keyscan -T 10 -p 22 "$BEX_SSH_HOST" 2>/dev/null | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' | sort -u || true)"
-if [[ -z "$actual" || "$actual" != "$expected" ]]; then
+if ! bex_ssh_known_hosts_match <(ssh-keyscan -T 10 -p 22 "$BEX_SSH_HOST" 2>/dev/null) "$expected"; then
   echo "refusing activation: public host fingerprint does not match the stable gateway key" >&2
   exit 1
 fi
 
 if [[ "$mode" == "--check" ]]; then
-  echo "PASS app SSH activation preflight host=$BEX_SSH_HOST fingerprint=$actual"
+  echo "PASS app SSH activation preflight host=$BEX_SSH_HOST fingerprint=$expected"
   exit 0
 fi
 
@@ -66,4 +65,4 @@ kubectl -n "$namespace" create configmap bex-ssh --from-literal=host="$BEX_SSH_H
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$namespace" rollout restart deployment/bex-api >/dev/null
 kubectl -n "$namespace" rollout status deployment/bex-api --timeout=180s >/dev/null
-echo "activated app SSH host=$BEX_SSH_HOST fingerprint=$actual"
+echo "activated app SSH host=$BEX_SSH_HOST fingerprint=$expected"

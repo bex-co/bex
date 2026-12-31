@@ -12,6 +12,10 @@ set -euo pipefail
 # intentionally out of band because the acceptance token must not be able to
 # manufacture its own weaker workspace role or foreign workspace.
 
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/ssh-edge.sh
+source "$repo_root/scripts/lib/ssh-edge.sh"
+
 fail() {
   echo "FAIL $*" >&2
   exit 1
@@ -37,7 +41,6 @@ fi
 
 api="${BEX_API_URL%/}"
 private_key="$BEX_SSH_VERIFY_PRIVATE_KEY_FILE"
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 real_ssh="$(command -v ssh)"
 public_key="$(ssh-keygen -y -f "$private_key")"
 fingerprint="$(printf '%s\n' "$public_key" | ssh-keygen -lf - | awk '{print $2}')"
@@ -160,9 +163,8 @@ specific_address="$instance_id@$host"
 echo "resolved service id=$service_id and Ready instance id=$instance_id"
 
 ssh-keyscan -T 10 -p 22 "$host" >"$tmp/known_hosts" 2>/dev/null
-observed_host_fingerprint="$(ssh-keygen -lf "$tmp/known_hosts" | awk 'NR == 1 {print $2}')"
-[[ "$observed_host_fingerprint" == "$BEX_SSH_EXPECTED_HOST_FINGERPRINT" ]] || fail "public host fingerprint mismatch"
-echo "PASS public TCP/22 host fingerprint=$observed_host_fingerprint"
+bex_ssh_known_hosts_match "$tmp/known_hosts" "$BEX_SSH_EXPECTED_HOST_FINGERPRINT" || fail "public host fingerprint mismatch"
+echo "PASS public TCP/22 host fingerprint=$BEX_SSH_EXPECTED_HOST_FINGERPRINT"
 
 ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
   -o "UserKnownHostsFile=$tmp/known_hosts" -o IdentitiesOnly=yes)
@@ -198,7 +200,7 @@ if ! pty_probe_output="$(
     BEX_TEST_SSH_PUBLIC_ADDR="$host:22" \
       BEX_TEST_SSH_PUBLIC_USER="$instance_id" \
       BEX_TEST_SSH_PRIVATE_KEY_FILE="$private_key" \
-      BEX_TEST_SSH_HOST_FINGERPRINT="$observed_host_fingerprint" \
+      BEX_TEST_SSH_HOST_FINGERPRINT="$BEX_SSH_EXPECTED_HOST_FINGERPRINT" \
       go test ./internal/sshgateway/nativessh -run '^TestPublicGatewayPTYResize$' -count=1 2>&1
 )"; then
   printf '%s\n' "$pty_probe_output" >&2
