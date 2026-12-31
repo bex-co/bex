@@ -171,10 +171,14 @@ func NewDockerHubResolver() *DockerHubResolver {
 
 const maxTokenBytes = 64 << 10
 
-// ResolveTag implements ExactImageResolver.
+// ResolveTag implements ExactImageResolver. It asks Docker Hub only for a tag
+// bex pins no digest of (shippedDigest).
 func (d *DockerHubResolver) ResolveTag(ctx context.Context, repo, tag string) (string, bool, error) {
 	if !exactRepos[repo] || !tagPattern.MatchString(tag) {
 		return "", false, fmt.Errorf("%s:%s is not a reviewed runtime image tag", repo, tag)
+	}
+	if digest := shippedDigest(repo, tag); digest != "" {
+		return digest, true, nil
 	}
 	token, err := d.token(ctx, repo)
 	if err != nil {
@@ -309,6 +313,9 @@ const (
 func (d *DockerHubResolver) ListTags(ctx context.Context, repo, prefix string) ([]string, error) {
 	if !exactRepos[repo] || !tagPattern.MatchString(prefix) {
 		return nil, fmt.Errorf("%s:%s is not a reviewed runtime image tag prefix", repo, prefix)
+	}
+	if tags := shippedBuilds(repo, prefix); tags != nil {
+		return tags, nil
 	}
 	path := repoPath(repo)
 	var tags []string

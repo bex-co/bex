@@ -33,9 +33,13 @@ import (
 // before its first step. The images are pinned by digest, so what they hold
 // never changes, and it ships here in place of being asked again.
 //
-// toolchain-freshness.py's native-images writes the file from the registry,
-// checked against each digest, and native-images --check compares the two
-// weekly.
+// Render's default for the day a service was created is pinned here too where
+// it is not its line's reviewed patch, so no build looks a default's tag up
+// (shippedDigest).
+//
+// The images are those toolchain-freshness.json pins. toolchain-freshness.py's
+// native-images writes the file from the registry, checked against each digest,
+// and native-images --check compares the two weekly.
 //
 //go:embed native-images.json
 var nativeImagesJSON []byte
@@ -48,19 +52,25 @@ type nativeImage struct {
 	History []string `json:"history"`
 }
 
-// nativeImages is nativeImagesJSON by digest.
-var nativeImages = sync.OnceValue(func() map[string]nativeImage {
+// nativeImageTable is nativeImagesJSON by digest, and the digests by
+// repo:tag.
+type nativeImageTable struct {
+	byDigest map[string]nativeImage
+	digests  map[string]string
+}
+
+var nativeImages = sync.OnceValue(func() nativeImageTable {
 	var images []nativeImage
 	if err := json.Unmarshal(nativeImagesJSON, &images); err != nil {
 		// It is part of the binary, and TestReviewedImagesShipTheirMetadata reads it.
 		panic(fmt.Sprintf("native-images.json: %v", err))
 	}
-	byDigest := make(map[string]nativeImage, len(images))
+	table := nativeImageTable{map[string]nativeImage{}, map[string]string{}}
 	for _, image := range images {
-		_, digest, _ := strings.Cut(image.Image, "@")
-		byDigest[digest] = image
+		ref, digest, _ := strings.Cut(image.Image, "@")
+		table.byDigest[digest], table.digests[ref] = image, digest
 	}
-	return byDigest
+	return table
 })
 
 // shippedImage is what the image of digest holds, false when the binary does
@@ -70,6 +80,28 @@ func shippedImage(digest string) (nativeImage, bool) {
 	if registry.HostingPlatform() != registry.DefaultPlatform {
 		return nativeImage{}, false
 	}
-	image, ok := nativeImages()[digest]
+	image, ok := nativeImages().byDigest[digest]
 	return image, ok
+}
+
+// shippedDigest is the reviewed digest of repo:tag, "" when bex pins none. A
+// service that names the version of a pinned default gets the same image.
+func shippedDigest(repo, tag string) string { return nativeImages().digests[repo+":"+tag] }
+
+// shippedBuilds are the tags with prefix that bex pins of one release's builds.
+// hexpm publishes a release again under a new tag for each Debian date, and
+// every listing asked of it names one release (pinErlangVersion,
+// commonBookwormOTP), so a pinned build settles the listing. Any other
+// repository's tags are releases, whose newest only the registry knows.
+func shippedBuilds(repo, prefix string) []string {
+	if repo != hexpmElixirRepo && repo != hexpmErlangRepo {
+		return nil
+	}
+	var tags []string
+	for ref := range nativeImages().digests {
+		if tag, ok := strings.CutPrefix(ref, repo+":"); ok && strings.HasPrefix(tag, prefix) {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
 }

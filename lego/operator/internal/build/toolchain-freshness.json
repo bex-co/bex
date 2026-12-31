@@ -711,6 +711,171 @@
       "files": [
         "lego/operator/internal/build/nativebases.go"
       ]
+    },
+    {
+      "id": "native-node-24-22-1",
+      "kind": "native-base",
+      "upstream": "docker.io/library/node:24.22.1-bookworm",
+      "committed": "node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub node:24.22.1-bookworm, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Node.js for services created from 2026-10-21 to 2026-12-08",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-python-3-14-3",
+      "kind": "native-base",
+      "upstream": "docker.io/library/python:3.14.3-bookworm",
+      "committed": "python:3.14.3-bookworm@sha256:084a6aca614be8c886f856f671010adeb3658b1bf64b76bbcb81eeca28bf46e0",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub python:3.14.3-bookworm, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Python for services created from 2026-02-11 to 2026-10-11",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-python-3-14-8",
+      "kind": "native-base",
+      "upstream": "docker.io/library/python:3.14.8-bookworm",
+      "committed": "python:3.14.8-bookworm@sha256:d971782704801eedcce987f5a3aa473500e255094e86400e2078a74652973b74",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub python:3.14.8-bookworm, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Python for services created from 2026-10-12 to 2026-11-02",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-ruby-3-4-4",
+      "kind": "native-base",
+      "upstream": "docker.io/library/ruby:3.4.4-bookworm",
+      "committed": "ruby:3.4.4-bookworm@sha256:f7ab76e2c36ab406ebc36aeba20624b26a8fae7c2998acabbe9662e2a73f00f3",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub ruby:3.4.4-bookworm, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Ruby for services created from 2025-06-12 to 2026-11-02",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-ruby-3-4-12",
+      "kind": "native-base",
+      "upstream": "docker.io/library/ruby:3.4.12-bookworm",
+      "committed": "ruby:3.4.12-bookworm@sha256:d7c312a48736dd291d7ce043c847f04dfde9bdf7334491ca6a545a4a184395be",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub ruby:3.4.12-bookworm, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Ruby for services created from 2026-11-03 to 2026-11-18",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-erlang-28-0-2",
+      "kind": "native-base",
+      "upstream": "docker.io/library/erlang:28.0.2.0",
+      "committed": "erlang:28.0.2.0@sha256:bf9213a78489130ebb37e2553a77bfaaa1d40eddfe4510889c3c8efefadeb8f3",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub erlang:28.0.2.0, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): the Erlang/OTP of Render's default Elixir since 2025-06-12",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-elixir-1-18-4",
+      "kind": "native-base",
+      "upstream": "docker.io/hexpm/elixir:1.18.4-erlang-28.0.2-debian-trixie-20260610",
+      "committed": "hexpm/elixir:1.18.4-erlang-28.0.2-debian-trixie-20260610@sha256:72349e8bd3937d66caa265e774d06e464d27cc2de484f549065fb2abac4c9f73",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub hexpm/elixir:1.18.4-erlang-28.0.2-debian-trixie-20260610, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Elixir since 2025-06-12, built on its default Erlang/OTP; the newest of hexpm's Debian builds of the pair",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-bun-1-1-0",
+      "kind": "native-base",
+      "upstream": "docker.io/oven/bun:1.1.0",
+      "committed": "oven/bun:1.1.0@sha256:5707c7133c2aed32f30c8c2ba08d11a3b7c10609209c34e2b5f634a2da327886",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub oven/bun:1.1.0, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Bun for services created before 2025-08-18",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-bun-1-2-20",
+      "kind": "native-base",
+      "upstream": "docker.io/oven/bun:1.2.20",
+      "committed": "oven/bun:1.2.20@sha256:78f46b81b82d767ee8d729411f6f95089a403c21f17c20a5789df00263d7c5b5",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub oven/bun:1.2.20, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Bun for services created from 2025-08-18 to 2025-12-07",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-bun-1-3-4",
+      "kind": "native-base",
+      "upstream": "docker.io/oven/bun:1.3.4",
+      "committed": "oven/bun:1.3.4@sha256:7608db4aeb44f1fe8169cc8ec7055376b3013557b106407ccf092b00e426407d",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub oven/bun:1.3.4, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Bun for services created from 2025-12-08 to 2026-07-15",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-bun-1-4-2",
+      "kind": "native-base",
+      "upstream": "docker.io/oven/bun:1.4.2",
+      "committed": "oven/bun:1.4.2@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub oven/bun:1.4.2, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Bun for services created from 2026-09-09 to 2026-10-11",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-bun-1-4-3",
+      "kind": "native-base",
+      "upstream": "docker.io/oven/bun:1.4.3",
+      "committed": "oven/bun:1.4.3@sha256:ec06c3b6cea04192ae6770c434f668ca41d343ad19fa6472216c7b48be39c598",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub oven/bun:1.4.3, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Bun for services created from 2026-10-12 to 2026-10-21",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-bun-1-4-4",
+      "kind": "native-base",
+      "upstream": "docker.io/oven/bun:1.4.4",
+      "committed": "oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub oven/bun:1.4.4, the digest the tag had on 2026-12-31, when every build still looked it up (w8-routine/m1004): Render's default Bun for services created from 2026-10-22 to 2026-11-19",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-erlang-28-5-0-11",
+      "kind": "native-base",
+      "upstream": "docker.io/hexpm/erlang:28.5.0.11-debian-bookworm-20261218",
+      "committed": "hexpm/erlang:28.5.0.11-debian-bookworm-20261218@sha256:2fe287ed775b9c7b3f00a4b6a6ac3ee4f0f41e4cc607f94d8aac2e88fe69fa3b",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub hexpm/erlang:28.5.0.11-debian-bookworm-20261218, hexpm's newest Bookworm build of the Elixir 1.18 and 1.19 lines' Erlang/OTP on 2026-12-31, when every build still looked it up (w8-routine/m1004): their images are Debian trixie, and the common base is Bookworm. It moves with those images' OTP_VERSION",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-erlang-29-2-1",
+      "kind": "native-base",
+      "upstream": "docker.io/hexpm/erlang:29.2.1-debian-bookworm-20261218",
+      "committed": "hexpm/erlang:29.2.1-debian-bookworm-20261218@sha256:1cff2571a82356a33f7abc21f11948474a900751607666e94ed00aac2585b63f",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub hexpm/erlang:29.2.1-debian-bookworm-20261218, hexpm's newest Bookworm build of the Elixir 1.20 line's Erlang/OTP on 2026-12-31, when every build still looked it up (w8-routine/m1004): their images are Debian trixie, and the common base is Bookworm. It moves with those images' OTP_VERSION",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
     }
   ]
 }

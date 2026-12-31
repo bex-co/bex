@@ -537,6 +537,7 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 root = Path(sys.argv[2])
 os.environ["FRESHNESS_ROOT"] = str(root)
+os.environ.pop("FRESHNESS_INVENTORY", None)
 blobs, asked = {}, []
 def blob(value):
     body = json.dumps(value).encode()
@@ -553,10 +554,14 @@ def http_bytes(url, headers=None):
 m.http_bytes = http_bytes
 old, new = "node:24-bookworm@" + image("24.1.0"), "node:24-bookworm@" + image("24.2.0")
 line, exact = "golang:1.27-bookworm@" + image("1.27.5"), "node:24.0.1-bookworm@" + image("24.0.1")
+entries = {"other": ("docker.io/oven/tool:1", "oven/tool:1@" + new[-71:]), "line": ("docker.io/library/golang:1.27-bookworm", line),
+           "exact": ("docker.io/library/node:24.0.1-bookworm", exact)}
 def pin(node):
-    for rel, text in zip(m.NATIVE_IMAGE_SITES, (f'"{node}" "oven/bun:1@{new[-71:]}"', f'"{line}"', f'"{exact}": "x"'), strict=True):
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text)
+    pins = entries | {"cnb-builder": ("docker.io/library/node:24-bookworm", node)}
+    m.inventory_path(None).parent.mkdir(parents=True, exist_ok=True)
+    m.inventory_path(None).write_text(json.dumps({"schema": m.SCHEMA, "images": [
+        {"id": ident, "kind": "native-base", "upstream": upstream, "committed": committed, "resolved_at": "2026-08-18T00:00:00Z",
+         "source": "fixture", "files": ["lego/x"]} for ident, (upstream, committed) in pins.items()]}))
 pin(old)
 m.main(["x", "native-images"])
 written = json.loads(m.native_images_path().read_text())
@@ -588,6 +593,78 @@ PY
   echo "ok: native-images writes, prunes and checks what the runtime images hold"
 else
   echo "FAIL: native-images — $native_out" >&2
+  fails=$((fails + 1))
+fi
+
+# Every Docker Hub image lego/ pins has a copy in bex's package under its own
+# digest: --check names a pin without one, and --publish has skopeo make it, from
+# the mirror first, and passes only once it can be pulled with no credential.
+mkdir -p "$tmp/copies/bin"
+cat >"$tmp/copies/bin/skopeo" <<'SH'
+#!/bin/sh
+echo "$*" >>"$COPIES/skopeo.log"
+case "$*" in *mirror.gcr.io/oven/bun*) exit 1 ;; esac
+for target; do :; done
+[ -e "$COPIES/broken" ] || echo "$target" >>"$COPIES/published"
+SH
+chmod +x "$tmp/copies/bin/skopeo"
+if copies_out="$(COPIES="$tmp/copies" PATH="$tmp/copies/bin:$PATH" python3 - "$here/lib/toolchain-freshness.py" "$tmp/copies" <<'PY' 2>&1
+import importlib.util, json, os, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("freshness", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+root = Path(sys.argv[2])
+os.environ["FRESHNESS_INVENTORY"] = str(root / "inv.json")
+d = lambda c: "sha256:" + c * 64
+def pin(ident, kind, name, digest, file="lego/x"):
+    return {"id": ident, "kind": kind, "upstream": name.split("@")[0], "committed": name.split("/", 1)[1].removeprefix("library/") + "@" + digest,
+            "resolved_at": "2026-08-18T00:00:00Z", "source": "fixture", "files": [file]}
+(root / "inv.json").write_text(json.dumps({"schema": m.SCHEMA, "images": [
+    pin("cnb-builder", "builder", "docker.io/example/builder:latest", d("a")),
+    pin("node", "native-base", "docker.io/library/node:24-bookworm", d("b")),
+    pin("bun", "native-base", "docker.io/oven/bun:1.5", d("c")),
+    pin("skopeo", "helper", "quay.io/skopeo/stable:v1", d("d")),
+    pin("ours", "native-base", "ghcr.io/bex-co/bex-cnb-run:x", d("e")),
+    pin("recipe", "native-base", "docker.io/library/buildpack-deps:bookworm", d("f"), "deploy/x")]}))
+node, bun = "node:24-bookworm@" + d("b"), "oven/bun:1.5@" + d("c")
+copy = {node: "ghcr.io/bex-co/bex-cnb-run:node-24-bookworm-" + "b" * 12, bun: "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.5-" + "c" * 12}
+assert {i: m.copy_of(i) for i in copy} == {i: c + "@" + i.split("@")[1] for i, c in copy.items()}, m.copy_of(bun)
+m.http_json = lambda url, headers=None: {"token": "anon"}
+def http_digest(url, headers):
+    assert url.startswith("https://ghcr.io/v2/bex-co/bex-cnb-run/manifests/sha256:") and headers["Authorization"] == "Bearer anon", url
+    published = (root / "published").read_text() if (root / "published").exists() else ""
+    digest = url.rsplit("/", 1)[1]
+    if digest[7:19] not in published:
+        raise m.NotFound(url)
+    return digest
+m.http_digest = http_digest
+def refused(*args):
+    try:
+        m.main(["x", "copies", *args])
+    except SystemExit:
+        return True
+    return False
+assert refused("--check") and not (root / "skopeo.log").exists()
+(root / "broken").touch()
+assert refused("--publish", node), "a copy that cannot be pulled passed"
+(root / "broken").unlink()
+for bad in ("node:24-bookworm", "node@" + d("b"), "--all", "ghcr.io/x:y@sha256:short"):
+    assert refused("--publish", bad), bad
+(root / "skopeo.log").unlink()
+m.main(["x", "copies", "--publish"])
+log = sorted((root / "skopeo.log").read_text().splitlines())
+want = [f"copy --all --preserve-digests --retry-times 3 --quiet docker://{source}@{image.split('@')[1]} docker://{copy[image]}"
+        for source, image in (("mirror.gcr.io/library/node", node), ("mirror.gcr.io/oven/bun", bun), ("docker.io/oven/bun", bun))]
+assert log == sorted(want), log
+m.main(["x", "copies", "--check"])
+m.main(["x", "copies", "--publish"])
+assert len((root / "skopeo.log").read_text().splitlines()) == 3, "copied again"
+PY
+)"; then
+  echo "ok: copies checks and publishes bex's own copy of each Docker Hub pin"
+else
+  echo "FAIL: copies — $copies_out" >&2
   fails=$((fails + 1))
 fi
 
@@ -967,7 +1044,8 @@ assert_stdout "the issue says rust-line-bump.yml moves the Rust pin" \
 
 # Each bump workflow is the one writer for its line: main-only, no secret,
 # contents:write on the commit job alone, which runs no test and pushes only
-# after both smoke builds and the test job pass. Both files are named in full:
+# after both smoke builds and the test job pass and bex's copy of the image is
+# there. Both files are named in full:
 # a push that changes one runs this test (run_tests.py's BY_READS).
 for bump_wf in "$root/.github/workflows/go-line-bump.yml" "$root/.github/workflows/rust-line-bump.yml"; do
 line="$(basename "$bump_wf" -line-bump.yml)"
@@ -985,11 +1063,16 @@ if writers != ["bump"]:
     problems.append(f"contents: write on {writers}, want the bump job alone")
 for job in jobs:
     name = job.split(":", 1)[0]
-    if "github.ref == 'refs/heads/main'" not in job and name in ("plan", "bump"):
+    if "github.ref == 'refs/heads/main'" not in job and name in ("plan", "copy", "bump"):
         problems.append(f"{name} is not main-only")
 bump = next((job for job in jobs if job.startswith("bump:")), "")
-if "needs: [plan, smoke-arm64, smoke-amd64, test]" not in bump:
-    problems.append("bump must need plan, both smoke builds and the test job")
+copy = next((job for job in jobs if job.startswith("copy:")), "")
+if "needs: [plan, smoke-arm64, smoke-amd64, test]" not in copy or "needs: [plan, test, copy]" not in bump:
+    problems.append("copy must need plan, both smoke builds and the test job, and bump must need copy")
+if 'toolchain-freshness.py copies --publish "$IMAGE"' not in copy or "IMAGE: ${{ needs.plan.outputs.image }}" not in copy:
+    problems.append("copy must publish bex's copy of the image the plan pins")
+if [job.split(":", 1)[0] for job in jobs if "packages: write" in job] != ["copy"]:
+    problems.append("only copy may write packages")
 order = [bump.find(s) for s in (f"{line}-apply", '!= "$TESTED"', "bash scripts/ops/push-main.sh")]
 if -1 in order or order != sorted(order):
     problems.append("bump must apply, compare with what the test job tested, then push")

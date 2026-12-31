@@ -10,11 +10,12 @@ name: Rust line bump
 # The test job rewrites the line's version and digest (the line stays "1" on
 # rust:1-bookworm), its inventory entry and what native-images.json says the
 # image holds, and runs the inventory validation, the image digest-pin guard and
-# the operator's build package tests. The bump
-# job, the only one that may write, then makes the same change itself and
-# pushes it to main. deploy.yml picks it up like any deployable commit
-# and runs every suite before production gets it. A new digest with the same
-# Rust (a Debian rebuild) stays a reviewed change through
+# the operator's build package tests. The copy job puts the image in bex's own
+# package, where builds pull it from. The bump job, the only one that may write
+# to the repository, then makes the same change itself and pushes it to main.
+# deploy.yml picks it up like any deployable commit and runs every suite before
+# production gets it. A new digest with the same Rust (a Debian rebuild) stays a
+# reviewed change through
 # build-toolchain-freshness.yml. Public registry metadata and github.token
 # only.
 
@@ -148,8 +149,37 @@ jobs:
           bash scripts/image-pin-validate.sh
           cd lego/operator && go test ./internal/build/
 
-  bump:
+  # A build pulls the image from bex's own copy, so the pin moves only once
+  # that is there (native-image-copies.yml).
+  copy:
     needs: [plan, smoke-arm64, smoke-amd64, test]
+    if: github.ref == 'refs/heads/main' && needs.test.outputs.diff != ''
+    permissions:
+      contents: read
+      packages: write
+    # Has skopeo.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Takes no file from a cache another job wrote (github-actions-validate.sh
+    # check 18).
+    cache-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Copy the image to bex's package
+        env:
+          IMAGE: ${{ needs.plan.outputs.image }}
+        run: python3 scripts/lib/toolchain-freshness.py copies --publish "$IMAGE"
+
+  bump:
+    needs: [plan, test, copy]
     if: github.ref == 'refs/heads/main' && needs.test.outputs.diff != ''
     permissions:
       contents: write

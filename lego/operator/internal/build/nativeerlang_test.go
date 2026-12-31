@@ -373,8 +373,9 @@ func TestDockerHubResolverListsTagsByPrefix(t *testing.T) {
 // built is passed over, and a failed listing stays a lookup failure.
 func TestExactErlangCandidatesComeFromTheOfficialRepository(t *testing.T) {
 	const official = "28.0."
-	const missing = "1.18.4-erlang-28.0.3-debian-"
-	const built = "1.18.4-erlang-28.0.2-debian-"
+	// A pair bex pins no build of, so every question is asked.
+	const missing = "1.18.5-erlang-28.0.3-debian-"
+	const built = "1.18.5-erlang-28.0.1-debian-"
 	const selected = built + "bookworm-20260824"
 	for _, failed := range []string{"", official, built} {
 		name := "complete lookup"
@@ -396,7 +397,7 @@ func TestExactErlangCandidatesComeFromTheOfficialRepository(t *testing.T) {
 					}
 					switch search {
 					case official:
-						names = []string{"28.0", "28.0.0", "28.0.0.0", "28.0.2", "28.0.2.0", "28.0.2.0-slim", "28.0.3.0", "28.0.10.0-alpine"}
+						names = []string{"28.0", "28.0.0", "28.0.0.0", "28.0.1", "28.0.1.0", "28.0.1.0-slim", "28.0.3.0", "28.0.10.0-alpine"}
 					case missing:
 					case built:
 						names = []string{built + "bookworm-20260610", selected, selected + "-slim", built + "trixie-20260610"}
@@ -412,7 +413,7 @@ func TestExactErlangCandidatesComeFromTheOfficialRepository(t *testing.T) {
 					must(t, json.NewEncoder(w).Encode(map[string]any{"results": results}))
 				case "/token":
 					must(t, json.NewEncoder(w).Encode(map[string]string{"token": "public-test-token"}))
-				case "/v2/library/erlang/manifests/28.0.2.0":
+				case "/v2/library/erlang/manifests/28.0.1.0":
 					heads <- r.URL.Path
 					w.Header().Set("Docker-Content-Digest", exactDigest)
 				case "/v2/hexpm/elixir/manifests/" + selected:
@@ -425,7 +426,7 @@ func TestExactErlangCandidatesComeFromTheOfficialRepository(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			resolver := &DockerHubResolver{Client: server.Client(), AuthURL: server.URL + "/token", RegistryURL: server.URL, HubURL: server.URL}
-			choice, err := pinErlangVersion(t.Context(), resolver, NativeChoice{Exact: "1.18.4", erlang: "28.0", Source: "ERLANG_VERSION=28.0"})
+			choice, err := pinErlangVersion(t.Context(), resolver, NativeChoice{Exact: "1.18.5", erlang: "28.0", Source: "ERLANG_VERSION=28.0"})
 			if failed != "" {
 				var unsupported *UnsupportedVersionError
 				if err == nil || errors.As(err, &unsupported) || !strings.Contains(err.Error(), "tag listing answered 503") || choice.Image != "" || len(heads) != 0 {
@@ -434,7 +435,7 @@ func TestExactErlangCandidatesComeFromTheOfficialRepository(t *testing.T) {
 				return
 			}
 			must(t, err)
-			if choice.otp != "28.0.2" || choice.Image != "erlang:28.0.2.0@"+exactDigest || choice.elixirImage != hexpmElixirRepo+":"+selected+"@"+otherDigest {
+			if choice.otp != "28.0.1" || choice.Image != "erlang:28.0.1.0@"+exactDigest || choice.elixirImage != hexpmElixirRepo+":"+selected+"@"+otherDigest {
 				t.Fatalf("lookup changed the newest shared OTP/build selection: %+v", choice)
 			}
 			if len(queries) != 3 || <-queries != official || <-queries != missing || <-queries != built || len(heads) != 2 {

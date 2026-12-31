@@ -1,0 +1,64 @@
+name: native image copies (Docker Hub → ghcr.io)
+
+# Keeps bex's own copy of every Docker Hub image a build uses under a pin of
+# ours (docs/ADR060 D7, w8-routine/m1004). Docker Hub counts anonymous pulls by
+# address, and every workspace's builds leave through the same few, so one
+# workspace's builds could use up the quota for all. The copies are in the
+# public package the common base is in: a new package starts private, and a
+# build pulls without a credential. Each has every platform and its upstream's
+# digest, under a tag of its own that never moves.
+#
+# A pin may only name a copy that exists. So a pin that moves by hand is
+# copied first, from this workflow with `image`, and native-images refuses to
+# write the pin's entry before that. go-line-bump.yml and rust-line-bump.yml
+# copy the image they pin themselves. A push that changes the inventory makes
+# whatever copy is still missing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "lego/operator/internal/build/toolchain-freshness.json"
+      - ".github/workflows/native-image-copies.yml"
+  workflow_dispatch:
+    inputs:
+      image:
+        description: One image to copy, as name:tag@sha256:<digest>; every pinned one without it
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-image-copies
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    # Has skopeo.
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    # Takes no file from a cache another job wrote (github-actions-validate.sh
+    # check 18).
+    cache-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts
+            lego/operator/internal/build
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Copy what bex's package lacks
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: python3 scripts/lib/toolchain-freshness.py copies --publish ${IMAGE:+"$IMAGE"}

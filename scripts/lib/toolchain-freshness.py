@@ -14,12 +14,14 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -492,15 +494,14 @@ def line_version_mismatches(images: list[dict], fields: dict[str, dict[str, str 
     return mismatches
 
 
-# native-images.json holds what the operator reads of each runtime image a
-# reviewed pin names: the environment and the build history of its linux/amd64
+# native-images.json holds what the operator reads of each runtime image the
+# inventory pins: the environment and the build history of its linux/amd64
 # config. The images are pinned by digest, so neither ever changes, and a
 # customer's build asks no registry for them (w8-routine/m1004). go-apply and
 # rust-apply move their image's entry with its pin; native-images writes the
 # entry of any other new pin, and TestReviewedImagesShipTheirMetadata names it.
 NATIVE_IMAGES = "native-images.json"
-NATIVE_IMAGE_SITES = (*LINE_VERSION_SITES, "lego/operator/internal/build/nativebases.go")
-NATIVE_IMAGE_RE = re.compile(r'"((?:elixir|golang|node|python|ruby|rust):[A-Za-z0-9._-]+@sha256:[a-f0-9]{64})"')
+NATIVE_IMAGE_REPOS = frozenset({*IMAGE_VERSION_KEYS, "library/golang", "library/erlang", "hexpm/elixir", "hexpm/erlang"})
 
 
 def native_images_path() -> Path:
@@ -508,8 +509,8 @@ def native_images_path() -> Path:
 
 
 def pinned_native_images() -> set[str]:
-    return {image for rel in NATIVE_IMAGE_SITES
-            for image in NATIVE_IMAGE_RE.findall((repo_root() / rel).read_text(encoding="utf-8"))}
+    return {image["committed"] for image in load_inventory(inventory_path(None))["images"]
+            if parse_upstream(image["upstream"])[:2] in {("docker.io", repo) for repo in NATIVE_IMAGE_REPOS}}
 
 
 def native_image(image: str) -> dict:
@@ -548,6 +549,76 @@ def check_native_images() -> None:
     if wrong:
         fail(f"{NATIVE_IMAGES} is not what these images hold; delete their entries and run native-images:\n  "
              + "\n  ".join(wrong))
+
+
+# Every image a build takes from Docker Hub under a pin of ours is copied,
+# digest and all, into bex's own public package, which no other build's pulls
+# count against (docs/ADR060 D7, w8-routine/m1004). kpack's images are not a
+# native, static or Dockerfile build's, and a pin that no file of lego/ holds is
+# one of this repository's own workflows'.
+COPIES = "ghcr.io/bex-co/bex-cnb-run"
+COPIED_KINDS = frozenset({"native-base", "helper"})
+PINNED_IMAGE_RE = re.compile(r"[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9_][A-Za-z0-9._-]*@sha256:[a-f0-9]{64}")
+SKOPEO_SECONDS = 1800
+
+
+def copied_images(inventory: dict) -> list[str]:
+    return sorted(image["committed"] for image in inventory["images"]
+                  if image["kind"] in COPIED_KINDS and parse_upstream(image["upstream"])[0] == "docker.io"
+                  and any(rel.startswith("lego/") for rel in image["files"]))
+
+
+def copy_of(image: str) -> str:
+    """The copy of a pinned Docker Hub image: a tag of its own, which never moves, and its digest."""
+    name, digest = image.split("@")
+    return f"{COPIES}:{re.sub('[/:]', '-', name)}-{digest_of(digest)[7:19]}@{digest}"
+
+
+def missing_copies(images: list[str]) -> list[str]:
+    """The images whose copy nobody can pull without a credential, as a build does."""
+    registry, repo, _ = parse_upstream(COPIES + ":latest")
+    base, headers = f"https://{REGISTRY_API[registry]}/v2/{repo}/manifests", registry_headers(registry, repo)
+
+    def served(image: str) -> bool:
+        digest = image.split("@")[1]
+        try:
+            return http_digest(f"{base}/{digest}", headers) == digest
+        except NotFound:
+            return False
+
+    return [image for image in images if not served(image)]
+
+
+def publish_copy(image: str) -> None:
+    """Copy every platform of image. skopeo checks each byte against the digest that names it."""
+    name, digest = image.split("@")
+    repo = parse_upstream(name)[1]
+    target = "docker://" + copy_of(image).split("@")[0]
+    for source in (DOCKER_HUB_MIRROR, "docker.io"):
+        done = subprocess.run(["skopeo", "copy", "--all", "--preserve-digests", "--retry-times", "3", "--quiet",
+                               f"docker://{source}/{repo}@{digest}", target], timeout=SKOPEO_SECONDS, check=False)
+        if done.returncode == 0:
+            return
+        print(f"warning: {image}: could not copy it from {source}", file=sys.stderr)
+    raise RuntimeError(f"{image}: no copy made")
+
+
+def copies(args: list[str]) -> None:
+    """--check fails on a pin without a copy; --publish [image…] makes the missing ones."""
+    images = args[1:] or copied_images(load_inventory(inventory_path(None)))
+    for image in images:
+        if not PINNED_IMAGE_RE.fullmatch(image):
+            raise RuntimeError(f"{image!r} is not a Docker Hub image as name:tag@sha256:<digest>")
+    missing = missing_copies(images)
+    if args[0] == "--publish" and missing:
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(publish_copy, missing))
+        print("\n".join(copy_of(image) for image in missing))
+        missing = missing_copies(missing)
+    if missing:
+        fail("no copy that can be pulled without a credential, so no build can use the pin; run "
+             "`gh workflow run native-image-copies.yml -f image=<image>`:\n  " + "\n  ".join(missing))
+    print(f"PASS: {len(images)} images have their copy")
 
 
 # A moved digest is reported by what moved (w37/m1151), so the issue opens
@@ -1081,6 +1152,7 @@ def main(argv: list[str]) -> None:
             "       toolchain-freshness.py issue-body <resolve.json>\n"
             "       toolchain-freshness.py issue-action <resolve.json>\n"
             "       toolchain-freshness.py native-images [--check]\n"
+            "       toolchain-freshness.py copies --check|--publish [<name>:<tag>@<digest>...]\n"
             "       toolchain-freshness.py go-release|rust-release [inventory]\n"
             "       toolchain-freshness.py go-apply|rust-apply <plan.json> [inventory]",
             file=sys.stderr,
@@ -1104,6 +1176,12 @@ def main(argv: list[str]) -> None:
         if not rest:
             fail("issue-action requires a resolve JSON path")
         print(issue_action(load_report(Path(rest[0]))))
+        return
+    if cmd == "copies" and rest[:1] in (["--check"], ["--publish"]):
+        try:
+            copies(rest)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
+            fail(f"{cmd}: {err}")
         return
     if cmd == "native-images":
         try:
