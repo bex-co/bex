@@ -82,10 +82,6 @@ const (
 // (v1alpha1), which the backend also reads.
 const createContainerError = appv1alpha1.ReasonCreateContainerError
 
-// uncreatedContainerAdvice is what the user can check when a one-off job or a
-// cron run ends on createContainerError, or a service's rollout stalls on it.
-const uncreatedContainerAdvice = "If the image sets a USER, check that the image has that user"
-
 // AppJobReconciler reconciles AppJob objects.
 type AppJobReconciler struct {
 	client.Client
@@ -229,7 +225,7 @@ func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob)
 	}
 	if seen.uncreatedPod != nil {
 		return ctrl.Result{}, r.stop(ctx, job, kj, appv1alpha1.AppJobReasonContainerCreateFailed,
-			"The job could not start: its container could not be created. "+uncreatedContainerAdvice+", then create the job again.", &seen)
+			"The job could not start: its container could not be created. "+predeploy.UncreatedContainerAdvice+", then create the job again.", &seen)
 	}
 	pullFailed := seen.failedPullPod != nil
 	if pullFailed && seen.pullTransient {
@@ -422,7 +418,7 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 
 // pastStartLimit reports that pod was scheduled appJobStartLimit or more ago.
 func pastStartLimit(pod *corev1.Pod, now time.Time) bool {
-	scheduled := boundAt(pod)
+	scheduled := predeploy.BoundAt(pod)
 	return !scheduled.IsZero() && now.Sub(scheduled) >= appJobStartLimit
 }
 

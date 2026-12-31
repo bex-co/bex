@@ -147,9 +147,9 @@ func TestInitialDeployHookBuildPullFailureReadsInProductTerms(t *testing.T) {
 	}
 }
 
-// A pre-deploy container the runtime cannot create (the image sets a USER it
-// does not have) ends the step with that cause past the grace from scheduling,
-// as a cron run does (#731) — not at the Job deadline as a window overrun.
+// A pre-deploy container the runtime cannot create, because the image sets a
+// USER that it does not have, ends the step with that cause and deletes its
+// Job. The step's end stays on record, and the next release runs its own.
 func TestPreDeployUncreatedContainerEndsTheStepWithItsCause(t *testing.T) {
 	ctx := context.Background()
 	app := &appv1alpha1.App{
@@ -190,7 +190,7 @@ func TestPreDeployUncreatedContainerEndsTheStepWithItsCause(t *testing.T) {
 			ContainerStatuses: []corev1.ContainerStatus{{
 				Name:  "predeploy",
 				Image: buildPullImage,
-				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: appv1alpha1.ReasonCreateContainerError, Message: `failed to create containerd container: unejected USER "ghost"`}},
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: createContainerError, Message: "failed to create containerd container: no users found"}},
 			}},
 		},
 	}
@@ -208,5 +208,21 @@ func TestPreDeployUncreatedContainerEndsTheStepWithItsCause(t *testing.T) {
 	}
 	if err := cl.Get(ctx, jobKey, &job); !apierrors.IsNotFound(err) {
 		t.Errorf("the stuck Job must be deleted; get err = %v", err)
+	}
+
+	// Another pass over the failed release starts nothing.
+	if _, halt, _ := r.reconcilePreDeploy(ctx, &stored, buildPullImage, 3000); !halt {
+		t.Fatal("the failed step no longer holds the rollout")
+	}
+	if err := cl.Get(ctx, jobKey, &job); !apierrors.IsNotFound(err) {
+		t.Errorf("the failed step ran again; get err = %v", err)
+	}
+	// A new deploy does.
+	stored.Generation, stored.Status.ReleaseGeneration = 3, 3
+	if _, halt, err := r.reconcilePreDeploy(ctx, &stored, buildPullImage, 3000); err != nil || !halt {
+		t.Fatalf("next release: halt=%v err=%v", halt, err)
+	}
+	if pd := stored.Status.PreDeploy; pd == nil || pd.Status != appv1alpha1.PreDeployRunning || pd.Generation != 3 {
+		t.Fatalf("status.preDeploy = %+v, want release 3's step running", pd)
 	}
 }

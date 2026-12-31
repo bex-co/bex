@@ -39,9 +39,8 @@ import (
 
 // cronRunTransientPullTimeout bounds how long a cron run's Pod may keep
 // retrying a transient registry error (429 rate limit, 5xx, network timeout,
-// or bare backoff), or a container the runtime cannot create, before the run
-// fails with CronRunReasonImagePullFailed instead of
-// hanging until the 12-hour execution deadline (w35/m932). Render
+// or bare backoff) before the run fails with CronRunReasonImagePullFailed
+// instead of hanging until the 12-hour execution deadline (w35/m932). Render
 // retries throttled pulls without publishing a bound; 10 minutes gives
 // transient blips room to clear while freeing the next scheduled slot.
 const cronRunTransientPullTimeout = 10 * time.Minute
@@ -130,7 +129,7 @@ func observeCronRunContainerStartFromPods(run *appv1alpha1.CronRun, pods []corev
 // image-pull failure (past predeploy.ImagePullGrace, or immediate for
 // InvalidImageName), an unresolved container configuration
 // (CreateContainerConfigError past predeploy.ImagePullGrace), a container the
-// runtime still cannot create cronRunTransientPullTimeout after its Pod was
+// runtime still cannot create predeploy.ContainerCreateGrace after its Pod was
 // scheduled (CreateContainerError), or a transient
 // pull failure that has exhausted cronRunTransientPullTimeout. Unschedulable
 // Pods waiting for a node pool to scale from zero have no pull/config Waiting
@@ -184,18 +183,18 @@ func (r *AppReconciler) cronPodPullFailure(ctx context.Context, pod *corev1.Pod,
 		case createContainerError:
 			// The kubelet's next try may pass: a container that starts on a new
 			// node before the node has its seccomp profile waits like this for
-			// some seconds. The run gets the bound of a pull that may pass,
-			// from scheduling, so that the wait for that node does not use it up.
-			scheduled := boundAt(pod)
+			// some seconds. The bound counts from scheduling, so that the wait
+			// for that node does not use it up.
+			scheduled := predeploy.BoundAt(pod)
 			if scheduled.IsZero() {
 				return cronPullCheck{}
 			}
-			if rem := scheduled.Add(cronRunTransientPullTimeout).Sub(now); rem > 0 {
+			if rem := scheduled.Add(predeploy.ContainerCreateGrace).Sub(now); rem > 0 {
 				return cronPullCheck{requeueAfter: rem}
 			}
 			// The runtime's text can name the node's own paths, so it is logged.
 			logf.FromContext(ctx).Info("a cron run's container could not be created", "pod", pod.Name, "image", image, "kubelet", w.Message)
-			return cronPullCheck{failed: true, message: "The image was pulled, but the run's container could not be created. " + uncreatedContainerAdvice + ".", image: image}
+			return cronPullCheck{failed: true, message: "The image was pulled, but the run's container could not be created. " + predeploy.UncreatedContainerAdvice + ".", image: image}
 		case "ErrImagePull", imagePullBackOff:
 			if created.IsZero() {
 				return cronPullCheck{}

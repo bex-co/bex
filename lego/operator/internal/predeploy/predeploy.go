@@ -468,10 +468,6 @@ func failureMessage(ctx context.Context, cl client.Reader, j *batchv1.Job, build
 	if w, image, _ := pullFailure(ctx, cl, j); w != nil {
 		return pullFailureMessage(ctx, w, image, builds, jobCredential(ctx, cl, j))
 	}
-	if _, w := uncreatedContainer(ctx, cl, j); w != nil {
-		logf.FromContext(ctx).Info("a pre-deploy container could not be created", "job", j.Name, "kubelet", w.Message)
-		return uncreatedCause + "; the pre-deploy command never ran"
-	}
 	if execution.JobFailedReason(j) == batchv1.JobReasonDeadlineExceeded {
 		return appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonPreDeployWindowExceeded,
 			appv1alpha1.DeployReasonParam{Name: "minutes", Value: strconv.Itoa(int(predeployTimeout / time.Minute))})
@@ -540,59 +536,48 @@ func jobCredential(ctx context.Context, cl client.Reader, j *batchv1.Job) PullCr
 	return PodCredential(ctx, cl, j.Namespace, j.Spec.Template.Labels[LabelService], j.Spec.Template.Spec.ImagePullSecrets)
 }
 
-// ContainerCreateGrace is how long a pre-deploy pod may wait in
-// CreateContainerError after it was scheduled before its container is judged
-// uncreatable: the same bound a cron run's pull that may pass gets (#731). The
-// kubelet's next try may pass — a container starting on a new node before the
-// node has its seccomp profile waits like this for some seconds — so the wait
-// counts from scheduling, not from the pod's creation. A container in
-// CreateContainerConfigError is not judged here: a referenced Secret can
-// legitimately arrive while the step waits, as on a rollout, and the Job
-// deadline bounds that wait.
+// ContainerCreateGrace is how long after its pod was scheduled a pre-deploy
+// step or a cron run may keep failing to create its container
+// (CreateContainerError) before it ends. The kubelet's next try may pass: on a
+// new node the container fails this way until the node has its seccomp profile.
+// Counted from scheduling (BoundAt), so the wait for that node is free.
 const ContainerCreateGrace = 10 * time.Minute
 
-// uncreatedCause is why a container that was pulled cannot be created, in the
-// owner's terms and without the kubelet's node-local text — the advice the
-// one-off job, cron run and service stall texts carry (#702, #731, #744).
-const uncreatedCause = "The image was pulled, but its container could not be created. " +
-	"If the image sets a USER, check that the image has that user"
+// UncreatedContainerAdvice is what the user can check when a pre-deploy step, a
+// one-off job or a cron run ends on CreateContainerError, or a service's
+// rollout stalls on it. The kubelet's own text can name the node's paths, so it
+// is logged instead.
+const UncreatedContainerAdvice = "If the image sets a USER, check that the image has that user"
 
 // CreateFailure explains a pending pre-deploy Job whose container the runtime
-// cannot create, "" while it still may: past ContainerCreateGrace from the
-// pod's scheduling. The command never ran, as for a pull that cannot succeed.
+// still cannot create ContainerCreateGrace after its pod was scheduled, for
+// example because the image sets a USER that it does not have. It is "" while
+// the Job may still start. Only a pending Job can say so: at the Job's
+// deadline its pod is stopped first and no longer shows why it waited.
+//
+// CreateContainerConfigError is not judged here: a referenced Secret can still
+// arrive, as on a rollout, and the Job's deadline bounds that wait.
 func CreateFailure(ctx context.Context, cl client.Reader, j *batchv1.Job, now time.Time) string {
-	pod, w := uncreatedContainer(ctx, cl, j)
-	if w == nil {
-		return ""
-	}
-	at := scheduledAt(pod)
-	if at.IsZero() || now.Sub(at) < ContainerCreateGrace {
-		return ""
-	}
-	logf.FromContext(ctx).Info("a pre-deploy container could not be created", "job", j.Name, "kubelet", w.Message)
-	return wordedFor(j, uncreatedCause+"; the pre-deploy command never ran")
-}
-
-// uncreatedContainer is the pre-deploy container's CreateContainerError wait
-// on the Job's pod, or nil while it is in any other state.
-func uncreatedContainer(ctx context.Context, cl client.Reader, j *batchv1.Job) (*corev1.Pod, *corev1.ContainerStateWaiting) {
-	pods := jobPods(ctx, cl, j)
-	for i := range pods {
-		p := &pods[i]
+	for _, p := range jobPods(ctx, cl, j) {
+		at := BoundAt(&p)
+		if at.IsZero() || now.Sub(at) < ContainerCreateGrace {
+			continue
+		}
 		for _, cs := range p.Status.ContainerStatuses {
-			if w := cs.State.Waiting; cs.Name == containerName && w != nil &&
-				w.Reason == appv1alpha1.ReasonCreateContainerError {
-				return p, w
+			if w := cs.State.Waiting; cs.Name == containerName && w != nil && w.Reason == appv1alpha1.ReasonCreateContainerError {
+				logf.FromContext(ctx).Info("a pre-deploy container could not be created", "job", j.Name, "image", cs.Image, "kubelet", w.Message)
+				return wordedFor(j, "The image was pulled, but its container could not be created. "+
+					UncreatedContainerAdvice+"; the pre-deploy command never ran")
 			}
 		}
 	}
-	return nil, nil
+	return ""
 }
 
-// scheduledAt is when pod was bound to its node, zero when its status does not
-// say yet.
-func scheduledAt(p *corev1.Pod) time.Time {
-	for _, c := range p.Status.Conditions {
+// BoundAt is when pod was bound to its node, zero when its status does not say
+// yet.
+func BoundAt(pod *corev1.Pod) time.Time {
+	for _, c := range pod.Status.Conditions {
 		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionTrue {
 			return c.LastTransitionTime.Time
 		}

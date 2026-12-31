@@ -277,17 +277,17 @@ var _ = Describe("Cron run image pull failure bounds (w35/m932)", func() {
 		}}
 		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
 
-		*f.now = scheduled.Add(cronRunTransientPullTimeout - 5*time.Second)
+		*f.now = scheduled.Add(predeploy.ContainerCreateGrace - 5*time.Second)
 		res := pass(f)
 		Expect(runsByName(f)[job.Name].Status).To(Equal(appv1alpha1.CronRunRunning))
 		Expect(res.RequeueAfter).To(And(BeNumerically(">", 0), BeNumerically("<=", 5*time.Second)))
 
-		*f.now = scheduled.Add(cronRunTransientPullTimeout)
+		*f.now = scheduled.Add(predeploy.ContainerCreateGrace)
 		pass(f)
 		run := runsByName(f)[job.Name]
 		Expect(run.Status).To(Equal(appv1alpha1.CronRunFailed))
 		Expect(run.FailureReason).To(Equal(appv1alpha1.CronRunReasonImagePullFailed))
-		Expect(run.FailureMessage).To(ContainSubstring(uncreatedContainerAdvice))
+		Expect(run.FailureMessage).To(ContainSubstring(predeploy.UncreatedContainerAdvice))
 		Expect(run.ContainerStartedAt).To(BeEmpty())
 		Expect(run.ContainerStartTracked).To(BeTrue(), "a run that never started bills nothing")
 		var live batchv1.Job
