@@ -1041,6 +1041,7 @@ type BlueprintManualEnvVar {
 
 input BlueprintManualEnvVarInput {
   key: String!
+  leaveUnset: Boolean
   serviceName: String!
   serviceType: String!
   value: String

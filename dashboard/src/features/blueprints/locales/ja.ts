@@ -244,8 +244,6 @@ const jaBlueprints: Record<string, string> = {
     "これらのリソースは引き続き実行され、料金が発生し続ける可能性があります。この Blueprint は、これらを管理しなくなります。",
   "blueprints.manifestTitle": "render.yaml マニフェスト",
   "blueprints.plannedActions": "計画された変更",
-  "blueprints.plannedManualEnvVars":
-    "これらの値は Blueprint ファイル（sync: false）にありません。承認するには入力してください。",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",
   "blueprints.plannedApprove": "承認",
   "blueprints.plannedChanged":

@@ -242,8 +242,6 @@ const koBlueprints: Record<string, string> = {
     "이 리소스는 계속 실행되며 요금이 계속 발생할 수 있습니다. 이 Blueprint는 더 이상 이 리소스를 관리하지 않습니다.",
   "blueprints.manifestTitle": "render.yaml 매니페스트",
   "blueprints.plannedActions": "계획된 변경 사항",
-  "blueprints.plannedManualEnvVars":
-    "이 값은 Blueprint 파일에 없습니다(sync: false). 승인하려면 입력하세요.",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",
   "blueprints.plannedApprove": "승인",
   "blueprints.plannedChanged":

@@ -12,7 +12,6 @@ export interface BlueprintSecretInputProps {
   fieldLabel: string;
   value: string;
   onChange: (value: string) => void;
-  required?: boolean;
   disabled?: boolean;
   className?: string;
 }
@@ -28,7 +27,6 @@ export function BlueprintSecretInput({
   fieldLabel,
   value,
   onChange,
-  required,
   disabled,
   className,
 }: BlueprintSecretInputProps) {
@@ -56,7 +54,6 @@ export function BlueprintSecretInput({
         type={revealed ? "text" : "password"}
         autoComplete="off"
         spellCheck={false}
-        required={required}
         disabled={disabled}
         className="min-w-0 flex-1 font-mono"
         value={value}

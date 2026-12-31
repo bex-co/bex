@@ -101,6 +101,10 @@ type ManualEnvVar struct {
 	ServiceName string  `json:"serviceName"`
 	Key         string  `json:"key"`
 	Value       *string `json:"value,omitempty"`
+	// LeaveUnset approves without a value on purpose: the variable is not
+	// created. Only GraphQL takes it, for the dashboard's form. Render's REST
+	// and MCP contracts, which bex serves, need a value on every entry.
+	LeaveUnset bool `json:"-"`
 }
 
 // BlueprintCommitRef is Render's commitRef.
@@ -759,15 +763,25 @@ func planErrorSummary(p store.PlannedBlueprintSync) string {
 }
 
 // approvalEnvVarValues checks the supplied manual env vars against the plan's
-// required ones — every required value present, nothing unknown — and keys
-// them for the apply.
+// required ones — every required one given a value or left unset on purpose,
+// nothing unknown — and keys the values for the apply.
 func approvalEnvVarValues(required, supplied []ManualEnvVar) (map[string]string, error) {
 	if err := refuseUnknownManualEnvVars(required, supplied, "an environment variable this sync requires"); err != nil {
 		return nil, err
 	}
+	leftUnset := map[string]bool{}
+	for i, v := range supplied {
+		if v.LeaveUnset && v.Value != nil {
+			return nil, fmt.Errorf("%w: manualEnvVars[%d] has both value and leaveUnset; send one", core.ErrBadRequest, i)
+		}
+		leftUnset[manualEnvVarValueKey(v)] = v.LeaveUnset
+	}
 	values := manualEnvVarValues(supplied)
 	var missing []string
 	for _, r := range unansweredManualEnvVars(required, values) {
+		if leftUnset[manualEnvVarValueKey(r)] {
+			continue
+		}
 		missing = append(missing, fmt.Sprintf("%s %q key %q", r.ServiceType, r.ServiceName, r.Key))
 	}
 	if len(missing) > 0 {
@@ -896,7 +910,8 @@ var manualEnvVarInputGQLType = graphql.NewInputObject(graphql.InputObjectConfig{
 		"serviceType": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
 		"serviceName": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
 		"key":         &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
-		"value":       &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"value":       &graphql.InputObjectFieldConfig{Type: graphql.String, Description: "The variable's value. An empty string sets an empty variable."},
+		"leaveUnset":  &graphql.InputObjectFieldConfig{Type: graphql.Boolean, Description: "true approves without a value: the variable is not created, as for a field left blank on Create Blueprint. Refused beside value."},
 	},
 })
 
@@ -1025,7 +1040,8 @@ func (s *Service) onboardingGraphQLMutations() graphql.Fields {
 				if list, ok := p.Args["manualEnvVars"].([]any); ok {
 					for _, item := range list {
 						m, _ := item.(map[string]any)
-						v := ManualEnvVar{ServiceType: gqlutil.Str(m, "serviceType"), ServiceName: gqlutil.Str(m, "serviceName"), Key: gqlutil.Str(m, "key")}
+						leaveUnset, _ := m["leaveUnset"].(bool)
+						v := ManualEnvVar{ServiceType: gqlutil.Str(m, "serviceType"), ServiceName: gqlutil.Str(m, "serviceName"), Key: gqlutil.Str(m, "key"), LeaveUnset: leaveUnset}
 						if value, ok := m["value"].(string); ok {
 							v.Value = &value
 						}

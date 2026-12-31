@@ -271,8 +271,6 @@ const esBlueprints: Record<string, string> = {
     "Estos recursos siguen en ejecución y pueden seguir generando cargos. Este Blueprint dejará de gestionarlos.",
   "blueprints.manifestTitle": "Manifiesto render.yaml",
   "blueprints.plannedActions": "Cambios planificados",
-  "blueprints.plannedManualEnvVars":
-    "Estos valores no están en el archivo Blueprint (sync: false). Introdúcelos para aprobar.",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",
   "blueprints.plannedApprove": "Aprobar",
   "blueprints.plannedChanged":

@@ -36,7 +36,8 @@ export interface UseBlueprintSyncResult {
   approving: boolean;
   /** The last Approve's failure, Render's inline alert; null otherwise. */
   approveError: string | null;
-  /** Applies the waiting plan with values keyed by `manualEnvVarKey`. */
+  /** Applies the waiting plan with values keyed by `manualEnvVarKey`. One that
+   * is blank or absent leaves its variable unset, as on Create Blueprint. */
   approve: (values: Record<string, string>) => Promise<void>;
 }
 
@@ -101,10 +102,10 @@ export function useBlueprintSync(
               id: blueprintId,
               syncId: sync.id,
               ...(ownerId ? { ownerId } : {}),
-              manualEnvVars: sync.requiredManualEnvVars.map((v) => ({
-                ...v,
-                value: values[manualEnvVarKey(v)] ?? "",
-              })),
+              manualEnvVars: sync.requiredManualEnvVars.map((v) => {
+                const value = values[manualEnvVarKey(v)];
+                return value ? { ...v, value } : { ...v, leaveUnset: true };
+              }),
             },
           }),
         );

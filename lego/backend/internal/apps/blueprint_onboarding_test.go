@@ -21,8 +21,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -343,6 +345,84 @@ func TestBlueprintBlankPromptAnswerIsWhatRenderMakesOfIt(t *testing.T) {
 			t.Fatalf("API_TOKEN seeded = %q (set %v), want an empty string", value, ok)
 		}
 	})
+}
+
+// w8-routine/606: a field left blank on a sync's page is a field left blank on
+// Create Blueprint: the approval says so, and its variable is not created. A
+// variable the approval does not mention is still refused, by name.
+func TestApprovalLeavesAVariableUnsetOnPurpose(t *testing.T) {
+	const secret = "sk-typed"
+	approve := func(t *testing.T, w freeWorkerWorkspace, id string, entries ...map[string]any) string {
+		t.Helper()
+		out := graphql.Do(graphql.Params{
+			Schema: blueprintSchema(t, w.svc), Context: asMember("admin"), VariableValues: map[string]any{"id": id, "vars": entries},
+			RequestString: `mutation($id: String!, $vars: [BlueprintManualEnvVarInput]) {
+				approveBlueprint(id: $id, ownerId: "tea-a", manualEnvVars: $vars) { state } }`,
+		})
+		if len(out.Errors) == 0 {
+			return ""
+		}
+		return out.Errors[0].Message
+	}
+	entry := func(service, serviceType, key string, answer map[string]any) map[string]any {
+		out := map[string]any{"serviceName": service, "serviceType": serviceType, "key": key}
+		maps.Copy(out, answer)
+		return out
+	}
+	value, unset := map[string]any{"value": secret}, map[string]any{"leaveUnset": true}
+	planned := func(t *testing.T) (freeWorkerWorkspace, string) {
+		t.Helper()
+		w := newFreeWorkerWorkspace(t)
+		w.svc.GitFetcher = fakeBlueprintFetcher{contents: finishedFile}
+		p, err := w.svc.CreatePlannedBlueprint(asMember("admin"), RenderCreateBlueprintRequest{Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: unfinishedRepo}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w, p.Blueprint.ID
+	}
+
+	t.Run("applies without it", func(t *testing.T) {
+		w, id := planned(t)
+		if refusal := approve(t, w, id, entry("api", "web", "API_KEY", value), entry("front", "web", "STRIPE_KEY", value), entry("jobs", "worker", "QUEUE_KEY", unset)); refusal != "" {
+			t.Fatal(refusal)
+		}
+		w.wantEnv(t, "api", map[string]string{"API_KEY": secret})
+		w.wantEnv(t, "jobs", map[string]string{})
+		// The copy of a variable that has no value is left out too.
+		w.wantEnv(t, "front", map[string]string{"STRIPE_KEY": secret, "API_COPY": secret})
+		const note = `Created without a value, so set it: QUEUE_KEY of "jobs"`
+		var notes []string
+		for _, run := range w.blueprints.syncs {
+			notes = append(notes, run.Note)
+		}
+		if !slices.Equal(notes, []string{note}) {
+			t.Errorf("the sync's note = %q, want %q", notes, note)
+		}
+	})
+
+	for name, tc := range map[string]struct {
+		queue map[string]any // the answer for QUEUE_KEY, nil for none
+		want  string
+	}{
+		"not mentioned":           {nil, `approving this sync requires values for: worker "jobs" key "QUEUE_KEY"`},
+		"mentioned with no value": {map[string]any{}, `approving this sync requires values for: worker "jobs" key "QUEUE_KEY"`},
+		"leaveUnset false":        {map[string]any{"leaveUnset": false}, `approving this sync requires values for: worker "jobs" key "QUEUE_KEY"`},
+		"a value and leaveUnset":  {map[string]any{"value": secret, "leaveUnset": true}, "manualEnvVars[2] has both value and leaveUnset; send one"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, id := planned(t)
+			entries := []map[string]any{entry("api", "web", "API_KEY", value), entry("front", "web", "STRIPE_KEY", unset)}
+			if tc.queue != nil {
+				entries = append(entries, entry("jobs", "worker", "QUEUE_KEY", tc.queue))
+			}
+			if refusal := approve(t, w, id, entries...); !strings.Contains(refusal, tc.want) || strings.Contains(refusal, secret) || strings.Contains(refusal, "STRIPE_KEY") {
+				t.Errorf("refusal = %q, want %q", refusal, tc.want)
+			}
+			if got := w.has(t, "api", "front", "jobs"); got != "" {
+				t.Errorf("a refused approval created %q", got)
+			}
+		})
+	}
 }
 
 // w2/m261: create_new manages a suffixed copy of every resource beside the

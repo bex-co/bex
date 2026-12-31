@@ -279,8 +279,6 @@ const ruBlueprints: Record<string, string> = {
     "Эти ресурсы продолжат работать и могут продолжать начислять плату. Этот Blueprint больше не будет ими управлять.",
   "blueprints.manifestTitle": "Манифест render.yaml",
   "blueprints.plannedActions": "Запланированные изменения",
-  "blueprints.plannedManualEnvVars":
-    "Этих значений нет в файле Blueprint (sync: false). Введите их, чтобы подтвердить.",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",
   "blueprints.plannedApprove": "Подтвердить",
   "blueprints.plannedChanged":

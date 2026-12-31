@@ -1488,13 +1488,11 @@ describe("a sync's page (w3/m678)", () => {
       within(actions).getByRole("img", { name: "Awaiting approval" }),
     ).toBeVisible();
 
-    const approveButton = screen.getByRole("button", { name: "Approve" });
-    expect(approveButton).toBeDisabled();
     await user.type(
       screen.getByLabelText("express-hello-world: API_TOKEN"),
       "s3cret",
     );
-    await user.click(approveButton);
+    await user.click(screen.getByRole("button", { name: "Approve" }));
     expect(approve).toHaveBeenCalledWith({
       "express-hello-world/API_TOKEN": "s3cret",
     });

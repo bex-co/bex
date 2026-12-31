@@ -939,12 +939,6 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "A sync's page: accessible label of its list of planned actions (w3/m678)",
   },
-  "blueprints.plannedManualEnvVars": {
-    message:
-      "These values are not in the Blueprint file (sync: false). Enter them to approve.",
-    description:
-      "A waiting sync's page: intro to the fields for the sync: false values approving it needs (w3/m678)",
-  },
   "blueprints.plannedManualEnvVarLabel": {
     message: "{service}: {key}",
     description:

@@ -310,7 +310,6 @@ describe("BlueprintSyncPage ApproveSync secret inputs (w6/196)", () => {
     const approveBtn = screen.getByRole("button", { name: "Approve" });
 
     expect(dsnInput).toHaveAttribute("type", "password");
-    expect(approveBtn).toBeDisabled();
 
     // Typing reveals while focused, hides Generate, and masks again on blur.
     await user.type(dsnInput, "https://key@sentry.example/1");
@@ -368,6 +367,28 @@ describe("BlueprintSyncPage ApproveSync secret inputs (w6/196)", () => {
     expect(approve).toHaveBeenCalledWith({
       "api/SENTRY_DSN": "https://key@sentry.example/1",
       "api/SESSION_SECRET": secretInput.value,
+    });
+  });
+
+  it("approves with an optional value left blank, and says what a blank does", async () => {
+    const user = userEvent.setup();
+    render(<BlueprintSyncPage syncId="exe-wait" />);
+    const blankWarning = () =>
+      screen.queryByText(/Blank values deploy as unset/);
+
+    await user.type(screen.getByLabelText("api: SESSION_SECRET"), "typed");
+    expect(blankWarning()).toBeInTheDocument();
+    const dsn = screen.getByLabelText("api: SENTRY_DSN");
+    expect(dsn).not.toBeRequired();
+    await user.type(dsn, "x");
+    expect(blankWarning()).not.toBeInTheDocument();
+    await user.clear(dsn);
+    expect(blankWarning()).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    expect(approve).toHaveBeenCalledWith({
+      "api/SENTRY_DSN": "",
+      "api/SESSION_SECRET": "typed",
     });
   });
 });

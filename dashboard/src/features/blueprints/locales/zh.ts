@@ -239,8 +239,6 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.manifestTitle": "render.yaml 清单",
   // --- A sync's page (w3/m678) ---
   "blueprints.plannedActions": "计划的变更",
-  "blueprints.plannedManualEnvVars":
-    "这些值不在 Blueprint 文件中（sync: false）。请输入它们以批准。",
   "blueprints.plannedManualEnvVarLabel": "{service}：{key}",
   "blueprints.plannedApprove": "批准",
   "blueprints.plannedChanged":

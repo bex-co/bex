@@ -69,7 +69,11 @@ function SyncHeading({ commitId }: { commitId: string }) {
   );
 }
 
-/** Approve for a waiting plan, with a field per sync:false value it needs. */
+/**
+ * Approve for a waiting plan, with a field per sync:false value it asks for. A
+ * blank one leaves its variable unset, in Create Blueprint's words
+ * (w8-routine/606).
+ */
 function ApproveSync({
   required,
   approving,
@@ -85,14 +89,12 @@ function ApproveSync({
   // bex-api approves a Blueprint under can_create, as it syncs one.
   const gate = useCapabilityGate("canCreate");
   const [values, setValues] = useState<Record<string, string>>({});
-  const missing = required.some(
-    (v) => !(values[manualEnvVarKey(v)] ?? "").trim(),
-  );
+  const anyBlank = required.some((v) => !values[manualEnvVarKey(v)]);
   return (
     <div className="space-y-4 border-t pt-4">
       {required.length > 0 ? (
         <div className="space-y-3">
-          <p className="text-sm">{t("blueprints.plannedManualEnvVars")}</p>
+          <p className="text-sm">{t("blueprints.promptHint")}</p>
           {required.map((v) => {
             const key = manualEnvVarKey(v);
             const id = `manual-env-${key}`;
@@ -108,7 +110,6 @@ function ApproveSync({
                 <BlueprintSecretInput
                   id={id}
                   fieldLabel={label}
-                  required
                   value={values[key] ?? ""}
                   onChange={(value) =>
                     setValues((prev) => ({ ...prev, [key]: value }))
@@ -117,12 +118,17 @@ function ApproveSync({
               </div>
             );
           })}
+          {anyBlank ? (
+            <p className="text-sm text-amber-600 dark:text-amber-500">
+              {t("blueprints.promptEmptyWarning")}
+            </p>
+          ) : null}
         </div>
       ) : null}
       <PermissionTooltip reason={gate.denied ? gate.reason : undefined}>
         <Button
           size="sm"
-          disabled={gate.denied || approving || missing}
+          disabled={gate.denied || approving}
           onClick={() => void onApprove(values)}
         >
           {t("blueprints.plannedApprove")}

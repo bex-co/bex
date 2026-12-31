@@ -249,6 +249,26 @@ describe("useBlueprintSync", () => {
       prompts: sync("created").requiredManualEnvVars,
       answers: approveRequest.variables.manualEnvVars,
     },
+    // w8-routine/606: blank or never typed in, it is left unset, not sent as "".
+    {
+      plan: "partly answered",
+      prompts: [
+        ...sync("created").requiredManualEnvVars,
+        ...["CLEARED", "UNTOUCHED"].map((key) => ({
+          ...sync("created").requiredManualEnvVars[0],
+          key,
+        })),
+      ],
+      answers: [
+        ...approveRequest.variables.manualEnvVars,
+        ...["CLEARED", "UNTOUCHED"].map((key) => ({
+          serviceType: "web",
+          serviceName: "api",
+          key,
+          leaveUnset: true,
+        })),
+      ],
+    },
     { plan: "update", prompts: [], answers: [] },
   ])(
     "approves the $plan plan with only the requested values",
@@ -287,7 +307,12 @@ describe("useBlueprintSync", () => {
       const { result } = render(link, () => useBlueprintSync(ID, SYNC));
       await waitFor(() => expect(result.current.sync?.state).toBe("created"));
 
-      await act(() => result.current.approve({ "api/API_TOKEN": "s3cret" }));
+      await act(() =>
+        result.current.approve({
+          "api/API_TOKEN": "s3cret",
+          "api/CLEARED": "",
+        }),
+      );
 
       expect(result.current.approveError).toBeNull();
       await waitFor(() => expect(result.current.sync?.state).toBe("success"));

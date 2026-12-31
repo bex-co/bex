@@ -260,8 +260,6 @@ const deBlueprints: Record<string, string> = {
     "Diese Ressourcen laufen weiter und können weiterhin Kosten verursachen. Dieser Blueprint verwaltet sie nicht mehr.",
   "blueprints.manifestTitle": "render.yaml-Manifest",
   "blueprints.plannedActions": "Geplante Änderungen",
-  "blueprints.plannedManualEnvVars":
-    "Diese Werte stehen nicht in der Blueprint-Datei (sync: false). Gib sie zur Genehmigung ein.",
   "blueprints.plannedManualEnvVarLabel": "{service}: {key}",
   "blueprints.plannedApprove": "Genehmigen",
   "blueprints.plannedChanged":
