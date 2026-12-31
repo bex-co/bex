@@ -507,9 +507,9 @@ func through(id core.Identity, clientID string, platform bool) core.Identity {
 // TestOrganizationPlanIsItsOwnersE2E walks who may change an org's plan, on a
 // real Postgres and OpenFGA: the Owner, by session and by API key; no connected
 // app; not an Admin of the primary who is an org Member, by session, bex CLI or
-// API key; and, in an org with no Owner, that Admin. Nobody deletes the primary.
-// Whatever is refused leaves the org, its members and every sign-in rule as
-// they were.
+// API key; and, in an org with no Owner, that Admin. The same people read what a
+// change would do. Nobody deletes the primary. Whatever is refused leaves the
+// org, its members and every sign-in rule as they were.
 func TestOrganizationPlanIsItsOwnersE2E(t *testing.T) {
 	keys := &creatorKeys{run: uniqueRunSuffix(), keys: map[string]apikeys.APIKey{}}
 	e := newOrgE2E(t, func(base *core.Base, deps *Deps) {
@@ -524,6 +524,9 @@ func TestOrganizationPlanIsItsOwnersE2E(t *testing.T) {
 
 	changePlan := func(workspaceID, plan string) string {
 		return fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: %q) { plan organization { id } } }`, workspaceID, plan)
+	}
+	planEffects := func(workspaceID, plan string) string {
+		return fmt.Sprintf(`{ workspacePlanChangeEffects(id: %q, plan: %q) { kind items } }`, workspaceID, plan)
 	}
 	// newOrg is an Enterprise org alice owns with every sign-in rule on, whose
 	// primary bob is an Admin of and an org Member; and a key each made there.
@@ -607,6 +610,7 @@ func TestOrganizationPlanIsItsOwnersE2E(t *testing.T) {
 			if got := e.blockerItems(id, acme.ID, plan); len(got) != 1 || got[core.PreconditionOrganizationOwner] == nil {
 				t.Errorf("%s: blockers to %s = %v, want %s alone", credential, plan, got, core.PreconditionOrganizationOwner)
 			}
+			e.refused(id, planEffects(acme.ID, plan), core.CodeOrganizationPlanOwnerRequired)
 		}
 		kept("a Member's plan change by " + credential)
 	}
@@ -618,6 +622,11 @@ func TestOrganizationPlanIsItsOwnersE2E(t *testing.T) {
 	// The Owner: by API key within the org's plans, by session out of them.
 	if got := e.blockerItems(alice, acme.ID, store.PlanScale); len(got) != 0 {
 		t.Fatalf("the Owner's blockers = %v, want none", got)
+	}
+	for _, id := range []core.Identity{alice, aliceKey} {
+		if got := e.ok(id, planEffects(acme.ID, store.PlanPro))["workspacePlanChangeEffects"].([]any); len(got) == 0 {
+			t.Fatal("the Owner reads no effect of a move to Pro")
+		}
 	}
 	if got := e.ok(aliceKey, changePlan(acme.ID, store.PlanScale))["changeWorkspacePlan"].(map[string]any); got["plan"] != store.PlanScale || got["organization"] == nil {
 		t.Fatalf("the Owner's key to Scale = %v", got)

@@ -1727,8 +1727,9 @@ func (s *Service) planChangeTenant(ctx context.Context, id, plan string) (store.
 // planCallerSubject is who a plan change, or the preview of one, acts for: a
 // bex API key's creator, else the caller's own subject. It fails closed when
 // the key registry cannot answer or the key has no recorded creator. An
-// operator-provisioned machine client reaches it only from PlanChangeBlockers;
-// ChangePlan's export class has already refused one.
+// operator-provisioned machine client reaches it only from the previews
+// (PlanChangeBlockers, PlanChangeEffects); ChangePlan's export class has
+// already refused one.
 func (s *Service) planCallerSubject(ctx context.Context) (string, error) {
 	id, ok := core.IdentityFrom(ctx)
 	if !ok {

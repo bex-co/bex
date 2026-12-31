@@ -39,6 +39,18 @@ const workspace: WorkspaceView = {
   primary: false,
   privacy: null,
 };
+const orgPrimary: WorkspaceView = {
+  ...workspace,
+  plan: "scale",
+  organization: {
+    id: "org-1",
+    name: "Org",
+    primaryWorkspaceId: "tea-1",
+    requireTwoFactor: false,
+    requireGoogleLogin: false,
+  },
+  primary: true,
+};
 const workspaceState = vi.hoisted(() => ({
   current: null as WorkspaceView | null,
   list: [] as WorkspaceView[],
@@ -124,6 +136,7 @@ const effectState = vi.hoisted(() => ({
   value: [] as PlanChangeEffect[],
   loading: false,
   failed: false,
+  blockers: [] as PlanChangeBlocker[],
   asked: [] as (string | null)[],
 }));
 vi.mock("@/features/workspaces/hooks/use-plan-change-effects", () => ({
@@ -133,6 +146,7 @@ vi.mock("@/features/workspaces/hooks/use-plan-change-effects", () => ({
       effects: plan ? effectState.value : [],
       loading: plan ? effectState.loading : false,
       failed: plan ? effectState.failed : false,
+      blockers: plan ? effectState.blockers : [],
     };
   },
 }));
@@ -286,6 +300,7 @@ beforeEach(() => {
   effectState.value = [];
   effectState.loading = false;
   effectState.failed = false;
+  effectState.blockers = [];
   effectState.asked = [];
   mutate.mockReset();
   mutate.mockResolvedValue({ data: {} });
@@ -834,18 +849,7 @@ describe("/billing/update-plan-confirm", () => {
   });
 
   it("lists bex-api's Scale to Pro effects before an org primary goes below Scale", async () => {
-    workspaceState.current = {
-      ...workspace,
-      plan: "scale",
-      organization: {
-        id: "org-1",
-        name: "Org",
-        primaryWorkspaceId: "tea-1",
-        requireTwoFactor: false,
-        requireGoogleLogin: false,
-      },
-      primary: true,
-    };
+    workspaceState.current = orgPrimary;
     effectState.value = [
       { kind: "organization_removed", items: [], from: null, to: null },
       { kind: "logs_metrics_retention", items: [], from: 30, to: 14 },
@@ -874,18 +878,7 @@ describe("/billing/update-plan-confirm", () => {
   });
 
   it("falls back to the organization removal warning if the effects read fails on an org primary", async () => {
-    workspaceState.current = {
-      ...workspace,
-      plan: "scale",
-      organization: {
-        id: "org-1",
-        name: "Org",
-        primaryWorkspaceId: "tea-1",
-        requireTwoFactor: false,
-        requireGoogleLogin: false,
-      },
-      primary: true,
-    };
+    workspaceState.current = orgPrimary;
     effectState.failed = true;
     await renderAt("/billing/update-plan-confirm?plan=professional");
 
@@ -896,6 +889,33 @@ describe("/billing/update-plan-confirm", () => {
       "The organization will be removed.",
     );
   });
+
+  it.each(["professional", "organization"])(
+    "says an organization's move to %s is its Owners' to make, and asks for no phrase",
+    async (plan) => {
+      workspaceState.current = { ...orgPrimary, plan: "enterprise" };
+      effectState.failed = true;
+      effectState.blockers = [
+        { kind: "organization_owner", items: [], limit: null },
+      ];
+      await renderAt(`/billing/update-plan-confirm?plan=${plan}`);
+
+      const downgrade = (
+        await screen.findByRole("heading", { name: "Confirm downgrade" })
+      ).closest("section")!;
+      expect(within(downgrade).getByRole("alert")).toHaveTextContent(
+        "Only Owners can change the organization’s plan.",
+      );
+      expect(
+        within(downgrade).getByRole("link", {
+          name: "View organization members",
+        }),
+      ).toHaveAttribute("href", "/org/org-1/members");
+      expect(within(downgrade).queryByRole("listitem")).toBeNull();
+      expect(screen.queryByLabelText("Sudo Command")).toBeNull();
+      expect(confirm()).toBeDisabled();
+    },
+  );
 
   it("goes Back to the plan page, keeping where it returns", async () => {
     const user = userEvent.setup();

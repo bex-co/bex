@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -80,6 +81,11 @@ func (f *fakeEffectsStore) ListOrganizationWorkspaces(_ context.Context, orgID s
 		}
 	})
 	return out, nil
+}
+
+// ListOrganizationMembers makes user-a, who these tests act as, each org's Owner.
+func (f *fakeEffectsStore) ListOrganizationMembers(_ context.Context, orgID string) ([]store.OrganizationMember, error) {
+	return []store.OrganizationMember{{OrganizationID: orgID, Subject: "user-a", Role: store.OrgRoleOwner}}, nil
 }
 func (f *fakeEffectsStore) ListWebhookEndpoints(_ context.Context, tenantIDs []string, _ time.Time, _ string, _ int) ([]store.WebhookEndpoint, error) {
 	var out []store.WebhookEndpoint
@@ -810,4 +816,90 @@ func TestPlanChangeEffectsEnterpriseToScaleEvaluatesAllOrgWorkspaces(t *testing.
 			t.Fatalf("effect = %+v, want %+v", e, want)
 		}
 	})
+}
+
+// orgEffectsStore is an org's store with a verified custom domain count per
+// workspace, which counts the reads of the org's workspaces.
+type orgEffectsStore struct {
+	*downgradeOrgFakeStore
+	domains        map[string]int
+	workspaceReads int
+}
+
+func (f *orgEffectsStore) CountedCustomDomains(_ context.Context, _ time.Time, workspaceID string) ([]store.CustomDomainUsage, error) {
+	return []store.CustomDomainUsage{{WorkspaceID: workspaceID, VerifiedAt: make([]time.Time, f.domains[workspaceID])}}, nil
+}
+
+func (f *orgEffectsStore) ListOrganizationWorkspaces(ctx context.Context, orgID string) ([]store.Tenant, error) {
+	f.workspaceReads++
+	return f.downgradeOrgFakeStore.ListOrganizationWorkspaces(ctx, orgID)
+}
+
+// What a plan change does to an org is read by whoever may make the change: an
+// Owner, by session, bex CLI and API key, or the primary's Admin in an org with
+// no Owner. Any other Admin of the primary is refused as the change refuses
+// them, before the org's workspaces are read.
+func TestPlanChangeEffectsOnAnOrganizationAreItsOwners(t *testing.T) {
+	credentials := map[string]func(subject string) context.Context{
+		"session": ctxAs,
+		"bex CLI": asPlatformClient,
+		"API key": func(subject string) context.Context { return ctxAsMachine("key-" + subject) },
+	}
+	// user-a's org, whose primary user-b is an Admin of, with orgRole in the org.
+	fixture := func(t *testing.T, from, ownerRole, orgRole string) (*orgEffectsStore, *Service, string) {
+		t.Helper()
+		st := &orgEffectsStore{downgradeOrgFakeStore: newDowngradeOrgFakeStore(), domains: map[string]int{}}
+		svc := allowSvc(st, &fakeGranter{}, nil, nil)
+		svc.Client = fake.NewClientBuilder().WithScheme(effectsScheme(t)).Build()
+		svc.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+		o, primary, secondaries := seedOrgForDowngrade(t, st.downgradeOrgFakeStore, svc, from, "beta")
+		st.domains[secondaries[0].ID] = 26
+		st.members[primary.ID] = append(st.members[primary.ID], store.TenantMember{TenantID: primary.ID, Subject: "user-b", Role: "admin"})
+		st.orgMembers[o.ID] = []store.OrganizationMember{
+			{OrganizationID: o.ID, Subject: "user-a", Role: ownerRole},
+			{OrganizationID: o.ID, Subject: "user-b", Role: orgRole},
+		}
+		for _, subject := range []string{"user-a", "user-b"} {
+			bindAPIKey(svc.Base, st.fakeStore, primary.ID, "key-"+subject, subject)
+		}
+		return st, svc, primary.ID
+	}
+	for _, change := range []struct {
+		from, to string
+		want     PlanChangeEffect
+	}{
+		{store.PlanEnterprise, store.PlanScale, PlanChangeEffect{Kind: EffectCustomDomainsMetered, Items: []string{"beta"}, From: 26, To: 25}},
+		{store.PlanEnterprise, store.PlanPro, PlanChangeEffect{Kind: EffectOrganizationRemoved, Items: []string{}}},
+		{store.PlanScale, store.PlanPro, PlanChangeEffect{Kind: EffectOrganizationRemoved, Items: []string{}}},
+	} {
+		reads := func(t *testing.T, svc *Service, ctx context.Context, primary string) {
+			t.Helper()
+			got, err := svc.PlanChangeEffects(ctx, primary, change.to)
+			if err != nil || !slices.ContainsFunc(got, func(e PlanChangeEffect) bool { return reflect.DeepEqual(e, change.want) }) {
+				t.Fatalf("effects = %+v, %v, want them with %+v", got, err, change.want)
+			}
+		}
+		for credential, as := range credentials {
+			for _, role := range []string{store.OrgRoleGuest, store.OrgRoleMember} {
+				t.Run(change.from+" to "+change.to+" by "+credential+" of a "+role, func(t *testing.T) {
+					st, svc, primary := fixture(t, change.from, store.OrgRoleOwner, role)
+					got, err := svc.PlanChangeEffects(as("user-b"), primary, change.to)
+					if !isCoded(err, core.ErrForbidden, core.CodeOrganizationPlanOwnerRequired) || got != nil {
+						t.Fatalf("effects = %+v, %v, want %s", got, err, core.CodeOrganizationPlanOwnerRequired)
+					}
+					if st.workspaceReads != 0 {
+						t.Fatalf("a refused read listed the org's workspaces %d time(s)", st.workspaceReads)
+					}
+				})
+			}
+			t.Run(change.from+" to "+change.to+" by "+credential+" of an Owner", func(t *testing.T) {
+				_, svc, primary := fixture(t, change.from, store.OrgRoleOwner, store.OrgRoleMember)
+				reads(t, svc, as("user-a"), primary)
+			})
+			t.Run(change.from+" to "+change.to+" by "+credential+" with no Owner", func(t *testing.T) {
+				_, svc, primary := fixture(t, change.from, store.OrgRoleMember, store.OrgRoleMember)
+				reads(t, svc, as("user-b"), primary)
+			})
+		}
+	}
 }

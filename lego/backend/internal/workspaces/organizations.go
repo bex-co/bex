@@ -622,22 +622,32 @@ func mayChangeOrganizationPlan(ctx context.Context, orgs OrganizationStore, orgI
 	return !owned, nil
 }
 
+// ownedPlanOrganization is planChangeOrganization for whoever may change the
+// org's plan (mayChangeOrganizationPlan); any other caller is refused.
+func ownedPlanOrganization(ctx context.Context, orgs OrganizationStore, t store.Tenant, caller string) (store.Organization, error) {
+	o, err := planChangeOrganization(ctx, orgs, t)
+	if err != nil {
+		return store.Organization{}, err
+	}
+	allowed, err := mayChangeOrganizationPlan(ctx, orgs, o.ID, caller)
+	if err != nil {
+		return store.Organization{}, err
+	}
+	if !allowed {
+		return store.Organization{}, core.NewOrganizationPlanOwnerRequiredError(o.ID)
+	}
+	return o, nil
+}
+
 // changeOrganizationPlan is ChangePlan for a workspace in an org (ADR115 D2,
 // D6). A secondary's plan is its org's, changed on the primary. On the primary
 // a change between Scale and Enterprise moves every org workspace; a change
 // below Scale is refused until Render's preconditions hold, and then deletes
-// the org. Either is an Org Owner's (mayChangeOrganizationPlan).
+// the org. Either is an Org Owner's (ownedPlanOrganization).
 func (s *Service) changeOrganizationPlan(ctx context.Context, orgs OrganizationStore, t store.Tenant, plan, caller string) (WorkspaceView, error) {
-	o, err := planChangeOrganization(ctx, orgs, t)
+	o, err := ownedPlanOrganization(ctx, orgs, t, caller)
 	if err != nil {
 		return WorkspaceView{}, err
-	}
-	allowed, err := mayChangeOrganizationPlan(ctx, orgs, o.ID, caller)
-	if err != nil {
-		return WorkspaceView{}, err
-	}
-	if !allowed {
-		return WorkspaceView{}, core.NewOrganizationPlanOwnerRequiredError(o.ID)
 	}
 	if core.OrganizationPlan(plan) {
 		if !core.PlanDowngrade(t.Plan, plan) {

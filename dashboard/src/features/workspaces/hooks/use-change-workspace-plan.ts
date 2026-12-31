@@ -39,10 +39,10 @@ function refusedPreconditions(
   });
 }
 
-/** A refusal the plan page draws as blockers: an org primary's unmet downgrade
+/** A refusal the plan pages draw as blockers: an org primary's unmet downgrade
  *  preconditions, or that the org's plan is its Owners' to change. Null for any
  *  other refusal. */
-function refusedBlockers(err: unknown): PlanChangeBlocker[] | null {
+export function refusedBlockers(err: unknown): PlanChangeBlocker[] | null {
   if (hasGraphQLErrorCode(err, "ORGANIZATION_PLAN_OWNER_REQUIRED")) {
     return [{ kind: "organization_owner", items: [], limit: null }];
   }

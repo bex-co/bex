@@ -97,8 +97,10 @@ type planEffectDomainStore interface {
 }
 
 // PlanChangeEffects lists each effect moving workspace id to plan applies to
-// this workspace: empty for an upgrade or the same plan. Admin only and
-// GraphQL-only, like ChangePlan and PlanChangeBlockers.
+// this workspace: empty for an upgrade or the same plan. On an org's primary
+// they are the org's too, so whoever may not change its plan is refused as
+// ChangePlan refuses them. Admin only and GraphQL-only, like ChangePlan and
+// PlanChangeBlockers.
 func (s *Service) PlanChangeEffects(ctx context.Context, id, plan string) ([]PlanChangeEffect, error) {
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, id)
 	if err != nil {
@@ -111,7 +113,11 @@ func (s *Service) PlanChangeEffects(ctx context.Context, id, plan string) ([]Pla
 	var orgs OrganizationStore
 	var org *store.Organization
 	if orgStore, ok := s.organizations(); ok && t.OrganizationID != "" {
-		o, err := planChangeOrganization(ctx, orgStore, t)
+		caller, err := s.planCallerSubject(ctx)
+		if err != nil {
+			return nil, err
+		}
+		o, err := ownedPlanOrganization(ctx, orgStore, t, caller)
 		if err != nil {
 			return nil, err
 		}
@@ -505,7 +511,7 @@ var planChangeEffectGQLType = graphql.NewObject(graphql.ObjectConfig{
 func (s *Service) planChangeEffectsField() *graphql.Field {
 	return &graphql.Field{
 		Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(planChangeEffectGQLType))),
-		Description: "What moving the workspace to plan changes for it (empty on an upgrade or the same plan; admin only).",
+		Description: "What moving the workspace to plan changes for it (empty on an upgrade or the same plan; admin only, and an Owner of the workspace's organization when that has one).",
 		Args: graphql.FieldConfigArgument{
 			"id":   gqlutil.ReqArg(graphql.String),
 			"plan": gqlutil.ReqArg(graphql.String),

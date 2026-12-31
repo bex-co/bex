@@ -1,5 +1,7 @@
 import { useQuery } from "@apollo/client/react";
 import { WorkspacePlanChangeEffectsDocument } from "@/graphql/definitions";
+import { refusedBlockers } from "@/features/workspaces/hooks/use-change-workspace-plan";
+import type { PlanChangeBlocker } from "@/features/workspaces/hooks/use-plan-change-blockers";
 
 /** One effect moving a workspace to a lower plan applies (bex-api's
  *  workspacePlanChangeEffects, w3/165). */
@@ -20,6 +22,9 @@ export interface UsePlanChangeEffectsResult {
   loading: boolean;
   /** True when the read failed so the confirmation can degrade cleanly. */
   failed: boolean;
+  /** Why the caller cannot make this change, when bex-api refused the read for
+   *  that: an organization's plan is its Owners' to change. */
+  blockers: PlanChangeBlocker[];
 }
 
 /**
@@ -46,5 +51,6 @@ export function usePlanChangeEffects(
     effects: skip ? [] : (data?.workspacePlanChangeEffects ?? []),
     loading: !skip && loading,
     failed: !skip && Boolean(error) && !data?.workspacePlanChangeEffects,
+    blockers: skip ? [] : (refusedBlockers(error) ?? []),
   };
 }

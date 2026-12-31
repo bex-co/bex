@@ -53,7 +53,9 @@ import { failureTitle } from "@/common/lib/graphql-error";
  * file, and a downgrade adds Confirm downgrade, which asks for
  * `sudo downgrade workspace <name>` before Confirm. A plan reached here
  * without a downgrade (a typed URL) confirms without the phrase, as Render's
- * does. Back returns to the plan page; success goes to `next`.
+ * does. A downgrade that is an organization's Owners' to make says so to anyone
+ * else, in place of its effects and the phrase, and holds Confirm. Back returns
+ * to the plan page; success goes to `next`.
  */
 export function UpdatePlanConfirmPage({
   plan,
@@ -110,8 +112,10 @@ export function UpdatePlanConfirmPage({
       ? [{ kind: "organization_removed", items: [], from: null, to: null }]
       : effectsQuery.effects;
   const hasEffectsList = effectsQuery.loading || listedEffects.length > 0;
+  const refused = effectsQuery.blockers.length > 0;
   const canConfirm =
     !change.busy &&
+    !refused &&
     (capabilities.loading || capabilities.canManage) &&
     (!downgrade || sudoCommandMatches(typed, phrase));
 
@@ -153,28 +157,38 @@ export function UpdatePlanConfirmPage({
             id="update-plan-confirm-downgrade"
             title={t("workspaces.updatePlanConfirmDowngradeTitle")}
           >
-            {effectsQuery.loading ? (
-              <PlanChangeEffectsSkeleton />
-            ) : (
-              <PlanChangeEffects
-                effects={listedEffects}
-                customDomainPrice={plansQuery.customDomainPrice}
+            {refused ? (
+              <PlanChangeBlockers
+                blockers={effectsQuery.blockers}
+                planName={planName}
+                organizationId={currentWorkspace.organization?.id ?? null}
               />
+            ) : (
+              <>
+                {effectsQuery.loading ? (
+                  <PlanChangeEffectsSkeleton />
+                ) : (
+                  <PlanChangeEffects
+                    effects={listedEffects}
+                    customDomainPrice={plansQuery.customDomainPrice}
+                  />
+                )}
+                <SudoCommandField
+                  id="sudo-command"
+                  promptKey={
+                    hasEffectsList
+                      ? "workspaces.updatePlanConfirmTypeAfterList"
+                      : "workspaces.updatePlanConfirmType"
+                  }
+                  phrase={phrase}
+                  value={typed}
+                  onValueChange={setTyped}
+                  inputClassName="max-w-md"
+                  autoFocus
+                  onEnter={() => void handleConfirm()}
+                />
+              </>
             )}
-            <SudoCommandField
-              id="sudo-command"
-              promptKey={
-                hasEffectsList
-                  ? "workspaces.updatePlanConfirmTypeAfterList"
-                  : "workspaces.updatePlanConfirmType"
-              }
-              phrase={phrase}
-              value={typed}
-              onValueChange={setTyped}
-              inputClassName="max-w-md"
-              autoFocus
-              onEnter={() => void handleConfirm()}
-            />
           </UpdatePlanSection>
         ) : null}
         {change.error ? (
