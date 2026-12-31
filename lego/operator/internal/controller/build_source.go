@@ -243,7 +243,11 @@ func canonicalExternalImageRepo(image string) (host, repo string, ok bool) {
 		return "", "", false
 	}
 	host = strings.ToLower(host)
-	if host == "index.docker.io" {
+	// parseExternalImageReference maps only the exact lowercase docker.io
+	// spelling; a host cased any other way (DOCKER.IO) reaches here lowered
+	// but unfolded, so fold it with index.docker.io as bex-api's
+	// store.SameImageRef does.
+	if host == "index.docker.io" || host == "docker.io" {
 		host = dockerHubAPIHost
 		if !strings.Contains(repo, "/") {
 			repo = "library/" + repo

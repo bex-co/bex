@@ -158,8 +158,46 @@ func RenderImagePath(v string) string {
 // with one a caller sends needs this, since a caller that writes back what it
 // read sends the qualified form while the stored value keeps its spelling
 // (w34-routine/382). Two tags of one digest stay two references.
+//
+// The host folds case and Docker Hub's aliases (docker.io,
+// index.docker.io, registry-1.docker.io) name one registry however spelled:
+// create admits a host in any case as written, and the operator's copy
+// (sameExternalImage) judges the same spellings the same way.
 func SameImageRef(a, b string) bool {
-	return a == b || RenderImagePath(a) == RenderImagePath(b)
+	return canonicalImageRef(a) == canonicalImageRef(b)
+}
+
+// canonicalImageRef is RenderImagePath with the registry host lowercased and
+// Docker Hub's aliases folded to docker.io (a path with no repository
+// segment left gaining library/). A value the reference grammar refuses
+// canonicalizes to itself, so two spellings of it match only when identical.
+func canonicalImageRef(v string) string {
+	named, err := reference.ParseNormalizedNamed(v)
+	if err != nil {
+		return v
+	}
+	qualified := reference.TagNameOnly(named).String()
+	// The version suffix (tag and/or digest) starts at the first ":" or "@"
+	// past the last "/".
+	repo, suffix := qualified, ""
+	if last := strings.LastIndex(qualified, "/"); last >= 0 {
+		if at := strings.IndexAny(qualified[last+1:], ":@"); at >= 0 {
+			repo, suffix = qualified[:last+1+at], qualified[last+1+at:]
+		}
+	}
+	host, path, found := strings.Cut(repo, "/")
+	if !found {
+		return qualified
+	}
+	host = strings.ToLower(host)
+	switch host {
+	case "docker.io", "index.docker.io", "registry-1.docker.io":
+		host = "docker.io"
+		if !strings.Contains(path, "/") {
+			path = "library/" + path
+		}
+	}
+	return host + "/" + path + suffix
 }
 
 // PublicImageRef returns the tenant-facing form of a stored deploy image

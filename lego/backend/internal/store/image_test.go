@@ -82,6 +82,14 @@ func TestSameImageRefIgnoresSpelling(t *testing.T) {
 		{"nginx:1" + digest, "docker.io/library/nginx:1" + digest, true},
 		{"ghcr.io/acme/web", "ghcr.io/acme/web:latest", true},
 		{"reg.example.com:5000/app", "reg.example.com:5000/app:latest", true},
+		// A registry host spelled in another case is the same host (DNS is
+		// case-insensitive and create admits the spelling as written), and
+		// Docker Hub's aliases name one registry however they are cased.
+		{"GHCR.IO/acme/web:1", "ghcr.io/acme/web:1", true},
+		{"DOCKER.IO/library/nginx:1", "docker.io/library/nginx:1", true},
+		{"DOCKER.IO/nginx", "nginx", true},
+		{"Index.Docker.IO/nginx:1", "nginx:1", true},
+		{"registry-1.docker.io/library/nginx:1", "nginx:1", true},
 		{"", "", true},
 		{"", "nginx", false},
 		{"traefik/whoami:v1.10.3", "traefik/whoami:v1.10.4", false},
