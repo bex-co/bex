@@ -108,9 +108,9 @@ class FakeHydraAdmin:
     unknown), POST creates, GET reads back compact JSON with `audience` always
     present and no secret, which it keeps in `secrets`. `drop_audience_for`
     stores those clients without their audience, as Hydra would an ignored,
-    misspelled key."""
+    misspelled key; `refuse_put_for` answers their PUT with a 500."""
 
-    def __init__(self, drop_audience_for=(), port=0):
+    def __init__(self, drop_audience_for=(), refuse_put_for=(), port=0):
         self.clients = {}
         self.secrets = {}
         self.writes = []
@@ -150,6 +150,8 @@ class FakeHydraAdmin:
             def do_PUT(self):
                 cid = self.path.rsplit("/", 1)[-1]
                 client = self.body()
+                if cid in refuse_put_for:
+                    return self.reply(500, {"error": "The server was unable to complete the request"})
                 if cid not in fake.clients:
                     return self.reply(404, {"error": "Unable to locate the resource"})
                 fake.writes.append(("PUT", cid))
@@ -324,6 +326,67 @@ class ForumClientTest(unittest.TestCase):
         self.assertNotIn(("POST", "bex-forum"), fake.writes)
         for cid in ("bex-bootstrap", "bex-obs", "bex-openstatus", *AGENT_IDS):
             self.assertIn(cid, fake.clients)
+
+
+class SigninClientsWithoutTheirSecretsTest(unittest.TestCase):
+    """Production's deploy passes the bootstrap client's secret alone."""
+
+    CLIENTS = {
+        "bex-obs": "BEX_OBS_OAUTH_CLIENT_SECRET",
+        "bex-forum": "BEX_FORUM_OAUTH_CLIENT_SECRET",
+    }
+
+    def run_deploy(self, fake):
+        # A copy outside the checkout, so no .env supplies a secret.
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        shutil.copytree(ROOT / "scripts/ops/lib", tmp / "scripts/ops/lib")
+        shutil.copy2(SCRIPT, tmp / "scripts/ops" / SCRIPT.name)
+        return run_bootstrap(fake, tmp / "scripts/ops" / SCRIPT.name, **dict.fromkeys(TEST_SECRETS.keys() - {"BEX_BOOTSTRAP_CLIENT_SECRET"}))
+
+    def test_a_client_hydra_holds_gets_the_scripts_fields_and_keeps_its_secret(self):
+        fake = FakeHydraAdmin()
+        self.addCleanup(fake.close)
+        self.assertEqual(run_bootstrap(fake).returncode, 0)
+        seeded = {cid: dict(fake.clients[cid]) for cid in self.CLIENTS}
+        for cid in self.CLIENTS:
+            fake.clients[cid].update(redirect_uris=["https://old.example/callback"], audience=[PRODUCTION_RESOURCE])
+
+        result = self.run_deploy(fake)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("::warning::", result.stdout + result.stderr)
+        for cid, variable in self.CLIENTS.items():
+            with self.subTest(client=cid):
+                self.assertEqual(fake.clients[cid], seeded[cid])
+                self.assertEqual(fake.secrets[cid], TEST_SECRETS[variable])
+
+    def test_a_client_hydra_does_not_hold_is_warned_of_and_never_created(self):
+        # Hydra creates a client without a secret with one nobody knows.
+        fake = FakeHydraAdmin()
+        self.addCleanup(fake.close)
+        result = self.run_deploy(fake)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for cid, variable in self.CLIENTS.items():
+            with self.subTest(client=cid):
+                self.assertNotIn(cid, fake.clients)
+                self.assertRegex(result.stderr, f"(?m)^::warning::.*{cid}: .*{variable}")
+
+    def test_openstatus_keeps_its_callback_until_its_host_has_moved(self):
+        fake = FakeHydraAdmin()
+        self.addCleanup(fake.close)
+        self.assertEqual(run_bootstrap(fake).returncode, 0)
+        fake.clients["bex-openstatus"]["redirect_uris"] = ["https://old.example/callback"]
+        result = self.run_deploy(fake)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(fake.clients["bex-openstatus"]["redirect_uris"], ["https://old.example/callback"])
+        self.assertIn("leaving OAuth2 client bex-openstatus as it is", result.stderr)
+
+    def test_an_update_hydra_refuses_fails_the_run(self):
+        fake = FakeHydraAdmin(refuse_put_for={"bex-forum"})
+        self.addCleanup(fake.close)
+        result = self.run_deploy(fake)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("updating bex-forum without its secret failed (HTTP 500)", result.stderr)
 
 
 # Where tenants' pages are served: Apps' hosts, and sandboxes' public URLs.

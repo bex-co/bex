@@ -20,8 +20,9 @@
 # Secrets come from .env (gitignored) or the environment (CI: GitHub Actions
 # secrets): BEX_BOOTSTRAP_CLIENT_SECRET is required, while
 # BEX_OBS_OAUTH_CLIENT_SECRET, BEX_OPENSTATUS_OAUTH_CLIENT_SECRET and
-# BEX_FORUM_OAUTH_CLIENT_SECRET each gate only their own client — when one is
-# missing, that client is refused and the rest are seeded normally. Values are
+# BEX_FORUM_OAUTH_CLIENT_SECRET each belong to one client. Without its secret a
+# client Hydra holds is updated and keeps the secret it has; one Hydra does not
+# hold is refused with a warning, and the rest are seeded normally. Values are
 # never printed.
 #
 # Usage: scripts/ops/auth-bootstrap-client.sh          # port-forward to service/hydra-admin
@@ -108,11 +109,16 @@ start_port_forward() {
 start_port_forward
 
 # One upsert + read-back vocabulary for every REST-admin client below. PUT is a
-# full replace (resets drifted fields, including any secret); 404 => create.
+# full replace (resets drifted fields; the secret too, but a body without one
+# keeps it); 404 => create.
+put_client() {
+  printf '%s' "$2" | curl -s -o /dev/null -w '%{http_code}' -X PUT \
+    -H 'Content-Type: application/json' -d @- "$REST_ADMIN/admin/clients/$1"
+}
+
 upsert_client() {
   local id="$1" body="$2" code
-  code="$(printf '%s' "$body" | curl -s -o /dev/null -w '%{http_code}' -X PUT \
-    -H 'Content-Type: application/json' -d @- "$REST_ADMIN/admin/clients/$id")"
+  code="$(put_client "$id" "$body")"
   if [ "$code" = "404" ]; then
     code="$(printf '%s' "$body" | curl -s -o /dev/null -w '%{http_code}' -X POST \
       -H 'Content-Type: application/json' -d @- "$REST_ADMIN/admin/clients")"
@@ -319,16 +325,28 @@ provision_agent_client zed "Zed" \
 # OAUTH_PROFILE_CLAIMS_CLIENTS). Scope is identity-only (openid profile email)
 # and there is deliberately NO audience — unlike bex-mobile above — so their
 # tokens carry zero bex-api authority. A secret is never generated or defaulted
-# here: when a client's secret is missing, provisioning that one client is
-# refused and every other client stands.
+# here. Production's deploy has none of these secrets, so a missing one updates
+# the client Hydra holds without it. A client Hydra does not hold is refused,
+# because Hydra would create it with a secret nobody knows.
 provision_signin_client() {
-  local id="$1" name="$2" redirect="$3" secret_var="$4" client_secret="$5" stored
-  if [ -z "$client_secret" ]; then
-    echo "refusing to provision OAuth2 client $id: $secret_var is missing or empty (.env or environment); other clients were provisioned normally" >&2
-    return 0
+  local id="$1" name="$2" redirect="$3" secret_var="$4" client_secret="$5" secret_field="" body stored code
+  [ -z "$client_secret" ] || secret_field="$(printf '"client_secret":"%s",' "$client_secret")"
+  body="$(printf '{"client_id":"%s","client_name":"%s",%s"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"redirect_uris":["%s"],"scope":"openid profile email","token_endpoint_auth_method":"client_secret_basic","subject_type":"public","skip_consent":true}' \
+    "$id" "$name" "$secret_field" "$redirect")"
+  if [ -n "$client_secret" ]; then
+    upsert_client "$id" "$body"
+  else
+    code="$(put_client "$id" "$body")"
+    case "$code" in
+      200) echo "updated OAuth2 client $id, which keeps its secret ($secret_var is not set)" ;;
+      404)
+        # A workflow command, so the run's page shows it; elsewhere, plain text.
+        echo "::warning::refusing to provision OAuth2 client $id: Hydra has no such client and $secret_var is missing or empty (.env or environment), so nobody can sign in through it; other clients were provisioned normally" >&2
+        return 0
+        ;;
+      *) echo "error: updating $id without its secret failed (HTTP $code)" >&2; exit 1 ;;
+    esac
   fi
-  upsert_client "$id" "$(printf '{"client_id":"%s","client_name":"%s","client_secret":"%s","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"redirect_uris":["%s"],"scope":"openid profile email","token_endpoint_auth_method":"client_secret_basic","subject_type":"public","skip_consent":true}' \
-    "$id" "$name" "$client_secret" "$redirect")"
 
   # The identity-only posture is load-bearing: empty audience (Hydra always
   # stores the key) means the token carries zero bex-api authority.
@@ -344,9 +362,16 @@ provision_signin_client() {
 # Grafana at obs.bex.co (ADR088 §3).
 provision_signin_client "$OBS_CLIENT_ID" "bex observability (Grafana)" \
   "$OBS_REDIRECT_URI" BEX_OBS_OAUTH_CLIENT_SECRET "$obs_secret"
-# Self-hosted openstatus at openstatus.blockeden.xyz (ADR088 §2).
-provision_signin_client "$OPENSTATUS_CLIENT_ID" "bex status (openstatus)" \
-  "$OPENSTATUS_REDIRECT_URI" BEX_OPENSTATUS_OAUTH_CLIENT_SECRET "$openstatus_secret"
+# Self-hosted openstatus at openstatus.blockeden.xyz (ADR088 §2). Its host does
+# not answer at that name yet, and the callback would end the sign-in that works
+# at the old one. So a run without the secret, as every deploy is, leaves this
+# client alone until the host has moved. Then drop the condition.
+if [ -n "$openstatus_secret" ]; then
+  provision_signin_client "$OPENSTATUS_CLIENT_ID" "bex status (openstatus)" \
+    "$OPENSTATUS_REDIRECT_URI" BEX_OPENSTATUS_OAUTH_CLIENT_SECRET "$openstatus_secret"
+else
+  echo "leaving OAuth2 client $OPENSTATUS_CLIENT_ID as it is: its host is still moving, and BEX_OPENSTATUS_OAUTH_CLIENT_SECRET is not set" >&2
+fi
 # The blockeden forum (Discourse) at forum.blockeden.xyz/forum.
 provision_signin_client "$FORUM_CLIENT_ID" "bex forum" \
   "$FORUM_REDIRECT_URI" BEX_FORUM_OAUTH_CLIENT_SECRET "$forum_secret"
