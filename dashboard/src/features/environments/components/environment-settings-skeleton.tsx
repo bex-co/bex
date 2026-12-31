@@ -1,5 +1,5 @@
 import { Layers, Pencil, Plus, Trash2 } from "lucide-react";
-import { RuleRowSkeleton } from "@/common/components/ip-allow-list-editor";
+import { RuleRowSkeleton } from "@/common/components/ip-rule-row";
 import { IPAllowListProxiedNotice } from "@/common/components/ip-allow-list-proxied-notice";
 import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels-skeleton";
 import {

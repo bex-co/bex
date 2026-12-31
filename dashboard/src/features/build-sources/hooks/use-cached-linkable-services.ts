@@ -3,7 +3,7 @@ import { ServicesDocument } from "@/graphql/definitions";
 import { toServiceViews } from "@/features/services/lib/status";
 import type { ServiceView } from "@/features/services/types";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { isLinkableServiceType } from "@/features/build-sources/lib/create-build-source-input";
+import { isLinkableServiceType } from "@/features/build-sources/lib/linkable-service-type";
 
 /**
  * The services New Build Source's Link Services card lists, from the

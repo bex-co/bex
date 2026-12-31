@@ -5,7 +5,7 @@ import { protectedEnvironment } from "@/features/environments/lib/placement";
 import { isNativeRuntime } from "@/features/services/lib/runtime";
 import { isSuspended } from "@/features/services/lib/status";
 import { isCronType } from "@/features/services/lib/service-type";
-import { isLinkableServiceType } from "@/features/build-sources/lib/create-build-source-input";
+import { isLinkableServiceType } from "@/features/build-sources/lib/linkable-service-type";
 import type { BuildSourceView } from "@/features/build-sources/types";
 import type { LinkableServicesQuery } from "@/graphql/definitions";
 

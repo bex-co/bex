@@ -12,10 +12,7 @@ import { Label } from "@/common/components/ui/label";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
-import {
-  MODEL_FILTERS,
-  TIERS,
-} from "@/features/agent-environment/lib/environment";
+import { MODEL_FILTERS, TIERS } from "@/features/agent-environment/lib/choices";
 import { PricingWithTerms } from "@/features/legal/components/agent-model-terms-link";
 import {
   AGENT_OPTIONS,

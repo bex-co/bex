@@ -11,7 +11,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs.tsx";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
-import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
+import { CHART_FRAME_STYLE } from "@/features/metrics/lib/chart-frame";
 import { formatMetricValue } from "@/features/metrics/lib/format";
 import {
   FREE_PLAN_CPU_CORES,

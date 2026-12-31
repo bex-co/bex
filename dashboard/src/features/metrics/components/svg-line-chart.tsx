@@ -8,8 +8,8 @@ import {
   axisTickValues,
   formatAxisTickLabels,
 } from "@/features/metrics/lib/format";
+import { CHART_FRAME_STYLE } from "@/features/metrics/lib/chart-frame";
 import {
-  CHART_FRAME_STYLE,
   ChartEmptyContext,
   axisLeftPad,
   axisTimeTicks,

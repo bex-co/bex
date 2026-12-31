@@ -15,8 +15,10 @@ import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SortableTableHead } from "@/features/projects/components/sortable-table-head";
 import type { SortState } from "@/features/projects/lib/resource-sort";
-import type { MemberSortKey } from "@/features/organizations/lib/member-sort";
-import { MEMBER_COLUMNS } from "@/features/organizations/types";
+import {
+  MEMBER_COLUMNS,
+  type MemberSortKey,
+} from "@/features/organizations/types";
 
 /** Every member row holds a small control's height, with or without one. */
 export const MEMBER_ROW_CLASS = "h-12";

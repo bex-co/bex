@@ -45,7 +45,6 @@ import {
 } from "@/features/agent-environment/components/agent-environment-card-skeleton";
 import {
   MAX_CUSTOM_HOSTS,
-  TIERS,
   buildPatch,
   defaultModelUnoffered,
   draftFrom,
@@ -57,6 +56,7 @@ import {
   type AgentEnvironmentView,
   type SaveError,
 } from "@/features/agent-environment/lib/environment";
+import { TIERS } from "@/features/agent-environment/lib/choices";
 
 const TIER_VALUES = TIERS.map(({ tier }) => tier);
 

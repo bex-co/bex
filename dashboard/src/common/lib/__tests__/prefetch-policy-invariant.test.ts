@@ -9,6 +9,7 @@ import {
   workspaceReadPolicy,
 } from "@/common/lib/fetch-policy";
 import {
+  importedFile,
   localConstants,
   parseSource,
   readSources,
@@ -333,11 +334,7 @@ function imports(source: ts.SourceFile, sources: Map<string, string>) {
   visit(source);
   return specifiers.flatMap((specifier) => {
     if (!specifier.startsWith("@/")) return [];
-    const base = specifier.slice(2);
-    const path = [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find((p) =>
-      sources.has(p),
-    );
-    return path ? [path] : [];
+    return importedFile(source.fileName, specifier, sources) ?? [];
   });
 }
 

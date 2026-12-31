@@ -52,7 +52,6 @@ import {
   OrganizationMembersTableHeader,
   OrganizationMembersTabs,
 } from "@/features/organizations/components/organization-members-frame";
-import { DEFAULT_MEMBER_SORT } from "@/features/organizations/lib/member-sort";
 import {
   OrganizationApiKeysFrame,
   OrganizationAuditLogKeysSection,
@@ -73,6 +72,7 @@ import {
   twoFactorChoiceOf,
 } from "@/features/organizations/lib/organization-login-methods";
 import {
+  DEFAULT_MEMBER_SORT,
   organizationRoleBadgeKey,
   WORKSPACE_COLUMN_KEYS,
   toOrganizationRole,

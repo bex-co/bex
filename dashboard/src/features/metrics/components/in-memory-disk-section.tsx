@@ -4,7 +4,7 @@ import { PaywallBanner } from "@/common/components/billing-paywall";
 import { PaidBadge } from "@/common/components/paid-badge";
 import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
+import { CHART_FRAME_STYLE } from "@/features/metrics/lib/chart-frame";
 import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 
 /**

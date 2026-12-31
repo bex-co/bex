@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { buttonVariants } from "@/common/components/ui/button";
-import { RuleRowSkeleton } from "@/common/components/ip-allow-list-editor";
+import { RuleRowSkeleton } from "@/common/components/ip-rule-row";
 import {
   Card,
   CardContent,

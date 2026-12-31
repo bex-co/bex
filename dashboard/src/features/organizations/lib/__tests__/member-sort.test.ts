@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_MEMBER_SORT,
   searchMembers,
   sortMembers,
 } from "@/features/organizations/lib/member-sort";
+import { DEFAULT_MEMBER_SORT } from "@/features/organizations/types";
 
 // Render's org Members tab (w10/075): searched on the email, sorted by Member
 // email first or by how many workspaces each member is in, ties by email. A

@@ -2,19 +2,13 @@ import {
   compareText,
   type SortState,
 } from "@/features/projects/lib/resource-sort";
+import type { MemberSortKey } from "@/features/organizations/types";
 
 // The org Members tab's table as Render's Members page builds it (`Members-*`
 // chunk, read 2026-12-14 for w10/075): Member email and Workspaces (how many
 // of the org's workspaces the member is in), sortable, Member email ascending
 // first, under a "Search members" field on the email. The list is read whole,
 // so this runs on the client, as Render's does.
-
-export type MemberSortKey = "email" | "workspaces";
-
-export const DEFAULT_MEMBER_SORT: SortState<MemberSortKey> = {
-  key: "email",
-  direction: "ascending",
-};
 
 interface SortableMember {
   email: string | null;

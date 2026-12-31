@@ -82,10 +82,10 @@ import {
   isBuildSourceSourceChosen,
   isCreateBuildSourceSubmittable,
   isGitCreateTab,
-  isLinkableServiceType,
   suggestBuildSourceName,
   type CreateBuildSourceFormState,
 } from "@/features/build-sources/lib/create-build-source-input";
+import { isLinkableServiceType } from "@/features/build-sources/lib/linkable-service-type";
 
 const NONE_VALUE = "__none__";
 

@@ -9,6 +9,7 @@ import {
   toWorkspacePrivacy,
   type WorkspacePrivacy,
 } from "@/features/workspaces/types";
+import type { SortState } from "@/features/projects/lib/resource-sort";
 
 type NonNullableFields<T> = { [Field in keyof T]: NonNullable<T[Field]> };
 
@@ -102,6 +103,14 @@ export const MEMBER_COLUMNS = [
   { label: "organizations.colMemberEmail", sort: "email" },
   { label: "organizations.colWorkspaces", sort: "workspaces" },
 ] as const;
+export type MemberSortKey = (typeof MEMBER_COLUMNS)[number]["sort"];
+
+/** The Members tab's order until a head is pressed, which its loading frame
+ *  shows too. */
+export const DEFAULT_MEMBER_SORT: SortState<MemberSortKey> = {
+  key: "email",
+  direction: "ascending",
+};
 
 /** The badge Render draws beside a member's email: Owner or Guest; a Member
  *  has none. */

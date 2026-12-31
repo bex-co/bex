@@ -217,7 +217,7 @@ import {
   DEPLOY_PAGE_TOP_CLASS,
 } from "@/features/deploys/components/deploy-page-layout";
 import { deployLogTypes } from "@/features/deploys/lib/deploy-log-types";
-import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
+import { CHART_FRAME_STYLE } from "@/features/metrics/lib/chart-frame";
 import {
   ComputePlanPickerSkeleton,
   ComputePlanSectionSkeleton,

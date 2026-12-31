@@ -18,7 +18,7 @@ import {
   TOUCH_TARGET_MIN_HEIGHT,
 } from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
-import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
+import { CHART_FRAME_STYLE } from "@/features/metrics/lib/chart-frame";
 import { ChartsRowSkeleton } from "@/features/metrics/components/event-timeline-skeleton";
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
 import {

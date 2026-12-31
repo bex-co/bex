@@ -5,10 +5,10 @@ import {
   extractPartiallyLinkedError,
   getCreateBuildSourceFieldErrors,
   isCreateBuildSourceSubmittable,
-  isLinkableServiceType,
   suggestBuildSourceName,
   type CreateBuildSourceFormState,
 } from "../create-build-source-input";
+import { isLinkableServiceType } from "../linkable-service-type";
 
 function baseForm(
   overrides: Partial<CreateBuildSourceFormState> = {},

@@ -26,7 +26,7 @@ import {
   ReservedText,
 } from "@/common/components/reserved-skeleton";
 import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels-skeleton";
-import { RuleRowSkeleton } from "@/common/components/ip-allow-list-editor";
+import { RuleRowSkeleton } from "@/common/components/ip-rule-row";
 import { Input } from "@/common/components/ui/input";
 import {
   ALLOW_ALL_ENTRIES,

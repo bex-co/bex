@@ -14,7 +14,7 @@ import {
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
-import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
+import { CHART_FRAME_STYLE } from "@/features/metrics/lib/chart-frame";
 import { ChartsRowSkeleton } from "@/features/metrics/components/event-timeline-skeleton";
 import { InMemoryKeyValueDiskSection } from "@/features/metrics/components/in-memory-disk-section";
 import {

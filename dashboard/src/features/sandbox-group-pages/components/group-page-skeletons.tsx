@@ -26,7 +26,7 @@ import {
   type SandboxGroupView,
   useLoadedSandboxGroup,
 } from "@/features/sandbox-group-pages/lib/group-detail";
-import { DetailRowsFrame } from "./drawer-frames";
+import { DetailRowsFrame } from "./detail-rows-frame";
 import { SandboxGroupLimitRow } from "./group-limit-row";
 
 /**

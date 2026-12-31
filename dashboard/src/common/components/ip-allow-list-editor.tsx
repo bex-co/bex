@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import {
+  RULE_ACTIONS,
+  RULE_FIELD,
+  RULE_ROW,
+  RuleRowSkeleton,
+} from "@/common/components/ip-rule-row";
 import { MoveButtons } from "@/common/components/move-buttons";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
-import { Skeleton } from "@/common/components/ui/skeleton";
-import {
-  TOUCH_TARGET_HEIGHT,
-  TOUCH_TARGET_SIZE,
-} from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
 import { isValidCIDR } from "@/common/lib/cidr";
 import { focusAfterPress } from "@/common/hooks/use-focus-next";
@@ -62,36 +63,6 @@ interface IPAllowListRow {
   /** Editor-local only. Never projected into onSave or the dirty comparison. */
   id: number;
   entry: IPAllowListEntryDraft;
-}
-
-/**
- * A rule row's layout, shared with its loading frame: the fields shrink to
- * 12rem before anything wraps, and the three buttons wrap as one group.
- */
-const RULE_ROW = "flex flex-wrap items-center gap-2 rounded-md border p-2";
-const RULE_FIELD = "min-w-48 max-w-xs flex-1";
-const RULE_ACTIONS = "flex shrink-0 gap-2";
-
-/**
- * One editable rule row of the editor (two inputs, three icon buttons) at the
- * ready row's geometry, for a list that has not loaded yet. `touch` is for a
- * row inside a `data-touch-region`, where the ready inputs and buttons take
- * the 44px target below the desktop layout (style.css).
- */
-export function RuleRowSkeleton({ touch = false }: { touch?: boolean }) {
-  const input = cn("h-9", RULE_FIELD, touch && TOUCH_TARGET_HEIGHT);
-  const icon = cn("size-8", touch && TOUCH_TARGET_SIZE);
-  return (
-    <div className={RULE_ROW}>
-      <Skeleton className={input} />
-      <Skeleton className={input} />
-      <div className={RULE_ACTIONS}>
-        <Skeleton className={icon} />
-        <Skeleton className={icon} />
-        <Skeleton className={icon} />
-      </div>
-    </div>
-  );
 }
 
 /**

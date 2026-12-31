@@ -6,7 +6,6 @@ import { cn } from "@/common/lib/utils/utils";
 import type { AgentEnvironmentInput } from "@/graphql/definitions";
 import {
   enabledModelsErrorKey,
-  MODEL_FILTERS,
   modelFilterOf,
   providerModels,
   providersOfEnabledModels,
@@ -14,8 +13,11 @@ import {
   withProviderToggled,
   type AgentEnvironmentView,
   type ModelFilter,
-  type ModelFilterMode,
 } from "@/features/agent-environment/lib/environment";
+import {
+  MODEL_FILTERS,
+  type ModelFilterMode,
+} from "@/features/agent-environment/lib/choices";
 import {
   AgentSectionHeading,
   MODEL_FILTER_OPTION_CLASS,

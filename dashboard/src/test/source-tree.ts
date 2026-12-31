@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import ts from "typescript";
 
 /** The dashboard's `src/`, which the source guards read. */
@@ -40,6 +40,22 @@ export function parseSource(path: string, text: string): ts.SourceFile {
     true,
     path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
+}
+
+/** The source file an import in `from` names: `@/…`, or relative to it. */
+export function importedFile(
+  from: string,
+  specifier: string,
+  sources: Map<string, string>,
+): string | undefined {
+  let base: string;
+  if (specifier.startsWith("@/")) base = specifier.slice(2);
+  else if (specifier.startsWith(".")) {
+    base = posix.join(posix.dirname(from), specifier);
+  } else return undefined;
+  return [".ts", ".tsx", "/index.ts", "/index.tsx"]
+    .map((end) => base + end)
+    .find((path) => sources.has(path));
 }
 
 export type Locals = Map<string, ts.Expression>;

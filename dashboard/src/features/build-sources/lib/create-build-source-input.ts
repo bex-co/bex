@@ -35,23 +35,6 @@ export const BUILD_SOURCE_NAME_TAKEN_CODE = "BUILD_SOURCE_NAME_TAKEN";
 export const BUILD_SOURCE_PARTIALLY_LINKED_CODE =
   "BUILD_SOURCE_PARTIALLY_LINKED";
 
-/**
- * Service types Render allows linking to a Build Source (`buildSourceLinkTypes`
- * in `lego/backend/internal/apps/build_sources.go`). `static_site` is excluded.
- */
-const LINKABLE_SERVICE_TYPES = new Set([
-  "web_service",
-  "private_service",
-  "background_worker",
-  "cron_job",
-]);
-
-export function isLinkableServiceType(
-  type: string | null | undefined,
-): boolean {
-  return type != null && LINKABLE_SERVICE_TYPES.has(type);
-}
-
 /** Source tab for `/build-sources/new` (GitHub repo, Public Git URL, or Docker image). */
 export type BuildSourceCreateTab = Exclude<SourceTab, "build-source">;
 

@@ -38,7 +38,7 @@ import {
   ChartLegend,
   SvgLineChart,
 } from "@/features/metrics/components/svg-line-chart";
-import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
+import { CHART_FRAME_STYLE } from "@/features/metrics/lib/chart-frame";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
 import type { UseMetricsResult } from "@/features/metrics/hooks/use-metrics";

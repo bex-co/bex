@@ -2,10 +2,8 @@ import { Loader2 } from "lucide-react";
 import { MetricUnavailable } from "@/features/metrics/components/metric-unavailable";
 import { MetricError } from "@/features/metrics/components/metric-error";
 import type { UseMetricsResult } from "@/features/metrics/hooks/use-metrics";
-import {
-  CHART_FRAME_STYLE,
-  EventLaneContext,
-} from "@/features/metrics/components/chart-layout";
+import { CHART_FRAME_STYLE } from "@/features/metrics/lib/chart-frame";
+import { EventLaneContext } from "@/features/metrics/components/chart-layout";
 import { EventLaneSlot } from "@/features/metrics/components/chart-event-markers";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";

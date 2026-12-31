@@ -11,8 +11,8 @@ import {
   ChartTooltip,
   EmptyChart,
 } from "@/features/metrics/components/svg-line-chart";
+import { CHART_FRAME_STYLE } from "@/features/metrics/lib/chart-frame";
 import {
-  CHART_FRAME_STYLE,
   axisTimeTicks,
   useChartBox,
   CHART_PAD as PAD,

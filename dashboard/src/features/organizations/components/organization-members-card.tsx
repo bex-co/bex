@@ -51,12 +51,12 @@ import {
 } from "@/features/organizations/components/organization-members-frame";
 import { OrganizationMembersTableFrame } from "@/features/organizations/components/organization-route-skeletons";
 import {
-  DEFAULT_MEMBER_SORT,
   memberIdentity,
   searchMembers,
   sortMembers,
 } from "@/features/organizations/lib/member-sort";
 import {
+  DEFAULT_MEMBER_SORT,
   organizationRoleBadgeKey,
   toOrganizationRole,
   type OrganizationRole,
