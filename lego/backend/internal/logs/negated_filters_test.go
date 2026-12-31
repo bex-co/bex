@@ -58,22 +58,22 @@ func TestNegatedFiltersRenderTheComplementMatcher(t *testing.T) {
 			`{namespace="default", app="web", container="app", level!~"^(info|unknown)$"}`},
 		{"level", LogQuery{Types: []string{LogTypeApp}, Level: []string{"debug"}, negated: []string{LabelLevel}},
 			`{namespace="default", app="web", container="app", level!="debug"}`},
-		{"a Render level name maps to its stored buckets first", LogQuery{Types: []string{LogTypeApp}, Level: []string{"warning"}, negated: []string{LabelLevel}},
-			`{namespace="default", app="web", container="app", level!~"^(warning|warn)$"}`},
+		{"a Render level name", LogQuery{Types: []string{LogTypeApp}, Level: []string{"warning"}, negated: []string{LabelLevel}},
+			`{namespace="default", app="web", container="app", level!="warning"}`},
 		{"instance", LogQuery{Types: []string{LogTypeApp}, Instance: []string{"web-1"}, negated: []string{LabelInstance}, viewInstance: true},
 			`{namespace="default", app="web", container="app", pod!="web-1"}`},
 		{"method", LogQuery{Types: request, Method: []string{"GET", "HEAD"}, negated: []string{LabelMethod}},
 			`{namespace="default", app="web", type="request", method!~"^(GET|HEAD)$"}`},
-		{"a status class expands before it negates", LogQuery{Types: request, StatusCode: []string{"4xx"}, negated: []string{LabelStatusCode}},
+		{"a status class", LogQuery{Types: request, StatusCode: []string{"4*"}, negated: []string{LabelStatusCode}},
 			`{namespace="default", app="web", type="request", status!~"^(4.*)$"}`},
 		{"path", LogQuery{Types: request, Path: []string{"/healthz"}, negated: []string{LabelPath}},
-			`{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_path!="/healthz"`},
+			`{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_path!~"(?i)^(/healthz)$"`},
 		{"a host wildcard", LogQuery{Types: request, Host: []string{"*.example.com"}, negated: []string{LabelHost}},
-			`{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_host!~"^(.*\\.example\\.com)$"`},
-		{"a path regex stays unanchored", LogQuery{Types: request, Path: []string{"/api/"}, negated: []string{LabelPath}},
-			`{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_path!~"^(.*(?:api).*)$"`},
-		{"only the negated field inverts", LogQuery{Types: request, Method: []string{"GET"}, StatusCode: []string{"5xx"}, Path: []string{"/x"}, Host: []string{"h"}, negated: []string{LabelStatusCode, LabelHost}},
-			`{namespace="default", app="web", type="request", method="GET", status!~"^(5.*)$"} | json request_path="RequestPath", request_host="RequestHost" | request_path="/x" | request_host!="h"`},
+			`{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_host!~"(?i)^(.*\\.example\\.com)$"`},
+		{"a path regex is of the whole path", LogQuery{Types: request, Path: []string{"/.*api.*/"}, negated: []string{LabelPath}},
+			`{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_path!~"(?i)^(/\\.\\*api\\.\\*/|(?:.*api.*))$"`},
+		{"only the negated field inverts", LogQuery{Types: request, Method: []string{"GET"}, StatusCode: []string{"5*"}, Path: []string{"/x"}, Host: []string{"h"}, negated: []string{LabelStatusCode, LabelHost}},
+			`{namespace="default", app="web", type="request", method="GET", status!~"^(5.*)$"} | json request_path="RequestPath", request_host="RequestHost" | request_path=~"(?i)^(/x)$" | request_host!~"(?i)^(h)$"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.q.App = "web"
@@ -370,13 +370,15 @@ func TestProjectRequestViewNegatesEveryRequestField(t *testing.T) {
 	}{
 		{"METHOD", []string{"GET"}, requestKeys("r3", "r4")},
 		{"METHOD", []string{"GET", "HEAD"}, requestKeys("r3")},
-		{"STATUS_CODE", []string{"2xx"}, requestKeys("r2", "r3", "r4")},
-		{"STATUS_CODE", []string{"4xx", "500"}, requestKeys("r1", "r4", "r5")},
+		{"STATUS_CODE", []string{"2*"}, requestKeys("r2", "r3", "r4")},
+		{"STATUS_CODE", []string{"4*", "500"}, requestKeys("r1", "r4", "r5")},
 		{"HOST", []string{"*.example.com"}, requestKeys("r1", "r2", "r4")},
 		{"PATH", []string{"/healthz"}, requestKeys("r2", "r3", "r4", "r5")},
 		{"PATH", []string{"api/orders"}, requestKeys("r1", "r2", "r4", "r5")}, // slashless literal normalizes to /api/orders
 		{"PATH", []string{"api/*"}, requestKeys("r1", "r4", "r5")},            // slashless wildcard normalizes to /api/*
-		{"PATH", []string{"/api/"}, requestKeys("r1", "r4", "r5")},            // a regex: every path holding "api"
+		{"PATH", []string{"/.api.*/"}, requestKeys("r1", "r4", "r5")},         // a regex of the whole path
+		{"PATH", []string{"/api/"}, all},                                      // which one inside a path is not (w6/540)
+		{"HOST", []string{"*.EXAMPLE.com"}, requestKeys("r1", "r2", "r4")},
 		{"PATH", []string{"/nowhere"}, all},
 		{"LEVEL", []string{"info"}, requestKeys("r2", "r3")},
 	} {
@@ -506,7 +508,7 @@ func TestNegatedFiltersReadTheComplementOnThePinnedLoki(t *testing.T) {
 		push(labels, line)
 	}
 	app("web-1", "info", "app info")
-	app("web-1", "warn", "app warn")
+	app("web-1", "warning", "app warn")
 	app("web-2", "unknown", "app unknown")
 	app("web-2", "", "app no level")
 	request := func(id, method, status string, record map[string]any) {
@@ -543,11 +545,11 @@ func TestNegatedFiltersReadTheComplementOnThePinnedLoki(t *testing.T) {
 		{appLines, LabelInstance, []string{"web-1"}, []string{"app unknown", "app no level"}},
 		{requestLines, LabelLevel, []string{"info"}, []string{`requestID="r2"`, `requestID="r3"`}},
 		{requestLines, LabelMethod, []string{"GET"}, []string{`requestID="r3"`, `requestID="r4"`}},
-		{requestLines, LabelStatusCode, []string{"4xx"}, []string{`requestID="r1"`, `requestID="r3"`, `requestID="r4"`, `requestID="r5"`}},
+		{requestLines, LabelStatusCode, []string{"4*"}, []string{`requestID="r1"`, `requestID="r3"`, `requestID="r4"`, `requestID="r5"`}},
 		{requestLines, LabelStatusCode, []string{"2*", "500"}, []string{`requestID="r2"`, `requestID="r4"`}},
 		{requestLines, LabelHost, []string{"*.example.com"}, []string{`requestID="r1"`, `requestID="r2"`, `requestID="r5"`}},
 		{requestLines, LabelPath, []string{"/healthz", "/"}, []string{`requestID="r2"`, `requestID="r3"`, `requestID="r5"`}},
-		{requestLines, LabelPath, []string{"/api/"}, []string{`requestID="r1"`, `requestID="r4"`, `requestID="r5"`}},
+		{requestLines, LabelPath, []string{"/.API.*/"}, []string{`requestID="r1"`, `requestID="r4"`, `requestID="r5"`}},
 		{requestLines, LabelPath, []string{"/nowhere"}, []string{`requestID="r1"`, `requestID="r2"`, `requestID="r3"`, `requestID="r4"`, `requestID="r5"`}},
 	} {
 		is := withFilter(LogQuery{Types: tc.types}, tc.label, tc.values...)

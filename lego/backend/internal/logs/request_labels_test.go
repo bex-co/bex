@@ -49,7 +49,7 @@ func TestRequestLabelFilters(t *testing.T) {
 		stages         string
 	}{
 		{name: "a listed code", status: []string{"404"}, matchers: `, status="404"`},
-		{name: "a class", status: []string{"4xx"}, matchers: `, status=~"^(4.*)$"`},
+		{name: "a class", status: []string{"4*"}, matchers: `, status=~"^(4.*)$"`},
 		{name: "every code", status: []string{"*"}, matchers: `, status=~"^(.*)$"`},
 		{name: "a code of a class label", status: []string{"418"}, matchers: `, status=~"^(418|4xx)$"`,
 			stages: statusStage + ` | status!~"4xx" or request_status="418"`},
@@ -57,22 +57,27 @@ func TestRequestLabelFilters(t *testing.T) {
 			stages: statusStage + ` | status!~"4xx|7xx" or request_status=~"^(404|418|777)$"`},
 		{name: "a part of a class", status: []string{"41*"}, matchers: `, status=~"^(41.*|4xx)$"`,
 			stages: statusStage + ` | status!~"4xx" or request_status=~"^(41.*)$"`},
-		{name: "a regex that matches no code", status: []string{"/x/"}, matchers: `, status=~"^(.*(?:x).*)$"`,
-			stages: statusStage + ` | status!~"1xx|2xx|3xx|4xx|5xx|6xx|7xx|8xx|9xx" or request_status=~"^(.*(?:x).*)$"`},
+		{name: "a regex that matches no code", status: []string{"/.*x.*/"}, matchers: `, status=~"(?i)^((?:.*x.*))$"`,
+			stages: statusStage + ` | status!~"1xx|2xx|3xx|4xx|5xx|6xx|7xx|8xx|9xx" or request_status=~"(?i)^((?:.*x.*))$"`},
 		{name: "not a listed code", status: []string{"404"}, negated: []string{LabelStatusCode}, matchers: `, status!="404"`},
-		{name: "not a class", status: []string{"4xx"}, negated: []string{LabelStatusCode}, matchers: `, status!~"^(4.*)$"`},
+		{name: "not a class", status: []string{"4*"}, negated: []string{LabelStatusCode}, matchers: `, status!~"^(4.*)$"`},
 		{name: "not a code of a class label", status: []string{"418"}, negated: []string{LabelStatusCode}, matchers: `, status!="418"`,
 			stages: statusStage + ` | status!~"4xx" or request_status!="418"`},
-		{name: "not a pattern only the class labels match", status: []string{"/x/"}, negated: []string{LabelStatusCode},
-			stages: statusStage + ` | request_status!~"^(.*(?:x).*)$"`},
+		{name: "a class as text", status: []string{"4xx"}, matchers: `, status="4xx"`,
+			stages: statusStage + ` | status!~"4xx" or request_status=~"(?i)^(4xx)$"`},
+		{name: "not a pattern only the class labels match", status: []string{"/.*x.*/"}, negated: []string{LabelStatusCode},
+			stages: statusStage + ` | request_status!~"(?i)^((?:.*x.*))$"`},
 		{name: "listed methods", method: []string{"GET", "POST"}, matchers: `, method=~"^(GET|POST)$"`},
-		{name: "another method", method: []string{"PROPFIND"}, matchers: `, method=~"^(PROPFIND|other)$"`,
-			stages: methodStage + ` | method!~"other" or request_method="PROPFIND"`},
+		{name: "a listed method in another case", method: []string{"get"}, matchers: `, method="GET"`},
+		{name: "a part of a listed method", method: []string{"g*"}, matchers: `, method=~"(?i)^(g.*|other)$"`,
+			stages: methodStage + ` | method!~"other" or request_method=~"(?i)^(g.*)$"`},
+		{name: "another method", method: []string{"PROPFIND"}, matchers: `, method=~"(?i)^(PROPFIND|other)$"`,
+			stages: methodStage + ` | method!~"other" or request_method=~"(?i)^(PROPFIND)$"`},
 		{name: "not a listed method", method: []string{"GET"}, negated: []string{LabelMethod}, matchers: `, method!="GET"`},
-		{name: "not another method", method: []string{"PROPFIND"}, negated: []string{LabelMethod}, matchers: `, method!="PROPFIND"`,
-			stages: methodStage + ` | method!~"other" or request_method!="PROPFIND"`},
-		{name: "both", status: []string{"418"}, method: []string{"LOCK"}, matchers: `, method=~"^(LOCK|other)$", status=~"^(418|4xx)$"`,
-			stages: methodStage + ` | method!~"other" or request_method="LOCK"` + statusStage + ` | status!~"4xx" or request_status="418"`},
+		{name: "not another method", method: []string{"PROPFIND"}, negated: []string{LabelMethod}, matchers: `, method!~"(?i)^(PROPFIND)$"`,
+			stages: methodStage + ` | method!~"other" or request_method!~"(?i)^(PROPFIND)$"`},
+		{name: "both", status: []string{"418"}, method: []string{"LOCK"}, matchers: `, method=~"(?i)^(LOCK|other)$", status=~"^(418|4xx)$"`,
+			stages: methodStage + ` | method!~"other" or request_method=~"(?i)^(LOCK)$"` + statusStage + ` | status!~"4xx" or request_status="418"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := LogQuery{App: "web", Types: []string{LogTypeRequest}, StatusCode: tc.status, Method: tc.method, negated: tc.negated}
@@ -157,23 +162,23 @@ func TestRequestLabelsReadExactlyOnThePinnedLoki(t *testing.T) {
 	for _, l := range f.lines {
 		own[l.id] = l
 	}
-	for _, status := range [][]string{nil, {"200"}, {"418"}, {"4xx"}, {"404", "418"}, {"41*"}, {"/^4.[09]$/"}, {"777"}, {"7xx", "599"}, {"9*"}, {"/x/"}, {"123"}} {
-		for _, method := range [][]string{nil, {"GET"}, {"PROPFIND"}, {"GET", "LOCK"}, {"*O*"}, {"REPORT"}, {"other"}} {
+	for _, status := range [][]string{nil, {"200"}, {"418"}, {"4*"}, {"4xx"}, {"404", "418"}, {"41*"}, {"/^4.[09]$/"}, {"777"}, {"7*", "599"}, {"9*"}, {"/.*x.*/"}, {"123"}} {
+		for _, method := range [][]string{nil, {"GET"}, {"get"}, {"PROPFIND"}, {"propfind"}, {"/GE/"}, {"GET", "LOCK"}, {"*o*"}, {"REPORT"}, {"other"}} {
 			for _, negated := range [][]string{nil, {LabelStatusCode}, {LabelMethod}, {LabelStatusCode, LabelMethod}} {
 				q := LogQuery{StatusCode: status, Method: method, negated: negated}
 				keeps := func(label string, values []string, have string) bool {
 					if len(values) == 0 {
 						return true
 					}
-					return regexp.MustCompile(labelValuePattern(values)).MatchString(have) != slices.Contains(negated, label)
+					return regexp.MustCompile(labelValuePattern(label, values)).MatchString(have) != slices.Contains(negated, label)
 				}
 				want := map[string]bool{}
 				for _, l := range f.lines {
-					if keeps(LabelStatusCode, statusClasses(status), l.status) && keeps(LabelMethod, method, l.method) {
+					if keeps(LabelStatusCode, status, l.status) && keeps(LabelMethod, method, l.method) {
 						want[l.id] = true
 					}
 				}
-				app := keeps(LabelStatusCode, statusClasses(status), "") && keeps(LabelMethod, method, "")
+				app := keeps(LabelStatusCode, status, "") && keeps(LabelMethod, method, "")
 				got := read(q)
 				for _, e := range got {
 					if e.Labels[LabelType] == LogTypeApp {
@@ -206,7 +211,7 @@ func TestRequestLabelsReadExactlyOnThePinnedLoki(t *testing.T) {
 		want   []string
 	}{
 		{"", []string{"200", "250", "299", "404", "418", "420", "499", "503", "599", "777", "999"}},
-		{"4xx", []string{"404", "418", "420", "499"}},
+		{"4*", []string{"404", "418", "420", "499"}},
 		{"418", []string{"418"}},
 	} {
 		if tc.filter != "" {

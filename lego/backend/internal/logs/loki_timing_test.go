@@ -175,7 +175,7 @@ func (s timingShape) query(target timingTarget, now time.Time) LogQuery {
 			q.Search = []string{term}
 		}
 	case "status":
-		q.StatusCode = []string{"5xx"}
+		q.StatusCode = []string{"5*"}
 	case "level":
 		q.Level = []string{"error"}
 	case "path":

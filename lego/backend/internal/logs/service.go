@@ -401,7 +401,10 @@ type LogQuery struct {
 	// read answers an empty page, no label value and an idle tail (w6/346).
 	// Types is then empty.
 	noType bool
-	Search []string // `text` terms, OR within the filter: case-insensitive literals, `*` wildcards, or `/…/` RE2 (filterpattern.go)
+	// typePatterns are the `type` values sent that are a `*` wildcard or a
+	// `/…/` regex; Types holds the types they name (setTypes).
+	typePatterns []string
+	Search       []string // `text` terms, OR within the filter: case-insensitive literals, `*` wildcards, or `/…/` RE2 (filterpattern.go)
 	// TextMode picks what Search compares against: TextModeRaw ("" — the
 	// default) the stored message bytes, TextModeDisplay the terminal-display
 	// text a log row shows (displayText). A Bex extension; see display.go.
@@ -1037,11 +1040,19 @@ func requireRequestLogsPlan(plan string, q *LogQuery) error {
 	if q.noRequest || core.PlanAllows(plan, core.FeatureRequestLogs) {
 		return nil
 	}
-	if slices.Contains(q.Types, LogTypeRequest) {
+	if q.namesRequest() {
 		return core.NewPlanFeatureError("type", plan, core.FeatureRequestLogs)
 	}
 	q.noRequest = true
 	return nil
+}
+
+// namesRequest reports whether q asks for request lines by their type. A
+// pattern that names other types too (`type=*`) does not: on a plan without
+// request lines it reads the rest, as it does in Render's Hobby workspace (read
+// live 2026-12-31, w6/540).
+func (q LogQuery) namesRequest() bool {
+	return slices.Contains(q.Types, LogTypeRequest) && (len(q.typePatterns) == 0 || len(q.Types) == 1)
 }
 
 // scopeToApp points q at app's own streams and pods: its CR name (the label
@@ -1172,20 +1183,41 @@ func (q LogQuery) capToLimit(entries []LogEntry) []LogEntry {
 }
 
 // NormalizeTypes reads Render's repeatable `type` filter as Render matches it:
-// each value against a line's type, exactly as sent. It answers the canonical
-// types among the values (app/request/build/predeploy/sandbox), sorted and
-// once each. Any other value names no line and is dropped: `all`,
-// `application`, an empty value, a different case and an unknown word select
-// nothing, so `type=all` alone reads no line and `type=app&type=bogus` reads
-// the app lines (Render's reference web service, 2026-12-23, w6/346). Shared
-// by the three surfaces' parse (setTypes) and their pre-authorization scope.
+// each value against a line's type, with case. It answers the canonical
+// types among the values (app/request/build/predeploy/sandbox) and those a
+// pattern names (patternTypes), sorted and once each. Any other value names no
+// line and is dropped: `all`, `application`, an empty value, a different case
+// and an unknown word select nothing, so `type=all` alone reads no line and
+// `type=app&type=bogus` reads the app lines (Render's reference web service,
+// 2026-12-23, w6/346). Shared by the three surfaces' parse (setTypes) and their
+// pre-authorization scope.
 func NormalizeTypes(types []string) []string {
-	out := slices.DeleteFunc(slices.Clone(types), func(t string) bool { return !slices.Contains(logTypes, t) })
+	var out []string
+	for _, t := range types {
+		if slices.Contains(logTypes, t) {
+			out = append(out, t)
+		} else if isFilterPattern(t) {
+			out = append(out, patternTypes(t)...)
+		}
+	}
 	if len(out) == 0 {
 		return nil
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// patternTypes are the types of a service's lines the whole of which a `*`
+// wildcard or `/…/` regex matches, with case, unlike the other filters: Render
+// reads the request lines for `req*` and `/app|request/`, and none for `REQ*`
+// or `/ap/` (read live 2026-12-31, w6/540). An expression that does not compile
+// names none; validate() refuses it.
+func patternTypes(v string) []string {
+	re, err := regexp.Compile("^(?:" + labelValueAlternative(LabelType, v) + ")$")
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc([]string{LogTypeApp, LogTypeBuild, LogTypeRequest}, func(t string) bool { return !re.MatchString(t) })
 }
 
 // setTypes sets the `type` values sent with a read of resources, for the
@@ -1196,12 +1228,14 @@ func NormalizeTypes(types []string) []string {
 // database does (w6/333), and judges no other value: `type=predeploy&type=app`
 // reads its lines.
 func (q *LogQuery) setTypes(sent, resources []string) {
+	types := NormalizeTypes(sent)
+	q.typePatterns = slices.DeleteFunc(slices.Clone(sent), func(t string) bool { return !isFilterPattern(t) })
 	if len(resources) > 0 && !slices.ContainsFunc(resources, func(id string) bool { return !core.IsDatastoreResource(id) }) {
-		q.Types, q.noType = nil, len(sent) > 0 && !slices.Contains(sent, LogTypeApp)
+		q.Types, q.noType = nil, len(sent) > 0 && !slices.Contains(types, LogTypeApp)
 		return
 	}
-	q.Types = NormalizeTypes(sent)
-	q.noType = len(sent) > 0 && len(q.Types) == 0
+	q.Types = types
+	q.noType = len(sent) > 0 && len(types) == 0
 }
 
 // withBlankValuesRead gives a blank value of q's filters Render's reading,
@@ -1209,11 +1243,16 @@ func (q *LogQuery) setTypes(sent, resources []string) {
 // account's web service, w6/383). A blank text, level, host, statusCode,
 // method, path or sandbox value selects nothing of its own: alone it reads
 // as though the filter were absent, and beside another value as that value
-// alone. A build filter of blank values reads the lines that name no build
-// (noBuild), and a blank beside a build id the id alone, as an instance
+// alone. So does a `*` alone as a text, level, host, statusCode or method (read
+// live 2026-12-31, w6/540), where a path's reads the request lines
+// (normalizePathValue). A build filter of blank values reads the lines that name
+// no build (noBuild), and a blank beside a build id the id alone, as an instance
 // filter reads its blanks (namesNoInstance). A blank type names no line
 // (setTypes).
 func (q LogQuery) withBlankValuesRead() LogQuery {
+	for _, values := range []*[]string{&q.Search, &q.Level, &q.Host, &q.StatusCode, &q.Method} {
+		*values = slices.DeleteFunc(slices.Clone(*values), matchesAnything)
+	}
 	for _, values := range []*[]string{&q.Search, &q.Level, &q.Host, &q.StatusCode, &q.Method, &q.Path, &q.Sandbox} {
 		*values = nonBlank(*values)
 	}
@@ -1782,7 +1821,7 @@ func (q *LogQuery) compileLevelFilter() error {
 	if len(q.Level) == 0 {
 		return nil
 	}
-	filter, err := regexp.Compile(labelValuePattern(q.storedLevels()))
+	filter, err := regexp.Compile(labelValuePattern(LabelLevel, q.storedLevels()))
 	if err != nil {
 		return core.FilterExpressionRefusal("level", err)
 	}

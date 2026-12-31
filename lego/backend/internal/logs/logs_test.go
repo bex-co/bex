@@ -743,7 +743,7 @@ func TestRESTRequestLogsAndDiscovery(t *testing.T) {
 	svc.LabelValues = NewLokiLabelValuesSource(f.srv.URL, f.srv.Client())
 
 	var env renderLogList
-	rec := serveREST(svc, "GET", "/v1/logs?resource=web&type=request&statusCode=2xx&method=GET&path=/healthz")
+	rec := serveREST(svc, "GET", "/v1/logs?resource=web&type=request&statusCode=2*&method=GET&path=/healthz")
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &env) != nil || len(env.Logs) != 1 {
 		t.Fatalf("type=request => the access line, got %d %s", rec.Code, rec.Body.String())
 	}
@@ -760,7 +760,7 @@ func TestRESTRequestLogsAndDiscovery(t *testing.T) {
 	// The filters reached the store as LogQL rather than being dropped on the floor.
 	if q := f.lastValues.Get("query"); !strings.Contains(q, `type="request"`) ||
 		!strings.Contains(q, `method="GET"`) || !strings.Contains(q, `status=~"^(2.*)$"`) ||
-		!strings.Contains(q, `request_path="/healthz"`) {
+		!strings.Contains(q, `request_path=~"(?i)^(/healthz)$"`) {
 		t.Errorf("filters not pushed down as LogQL: %s", q)
 	}
 

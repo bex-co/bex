@@ -55,7 +55,7 @@ func TestManagedPostgresPodLevels(t *testing.T) {
 	}{
 		{"unfiltered", LogQuery{}, []string{"DEBUG1", "LOG", "INFO", "NOTICE", "WARNING", "FATAL", "ERROR", "PANIC", "plain"}},
 		{"error includes fatal and panic", LogQuery{Level: []string{"error"}}, []string{"FATAL", "ERROR", "PANIC"}},
-		{"warning alias", LogQuery{Level: []string{"warn"}}, []string{"WARNING"}},
+		{"no level of Render's", LogQuery{Level: []string{"warn", "fatal"}}, nil},
 		{"notice bucket", LogQuery{Level: []string{"notice"}}, []string{"LOG", "INFO", "NOTICE"}},
 		{"critical alias", LogQuery{Level: []string{"critical"}}, []string{"FATAL", "ERROR", "PANIC"}},
 		{"multiple values OR", LogQuery{Level: []string{"warning", "error"}}, []string{"WARNING", "FATAL", "ERROR", "PANIC"}},
@@ -97,8 +97,8 @@ func TestManagedPostgresLokiLevels(t *testing.T) {
 		want   string
 	}{
 		{"error", []string{"error"}, `level="error"`},
-		{"warning and critical", []string{"warning", "critical"}, `level=~"^(warning|warn|error|critical)$"`},
-		{"wildcards", []string{"err*", "warn*"}, `level=~"^(err.*|warn.*)$"`},
+		{"warning and critical", []string{"warning", "critical"}, `level=~"^(warning|error|critical)$"`},
+		{"wildcards", []string{"err*", "warn*"}, `level=~"(?i)^(err.*|warn.*)$"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Loki performs stream filtering; pin the actual HTTP selector and
@@ -183,7 +183,7 @@ func TestManagedPostgresLevelValues(t *testing.T) {
 	if err != nil || !slices.Equal(values, []string{LogTypeApp}) {
 		t.Fatalf("type values = %v, err=%v", values, err)
 	}
-	if f.lastPath != "/loki/api/v1/label/type/values" || f.lastValues.Get("query") != `{namespace="default", database=~"`+postgresID+`(-r-[0-9a-f]{10})?", level=~"^(warning|warn|error)$"}` {
+	if f.lastPath != "/loki/api/v1/label/type/values" || f.lastValues.Get("query") != `{namespace="default", database=~"`+postgresID+`(-r-[0-9a-f]{10})?", level=~"^(warning|error)$"}` {
 		t.Fatalf("label source = %s %v", f.lastPath, f.lastValues)
 	}
 	if _, err := svc.LogLabelValues(ctx, "bogus", LogQuery{App: postgresID}); !errors.Is(err, core.ErrBadRequest) {

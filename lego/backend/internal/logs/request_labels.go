@@ -59,28 +59,39 @@ type sharedLabel struct {
 // lokiRequestLabelFilters are q's method and status filters.
 func lokiRequestLabelFilters(q LogQuery) []requestLabelFilter {
 	var out []requestLabelFilter
-	if len(q.Method) > 0 {
+	if methods := listedMethods(q.Method); len(methods) > 0 {
 		negate := q.negates(LabelMethod)
 		// No filter value but a listed method's own name rules on the label.
-		named := !slices.ContainsFunc(q.Method, func(v string) bool {
+		named := !slices.ContainsFunc(methods, func(v string) bool {
 			return core.RequestMethodLabel(v) == core.RequestOtherMethod
 		})
-		out = append(out, newRequestLabelFilter(LabelMethod, lokiExactMethod, core.RequestMethodField, q.Method, negate,
+		out = append(out, newRequestLabelFilter(LabelMethod, lokiExactMethod, core.RequestMethodField, methods, negate,
 			[]sharedLabel{{value: core.RequestOtherMethod, any: negate || !named, all: negate && named}}))
 	}
-	// statusCode is the one filter with a class shorthand (`4xx`), expanded here —
-	// at the filter that owns the vocabulary, not inside labelMatcher, which would
-	// silently rewrite a `path` or `host` value that happened to look like one.
-	if values := statusClasses(q.StatusCode); len(values) > 0 {
+	if values := q.StatusCode; len(values) > 0 {
 		negate := q.negates(LabelStatusCode)
 		out = append(out, newRequestLabelFilter(LabelStatusCode, lokiExactStatus, core.RequestStatusField, values, negate, sharedStatuses(values, negate)))
 	}
 	return out
 }
 
+// listedMethods is values with a listed method in the spelling its label has,
+// so `get` reads the GET streams alone and no line of the others. A request
+// sent as `get` itself, a method of its own to HTTP, is under `other`, where a
+// pattern (`/get/`) finds it.
+func listedMethods(values []string) []string {
+	out := slices.Clone(values)
+	for i, v := range out {
+		if upper := strings.ToUpper(v); core.RequestMethodLabel(upper) != core.RequestOtherMethod {
+			out[i] = upper
+		}
+	}
+	return out
+}
+
 // sharedStatuses are the class labels as a status filter reads them.
 func sharedStatuses(values []string, negate bool) []sharedLabel {
-	pattern, err := regexp.Compile(labelValuePattern(values))
+	pattern, err := regexp.Compile(labelValuePattern(lokiLabelFor(LabelStatusCode), values))
 	if err != nil {
 		return nil // validate() refuses it before a read
 	}
@@ -111,7 +122,7 @@ func sharedStatuses(values []string, negate bool) []sharedLabel {
 func newRequestLabelFilter(label, exact, field string, values []string, negate bool, shared []sharedLabel) requestLabelFilter {
 	name := lokiLabelFor(label)
 	f := requestLabelFilter{matcher: labelMatcher(name, values, negate)}
-	pattern, err := regexp.Compile(labelValuePattern(values))
+	pattern, err := regexp.Compile(labelValuePattern(name, values))
 	if err != nil {
 		return f
 	}

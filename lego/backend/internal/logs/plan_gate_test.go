@@ -64,6 +64,18 @@ func TestRequestLogsFollowThePlan(t *testing.T) {
 			if err != nil || len(entries) == 0 {
 				t.Fatalf("%s: app lines must keep answering: %v (%d lines)", plan, err, len(entries))
 			}
+
+			// A pattern names the type it matches: alone it is refused as the
+			// type is, and one that matches others too reads those, as it does
+			// in Render's Hobby workspace (read live 2026-12-31, w6/540).
+			svc.History = newRequestStore().history
+			for sent, reads := range map[string]bool{"req*": !refused, "/request/": !refused, "*": true, "/app|request/": true} {
+				q := LogQuery{App: "web"}
+				q.setTypes([]string{sent}, nil)
+				if _, err := svc.QueryLogs(context.Background(), q); (err == nil) != reads {
+					t.Errorf("%s: type=%s = %v, want it read: %t", plan, sent, err, reads)
+				}
+			}
 		})
 	}
 }

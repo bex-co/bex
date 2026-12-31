@@ -270,7 +270,7 @@ jq -e "$JQ_LAB"' length > 0 and all(.[]; lab("method") == "GET")' <<<"$m" >/dev/
 echo "PASS --method: GET matches; POST empty"
 
 # STATUS — exact code matches exactly (200 excludes the 404 probe and vice
-# versa), and Render's 4xx class shorthand matches it too.
+# versa), and `4*` matches it too. `4xx` is no class to Render's logs (w6/540).
 s404="$(cli_logs --status-code 404 --path "$probe_path" --limit 100)"
 jq -e "$JQ_LAB"' length > 0 and all(.[]; lab("statusCode") == "404" and lab("level") == "warning")' <<<"$s404" >/dev/null \
   || fail "--status-code 404 returned non-404 lines (or nothing)"
@@ -278,9 +278,11 @@ jq -e "$JQ_LAB"' length > 0 and all(.[]; lab("statusCode") == "404" and lab("lev
   || fail "--status-code 200 should exclude the 404 probe line"
 jq -e 'length > 0' <<<"$(cli_logs --status-code 200 --path / --limit 100)" >/dev/null \
   || fail "--status-code 200 should match the 200 probe on /"
-jq -e 'length > 0' <<<"$(cli_logs --status-code 4xx --path "$probe_path" --limit 100)" >/dev/null \
-  || fail "--status-code 4xx class shorthand should match the 404 probe"
-echo "PASS --status-code: exact 404/200 exclusion both ways; 4xx class matches"
+jq -e 'length > 0' <<<"$(cli_logs --status-code '4*' --path "$probe_path" --limit 100)" >/dev/null \
+  || fail "--status-code 4* should match the 404 probe"
+[[ "$(cli_logs --status-code 4xx --path "$probe_path" --limit 100 | jq 'length')" == "0" ]] \
+  || fail "--status-code 4xx should name no line"
+echo "PASS --status-code: exact 404/200 exclusion both ways; 4* matches, 4xx names none"
 fi
 
 # EDGE REFUSALS — the app never sees this request. Traefik still records its

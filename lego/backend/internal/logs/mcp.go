@@ -49,15 +49,15 @@ type logFilters struct {
 	Project     string   `json:"project,omitempty" jsonschema:"bex extension (Render REST parity) — project id (prj-...) whose services, cron jobs, Postgres and Key Value instances to read logs for"`
 	Environment string   `json:"environment,omitempty" jsonschema:"bex extension (Render REST parity) — environment id (evm-...) in the project; requires project"`
 	Region      string   `json:"region,omitempty" jsonschema:"bex extension (Render REST parity) — Render region filter (frankfurt|ohio|oregon|singapore|virginia); requires project"`
-	Level       []string `json:"level,omitempty" jsonschema:"filter logs by severity level (debug|info|notice|warning|error|critical|alert|emergency; an app or sandbox line with no structured severity is info); * wildcards and /regex/ supported"`
-	Type        []string `json:"type,omitempty" jsonschema:"filter logs by type: app (the service's own output) | request (edge access logs) | build (build output) | sandbox (a sandbox group's command output)"`
+	Level       []string `json:"level,omitempty" jsonschema:"filter logs by severity level (debug|info|notice|warning|error|critical|alert|emergency; an app or sandbox line with no structured severity is info); ignores case, * wildcards and /regex/ (of the whole level) supported"`
+	Type        []string `json:"type,omitempty" jsonschema:"filter logs by type: app (the service's own output) | request (edge access logs) | build (build output) | sandbox (a sandbox group's command output); * wildcards and /regex/ (of the whole type) supported for the first three, and case counts"`
 	Instance    []string `json:"instance,omitempty" jsonschema:"filter logs by the instance (replica) they were emitted from: a service's or cron job's instance id (srv-…-<slug>, crn-…-<slug>), as on Render"`
-	Host        []string `json:"host,omitempty" jsonschema:"filter request logs by their host; * wildcards and /regex/ supported"`
-	StatusCode  []string `json:"statusCode,omitempty" jsonschema:"filter request logs by status code (e.g. 404 or the class 4xx); * wildcards and /regex/ supported"`
-	Method      []string `json:"method,omitempty" jsonschema:"filter request logs by HTTP method; * wildcards and /regex/ supported"`
-	Path        []string `json:"path,omitempty" jsonschema:"filter request logs by their path; * wildcards and /regex/ supported"`
+	Host        []string `json:"host,omitempty" jsonschema:"filter request logs by their host; ignores case, * wildcards and /regex/ (of the whole host) supported"`
+	StatusCode  []string `json:"statusCode,omitempty" jsonschema:"filter request logs by status code (e.g. 404, or 4* for a class); * wildcards and /regex/ (of the whole code) supported"`
+	Method      []string `json:"method,omitempty" jsonschema:"filter request logs by HTTP method; ignores case, * wildcards and /regex/ (of the whole method) supported"`
+	Path        []string `json:"path,omitempty" jsonschema:"filter request logs by their path; ignores case, * wildcards and /regex/ (of the whole path) supported"`
 	Build       []string `json:"build,omitempty" jsonschema:"bex extension, Render's REST build filter — filter build logs by build ID (bld-, as a build line, label=build and a build event name it)"`
-	Text        []string `json:"text,omitempty" jsonschema:"case-insensitive literal substrings, * wildcards or /regex/ (RE2); match any nonempty value"`
+	Text        []string `json:"text,omitempty" jsonschema:"literal substrings, * wildcards or /regex/ (RE2), found anywhere in a line without case; match any nonempty value"`
 	TextMode    string   `json:"textMode,omitempty" jsonschema:"bex extension — what text matches: raw (default, the stored message bytes) | display (the text a terminal shows, ANSI styling and overwritten text excluded); returned messages stay raw either way"`
 	StartTime   *string  `json:"startTime,omitempty" jsonschema:"RFC3339 lower time bound (inclusive); defaults to 7 days ago, so an endTime alone 7 days back or more is refused"`
 	EndTime     *string  `json:"endTime,omitempty" jsonschema:"RFC3339 upper time bound (inclusive); defaults to the current time"`

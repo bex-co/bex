@@ -82,35 +82,36 @@ func TestLokiQueryFor(t *testing.T) {
 			want: `{namespace="default", app="web", container="app", level="error", pod="web-1"}`,
 		},
 		{
-			// statusCode is the store's `status` label; a class shorthand becomes an
-			// anchored regex, so 4xx matches 404 and not 200.
-			name: "statusCode class + method are label matchers on request streams",
+			// statusCode is the store's `status` label; a wildcard becomes an
+			// anchored regex, so 4* matches 404 and not 200.
+			name: "statusCode wildcard + method are label matchers on request streams",
 			ns:   "default",
-			q:    LogQuery{App: "web", Types: []string{LogTypeRequest}, StatusCode: []string{"4xx"}, Method: []string{"GET"}},
+			q:    LogQuery{App: "web", Types: []string{LogTypeRequest}, StatusCode: []string{"4*"}, Method: []string{"GET"}},
 			want: `{namespace="default", app="web", type="request", method="GET", status=~"^(4.*)$"}`,
 		},
 		{
 			// Several values for one filter is an OR (Render's array semantics).
 			name: "multiple values for one filter OR together",
 			ns:   "default",
-			q:    LogQuery{App: "web", Types: []string{LogTypeApp}, Level: []string{"error", "warn"}},
-			want: `{namespace="default", app="web", container="app", level=~"^(error|warning|warn)$"}`,
+			q:    LogQuery{App: "web", Types: []string{LogTypeApp}, Level: []string{"error", "warning"}},
+			want: `{namespace="default", app="web", container="app", level=~"^(error|warning)$"}`,
 		},
 		{
-			// w8/031: the pinned CLI only sends Render's names; the shipper
-			// stores warning (warn before w8/031). An exact match found nothing.
-			name: "Render level names match the stored buckets",
+			// w8/031: the pinned CLI only sends Render's names, which the
+			// shipper stores.
+			name: "a Render level name is the label's own value",
 			ns:   "default",
 			q:    LogQuery{App: "web", Types: []string{LogTypeApp}, Level: []string{"warning"}},
-			want: `{namespace="default", app="web", container="app", level=~"^(warning|warn)$"}`,
+			want: `{namespace="default", app="web", container="app", level="warning"}`,
 		},
 		{
 			// w3/086: an App line stores Render's eight levels, so each
-			// selects its own lines; `fatal` is stored as `error`.
+			// selects its own lines. `fatal`, which Render does not name, reads
+			// none (w6/540).
 			name: "notice and critical select their own App lines",
 			ns:   "default",
 			q:    LogQuery{App: "web", Types: []string{LogTypeApp}, Level: []string{"notice", "CRITICAL", "emergency", "fatal"}},
-			want: `{namespace="default", app="web", container="app", level=~"^(notice|critical|emergency|error|fatal)$"}`,
+			want: `{namespace="default", app="web", container="app", level=~"(?i)^(notice|critical|emergency|fatal)$"}`,
 		},
 		{
 			// w4/838: an App line with no severity reads Render's `info`; the
@@ -155,13 +156,13 @@ func TestLokiQueryFor(t *testing.T) {
 			name: "path and host are line filters over the access line, not labels",
 			ns:   "default",
 			q:    LogQuery{App: "web", Types: []string{LogTypeRequest}, Path: []string{"/healthz"}, Host: []string{"web.onbex.co"}},
-			want: `{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_path="/healthz" | request_host="web.onbex.co"`,
+			want: `{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_path=~"(?i)^(/healthz)$" | request_host=~"(?i)^(web\\.onbex\\.co)$"`,
 		},
 		{
 			name: "a wildcard value becomes an anchored regex, other metachars stay literal",
 			ns:   "default",
 			q:    LogQuery{App: "web", Types: []string{LogTypeRequest}, Path: []string{"/api/*"}},
-			want: `{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_path=~"^(/api/.*)$"`,
+			want: `{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_path=~"(?i)^(/api/.*)$"`,
 		},
 		{
 			// w7/m28: build pod logs ship with type="build"; lokiTypeMatcher must
@@ -185,7 +186,7 @@ func TestLokiQueryFor(t *testing.T) {
 			name: "filter-value injection is escaped",
 			ns:   "default",
 			q:    LogQuery{App: "web", Types: []string{LogTypeApp}, Level: []string{`error"} |= "secret`}},
-			want: `{namespace="default", app="web", container="app", level="error\"} |= \"secret"}`,
+			want: `{namespace="default", app="web", container="app", level=~"(?i)^(error\"\\} \\|= \"secret)$"}`,
 		},
 		{
 			name: "filter-value regex metachars are quoted in the regex branch",
@@ -924,7 +925,7 @@ func TestPathAndHostNeverBecomeLabels(t *testing.T) {
 	// …but the full query does filter on them, after the selector.
 	full := lokiQueryFor("default", q)
 	body := strings.TrimPrefix(full, selector)
-	if !strings.Contains(body, "/a/very/specific/path") || !strings.Contains(body, "web.onbex.co") {
+	if !strings.Contains(body, "/a/very/specific/path") || !strings.Contains(body, `web\\.onbex\\.co`) {
 		t.Errorf("path/host must still be honored as line filters: %s", full)
 	}
 	// The discovery API is selector-only, so it can never carry them either.
@@ -933,24 +934,11 @@ func TestPathAndHostNeverBecomeLabels(t *testing.T) {
 	}
 }
 
-// The `Nxx` class shorthand belongs to statusCode ALONE. It used to be applied to
-// every filter's values, which silently turned a path (or host, or method) that
-// merely looked like a status class into a wildcard — `path=/4xx` matching `/4any`.
-func TestStatusClassShorthandIsStatusCodeOnly(t *testing.T) {
-	q := LogQuery{App: "web", Types: []string{LogTypeRequest}, StatusCode: []string{"4xx"}, Path: []string{"4xx"}}
-	got := lokiQueryFor("default", q)
-	if !strings.Contains(got, `status=~"^(4.*)$"`) {
-		t.Errorf("statusCode=4xx should expand to the class wildcard: %s", got)
-	}
-	if !strings.Contains(got, `request_path="/4xx"`) {
-		t.Errorf("a path of \"4xx\" is a literal path (normalized to \"/4xx\"), not a status class: %s", got)
-	}
-}
-
 // w6/239: Render's logging docs give `path:api/resource/*/subresource` as a
 // working search example. Because Traefik logs RequestPath with a leading `/`,
 // non-regex path values without a leading `/` or `*` normalize as `/`-prefixed
-// while slash-prefixed, leading-`*`, and `/regex/` values stay unchanged.
+// while slash-prefixed, leading-`*`, and `/regex/` values stay unchanged. Each
+// compares without case, and a regex is of the whole path (w6/540).
 func TestPathFilterLeadingSlashNormalization(t *testing.T) {
 	prefix := `{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | `
 	for _, tc := range []struct {
@@ -964,63 +952,84 @@ func TestPathFilterLeadingSlashNormalization(t *testing.T) {
 		{
 			name:   "Render documented wildcard example without leading slash",
 			paths:  []string{"api/resource/*/subresource"},
-			want:   `request_path=~"^(/api/resource/.*/subresource)$"`,
+			want:   `request_path=~"(?i)^(/api/resource/.*/subresource)$"`,
 			match:  []string{"/api/resource/42/subresource", "/api/resource/a/b/subresource"},
 			reject: []string{"/v1/api/resource/42/subresource", "/api/resource/42/subresource/extra"},
 		},
 		{
 			name:   "slashless literal matches slash-prefixed path",
 			paths:  []string{"api/orders"},
-			want:   `request_path="/api/orders"`,
-			match:  []string{"/api/orders"},
+			want:   `request_path=~"(?i)^(/api/orders)$"`,
+			match:  []string{"/api/orders", "/API/Orders"},
 			reject: []string{"/api/orders/1", "/v2/api/orders"},
 		},
 		{
 			name:   "slash-prefixed literal and wildcard stay unchanged",
 			paths:  []string{"/api/*"},
-			want:   `request_path=~"^(/api/.*)$"`,
+			want:   `request_path=~"(?i)^(/api/.*)$"`,
 			match:  []string{"/api/orders", "/api/"},
 			reject: []string{"/v1/api/orders"},
 		},
 		{
-			name:   "regex stays unanchored",
+			name:   "a regex is of the whole path",
+			paths:  []string{"/.api.(v[12]|x).*/"},
+			want:   `request_path=~"(?i)^(/\\.api\\.\\(v\\[12\\]\\|x\\)\\.\\*/|(?:.api.(v[12]|x).*))$"`,
+			match:  []string{"/api/v1/orders", "/API/x"},
+			reject: []string{"/v1/api/v1", "/api/v3"},
+		},
+		{
+			name:   "a path between slashes is that path as well as a regex",
 			paths:  []string{"/api/"},
-			want:   `request_path=~"^(.*(?:api).*)$"`,
-			match:  []string{"/api/orders", "/v1/api"},
-			reject: []string{"/healthz"},
+			want:   `request_path=~"(?i)^(/api/|(?:api))$"`,
+			match:  []string{"/api/"},
+			reject: []string{"/api/orders", "/v1/api", "/api"},
+		},
+		{
+			name:   "a wildcard alone is every path and no line without one",
+			paths:  []string{"**"},
+			want:   `request_path=~"^(/.*.*)$"`,
+			match:  []string{"/", "/a/b"},
+			reject: []string{""},
+		},
+		{
+			name:   "a path without letters needs no regex",
+			paths:  []string{"/"},
+			want:   `request_path="/"`,
+			match:  []string{"/"},
+			reject: []string{"/a"},
 		},
 		{
 			name:   "slashless literal with trailing slash is not promoted to regex",
 			paths:  []string{"api/"},
-			want:   `request_path="/api/"`,
+			want:   `request_path=~"(?i)^(/api/)$"`,
 			match:  []string{"/api/"},
 			reject: []string{"/api", "/v1/api/orders"},
 		},
 		{
 			name:   "slashless wildcard with trailing slash is not promoted to regex",
 			paths:  []string{"api/*/"},
-			want:   `request_path=~"^(/api/.*/)$"`,
+			want:   `request_path=~"(?i)^(/api/.*/)$"`,
 			match:  []string{"/api/42/", "/api/a/b/"},
 			reject: []string{"/api/42", "/v1/api/42/"},
 		},
 		{
 			name:   "slashless literal with regex metachar and trailing slash stays literal",
 			paths:  []string{"api(/"},
-			want:   `request_path="/api(/"`,
+			want:   `request_path=~"(?i)^(/api\\(/)$"`,
 			match:  []string{"/api(/"},
 			reject: []string{"/api/"},
 		},
 		{
 			name:   "leading wildcard keeps matching root-level and nested paths",
 			paths:  []string{"*/subresource"},
-			want:   `request_path=~"^(.*/subresource)$"`,
+			want:   `request_path=~"(?i)^(.*/subresource)$"`,
 			match:  []string{"/subresource", "/api/resource/42/subresource"},
 			reject: []string{"/subresource/extra"},
 		},
 		{
 			name:   "multi-value OR mixes slashless, slash-prefixed, and regex",
-			paths:  []string{"api/orders", "/healthz", "/v[0-9]/"},
-			want:   `request_path=~"^(/api/orders|/healthz|.*(?:v[0-9]).*)$"`,
+			paths:  []string{"api/orders", "/healthz", "/.v[0-9].*/"},
+			want:   `request_path=~"(?i)^(/api/orders|/healthz|/\\.v\\[0-9\\]\\.\\*/|(?:.v[0-9].*))$"`,
 			match:  []string{"/api/orders", "/healthz", "/v2/items"},
 			reject: []string{"/other"},
 		},
@@ -1028,19 +1037,19 @@ func TestPathFilterLeadingSlashNormalization(t *testing.T) {
 			name:   "negated slashless literal",
 			paths:  []string{"api/orders"},
 			negate: true,
-			want:   `request_path!="/api/orders"`,
+			want:   `request_path!~"(?i)^(/api/orders)$"`,
 		},
 		{
 			name:   "negated slashless wildcard",
 			paths:  []string{"api/resource/*/subresource"},
 			negate: true,
-			want:   `request_path!~"^(/api/resource/.*/subresource)$"`,
+			want:   `request_path!~"(?i)^(/api/resource/.*/subresource)$"`,
 		},
 		{
 			name:   "negated slashless literal with trailing slash",
 			paths:  []string{"api/"},
 			negate: true,
-			want:   `request_path!="/api/"`,
+			want:   `request_path!~"(?i)^(/api/)$"`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

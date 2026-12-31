@@ -42,8 +42,8 @@ func TestTextFilterWildcardsAndRegex(t *testing.T) {
 		{"/GET.*200/", true},
 		{"/GET/", true},
 		{`/HTTP\/1\.[0-9]/`, true},
-		{`/get/`, false}, // a regex is case-sensitive as written
-		{`/(?i)get/`, true},
+		{`/get/`, true}, // and so does a regex (w6/540)
+		{`/(?-i)get/`, false},
 		{`/\D200/`, true},
 		{"/nomatch/", false},
 	} {
@@ -81,7 +81,8 @@ func TestInvalidFilterRegexIsANamedBadRequest(t *testing.T) {
 	}
 }
 
-// Structured filters pass a /regex/ through as an unanchored expression.
+// A structured filter compares without case, and a /regex/ is of the whole
+// value (w6/540).
 func TestLabelMatcherRegexAndWildcards(t *testing.T) {
 	for _, tc := range []struct {
 		values []string
@@ -89,11 +90,14 @@ func TestLabelMatcherRegexAndWildcards(t *testing.T) {
 		match  []string
 		reject []string
 	}{
-		{[]string{"/api"}, `x="/api"`, nil, nil},
-		{[]string{"/api/*"}, `x=~"^(/api/.*)$"`, []string{"/api/a"}, []string{"/x/api/a"}},
+		{[]string{"/42"}, `x="/42"`, nil, nil},
+		{[]string{"/api"}, `x=~"(?i)^(/api)$"`, []string{"/api", "/API"}, []string{"/api/a"}},
+		{[]string{"/api/*"}, `x=~"(?i)^(/api/.*)$"`, []string{"/api/a", "/Api/A"}, []string{"/x/api/a"}},
+		{[]string{"4*", "304"}, `x=~"^(4.*|304)$"`, []string{"404", "304"}, []string{"204"}},
 		{[]string{`/^\/$/`}, "", []string{"/"}, []string{"/a", ""}},
-		{[]string{"/4../"}, "", []string{"404", "x500-404-y"}, []string{"200"}},
-		{[]string{"/(GET|POST)/", "DELETE"}, "", []string{"POST", "DELETE"}, []string{"PUT"}},
+		{[]string{"/4../"}, "", []string{"404"}, []string{"200", "x500-404-y"}},
+		{[]string{"/GE/"}, "", []string{"ge"}, []string{"GET"}},
+		{[]string{"/get|POST/", "DELETE"}, "", []string{"GET", "post", "Delete"}, []string{"PUT", "GETS"}},
 	} {
 		m := labelMatcher("x", tc.values, false)
 		if tc.want != "" && m != tc.want {
@@ -102,7 +106,7 @@ func TestLabelMatcherRegexAndWildcards(t *testing.T) {
 		if tc.match == nil && tc.reject == nil {
 			continue
 		}
-		re := regexp.MustCompile(labelValuePattern(tc.values))
+		re := regexp.MustCompile(labelValuePattern("x", tc.values))
 		for _, v := range tc.match {
 			if !re.MatchString(v) {
 				t.Errorf("%v: %q should match %s", tc.values, v, re)

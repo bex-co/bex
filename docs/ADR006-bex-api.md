@@ -637,7 +637,7 @@ Query params (verified against `render-public-api-1.json`): `ownerId` (the works
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" "https://api.bex.co/v1/logs?ownerId=$WORKSPACE&resource=eden-cms-v2&type=app&level=error"
-curl -H "Authorization: Bearer $TOKEN" "https://api.bex.co/v1/logs?ownerId=$WORKSPACE&resource=eden-cms-v2&type=request&statusCode=5xx"
+curl -H "Authorization: Bearer $TOKEN" "https://api.bex.co/v1/logs?ownerId=$WORKSPACE&resource=eden-cms-v2&type=request&statusCode=5*"
 curl -H "Authorization: Bearer $TOKEN" "https://api.bex.co/v1/logs/values?ownerId=$WORKSPACE&resource=eden-cms-v2&label=statusCode"
 curl -N -H "Authorization: Bearer $TOKEN" "https://api.bex.co/v1/logs/subscribe?ownerId=$WORKSPACE&resource=eden-cms-v2"
 ```

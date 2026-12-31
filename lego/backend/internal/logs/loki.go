@@ -937,11 +937,11 @@ func lokiPipelineFor(q LogQuery) string {
 // path and host (not the whole line — the access log has ~20 fields), then a
 // label filter per field the query filters on.
 func lokiRequestFieldStages(q LogQuery) string {
-	pipeline := ` | json request_path="RequestPath", request_host="RequestHost"`
-	if m := pathLabelMatcher(q.Path, q.negates(LabelPath)); m != "" {
+	pipeline := fmt.Sprintf(` | json %s="RequestPath", %s="RequestHost"`, lokiRequestPath, lokiRequestHost)
+	if m := labelMatcher(lokiRequestPath, q.Path, q.negates(LabelPath)); m != "" {
 		pipeline += " | " + m
 	}
-	if m := labelMatcher("request_host", q.Host, q.negates(LabelHost)); m != "" {
+	if m := labelMatcher(lokiRequestHost, q.Host, q.negates(LabelHost)); m != "" {
 		pipeline += " | " + m
 	}
 	return pipeline
@@ -961,9 +961,15 @@ const (
 	maxSampledValues = 100
 )
 
+// The labels lokiRequestFieldStages extracts a line's own path and host to.
+const (
+	lokiRequestPath = "request_path"
+	lokiRequestHost = "request_host"
+)
+
 // requestFields are the labels a request line carries in its access record
 // rather than as stream labels, by the field lokiRequestFieldStages extracts.
-var requestFields = map[string]string{LabelPath: "request_path", LabelHost: "request_host"}
+var requestFields = map[string]string{LabelPath: lokiRequestPath, LabelHost: lokiRequestHost}
 
 // lokiRequestFieldQuery is path or host discovery's LogQL: the query's streams
 // and its status, method, path and host filters, then the field of every line
@@ -1056,47 +1062,23 @@ func mostFrequent(counts map[string]int, n int) []string {
 }
 
 // labelMatcher renders one LogQL matcher for a Render filter's value set. Render's
-// filters are arrays (OR within a filter) and accept `*` wildcards, so:
+// filters are arrays (OR within a filter), accept `*` wildcards and `/…/` RE2
+// expressions, and compare without case (filterpattern.go), so:
 //
-//	one plain value       => name="v"            (equality — the cheapest matcher)
-//	several, or wildcards => name=~"^(a|b.*)$"   (anchored alternation)
+//	one value of known spelling => name="v"                (equality — the cheapest matcher)
+//	any other set               => name=~"(?i)^(a|b.*)$"   (anchored alternation)
 //
-// Every value is regexp.QuoteMeta'd before `*` is restored as `.*`, so a `.` stays
-// a literal dot and no caller-supplied metacharacter (or quote) can escape the
-// matcher. A `/…/` value is an RE2 regular expression, matched unanchored as
-// Render's are (w8/176; docs/ADR010-observability.md § Log filters); validate()
-// has already refused one that does not compile. An empty set matches nothing
-// and renders as "" (no matcher at all).
+// The `(?i)` is left out where no value needs it (caseMatters). Every value is
+// regexp.QuoteMeta'd before `*` is restored as `.*`, so a `.` stays a literal dot
+// and no caller-supplied metacharacter (or quote) can escape the matcher;
+// validate() has already refused a `/…/` that does not compile. An empty set
+// matches nothing and renders as "" (no matcher at all).
 //
 // negate renders the complement (w3/m523): `!=` and `!~` with the same value
 // pattern. LogQL reads a label a stream or line lacks as "", which neither
 // form's pattern matches unless a value is empty, so a negated matcher keeps
 // the lines without the label.
 func labelMatcher(name string, values []string, negate bool) string {
-	return labelMatcherWith(name, values, negate, nil)
-}
-
-// normalizePathValue ensures a literal or wildcard path filter value matches
-// Traefik's `/`-prefixed RequestPath even when the caller omits the leading
-// slash (e.g. Render's `path:api/resource/*/subresource` or `path:api/orders`,
-// w6/239). Empty values and values already starting with `/` or `*` (whose `.*`
-// already matches a leading `/` and lets `*/sub` match `/sub`) stay as written.
-// Callers must check core.FilterExpression on the raw value first so a
-// slashless path ending in `/` (like `api/`) is never promoted to a `/regex/`.
-func normalizePathValue(v string) string {
-	if v == "" || strings.HasPrefix(v, "/") || strings.HasPrefix(v, "*") {
-		return v
-	}
-	return "/" + v
-}
-
-// pathLabelMatcher renders the `request_path` LogQL matcher with leading-slash
-// normalization for non-regex values (w6/239).
-func pathLabelMatcher(values []string, negate bool) string {
-	return labelMatcherWith("request_path", values, negate, normalizePathValue)
-}
-
-func labelMatcherWith(name string, values []string, negate bool, normalizeLiteral func(string) string) string {
 	if len(values) == 0 {
 		return ""
 	}
@@ -1104,14 +1086,28 @@ func labelMatcherWith(name string, values []string, negate bool, normalizeLitera
 	if negate {
 		equal, match = "!=", "!~"
 	}
-	if _, regex := core.FilterExpression(values[0]); len(values) == 1 && !regex && !strings.Contains(values[0], "*") {
-		v := values[0]
-		if normalizeLiteral != nil {
-			v = normalizeLiteral(v)
+	if v := values[0]; len(values) == 1 && !isFilterPattern(v) && !caseMatters(name, v) {
+		if name == lokiRequestPath {
+			v = normalizePathValue(v)
 		}
 		return fmt.Sprintf("%s%s%q", name, equal, v)
 	}
-	return fmt.Sprintf("%s%s%q", name, match, labelValuePatternWith(values, normalizeLiteral))
+	return fmt.Sprintf("%s%s%q", name, match, labelValuePattern(name, values))
+}
+
+// normalizePathValue ensures a literal or wildcard path filter value matches
+// Traefik's `/`-prefixed RequestPath even when the caller omits the leading
+// slash (e.g. Render's `path:api/resource/*/subresource` or `path:api/orders`,
+// w6/239). Empty values and values already starting with `/` or `*` (whose `.*`
+// already matches a leading `/` and lets `*/sub` match `/sub`) stay as written,
+// but `*` alone is every path, never the empty one of a line that is no request
+// (w6/540). Callers must check core.FilterExpression on the raw value first so a
+// slashless path ending in `/` (like `api/`) is never promoted to a `/regex/`.
+func normalizePathValue(v string) string {
+	if v == "" || strings.HasPrefix(v, "/") || (strings.HasPrefix(v, "*") && !matchesAnything(v)) {
+		return v
+	}
+	return "/" + v
 }
 
 // exactValuesPattern matches exactly the values given, never a wildcard or a
@@ -1124,30 +1120,32 @@ func exactValuesPattern(values []string) string {
 	return "^(?:" + strings.Join(alts, "|") + ")$"
 }
 
-// labelValuePattern gives Loki and pod-log filters the same literal, OR, and
-// wildcard semantics. Compile errors must be handled by callers accepting input.
-func labelValuePattern(values []string) string {
-	return labelValuePatternWith(values, nil)
+// labelValuePattern gives Loki and pod-log filters the same literal, OR,
+// wildcard and case semantics for a filter on the label name. Compile errors
+// must be handled by callers accepting input.
+func labelValuePattern(name string, values []string) string {
+	alts, fold := make([]string, len(values)), ""
+	for i, v := range values {
+		alts[i] = labelValueAlternative(name, v)
+		if caseMatters(name, v) {
+			fold = "(?i)"
+		}
+	}
+	return fold + "^(" + strings.Join(alts, "|") + ")$"
 }
 
-func labelValuePatternWith(values []string, normalizeLiteral func(string) string) string {
-	alts := make([]string, 0, len(values))
-	for _, v := range values {
-		alts = append(alts, labelValueAlternativeWith(v, normalizeLiteral))
-	}
-	return "^(" + strings.Join(alts, "|") + ")$"
-}
+// storedLevelNames are the levels a stream is labelled with, each in its one
+// spelling: Render's eight and unknownLevel.
+var storedLevelNames = append(slices.Clone(renderListedValues[LabelLevel]), unknownLevel)
 
 // storedLevels maps the query's level filter onto the values its lines store.
 // An App line stores Render's own eight names — debug, info, notice, warning,
 // error, critical, alert, emergency, the only ones the pinned CLI accepts — so
-// each selects its own lines, as on Render (w3/086). A managed Postgres or Key
+// each selects its own lines, as on Render (w3/086), whose filter reads none for
+// `warn` or `fatal` (read live 2026-12-31, w6/540). A managed Postgres or Key
 // Value line still stores its pipeline's four buckets (debug|info|warning|
 // error), so there `notice` also selects `info`, and `critical`, `alert` and
-// `emergency` select `error` (w8/031). `warning` also matches `warn`, the
-// spelling streams stored before w8/031 carry, and `fatal`, which Render does
-// not name, selects the `error` lines a fatal line is stored as. On an App or
-// a sandbox, `info` also matches `unknown`, what a line with no severity the
+// `emergency` select `error` (w8/031). On an App or a sandbox, `info` also matches `unknown`, what a line with no severity the
 // shipper knows was stored as before it read `info` (an App's since w4/838, a
 // sandbox's since w4/842); `unknown` itself still selects those lines.
 func (q LogQuery) storedLevels() []string {
@@ -1167,10 +1165,6 @@ func (q LogQuery) storedLevels() []string {
 	}
 	for _, v := range q.Level {
 		switch lower := strings.ToLower(v); lower {
-		case "warning", "warn":
-			add("warning", "warn")
-		case "fatal":
-			add("error", "fatal")
 		case "info":
 			add(lower)
 			if !bucketed {
@@ -1187,28 +1181,11 @@ func (q LogQuery) storedLevels() []string {
 			}
 			add(lower)
 		default:
+			if slices.Contains(storedLevelNames, lower) {
+				v = lower
+			}
 			add(v)
 		}
-	}
-	return out
-}
-
-// statusClasses rewrites Render's status-code class shorthand (`2xx`) as the
-// wildcard labelMatcher already understands (`2*`) — status codes are three digits,
-// so the two describe the same set. It mirrors the metrics feature's `2xx` -> `2..`
-// mapping so logs and metrics speak one status vocabulary. Any other value passes
-// through untouched.
-func statusClasses(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(values))
-	for _, v := range values {
-		if s := strings.TrimSpace(v); len(s) == 3 && s[0] >= '1' && s[0] <= '5' && strings.EqualFold(s[1:], "xx") {
-			out = append(out, string(s[0])+"*")
-			continue
-		}
-		out = append(out, v)
 	}
 	return out
 }

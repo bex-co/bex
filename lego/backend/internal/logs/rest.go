@@ -833,7 +833,7 @@ func writeSubscriptionRefusal(w http.ResponseWriter, err error) {
 }
 
 func (s *Service) checkRequestLogsPlan(ctx context.Context, workspaceID string, q LogQuery) error {
-	if !slices.Contains(q.Types, LogTypeRequest) && len(q.requestFilters()) == 0 {
+	if !q.namesRequest() && len(q.requestFilters()) == 0 {
 		return nil
 	}
 	wp, err := s.workspacePlanOf(ctx, workspaceID)

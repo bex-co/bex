@@ -78,7 +78,7 @@ func TestStatusCodeValuesAreTheWindowsOwnLines(t *testing.T) {
 
 	whole := window(day, dayEnd(day))
 	fiveHundreds := maps.Clone(whole)
-	fiveHundreds["statusCode"] = "5xx"
+	fiveHundreds["statusCode"] = "5*"
 	for _, tc := range []struct {
 		name    string
 		filters map[string]string
@@ -164,7 +164,7 @@ func TestStatusCodeValuesOnThePinnedLoki(t *testing.T) {
 		{"the ten minutes", now.Add(-10 * time.Minute), now, nil, all},
 		{"the minute of the 503", now.Add(-2 * time.Minute), now.Add(-time.Minute), nil, []string{"503"}},
 		{"a minute with no line", now.Add(-5 * time.Minute), now.Add(-4 * time.Minute), nil, []string{}},
-		{"the ten minutes' 5xx", now.Add(-10 * time.Minute), now, map[string]string{"statusCode": "5xx"}, []string{"503"}},
+		{"the ten minutes' 5xx", now.Add(-10 * time.Minute), now, map[string]string{"statusCode": "5*"}, []string{"503"}},
 	} {
 		for surface, got := range read(tc.from, tc.to, tc.filters) {
 			if !slices.Equal(got, tc.want) {

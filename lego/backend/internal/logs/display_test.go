@@ -245,7 +245,7 @@ func TestLiveTailAppliesDisplayMatching(t *testing.T) {
 // ESC or a CR, whose display text may differ from its bytes. The prefilter
 // comes before the path stage, and the path filter stays.
 func TestLokiTextSearchesSendOnlyAPrefilter(t *testing.T) {
-	stages := ` | json request_path="RequestPath", request_host="RequestHost" | request_path="/x"`
+	stages := ` | json request_path="RequestPath", request_host="RequestHost" | request_path=~"(?i)^(/x)$"`
 	raw := lokiQueryFor("default", LogQuery{App: "web", Search: []string{"a.b"}, Path: []string{"/x"}}.normalized())
 	if want := `{namespace="default", app="web", container=~"app|"} |~ "(?i)\\.b"` + stages; raw != want {
 		t.Fatalf("raw text search query:\n got %s\nwant %s", raw, want)

@@ -446,7 +446,7 @@ func TestLabelValuesOfferExactlyWhatLogsReturns(t *testing.T) {
 			q.Host = []string{pick(r, propHostFs)}
 		}
 		if r.IntN(4) == 0 {
-			q.StatusCode = []string{pick(r, []string{"5xx", "404", "2*"})}
+			q.StatusCode = []string{pick(r, []string{"5*", "404", "/2../"})}
 		}
 		if r.IntN(4) == 0 {
 			q.Types = []string{pick(r, []string{LogTypeApp, LogTypeRequest})}

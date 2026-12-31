@@ -61,7 +61,7 @@ func TestLokiPathValuesSampleTheNewestRequestLines(t *testing.T) {
 	if f.lastPath != "/loki/api/v1/query_range" {
 		t.Fatalf("path discovery read %s, want a query_range", f.lastPath)
 	}
-	want := `{namespace="ws", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_host="shop.example.com" | request_path!="" | line_format "{{.request_path}}"`
+	want := `{namespace="ws", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | request_host=~"(?i)^(shop\\.example\\.com)$" | request_path!="" | line_format "{{.request_path}}"`
 	if q := f.lastValues.Get("query"); q != want {
 		t.Errorf("query = %s\nwant      %s", q, want)
 	}

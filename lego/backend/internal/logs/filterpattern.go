@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -29,9 +30,14 @@ import (
 // Every Render log filter value is one of three forms (api-docs.render.com
 // list-logs: "wildcards and regex are supported", w8/176):
 //
-//   - `/…/` is an RE2 regular expression, matched unanchored;
+//   - `/…/` is an RE2 regular expression;
 //   - a value containing `*` is a wildcard pattern, `*` matching any run of characters;
 //   - anything else is a literal.
+//
+// Each compares without case. A `text` one is found anywhere in the line, and a
+// line's level, method, status code, host or path is matched by the whole of
+// it: `/GE/` reads no GET (read live 2026-12-31, w6/540, ADR018 § Logs). A
+// `type` is matched by the whole of it too, but with case (patternTypes).
 //
 // maxFilterPatternLen bounds one value so a pattern cannot be used to make the
 // store or the line matcher expensive.
@@ -47,6 +53,7 @@ func (q LogQuery) validateFilterPatterns() error {
 	}{
 		{"text", q.Search}, {"host", q.Host}, {"statusCode", q.StatusCode},
 		{"method", q.Method}, {"path", q.Path}, {"instance", q.Instance}, {"level", q.Level},
+		{"type", q.typePatterns},
 	} {
 		for _, v := range f.values {
 			if len(v) > maxFilterPatternLen {
@@ -99,12 +106,12 @@ func unslashedInstanceID(v string) string {
 	return v
 }
 
-// textMatcher compiles one normalized `text` term. Regexes run on the message
-// as written; literals and wildcards on its lowercase form (normalizeLogText
-// lowercased them), as the literal search always has.
+// textMatcher compiles one normalized `text` term. Regexes run without case on
+// the message as written; literals and wildcards on its lowercase form
+// (normalizeLogText lowercased them), as the literal search always has.
 func textMatcher(term string) func(original, lower string) bool {
 	if body, ok := core.FilterExpression(term); ok {
-		re, err := regexp.Compile(body)
+		re, err := regexp.Compile("(?i)(?:" + body + ")")
 		if err != nil {
 			return func(string, string) bool { return false }
 		}
@@ -121,37 +128,71 @@ func textMatcher(term string) func(original, lower string) bool {
 	return func(_, lower string) bool { return strings.Contains(lower, term) }
 }
 
-// labelValueAlternative is one filter value as an alternative of an anchored
-// matcher: a literal is quoted, `*` becomes `.*`, and a `/…/` regex matches
-// unanchored (padded with `.*`, since Loki's `=~` is fully anchored).
-func labelValueAlternative(v string) string {
-	return labelValueAlternativeWith(v, nil)
-}
-
-func labelValueAlternativeWith(v string, normalizeLiteral func(string) string) string {
+// labelValueAlternative is one value of a filter on name as an alternative of
+// an anchored matcher: a literal is quoted, `*` becomes `.*`, and a `/…/` regex
+// is of the whole value. A path may leave out its first slash
+// (normalizePathValue), and one between slashes is also itself, since a line's
+// path may end in one: `/login/` reads `/login/`.
+func labelValueAlternative(name, v string) string {
 	if body, ok := core.FilterExpression(v); ok {
-		return ".*(?:" + body + ").*"
+		alternative := "(?:" + body + ")"
+		if name == lokiRequestPath {
+			alternative = regexp.QuoteMeta(v) + "|" + alternative
+		}
+		return alternative
 	}
-	if normalizeLiteral != nil {
-		v = normalizeLiteral(v)
+	if name == lokiRequestPath {
+		v = normalizePathValue(v)
 	}
 	return strings.ReplaceAll(regexp.QuoteMeta(v), `\*`, ".*")
 }
 
-// isInstancePattern reports whether selector uses wildcard (`*`) or `/RE2/`
-// regex syntax rather than an exact instance identifier. Only a project
-// view's saved `INSTANCE` can: a caller's `instance` names ids alone
-// (checkInstanceIDs).
-func isInstancePattern(selector string) bool {
-	if _, ok := core.FilterExpression(selector); ok {
+// isFilterPattern reports whether v is a `*` wildcard or a `/…/` regex rather
+// than a literal.
+func isFilterPattern(v string) bool {
+	_, regex := core.FilterExpression(v)
+	return regex || strings.Contains(v, "*")
+}
+
+// matchesAnything reports whether v is `*` alone, however often repeated.
+func matchesAnything(v string) bool {
+	return v != "" && strings.Trim(v, "*") == ""
+}
+
+// caseMatters reports whether v names less of the label name with case than
+// without, so that its matcher has to fold case.
+func caseMatters(name, v string) bool {
+	if _, regex := core.FilterExpression(v); regex {
 		return true
 	}
-	return strings.Contains(selector, "*")
+	if !strings.Contains(v, "*") && spelledOnce(name, v) {
+		return false
+	}
+	return strings.ContainsFunc(v, func(r rune) bool { return unicode.SimpleFold(r) != r })
+}
+
+// spelledOnce reports whether v is a value the label name has in no other case:
+// a level, a listed method, a status class or a resolved pod name. One takes an
+// equality matcher, which Loki's index answers.
+func spelledOnce(name, v string) bool {
+	switch name {
+	case lokiLabelFor(LabelInstance):
+		return true
+	case LabelLevel:
+		return slices.Contains(storedLevelNames, v)
+	case LabelMethod:
+		return core.RequestMethodLabel(v) == v
+	case lokiLabelFor(LabelStatusCode):
+		return slices.Contains(core.RequestStatusClasses(), v)
+	}
+	return false
 }
 
 // compileInstancePattern compiles one wildcard (`*`) or `/RE2/` regex instance
-// selector. A `/…/` regex matches unanchored (matching Render's log filter
-// syntax); a `*` wildcard is anchored across the whole candidate string.
+// selector of a project view's saved `INSTANCE`, the only one that can hold one: a
+// caller's `instance` names ids alone (checkInstanceIDs). A `/…/` regex matches
+// unanchored and with case, as it did when the view was saved; a `*` wildcard is
+// anchored across the whole candidate string.
 func compileInstancePattern(selector string) *regexp.Regexp {
 	if body, ok := core.FilterExpression(selector); ok {
 		re, err := regexp.Compile(body)
@@ -160,7 +201,7 @@ func compileInstancePattern(selector string) *regexp.Regexp {
 		}
 		return re
 	}
-	re, err := regexp.Compile("^" + labelValueAlternative(selector) + "$")
+	re, err := regexp.Compile("^" + labelValueAlternative(lokiLabelFor(LabelInstance), selector) + "$")
 	if err != nil {
 		return nil
 	}
@@ -224,7 +265,7 @@ func resolveInstanceSelectors(selectors []string, resourceID string, candidates 
 		if sel == "" {
 			continue
 		}
-		if !isInstancePattern(sel) {
+		if !isFilterPattern(sel) {
 			if resourceID != "" && !strings.Contains(sel, "-") {
 				sel = resourceID + "-" + sel
 			}

@@ -349,10 +349,10 @@ pass "REQUEST: type=request returns the access line for /$NONCE (method=GET, sta
 # path is line-searchable (never a stream label — the cardinality budget), statusCode narrows.
 n_path="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&type=request&path=/$NONCE&limit=100" | jq '.logs | length')"
 [ "${n_path:-0}" -gt 0 ] || fail "the path filter should find /$NONCE, got $n_path lines"
-n_5xx="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&type=request&statusCode=5xx&limit=100" \
+n_500s="$(api_curl -sf "http://$API/v1/logs?ownerId=$OWNER&resource=$SVC&type=request&statusCode=5*&limit=100" \
   | jq --arg n "$NONCE" '[.logs[] | select((.message | contains($n)) or any(.labels[]?; .name == "path" and (.value | contains($n))))] | length')"
-[ "${n_5xx:-1}" -eq 0 ] || fail "statusCode=5xx must exclude the 200 access line, got $n_5xx"
-pass "REQUEST FILTERS: path=/$NONCE finds it; statusCode=5xx excludes it (filters really narrow)"
+[ "${n_500s:-1}" -eq 0 ] || fail "statusCode=5* must exclude the 200 access line, got $n_500s"
+pass "REQUEST FILTERS: path=/$NONCE finds it; statusCode=5* excludes it (filters really narrow)"
 
 # 4b. TENANT ATTRIBUTION (w6/m131). Everything above runs in this run's own
 #     tea-<xid> workspace namespace, but a fixture in `default`, exactly the
