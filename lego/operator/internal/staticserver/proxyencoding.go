@@ -55,7 +55,7 @@ const (
 
 // rewriteEncoding is how the body of a rewritten answer goes out: encoded in
 // coding, or as the destination sent it. unframed marks one that Render's CDN
-// decodes, which names no length of its own.
+// decodes, bex's edge too, which names no length of its own.
 type rewriteEncoding struct {
 	coding   string
 	unframed bool
@@ -73,12 +73,23 @@ type rewriteEncoding struct {
 // Any other goes out in the coding its client takes from Render's origin
 // (rewriteCoding), under the destination's ETag and Accept-Ranges. Where that
 // is none, Render's CDN has decoded it, and names no length and no ranges and a
-// strong ETag weak. A HEAD reads the length of an empty body's Brotli, 1.
+// strong ETag weak, and so reads the gzip bex's edge asked for on its own, for a
+// client that names no coding, and decodes. A HEAD its destination was asked as
+// one reads the length of an empty body's Brotli, 1.
 func (h *Handler) encodeRewrite(r *http.Request, site Site, resp *http.Response, hdr http.Header) rewriteEncoding {
 	asItCame := rewriteEncoding{release: func() {}}
 	if bodyless(resp.StatusCode) {
 		hdr.Del("Content-Length")
 		return asItCame
+	}
+	decodedAnswer := func() rewriteEncoding {
+		hdr.Del("Content-Length")
+		hdr.Del("Accept-Ranges")
+		weakenETag(hdr)
+		return rewriteEncoding{unframed: true, release: func() {}}
+	}
+	if r.Header.Get(noAcceptEncodingHeader) != "" && hdr.Get("Content-Encoding") == codingGzip {
+		return decodedAnswer()
 	}
 	if resp.ContentLength == 0 || resp.StatusCode == http.StatusPartialContent || encodingCandidate(hdr) != originCompressed {
 		return asItCame
@@ -90,7 +101,8 @@ func (h *Handler) encodeRewrite(r *http.Request, site Site, resp *http.Response,
 	hdr.Add("Vary", "Accept-Encoding")
 	hdr.Del("Content-Length")
 	enc := asItCame
-	if coding != "" && r.Method != http.MethodHead {
+	head := resp.Request.Method == http.MethodHead
+	if coding != "" && !head {
 		if release, ok := h.admitRewriteEncode(site.AppID); ok {
 			enc.release = release
 		} else {
@@ -98,13 +110,10 @@ func (h *Handler) encodeRewrite(r *http.Request, site Site, resp *http.Response,
 		}
 	}
 	if coding == "" {
-		hdr.Del("Accept-Ranges")
-		weakenETag(hdr)
-		enc.unframed = true
-		return enc
+		return decodedAnswer()
 	}
 	hdr.Set("Content-Encoding", coding)
-	if r.Method == http.MethodHead {
+	if head {
 		hdr.Set("Content-Length", "1")
 	}
 	enc.coding = coding
@@ -148,12 +157,12 @@ func (h *Handler) admitRewriteEncode(appID string) (release func(), ok bool) {
 	}, true
 }
 
-// encodedAnswer writes the body it is given to w encoded, under status. It
+// encodedAnswer writes the body it is given to w encoded, after writeHeader. It
 // holds the first maxRangedBrotliBytes back, so that an answer no longer than
 // that names its length, as Render's origin does, unless a Flush sends it on.
 type encodedAnswer struct {
-	w      http.ResponseWriter
-	status int
+	w           http.ResponseWriter
+	writeHeader func()
 	// proxy takes turns encoding: at most one answer at a time uses the CPU
 	// for it, and never while it waits for its client.
 	proxy *externalProxy
@@ -165,8 +174,8 @@ type encodedAnswer struct {
 	sent bool         // the header has gone out
 }
 
-func newEncodedAnswer(w http.ResponseWriter, status int, coding string, proxy *externalProxy) *encodedAnswer {
-	a := &encodedAnswer{w: w, status: status, proxy: proxy}
+func newEncodedAnswer(w http.ResponseWriter, writeHeader func(), coding string, proxy *externalProxy) *encodedAnswer {
+	a := &encodedAnswer{w: w, writeHeader: writeHeader, proxy: proxy}
 	if coding == codingGzip {
 		a.enc, _ = gzip.NewWriterLevel(&a.out, gzipLevel) // the level is a valid one
 	} else {
@@ -218,7 +227,7 @@ func (a *encodedAnswer) encode(step func() error) error {
 func (a *encodedAnswer) send() error {
 	if !a.sent {
 		a.sent = true
-		a.w.WriteHeader(a.status)
+		a.writeHeader()
 	}
 	_, err := a.out.WriteTo(a.w)
 	return err

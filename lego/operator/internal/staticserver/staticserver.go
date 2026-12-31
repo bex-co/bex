@@ -413,7 +413,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, site Site, ok bo
 		serveSiteUnavailable(w, r, site, requestPath)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	if !reads(r) {
 		h.serveOtherMethod(w, r, site, requestPath)
 		return
 	}
@@ -568,7 +568,7 @@ func serveRedirect(w http.ResponseWriter, r *http.Request, site Site, requestPat
 	if query != "" {
 		location = withVisitorQuery(target, strings.ReplaceAll(query, "#", "%23")).String()
 	}
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+	if reads(r) {
 		w.Header().Set("Vary", "Accept-Encoding")
 	} else {
 		w.Header().Set("Content-Length", "0")

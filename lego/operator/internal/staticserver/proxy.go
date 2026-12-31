@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bex-co/bex/lego/operator/internal/cachepolicy"
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
 	"github.com/bex-co/bex/lego/types/netutil"
 )
@@ -116,12 +117,13 @@ func newExternalProxy(unsafe func(net.IP) bool) *externalProxy {
 // rule of the site's nor its platform host's HSTS default, so a rule for the
 // site's pages never replaces what its API says. The fields the CDN writes are
 // the only ones that differ: its cache status (defaultCacheStatus: it stores no
-// such answer, whatever the Cache-Control allows), its Vary (relayVary) and a
-// Cache-Control where a destination elsewhere sent none, and those of the
-// encoding of an answer that came unencoded (encodeRewrite). Errors answer 502
-// (an unreachable or refused destination, serveRewriteError), 508 (a loop), 413
-// (a body over the budget) or 503 (the site's or the server's proxies all in
-// flight), and a response over its budget is aborted.
+// such answer, whatever the Cache-Control allows), its Vary (relayVary), a
+// Cache-Control where a destination elsewhere sent none, those of the encoding
+// of an answer that came unencoded (encodeRewrite) and those of the first answer
+// for a path (firstRelayed), all in that CDN's order (listRelayedOrder). Errors
+// answer 502 (an unreachable or refused destination, serveRewriteError), 508 (a
+// loop), 413 (a body over the budget) or 503 (the site's or the server's proxies
+// all in flight), and a response over its budget is aborted.
 func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, site Site, requestPath string, target *url.URL) {
 	// Whatever the destination answers, or its failure, is the destination's,
 	// never the object store's.
@@ -147,34 +149,14 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 
 	ctx, cancel := context.WithTimeout(r.Context(), cmp.Or(h.external.timeout, proxyTimeout))
 	defer cancel()
-	body := io.Reader(nil)
-	if r.Body != nil && r.Body != http.NoBody {
-		body = http.MaxBytesReader(w, r.Body, maxProxyBodyBytes)
+	first, method := h.firstRelayed(r, site), r.Method
+	if first {
+		method = http.MethodGet
 	}
-	out, err := http.NewRequestWithContext(ctx, r.Method, withVisitorQuery(target, r.URL.RawQuery).String(), body)
+	out, err := newRewriteRequest(ctx, w, r, method, target)
 	if err != nil {
 		serveRewriteError(w, r)
 		return
-	}
-	if body != nil {
-		out.ContentLength = r.ContentLength
-	}
-	for name, values := range r.Header {
-		out.Header[name] = append([]string(nil), values...)
-	}
-	stripHopByHop(out.Header)
-	if protocol := r.Header.Get("Upgrade"); protocol != "" {
-		out.Header.Set("Connection", "Upgrade")
-		out.Header.Set("Upgrade", protocol)
-	}
-	out.Header.Del("X-Forwarded-Server") // the edge's pod name, not the visitor's (ADR103 F1)
-	out.Header.Del(noAcceptEncodingHeader)
-	out.Header.Del(peerHopHeader) // the pool's own marker (peers.go)
-	out.Host = target.Host
-	out.Header.Set(proxyHopHeader, "1")
-	out.Header.Set("X-Forwarded-Host", r.Host)
-	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-		out.Header.Set("X-Forwarded-Proto", proto)
 	}
 
 	resp, err := h.external.client.Do(out)
@@ -197,32 +179,83 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 	stripHopByHop(hdr)
 	enc := h.encodeRewrite(r, site, resp, hdr)
 	defer enc.release()
-	relayVary(hdr, r)
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+	elsewhere := !site.onPlatform(target.Hostname())
+	order := relayedOrder{
+		status:    elsewhere && resp.Header.Get(cachepolicy.StatusHeader) != "",
+		ray:       elsewhere && resp.Header.Get("Cf-Ray") != "",
+		ownVary:   relayVary(hdr, r),
+		rangesOut: enc.unframed && resp.Header.Get("Accept-Ranges") != "",
+		weakened:  hdr.Get("Etag") != resp.Header.Get("Etag"),
+	}
+	if reads(r) {
 		hdr.Del("Age") // that of the destination's cache, which Render's CDN leaves out (w8-routine/595)
 	}
 	// Render adds it where the destination runs outside the region its static
 	// sites are served from. Every service of bex's runs beside this server
 	// (ADR128 D5), so there it is a destination that is not bex's.
-	if len(hdr.Values("Cache-Control")) == 0 && !site.onPlatform(target.Hostname()) {
+	if len(hdr.Values("Cache-Control")) == 0 && elsewhere {
 		hdr.Set("Cache-Control", "max-age=0")
 	}
-	if r.Method == http.MethodHead {
+	// The length of an answer encoded here is known only as its header goes out.
+	writeHeader := func() {
+		if first && resp.StatusCode == http.StatusOK {
+			order.addRanges(hdr, resp, enc.unframed)
+		}
+		listRelayedOrder(hdr, r, resp.StatusCode, order)
 		w.WriteHeader(resp.StatusCode)
-		return
 	}
 	stream := shouldStreamProxyResponse(resp, hdr)
+	// A HEAD has nothing more to read but the length its body would have encoded.
+	if r.Method == http.MethodHead && (method == http.MethodHead || enc.coding == "" || stream) {
+		writeHeader()
+		return
+	}
 	if enc.coding == "" {
-		w.WriteHeader(resp.StatusCode)
+		writeHeader()
 		if copyProxyBody(w, http.NewResponseController(w), r.Context(), resp.Body, h.external.maxResponse, stream) && enc.unframed {
 			flushUnframed(w)
 		}
 		return
 	}
-	answer := newEncodedAnswer(w, resp.StatusCode, enc.coding, h.external)
+	answer := newEncodedAnswer(w, writeHeader, enc.coding, h.external)
 	if copyProxyBody(answer, answer, r.Context(), resp.Body, h.external.maxResponse, stream) {
 		_ = answer.Close()
 	}
+}
+
+// newRewriteRequest is the request, with method, that an external rewrite of r to
+// target asks its destination: r's own fields and body, less what is the edge's,
+// this server's or the connection's.
+func newRewriteRequest(ctx context.Context, w http.ResponseWriter, r *http.Request, method string, target *url.URL) (*http.Request, error) {
+	body := io.Reader(nil)
+	if r.Body != nil && r.Body != http.NoBody {
+		body = http.MaxBytesReader(w, r.Body, maxProxyBodyBytes)
+	}
+	out, err := http.NewRequestWithContext(ctx, method, withVisitorQuery(target, r.URL.RawQuery).String(), body)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		out.ContentLength = r.ContentLength
+	}
+	for name, values := range r.Header {
+		out.Header[name] = append([]string(nil), values...)
+	}
+	stripHopByHop(out.Header)
+	if protocol := r.Header.Get("Upgrade"); protocol != "" {
+		out.Header.Set("Connection", "Upgrade")
+		out.Header.Set("Upgrade", protocol)
+	}
+	out.Header.Del("X-Forwarded-Server") // the edge's pod name, not the visitor's (ADR103 F1)
+	out.Header.Del(noAcceptEncodingHeader)
+	out.Header.Del(peerHopHeader) // the pool's own marker (peers.go)
+	out.Host = target.Host
+	out.Header.Set(proxyHopHeader, "1")
+	out.Header.Set("X-Forwarded-Host", r.Host)
+	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
+		out.Header.Set("X-Forwarded-Proto", proto)
+	}
+	return out, nil
 }
 
 // routingRewriteError is Render's X-Render-Routing on the answer to a rewrite
@@ -248,9 +281,9 @@ func serveRewriteError(w http.ResponseWriter, r *http.Request) {
 	}
 	relayVary(hdr, r)
 	if r.Method == http.MethodPut || r.Method == http.MethodGet && r.Header.Get(edgeHTTP2Header) == "" {
-		listEdgeOrder(hdr, []string{"Vary"}, []string{cacheStatusKey, serverKey})
+		listEdgeOrder(hdr, []string{ownVaryName}, []string{cacheStatusKey, serverKey})
 	} else {
-		listEdgeOrder(hdr, nil, []string{cacheStatusKey, "Vary", serverKey})
+		listEdgeOrder(hdr, nil, []string{cacheStatusKey, ownVaryName, serverKey})
 	}
 	w.WriteHeader(http.StatusBadGateway)
 }
@@ -261,18 +294,20 @@ func serveRewriteError(w http.ResponseWriter, r *http.Request) {
 // reads accept-encoding, one whose first line names neither that nor "*" reads
 // that line with it, the lines after it left out, and any other keeps its own.
 // An answer to another method, or to an Upgrade (w8-routine/595), keeps its own
-// too.
-func relayVary(hdr http.Header, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPut || r.Header.Get("Upgrade") != "" {
-		return
+// too. It reports whether the Vary is all the CDN's.
+func relayVary(hdr http.Header, r *http.Request) (own bool) {
+	if !reads(r) && r.Method != http.MethodPut || r.Header.Get("Upgrade") != "" {
+		return false
 	}
 	vary := hdr.Values("Vary")
 	switch {
 	case len(vary) == 0:
 		hdr.Set("Vary", "accept-encoding")
+		return true
 	case !coversAcceptEncoding(vary[:1]):
 		hdr.Set("Vary", vary[0]+", accept-encoding")
 	}
+	return false
 }
 
 var proxyCopyBufPool = sync.Pool{

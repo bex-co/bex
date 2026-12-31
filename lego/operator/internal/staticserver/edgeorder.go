@@ -37,8 +37,9 @@ import (
 // which answer is which, so it lists each one's order in edgeOrderHeader:
 // bex's tenant edge writes the answer in that order (its Traefik build's
 // patch 0022, which the edge plugin's staticSite instance points at the
-// field) and never sends the field on. An answer it lists no order for, an
-// external rewrite's or an error's, reads as an app's.
+// field) and never sends the field on. An external rewrite's has an order of its
+// own (proxyorder.go). An answer it lists no order for, an error's, reads as an
+// app's.
 
 // edgeOrderHeader is the field each answer's order is listed in. It must
 // equal the edge plugin's edgeOrderHeader
@@ -76,15 +77,15 @@ var cacheStatusKey = http.CanonicalHeaderKey(cachepolicy.StatusHeader)
 // listEdgeOrder lists hdr's order in edgeOrderHeader: the fields head names,
 // then the others by name in lower case, Rndr-Id and Server among them, then
 // those tail names, each only if the answer carries it, under its canonical
-// key but for the revalidatedCacheControl head may name. A head that starts
-// with the file's Cache-Control follows the fields named before it, a header
-// rule's Access-Control-Allow-Origin first (672 of 672 answers of 42 files,
-// captured 2026-12-30, w8-routine/583). CF-RAY, which the edge writes last, is
-// never listed.
+// key but for the revalidatedCacheControl and the ownVaryName they may name. A
+// head that starts with the file's Cache-Control follows the fields named before
+// it, a header rule's Access-Control-Allow-Origin first (672 of 672 answers of
+// 42 files, captured 2026-12-30, w8-routine/583). CF-RAY, which the edge writes
+// last, is never listed.
 func listEdgeOrder(hdr http.Header, head, tail []string) {
+	named := slices.Concat(head, tail)
 	rest := edgeFieldsByName(hdr, func(key string) bool {
-		return slices.Contains(head, key) || slices.Contains(tail, key) ||
-			key == "Cache-Control" && slices.Contains(head, revalidatedCacheControl)
+		return slices.ContainsFunc(named, func(name string) bool { return strings.EqualFold(name, key) })
 	})
 	first := 0
 	if len(head) > 0 && strings.EqualFold(head[0], "Cache-Control") {

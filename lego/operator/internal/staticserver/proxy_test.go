@@ -518,7 +518,7 @@ func TestExternalRewriteRelaysTheDestinationsFields(t *testing.T) {
 			"X-Render-Origin-Server": "uvicorn", "Rndr-Id": "0f7f9bdb-3e4d-4aeb",
 			"Content-Security-Policy": upstreamCSP, "X-App": "kept",
 			// The edge's own.
-			"CF-Cache-Status": "HIT", "Cf-Ray": "0000000000000000-AAA", edgeOrderHeader: "X-App, Cf-Ray",
+			"CF-Cache-Status": "HIT", "Cf-Ray": "0000000000000000-AAA", "Alt-Svc": `h3=":443"`, edgeOrderHeader: "X-App, Cf-Ray",
 		} {
 			w.Header().Set(name, value)
 		}
@@ -557,11 +557,14 @@ func TestExternalRewriteRelaysTheDestinationsFields(t *testing.T) {
 			for name, want := range map[string]string{
 				"X-Render-Origin-Server": "uvicorn", "Rndr-Id": "0f7f9bdb-3e4d-4aeb", notserving.RoutingHeader: tc.routing,
 				"Content-Security-Policy": upstreamCSP, "X-App": "kept", "X-Site": "", "Strict-Transport-Security": "",
-				"CF-Cache-Status": tc.status, "Cf-Ray": "", edgeOrderHeader: "",
+				"CF-Cache-Status": tc.status, "Cf-Ray": "", "Alt-Svc": "",
 			} {
 				if got := strings.Join(rr.Header().Values(name), "|"); got != want {
 					t.Errorf("%s %s%s: %s = %q, want %q", tc.method, host, tc.path, name, got, want)
 				}
+			}
+			if got := rr.Header().Values(edgeOrderHeader); len(got) != 1 || !strings.HasPrefix(got[0], "Cache-Control, ") {
+				t.Errorf("%s %s%s: order %q, want this server's own", tc.method, host, tc.path, got)
 			}
 			for name, values := range rr.Header() {
 				if slices.Contains(values, "rule") {
@@ -663,8 +666,8 @@ func TestExternalRewriteAnswersForASilentDestinationAsRender(t *testing.T) {
 	gone.Close()
 	h := newDualHostExternalHandler(externalSite(gone.URL + "/*"))
 	const (
-		varyFirst = "Vary, Rndr-Id, X-Render-Routing, Cf-Cache-Status, Server"
-		varyLate  = "Rndr-Id, X-Render-Routing, Cf-Cache-Status, Vary, Server"
+		varyFirst = "VARY, Rndr-Id, X-Render-Routing, Cf-Cache-Status, Server"
+		varyLate  = "Rndr-Id, X-Render-Routing, Cf-Cache-Status, VARY, Server"
 		noVary    = "Rndr-Id, X-Render-Routing, Cf-Cache-Status, Server"
 	)
 	http2, upgrade := http.Header{edgeHTTP2Header: {"1"}}, http.Header{"Connection": {"Upgrade"}, "Upgrade": {"foo"}}

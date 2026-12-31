@@ -98,11 +98,13 @@ var edgeOwnedHeaders = map[string]struct{}{
 	edgeOrderHeader:          {},
 }
 
-// edgeWrittenHeaders are the edgeOwnedHeaders the edge writes over any origin's,
-// so an external rewrite's destination cannot send them: Cloudflare's own two,
+// edgeWrittenHeaders are the headers the edge writes over any origin's, so an
+// external rewrite's destination cannot send them: Cloudflare's own three, of
+// which bex sends no Alt-Svc, as it serves no HTTP/3 (docs/ADR018/deploys.md),
 // and the order bex's edge writes an answer in.
 var edgeWrittenHeaders = map[string]struct{}{
 	http.CanonicalHeaderKey(cachepolicy.StatusHeader): {},
+	"Alt-Svc":       {},
 	"Cf-Ray":        {},
 	edgeOrderHeader: {},
 }

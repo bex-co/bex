@@ -80,6 +80,12 @@ func TestEachHostAndPathOfAFileReadsMissOnce(t *testing.T) {
 		{testHost + ":8081", "GET", "/icons/a.png", nil, 200, "HIT"},
 		{testHost + ":08081", "GET", "/icons/a.png", nil, 200, "MISS"},
 
+		// Each Origin named has a copy of its own (w8-routine/597).
+		{testHost, "GET", "/icons/a.png", http.Header{"Origin": {"https://a.example"}}, 200, "MISS"},
+		{testHost, "GET", "/icons/a.png", http.Header{"Origin": {"https://b.example"}}, 200, "MISS"},
+		{testHost, "GET", "/icons/a.png", http.Header{"Origin": {"https://a.example"}}, 200, "HIT"},
+		{testHost, "GET", "/icons/a.png", nil, 200, "HIT"},
+
 		// Every first request but one with an Upgrade stores the copy.
 		{testHost + ":1", "HEAD", "/icons/a.png", nil, 200, "MISS"},
 		{testHost + ":1", "GET", "/icons/a.png", nil, 200, "HIT"},

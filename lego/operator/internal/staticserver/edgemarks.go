@@ -33,17 +33,19 @@ import (
 // v5-chriskrycho-com .onrender.com and the last three's custom domains,
 // w8-routine/581): a file stored for the onrender.com host reads MISS, then
 // HIT, on the site's custom domain, under another port, as /index.html after /,
-// and at each path a rewrite serves it for. No query plays a part.
+// and at each path a rewrite serves it for. No query plays a part, but each
+// Origin a request names does (captured 2026-12-31 on vue and create-react-app
+// .onrender.com, w8-routine/597).
 //
 // This server stores a file once for its site (Site.cacheKey), so it marks what
 // Render's edge would hold: in Handler.edgeCopies the files it has answered
-// with and the empty 200s (emptymiss.go), and in Handler.missMarks the missing
-// paths (missmark.go).
+// with, the empty 200s (emptymiss.go) and the paths of external rewrites
+// (proxyorder.go), and in Handler.missMarks the missing paths (missmark.go).
 
 // maxEdgeCopies bounds the answers marked at once, on every site, in about
-// 7 MiB: a flood of ports, or of paths a rewrite or the empty 200 answers,
-// overwrites the oldest marks, and an answer that loses its mark only reads
-// MISS once more.
+// 7 MiB: a flood of ports, of Origins, or of paths a rewrite or the empty 200
+// answers, overwrites the oldest marks, and an answer that loses its mark only
+// reads MISS once more, or as a rewritten path's first.
 const maxEdgeCopies = 1 << 16
 
 // edgeMarks is a set of marks, by a hash of their keys (edgeKey), in a ring of
@@ -111,7 +113,7 @@ func (m *edgeMarks) take(key string) bool {
 // site's revision is part of it: Render drops every stored copy when a deploy
 // goes live (https://render.com/docs/static-sites).
 func edgeKey(r *http.Request, site Site) string {
-	return r.Host + "\x00" + site.cacheKey(edgePath(r.URL))
+	return r.Host + "\x00" + r.Header.Get("Origin") + "\x00" + site.cacheKey(edgePath(r.URL))
 }
 
 // escapedByte is a percent-encoded byte of a path, and unreserved the ones an

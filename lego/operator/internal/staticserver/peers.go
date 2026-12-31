@@ -276,7 +276,7 @@ type peerRequestKey struct{}
 // answer or, when the owner could not be reached, its own.
 func (h *Handler) forward(w http.ResponseWriter, r *http.Request, site Site) bool {
 	p := h.peers
-	if p == nil || site.Unavailable || r.Method != http.MethodGet && r.Method != http.MethodHead {
+	if p == nil || site.Unavailable || !reads(r) {
 		return false
 	}
 	requestPath := normalizePath(r.URL.Path)

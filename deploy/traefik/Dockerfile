@@ -432,6 +432,12 @@
 # as %20 and refused a byte past ASCII beside it; and answers a NUL or a bare CR
 # past the server's buffer as it comes (w8-routine/594).
 #
+# patches/0055-net-http-write-a-listed-field-s-name-as-its-origin-spells-it-as-render-s-edge-does.patch
+# writes the name of any field an origin lists, patch 0022's order, as that list
+# spells it, where patch 0034 did so for Cache-Control alone: in lower case as it
+# is, and in capitals as Cloudflare spells a field it adds, the Vary of an
+# external rewrite's answer whose destination sent none (w8-routine/597).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #

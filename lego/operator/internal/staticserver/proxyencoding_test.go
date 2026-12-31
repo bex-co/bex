@@ -125,6 +125,8 @@ func TestExternalRewriteEncodesAnUnencodedAnswer(t *testing.T) {
 		{"that, no coding", "GET", "/api/small", "identity", http.Header{"Range": {"bytes=0-9"}}, asItCame},
 		{"that, no Accept-Encoding at the edge", "GET", "/api/small", "gzip", http.Header{"Range": {"bytes=0-9"}, noAcceptEncodingHeader: {"1"}}, asItCame},
 		{"a POST with a Range", "POST", "/api/small", "", http.Header{"Range": {"bytes=0-9"}}, with(decoded, func(a *answer) { a.vary = bothLines })},
+		{"one encoded in gzip already", "GET", "/api/small?Content-Encoding=gzip", "gzip", nil, with(asItCame, func(a *answer) { a.coding = "gzip" })},
+		{"one encoded for the edge, which decodes it", "GET", "/api/small?Content-Encoding=gzip", "gzip", http.Header{noAcceptEncodingHeader: {"1"}}, with(decoded, func(a *answer) { a.coding = "gzip" })},
 		{"a partial answer", "GET", "/api/small?status=206", "br", http.Header{"Range": {"bytes=0-9"}}, asItCame},
 		{"an empty one", "GET", "/api/empty", "br", nil, asItCame},
 		{"one encoded already", "GET", "/api/small?Content-Encoding=zstd", browser, nil, with(asItCame, func(a *answer) { a.coding = "zstd" })},
@@ -158,7 +160,7 @@ func TestExternalRewriteEncodesAnUnencodedAnswer(t *testing.T) {
 		if got != want || resp.StatusCode != status {
 			t.Errorf("%s: %d %+v, want %d %+v", tc.name, resp.StatusCode, got, status, want)
 		}
-		if tc.method != http.MethodHead && want.coding != "zstd" {
+		if tc.method != http.MethodHead && !strings.Contains(tc.path, "Content-Encoding=") {
 			if text := decodeAs(t, got.coding, body); text != bodies[name] {
 				t.Errorf("%s: a body of %d bytes, want the destination's %d", tc.name, len(text), len(bodies[name]))
 			}
@@ -312,7 +314,7 @@ func TestRewriteEncoderFitsItsLease(t *testing.T) {
 		return int64(m.HeapAlloc)
 	}
 	before := live()
-	answer := newEncodedAnswer(discardWriter{http.Header{}}, http.StatusOK, codingBrotli, newExternalProxy(nil))
+	answer := newEncodedAnswer(discardWriter{http.Header{}}, func() {}, codingBrotli, newExternalProxy(nil))
 	for range maxProxyResponseBytes / len(chunk) {
 		_, _ = noise.Read(chunk)
 		if _, err := answer.Write(chunk); err != nil {

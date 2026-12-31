@@ -1,0 +1,204 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Wed, 30 Dec 2026 22:10:12 -0800
+Subject: [PATCH] net/http: write a listed field's name as its origin spells
+ it, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Cloudflare writes a Vary it adds to an answer Vary, and passes an origin's
+on as vary. The fields of the answer do not tell the two apart: Render's
+static sites read Vary on the answer of an external rewrite whose
+destination sent none, and on their own empty 502 for one that gave no
+answer, over HTTP/1.1 (2026-12-31, bex w8-routine/597,
+docs/render-artifacts/edge-headers.md § The order of a rewritten answer's
+fields).
+
+Patch 0034 lets the origin of an answer say in the list of its order how
+one field is spelled, Cache-Control. EdgeOrder now reads every name of the
+list so (edgeListedName): one in lower case is written as it is, one in
+capitals by Go's canonical key, Cloudflare's own spelling, and any other as
+before. A server without this patch writes each as before, so the static
+server may list them ahead of it. HTTP/2 writes every name in lower case.
+---
+ src/net/http/edgeorder_test.go                | 28 +++++++--
+ src/net/http/internal/httpcommon/edgeorder.go | 60 +++++++++++--------
+ 2 files changed, 57 insertions(+), 31 deletions(-)
+
+diff --git a/src/net/http/edgeorder_test.go b/src/net/http/edgeorder_test.go
+index bd66eca2..ab4dc883 100644
+--- a/src/net/http/edgeorder_test.go
++++ b/src/net/http/edgeorder_test.go
+@@ -34,7 +34,8 @@ import (
+ // Rndr-Id or an X-Render-Routing, reads its fields' names in lower case, as
+ // Render's proxy sends them, but for those Cloudflare spells itself, and a
+ // copy Cloudflare's cache has revalidated its Cache-Control in lower case too
+-// (bex w8-routine/538), which its origin's list says (bex w8-routine/559). An
++// (bex w8-routine/538), which its origin's list says (bex w8-routine/559), as it
++// says which Vary is Cloudflare's own, and reads Vary (bex w8-routine/597). An
+ // answer the app encoded that the edge decoded and
+ // gzipped again reads as one Cloudflare decodes, its own Content-Encoding
+ // last, and a HEAD's whose coding the edge named in its place reads that
+@@ -240,7 +241,7 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			h.Set("X-Content-Type-Options", "nosniff")
+ 			h.Set("X-Extra", "1")
+ 			h.Set("X-Bex-Edge-Order", "Content-Type, Cache-Control, Accept-Ranges, CF-RAY, Etag, Rndr-Id")
+-			h.Add("X-Bex-Edge-Order", "server,vary,X-Content-Type-Options , Cf-Cache-Status")
++			h.Add("X-Bex-Edge-Order", "Server,Vary,X-Content-Type-Options , Cf-Cache-Status")
+ 			switch r.URL.Path {
+ 			case "/static/file":
+ 				h["Edge Origin Order"] = []string{"x-bex-edge-order"}
+@@ -254,7 +255,7 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			case "/static/revalidated":
+ 				h["Edge Origin Order"] = []string{"X-Bex-Edge-Order"}
+ 				h.Set("Cf-Cache-Status", "HIT")
+-				h.Set("X-Bex-Edge-Order", "cache-control, Accept-Ranges, etag, Rndr-Id, server, vary, Cf-Cache-Status")
++				h.Set("X-Bex-Edge-Order", "cache-control, Accept-Ranges, Etag, Rndr-Id, Server, Vary, Cf-Cache-Status")
+ 			case "/static/unlisted":
+ 				h["Edge Decoded"] = []string{"1"}
+ 				h.Set("Cf-Cache-Status", "HIT")
+@@ -275,6 +276,16 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 			h.Set("X-Bex-Edge-Order", "Location, Rndr-Id, Vary, Cf-Cache-Status, Server")
+ 			Redirect(w, r, "/index.html", StatusMovedPermanently)
+ 			return
++		// An external rewrite's answer, whose Vary Cloudflare added.
++		case "/static/relayed":
++			h.Set("Rndr-Id", "0123abcd-4567-89ab")
++			h.Set("Content-Type", "image/png")
++			h.Set("Last-Modified", "Thu, 31 Dec 2026 05:43:10 GMT")
++			h.Set("Vary", "accept-encoding")
++			h.Set("X-A", "1")
++			h.Set("X-Render-Origin-Server", "Kestrel")
++			h["Edge Origin Order"] = []string{"X-Bex-Edge-Order"}
++			h.Set("X-Bex-Edge-Order", "VARY, X-Render-Origin-Server, last-modified, Rndr-Id, Server, X-A, Cf-Cache-Status")
+ 		}
+ 		io.WriteString(w, "{}")
+ 		if strings.Contains(r.URL.Path, "stream") {
+@@ -472,8 +483,7 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 		// Cache-Control as the origin sent it, in lower case, and so the
+ 		// origin lists it, where it spells a BYPASS answer's,
+ 		// hugo.onrender.com's 404.html page, as it spells an app's (captured
+-		// 2026-12-27, bex w8-routine/538). The list's spelling moves no
+-		// other name.
++		// 2026-12-27, bex w8-routine/538).
+ 		{"a copy Cloudflare's cache has revalidated", "GET /static/revalidated HTTP/1.1",
+ 			[]string{"Date", "Content-Type", "Content-Length", "Connection", "cache-control", "Accept-Ranges", "etag", "rndr-id", "Server", "vary", "cf-cache-status", "x-content-type-options", "x-extra", "CF-RAY"}},
+ 		// A copy whose origin lists no order, a web service's: lower case.
+@@ -485,6 +495,14 @@ func TestEdgeWritesHeaderInCloudflaresOrder(t *testing.T) {
+ 		// cf-cache-status and Server after its fields.
+ 		{"a site's own answer the origin lists", "GET /static/redirect HTTP/1.1",
+ 			[]string{"Date", "Content-Type", "Content-Length", "Connection", "location", "rndr-id", "vary", "cf-cache-status", "Server", "CF-RAY"}},
++		// rotam-web.onrender.com's rewrite to a service that sends no Vary
++		// (captured 2026-12-31, bex w8-routine/597): the origin lists the one
++		// Cloudflare adds in capitals. A name in lower case is written so, to
++		// an Upgrade too, where the others read by Go's canonical key.
++		{"a rewrite's answer whose Vary Cloudflare added", "GET /static/relayed HTTP/1.1",
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "x-render-origin-server", "last-modified", "rndr-id", "Server", "x-a", "cf-cache-status", "CF-RAY"}},
++		{"the same to an Upgrade", "GET /static/relayed HTTP/1.1\r\nUpgrade: foo",
++			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Vary", "X-Render-Origin-Server", "last-modified", "Rndr-Id", "Server", "X-A", "cf-cache-status", "CF-RAY"}},
+ 		{"an origin's list with names that are not field names", "GET /static/bad-list HTTP/1.1",
+ 			[]string{"Date", "Content-Type", "Content-Length", "Connection", "Cache-Control", "Accept-Ranges", "cf-cache-status", "etag", "rndr-id", "Server", "vary", "x-content-type-options", "x-extra", "CF-RAY"}},
+ 		// With no mark, or one naming a field the answer lacks, the origin's
+diff --git a/src/net/http/internal/httpcommon/edgeorder.go b/src/net/http/internal/httpcommon/edgeorder.go
+index f9db53d8..8a32e689 100644
+--- a/src/net/http/internal/httpcommon/edgeorder.go
++++ b/src/net/http/internal/httpcommon/edgeorder.go
+@@ -88,10 +88,10 @@ const EdgeSniffedKey = "Edge Sniffed"
+ // front of it, and only it knows how that cache writes each of its answers:
+ // a file's Cache-Control first, a stored copy's Age after it and its
+ // Accept-Ranges after the origin's fields, the site's own answers with
+-// cf-cache-status and Server last, and by the age of its copy how that cache
+-// spells its Cache-Control (edgeListedCacheControl). Like EdgeOrderKey the key
+-// holds a space, so no client or app can send it. The field it names is never
+-// sent on, and an answer without the key keeps that field as any other.
++// cf-cache-status and Server last, and which fields that cache spells otherwise
++// than this server would (edgeListedName). Like EdgeOrderKey the key holds a
++// space, so no client or app can send it. The field it names is never sent on,
++// and an answer without the key keeps that field as any other.
+ const EdgeOriginOrderKey = "Edge Origin Order"
+ 
+ // EdgeOriginOrder returns the field names, in order, that the origin of an
+@@ -183,7 +183,7 @@ var edgeOriginKeys = []string{"Rndr-Id", "X-Render-Routing"}
+ // hugo.onrender.com's BYPASS 404.html page and go-httpbin.onrender.com's
+ // DYNAMIC answer, 2026-12-27; bex w8-routine/538, w8-routine/551). The status
+ // does not tell a copy it has revalidated from one it has not: an origin that
+-// lists its answer's order says which (edgeListedCacheControl).
++// lists its answer's order says which (edgeListedName).
+ func edgeCacheHeld(status []string) bool {
+ 	if len(status) == 0 {
+ 		return false
+@@ -220,17 +220,28 @@ func edgeUpgradeName(key string) string {
+ 	return key
+ }
+ 
+-// edgeListedCacheControl is the name Render's hosts write the Cache-Control of
+-// an answer whose origin lists it as name (EdgeOriginOrder) under:
+-// "cache-control" where the origin lists it so, a stored copy Cloudflare has
+-// revalidated, and else Cache-Control, a copy it stored since included, a HIT
+-// as its MISS was (docs/render-artifacts/edge-headers.md § An answer's field
+-// names, bex w8-routine/559).
+-func edgeListedCacheControl(name string) string {
+-	if name == "cache-control" {
++// edgeListedName is the name Render's hosts write the field key of an answer
++// under whose origin lists it as name (EdgeOriginOrder). That origin knows what
++// the answer's fields do not say:
++//
++//   - A name in lower case is written so, as Cloudflare passes a field on: the
++//     cache-control of a stored copy it has revalidated (bex w8-routine/559).
++//   - One in capitals is a field Cloudflare adds, written by key, its own
++//     spelling: the Vary of an external rewrite's answer whose destination sent
++//     none, where an origin's reads vary (bex w8-routine/597).
++//   - Any other is written as spell has it, but Cache-Control, which reads so on
++//     a copy Cloudflare has stored since its MISS too.
++//
++// docs/render-artifacts/edge-headers.md § An answer's field names.
++func edgeListedName(name, key string, spell func(key string) string) string {
++	lower, _ := LowerHeader(key)
++	switch {
++	case name == lower:
+ 		return name
++	case key == "Cache-Control", name != key && !strings.ContainsAny(name, "abcdefghijklmnopqrstuvwxyz"): // X-A is its own key
++		return key
+ 	}
+-	return "Cache-Control"
++	return spell(key)
+ }
+ 
+ // The fields Cloudflare writes after the origin's: an answer through
+@@ -395,10 +406,10 @@ func edgePlaces(h map[string][]string, method string, http2, upgrade, own bool)
+ // An answer Render's origin sent, which carries one of edgeOriginKeys and
+ // whose Handler lists no order, reads its fields' names in lower case, as
+ // Render's proxy sends them, but for those Cloudflare spells itself
+-// (edgeOriginName, bex w8-routine/538), and Cache-Control as an origin that
+-// lists its order spells it there (edgeListedCacheControl); every other
+-// answer's read as edgeSpelling spells them, or as Go's canonical key. What the
+-// request asked for (ask) changes the names, and to a WebSocket the fields too.
++// (edgeOriginName, bex w8-routine/538), or as an origin that lists its order
++// has it (edgeListedName); every other answer's read as edgeSpelling spells
++// them, or as Go's canonical key. What the request asked for (ask) changes the
++// names, and to a WebSocket the fields too.
+ func EdgeOrder(fields []EdgeField, order, origin []string, ask EdgeAsk, transcoded bool, places EdgePlaces) []EdgeField {
+ 	// The rest go by name in lower case, as Render's proxy sends them, but
+ 	// for those places moves.
+@@ -453,15 +464,12 @@ func EdgeOrder(fields []EdgeField, order, origin []string, ask EdgeAsk, transcod
+ 		switch {
+ 		case len(origin) > 0:
+ 			for _, name := range origin {
+-				switch key := textproto.CanonicalMIMEHeaderKey(name); key {
+-				case "Cf-Ray":
+-				case "Cache-Control":
+-					if ask.Upgrade {
+-						name = key
+-					}
+-					add(edgeListedCacheControl(name), take(key))
++				switch key := textproto.CanonicalMIMEHeaderKey(name); {
++				case key == "Cf-Ray":
++				case key == "Cache-Control" && ask.Upgrade: // of no stored copy
++					add(key, take(key))
+ 				default:
+-					add(spell(key), take(key))
++					add(edgeListedName(name, key, spell), take(key))
+ 				}
+ 			}
+ 			keys = edgeLastOrigin
