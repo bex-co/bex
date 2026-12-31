@@ -23,15 +23,11 @@ Schedule: **03:15 UTC daily**. Retention: **7 snapshots**, pruned by the job its
 
 ## One-time setup per cluster
 
-Argo syncs the CronJob from git, but the credentials Secret is created out-of-band (never in git). It reuses the Terraform-state Object Storage creds from `.env`:
+Argo syncs the CronJob from git, but the credentials Secret, `kube-system/etcd-backup-s3`, is created out-of-band (never in git). It holds a key of this store's own, which writes under `etcd-snapshots/` and reads nothing ([ADR050](ADR050-encrypted-platform-backups.md) §3, [who can make it](ADR031-platform-data-backup.md#one-time-setup-per-cluster)):
 
 ```sh
-# On stdin: an argument shows in ps. `create` refuses a Secret that is already there.
-. scripts/ops/lib/env-file.sh && bex_load_env ./.env && . scripts/ops/lib/secret-install.sh &&
-  secret_manifest kube-system etcd-backup-s3 Opaque \
-    S3_ENDPOINT "$TF_STATE_ENDPOINT" S3_BUCKET "$TF_STATE_BUCKET" AWS_DEFAULT_REGION "$TF_STATE_REGION" \
-    AWS_ACCESS_KEY_ID "$TF_STATE_ACCESS_KEY" AWS_SECRET_ACCESS_KEY "$TF_STATE_SECRET_KEY" |
-  kubectl create -f -
+bash scripts/backup-s3-credentials.sh provision etcd   # then move the reader's lines into .env
+bash scripts/backup-s3-credentials.sh verify etcd
 ```
 
 The snapshot is encrypted before upload when `kube-system` has the `bex-backup-age` ConfigMap. Without it the Job fails on production, and elsewhere uploads the snapshot as it is. Production's is in Git (`deploy/gitops/overlays/prod/backup-age-key.yaml`) and needs no step here. On another cluster, create it from your own age public key ([ADR050](ADR050-encrypted-platform-backups.md) §1):
@@ -45,7 +41,9 @@ Verify a backup landed (or trigger one now). Manual one-shot Job creation is bre
 ```sh
 kubectl -n kube-system create job --from=cronjob/etcd-backup etcd-backup-now
 kubectl -n kube-system logs job/etcd-backup-now -c upload -f
-aws --endpoint-url "$TF_STATE_ENDPOINT" s3 ls "s3://$TF_STATE_BUCKET/etcd-snapshots/"
+. scripts/ops/lib/env-file.sh && bex_load_env ./.env
+AWS_ACCESS_KEY_ID="$BEX_BACKUP_READER_ETCD_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$BEX_BACKUP_READER_ETCD_SECRET_ACCESS_KEY" \
+  aws --endpoint-url "$TF_STATE_ENDPOINT" s3 ls "s3://$TF_STATE_BUCKET/etcd-snapshots/"
 ```
 
 ## Restore

@@ -54,6 +54,10 @@ The migration was deliberately staged: the plugin and ObjectStores landed first,
 
 ## One-time setup per cluster
 
+Every store's backup key is made by `scripts/backup-s3-credentials.sh provision <store>`, which installs the writer in the cluster and leaves the reader in `.backup-reader-creds.env`: move its lines into `.env` and delete that file. `verify <store>` then proves both. The Terraform state key (`TF_STATE_*`) is not a backup key: Wasabi refuses it every backup, and `scripts/backup-key-docs-validate.sh` fails a document that installs it as one.
+
+`provision` needs a Wasabi key that may administer IAM: the account's root key, or a temporary user's ([ADR019](ADR019-infra-credentials.md#temporary-wasabi-administrator)).
+
 ### etcd
 
 See [ADR011-etcd-backup-restore.md](ADR011-etcd-backup-restore.md) §One-time setup. The `etcd-backup-s3` Secret in `kube-system` holds the object-store credentials.
@@ -64,16 +68,13 @@ See [ADR015-openbao-backup-restore.md](ADR015-openbao-backup-restore.md) §One-t
 
 ### bex-db
 
-Two out-of-band steps — the same trust boundary as etcd/openbao:
+The same trust boundary as etcd/openbao:
 
-1. **Create the `bex-db-backup-s3` Secret** (reuses the Terraform-state Object Storage creds from `.env`, exactly like the etcd/openbao S3 secrets):
+1. **Create the `bex-system/bex-db-backup-s3` Secret**:
 
    ```sh
-   # On stdin: an argument shows in ps. `create` refuses a Secret that is already there.
-   . scripts/ops/lib/env-file.sh && bex_load_env ./.env && . scripts/ops/lib/secret-install.sh &&
-     secret_manifest bex-system bex-db-backup-s3 Opaque \
-       AWS_ACCESS_KEY_ID "$TF_STATE_ACCESS_KEY" AWS_SECRET_ACCESS_KEY "$TF_STATE_SECRET_KEY" |
-     kubectl create -f -
+   bash scripts/backup-s3-credentials.sh provision bex-db   # then move the reader's lines into .env
+   bash scripts/backup-s3-credentials.sh verify bex-db
    ```
 
 2. **Verify WAL archiving has started** (CNPG starts archiving immediately once the Secret exists and the cluster reaches `Ready`):
@@ -108,7 +109,8 @@ Two out-of-band steps — the same trust boundary as etcd/openbao:
    ```sh
    . scripts/ops/lib/env-file.sh && bex_load_env ./.env
    # Barman nests artifacts under <destinationPath>/<serverName>/ (serverName = cluster name "bex-db")
-   aws --endpoint-url "$TF_STATE_ENDPOINT" s3 ls "s3://$TF_STATE_BUCKET/bex-db/bex-db/" --recursive | head -10
+   AWS_ACCESS_KEY_ID="$BEX_BACKUP_READER_BEX_DB_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$BEX_BACKUP_READER_BEX_DB_SECRET_ACCESS_KEY" \
+     aws --endpoint-url "$TF_STATE_ENDPOINT" s3 ls "s3://$TF_STATE_BUCKET/bex-db/bex-db/" --recursive | head -10
    # Expect: base/YYYYMMDDTHHMMSS/backup.info, base/.../data.tar.gz, wals/.../*.gz
    ```
 
@@ -116,14 +118,11 @@ Two out-of-band steps — the same trust boundary as etcd/openbao:
 
 ### Auth databases
 
-The shared `auth/auth-dbs` ObjectStore references one out-of-band Secret. Provision it from the same backup-plane credentials used by the other critical stores; never commit or print them:
+The shared `auth/auth-dbs` ObjectStore references one out-of-band Secret, `auth/auth-dbs-backup-s3`:
 
 ```sh
-# On stdin: an argument shows in ps. `create` refuses a Secret that is already there.
-. scripts/ops/lib/env-file.sh && bex_load_env ./.env && . scripts/ops/lib/secret-install.sh &&
-  secret_manifest auth auth-dbs-backup-s3 Opaque \
-    AWS_ACCESS_KEY_ID "$TF_STATE_ACCESS_KEY" AWS_SECRET_ACCESS_KEY "$TF_STATE_SECRET_KEY" |
-  kubectl create -f -
+bash scripts/backup-s3-credentials.sh provision auth-dbs   # then move the reader's lines into .env
+bash scripts/backup-s3-credentials.sh verify auth-dbs
 ```
 
 After Argo syncs `barman-cloud-objectstores` and `auth-dbs`, verify all three Clusters report `ContinuousArchiving=True` and each nightly schedule exists:
@@ -138,10 +137,12 @@ Artifacts live under `s3://bex-tfstate/auth-dbs/<cluster>-pg<major>/{base,wals}/
 
 ### Paid KeyValue
 
-The production operator config sets the non-secret `BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue`, Wasabi endpoint, and Secret name `bex-kv-backup-s3`. Provision the credential in the apps namespace from the backup-plane identity without committing or printing it:
+The production operator config sets the non-secret `BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue`, Wasabi endpoint, and Secret name `bex-kv-backup-s3`. Provision the credential in the apps namespace, and a reader for restores, without committing or printing either:
 
 ```sh
-bash scripts/backup-s3-credentials.sh provision keyvalue
+bash scripts/backup-s3-credentials.sh provision keyvalue          # the writer alone
+bash scripts/backup-s3-credentials.sh provision-reader keyvalue   # then move its lines into .env
+bash scripts/backup-s3-credentials.sh verify keyvalue
 ```
 
 All three settings are required. With any unset, the operator adds no backup CronJob or finalizer to new KeyValue resources. With the contract complete, every non-Free instance gets `kvbak-<id>`; Free receives none. Verify names and schedules without reading either Secret value:
@@ -152,10 +153,10 @@ kubectl -n default get cronjob -l app.bex.co/component=keyvalue-backup
 
 ### Log store
 
-`loki-backup` needs the Secret `monitoring/loki-backup-s3`, whose keys only Wasabi's root key can make ([ADR019](ADR019-infra-credentials.md)), and the age public key in `monitoring/bex-backup-age`, which production has in Git. Unlike the other backups it never uploads unencrypted: these are customers' log lines, so without the key its Job fails.
+`loki-backup` needs the Secret `monitoring/loki-backup-s3`, and the age public key in `monitoring/bex-backup-age`, which production has in Git. Unlike the other backups it never uploads unencrypted: these are customers' log lines, so without the key its Job fails.
 
 ```sh
-bash scripts/backup-s3-credentials.sh provision loki   # with the root key; then move the reader's lines into .env
+bash scripts/backup-s3-credentials.sh provision loki   # then move the reader's lines into .env
 bash scripts/backup-s3-credentials.sh verify loki
 kubectl -n monitoring create job --from=cronjob/loki-backup loki-backup-first
 ```

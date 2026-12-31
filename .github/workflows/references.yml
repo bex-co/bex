@@ -11,6 +11,8 @@ name: references (docs links, .pm board)
 # lines into done/closed-K.md before the markdown size guard warns. It also runs
 # scripts/stale-key-name-validate.sh, which keeps the retired production SSH key
 # name out of runbooks, skills and open notes (w21/089),
+# scripts/backup-key-docs-validate.sh, which keeps the Terraform state key out of
+# the documents' backup setup steps,
 # scripts/render-ledger-owners.py, which keeps each gap or partial row of the
 # three Render ledgers pointing at live work, and scripts/adr018-owners.py,
 # which does the same for each unsigned divergence and ◐/✖ row in ADR018.
@@ -91,3 +93,7 @@ jobs:
         run: bash scripts/stale-key-name-validate.sh
       - name: Key name gate self-test
         run: bash scripts/stale-key-name-validate.test.sh
+      - name: No document installs the Terraform state key as a backup key
+        run: bash scripts/backup-key-docs-validate.sh
+      - name: Backup key gate self-test
+        run: bash scripts/backup-key-docs-validate.test.sh

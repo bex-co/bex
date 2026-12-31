@@ -31,15 +31,11 @@ Two out-of-band steps — the same trust boundary as `bao-init.sh` (nothing in g
    scripts/ops/bao-k8s-auth.sh      # writes the `snapshot` policy + `bao-snapshot` role
    ```
 
-2. **The S3 credentials Secret** (reuses the Terraform-state Object Storage creds from `.env`, exactly like etcd-backup):
+2. **The S3 credentials Secret**, `secrets/openbao-backup-s3`. It holds a key of this store's own, which writes under `openbao-snapshots/` and reads nothing ([ADR050](ADR050-encrypted-platform-backups.md) §3, [who can make it](ADR031-platform-data-backup.md#one-time-setup-per-cluster)):
 
    ```sh
-   # On stdin: an argument shows in ps. `create` refuses a Secret that is already there.
-   . scripts/ops/lib/env-file.sh && bex_load_env ./.env && . scripts/ops/lib/secret-install.sh &&
-     secret_manifest secrets openbao-backup-s3 Opaque \
-       S3_ENDPOINT "$TF_STATE_ENDPOINT" S3_BUCKET "$TF_STATE_BUCKET" AWS_DEFAULT_REGION "$TF_STATE_REGION" \
-       AWS_ACCESS_KEY_ID "$TF_STATE_ACCESS_KEY" AWS_SECRET_ACCESS_KEY "$TF_STATE_SECRET_KEY" |
-     kubectl create -f -
+   bash scripts/backup-s3-credentials.sh provision openbao   # then move the reader's lines into .env
+   bash scripts/backup-s3-credentials.sh verify openbao
    ```
 
 Verify a backup landed (or trigger one now). Manual one-shot Job creation is break-glass since codex-security round-9 #2 (the routine operator credential no longer holds `jobs:create`) — use the admin kubeconfig from `fetch-app-kubeconfig.sh` here:
@@ -47,7 +43,9 @@ Verify a backup landed (or trigger one now). Manual one-shot Job creation is bre
 ```sh
 kubectl -n secrets create job --from=cronjob/openbao-backup openbao-backup-now
 kubectl -n secrets logs job/openbao-backup-now -c upload -f
-aws --endpoint-url "$TF_STATE_ENDPOINT" s3 ls "s3://$TF_STATE_BUCKET/openbao-snapshots/"
+. scripts/ops/lib/env-file.sh && bex_load_env ./.env
+AWS_ACCESS_KEY_ID="$BEX_BACKUP_READER_OPENBAO_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$BEX_BACKUP_READER_OPENBAO_SECRET_ACCESS_KEY" \
+  aws --endpoint-url "$TF_STATE_ENDPOINT" s3 ls "s3://$TF_STATE_BUCKET/openbao-snapshots/"
 ```
 
 ## Node drain and rolling-maintenance unseal
