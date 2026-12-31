@@ -162,7 +162,9 @@ var _ = Describe("Build minutes exhausted (w6/m308)", func() {
 	})
 
 	It("ignores a mark from an earlier month", func() {
-		create("last-month", time.Now().UTC().AddDate(0, -1, 0).Format("2006-01"))
+		// The last day of the month before: a month back from the 31st can be the 1st.
+		now := time.Now().UTC()
+		create("last-month", now.AddDate(0, 0, -now.Day()).Format("2006-01"))
 		reconcileN(r(), "last-month", 3)
 		Expect(jobExists("last-month")).To(BeTrue(), "a new month brings new minutes")
 	})
