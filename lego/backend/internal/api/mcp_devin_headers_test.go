@@ -319,16 +319,7 @@ func TestMCPDevinPreflight(t *testing.T) {
 		cors   http.Header
 	}
 	preflight := func(status int, body string, allowHeaders ...string) answer {
-		cors := http.Header{
-			"Access-Control-Allow-Origin":  {"*"},
-			"Access-Control-Allow-Methods": {"DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY"},
-			"Access-Control-Max-Age":       {"600"},
-			"Vary":                         {"Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network"},
-		}
-		if allowHeaders != nil {
-			cors["Access-Control-Allow-Headers"] = allowHeaders
-		}
-		return answer{status, body, cors}
+		return answer{status, body, devinPreflightHeaders(allowHeaders...)}
 	}
 	ok := func(allowHeaders ...string) answer { return preflight(http.StatusOK, "OK", allowHeaders...) }
 	refused := func(what string) answer { return preflight(http.StatusBadRequest, "Disallowed CORS "+what) }
@@ -374,6 +365,21 @@ func TestMCPDevinPreflight(t *testing.T) {
 			}
 		}
 	}
+}
+
+// devinPreflightHeaders are the CORS headers Devin's server answers a preflight
+// with, one that asks for allowHeaders when it names any.
+func devinPreflightHeaders(allowHeaders ...string) http.Header {
+	h := http.Header{
+		"Access-Control-Allow-Origin":  {"*"},
+		"Access-Control-Allow-Methods": {"DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY"},
+		"Access-Control-Max-Age":       {"600"},
+		"Vary":                         {"Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network"},
+	}
+	if allowHeaders != nil {
+		h["Access-Control-Allow-Headers"] = allowHeaders
+	}
+	return h
 }
 
 // devinCORSHeaders are the CORS headers of an answer, its Allow and its Vary,

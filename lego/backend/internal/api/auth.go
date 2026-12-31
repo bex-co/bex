@@ -1067,19 +1067,26 @@ func standardRESTMethod(method string) bool {
 // render-mcp-server configures none: every method, OPTIONS included, reaches
 // the endpoint's own chain, so a request without a credential meets the gate's
 // 401 and one with a credential mcp-go's 404 (w37/053). /mcp/cloud-agents gets
-// Devin's, any origin and no credentials (admitDevinOrigin, w37/096). Their
-// discovery documents get none: any method but GET and HEAD, OPTIONS included,
-// meets the mux's 405 with Allow: GET, HEAD in the plain-text words
-// mcp.render.com answers it with (w37/066). No first-party browser code
-// fetches any of them.
+// Devin's, any origin and no credentials (admitDevinOrigin, w37/096), and so
+// does its discovery document (w37/101). The root document and /mcp's get
+// none: any method but GET and HEAD, OPTIONS included, meets the mux's 405 with
+// Allow: GET, HEAD in the plain-text words mcp.render.com answers it with
+// (w37/066). No first-party browser code fetches any of them.
 func withCORS(origins string, routes corsRoutes) http.Handler {
 	allowed := map[string]bool{}
 	for _, o := range originList(origins) {
 		allowed[o] = true
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == cloudAgentsMountPath && !admitDevinOrigin(w, r) {
-			return
+		switch r.URL.Path {
+		case cloudAgentsMountPath:
+			if !admitDevinOrigin(w, r, devinCORSEndpointExposed) || r.Method == http.MethodOptions && !admitDevinRequest(w, r) {
+				return
+			}
+		case cloudAgentsMetadataPath:
+			if !admitDevinOrigin(w, r, devinCORSExposed) {
+				return
+			}
 		}
 		if slices.Contains(mcpEndpointPaths, r.URL.Path) {
 			serveMuxJSON(routes.root, w, r)

@@ -2350,7 +2350,11 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 			"bearer_methods_supported": []string{"header"},
 			"scopes_supported":         scopes,
 		}
-		mux.HandleFunc("GET "+protectedResourceMetadataPath+pr.path, func(w http.ResponseWriter, _ *http.Request) {
+		pattern := "GET " + protectedResourceMetadataPath + pr.path
+		if pr.path == cloudAgentsMountPath {
+			pattern = cloudAgentsMetadataPath // Devin's answers every method (w37/101)
+		}
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, _ *http.Request) {
 			core.WriteJSON(w, http.StatusOK, doc)
 		})
 	}
@@ -2470,6 +2474,10 @@ func (s *Server) apiScope() string {
 // protectedResourceMetadataPath is RFC 9728's well-known path, which a
 // resource's own path follows (§3.1).
 const protectedResourceMetadataPath = "/.well-known/oauth-protected-resource"
+
+// cloudAgentsMetadataPath is the one document that answers as Devin's server's
+// does (admitDevinOrigin), where the others answer as Render's.
+const cloudAgentsMetadataPath = protectedResourceMetadataPath + cloudAgentsMountPath
 
 // isProtectedResourceMetadata reports whether path is one protectedResources
 // serves a document at: the root or an MCP endpoint's path-inserted URL.

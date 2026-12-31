@@ -18,6 +18,7 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -184,13 +185,14 @@ func TestProtectedResourceMetadataEndpoint(t *testing.T) {
 	})
 }
 
-// The discovery documents answer every method as mcp.render.com's do
+// The root document and /mcp's answer every method as mcp.render.com's do
 // (2026-12-28), whatever Origin and preflight headers a request carries: GET
 // and HEAD the document, and any other method, OPTIONS included, 405 with
 // Allow: GET, HEAD and the plain-text body "method not allowed". No answer
 // carries an Access-Control-* header or varies on Origin, the allowed dashboard
 // origin's included, because render-mcp-server configures no CORS (w37/066).
-// A path beside them keeps the API's CORS.
+// A path beside them keeps the API's CORS. /mcp/cloud-agents' answers as
+// Devin's (TestCloudAgentsMetadataAnswersAsDevins).
 func TestProtectedResourceMetadataAnswersAsRenders(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	srv.HydraAdminURL = fakeHydraURL(t)
@@ -204,7 +206,7 @@ func TestProtectedResourceMetadataAnswersAsRenders(t *testing.T) {
 		"preflight from the dashboard":  {"Origin": corsTestOrigin, "Access-Control-Request-Method": http.MethodGet, "Access-Control-Request-Headers": "mcp-protocol-version"},
 		"preflight from another origin": {"Origin": "https://example.com", "Access-Control-Request-Method": http.MethodGet},
 	}
-	paths := []string{protectedResourceMetadataPath, protectedResourceMetadataPath + "/mcp", protectedResourceMetadataPath + cloudAgentsMountPath}
+	paths := []string{protectedResourceMetadataPath, protectedResourceMetadataPath + "/mcp"}
 	methods := []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 	for _, path := range paths {
 		for _, method := range methods {
@@ -235,6 +237,41 @@ func TestProtectedResourceMetadataAnswersAsRenders(t *testing.T) {
 	}
 	if w := corsPreflight(h, protectedResourceMetadataPath+"/v1", http.MethodGet, corsTestOrigin); w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != corsTestOrigin {
 		t.Errorf("preflight of a path beside the documents = %d Allow-Origin %q, want the API's CORS 204", w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
+// /mcp/cloud-agents' discovery document answers as mcp.devin.ai's did on
+// 2026-12-30 (w37/101), with no token asked: the document for every method, an
+// OPTIONS that is no preflight included, and Starlette's CORS answer for a
+// preflight. Any origin can read each, and none allows credentials.
+func TestCloudAgentsMetadataAnswersAsDevins(t *testing.T) {
+	h := devinCORSServer(t)
+	const document = `{"authorization_servers":["https://oauth.bex.co"],"bearer_methods_supported":["header"],"resource":"https://api.bex.co/mcp/cloud-agents","scopes_supported":["bex.cloud_agents"]}`
+	unread := http.Header{"Vary": {"Origin"}}
+	readable := http.Header{"Vary": {"Origin"}, "Access-Control-Allow-Origin": {"*"}, "Access-Control-Expose-Headers": {"WWW-Authenticate"}}
+	check := func(method string, header map[string]string, status int, contentType, body string, cors http.Header) {
+		t.Helper()
+		w := request(h, method, cloudAgentsMetadataPath, "", header)
+		if w.Code != status || w.Header().Get("Content-Type") != contentType || strings.TrimSpace(w.Body.String()) != body {
+			t.Errorf("%s %v = %d %q (%s), want Devin's %d %q", method, header, w.Code, w.Body.String(), w.Header().Get("Content-Type"), status, body)
+		}
+		if got := devinCORSHeaders(w.Header()); !maps.EqualFunc(got, cors, slices.Equal) {
+			t.Errorf("%s %v: headers %q, want Devin's %q", method, header, got, cors)
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, "BREW"} {
+		check(method, nil, http.StatusOK, "application/json", document, unread)
+		check(method, map[string]string{"Access-Control-Request-Method": http.MethodGet}, http.StatusOK, "application/json", document, unread)
+		for _, origin := range []string{"https://example.com", corsTestOrigin, "null", ""} {
+			check(method, map[string]string{"Origin": origin}, http.StatusOK, "application/json", document, readable)
+			check(method, map[string]string{"Origin": origin, "Cookie": liveCookie}, http.StatusOK, "application/json", document, readable)
+		}
+	}
+	for _, origin := range []string{"https://example.com", corsTestOrigin, "null", ""} {
+		const plain = "text/plain; charset=utf-8"
+		check(http.MethodOptions, map[string]string{"Origin": origin, "Access-Control-Request-Method": http.MethodGet}, http.StatusOK, plain, "OK", devinPreflightHeaders())
+		check(http.MethodOptions, map[string]string{"Origin": origin, "Access-Control-Request-Method": http.MethodGet, "Access-Control-Request-Headers": "mcp-protocol-version"}, http.StatusOK, plain, "OK", devinPreflightHeaders("mcp-protocol-version"))
+		check(http.MethodOptions, map[string]string{"Origin": origin, "Access-Control-Request-Method": "BREW"}, http.StatusBadRequest, plain, "Disallowed CORS method", devinPreflightHeaders())
 	}
 }
 

@@ -109,10 +109,10 @@ func routeDevinPost(w http.ResponseWriter, h http.Header, body []byte) (devinRou
 }
 
 // How Devin's MCP server answers a page on another origin, which
-// /mcp/cloud-agents follows ahead of its auth gate (w37/096, read live on
-// mcp.devin.ai and mcp.deepwiki.com, with no token, on 2026-12-30: Starlette's
-// CORSMiddleware, allowing every origin, method and header, with no
-// credentials):
+// /mcp/cloud-agents follows ahead of its auth gate (w37/096), and its RFC 9728
+// document too (w37/101). Read live on mcp.devin.ai and, but for the document,
+// mcp.deepwiki.com, with no token, on 2026-12-30: Starlette's CORSMiddleware,
+// allowing every origin, method and header, with no credentials:
 //
 //   - Every answer varies on Origin, and one to a request that sends an
 //     Origin, whatever it holds, lets any origin read it, a refusal and its
@@ -122,7 +122,9 @@ func routeDevinPost(w http.ResponseWriter, h http.Header, body []byte) (devinRou
 //     Access-Control-Request-Headers allowed as they came, or 400 "Disallowed
 //     CORS " and what it refuses, a method devinCORSMethods does not name in
 //     its case, or a private network.
-//   - Any other OPTIONS answers the route's 405, with no token asked either.
+//   - Any other OPTIONS answers the route's 405, with no token asked either,
+//     and on the document's URL, which answers every method alike, the
+//     document.
 //
 // No answer carries Access-Control-Allow-Credentials, so a browser lets no page
 // read an answer to a request it put the session cookie on: a page gets only
@@ -130,31 +132,33 @@ func routeDevinPost(w http.ResponseWriter, h http.Header, body []byte) (devinRou
 // refusing a write the cookie signs in from another origin.
 //
 // Devin's server issues no session, where bex's handshake transport asks for
-// its own on every request after initialize, so bex exposes Mcp-Session-Id too.
+// its own on every request after initialize, so the endpoint exposes
+// Mcp-Session-Id too.
 const (
-	devinCORSMethods = "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY"
-	devinCORSMaxAge  = "600"
-	devinCORSExposed = "WWW-Authenticate, " + mcpSessionHeader
+	devinCORSMethods         = "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY"
+	devinCORSMaxAge          = "600"
+	devinCORSExposed         = "WWW-Authenticate"
+	devinCORSEndpointExposed = devinCORSExposed + ", " + mcpSessionHeader
 )
 
-// admitDevinOrigin writes the CORS headers of a request's answer and answers
-// an OPTIONS. It reports whether the request goes on.
-func admitDevinOrigin(w http.ResponseWriter, r *http.Request) bool {
+// admitDevinOrigin writes the CORS headers of a request's answer, which lets a
+// page read the headers exposed names, and answers a preflight. It reports
+// whether the request goes on.
+func admitDevinOrigin(w http.ResponseWriter, r *http.Request, exposed string) bool {
 	h := w.Header()
 	_, named := devinHeader(r.Header, "Origin")
 	if named {
 		h.Set("Access-Control-Allow-Origin", "*")
 	}
-	options := r.Method == http.MethodOptions
-	if method, asks := devinHeader(r.Header, "Access-Control-Request-Method"); options && named && asks {
+	if method, asks := devinHeader(r.Header, "Access-Control-Request-Method"); r.Method == http.MethodOptions && named && asks {
 		answerDevinPreflight(w, r.Header, method)
 		return false
 	}
 	h.Add("Vary", "Origin")
 	if named {
-		h.Set("Access-Control-Expose-Headers", devinCORSExposed)
+		h.Set("Access-Control-Expose-Headers", exposed)
 	}
-	return !options || admitDevinRequest(w, r)
+	return true
 }
 
 // answerDevinPreflight answers a preflight that asks for method.
