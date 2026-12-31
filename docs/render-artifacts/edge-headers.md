@@ -1248,7 +1248,7 @@ A web service's `301` names none.
 
 **Captured:** 2026-12-27 05:08–05:46 UTC, `curl` 8.5.0 `--http2 -D -`, each shape at least twice, on `go-httpbin.onrender.com` and a host no service owns: the rows of the table above, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, a `304`, `/response-headers` with `Set-Cookie` and `Content-Language`, `/gzip` (which the app encodes) to no coding, `gzip`, `br` and a browser's, `zstd`, and a path Cloudflare cannot parse.
 
-Render writes an HTTP/2 answer's fields in an HTTP/1.1 answer's order, every name in lower case and with no `connection` or `transfer-encoding`: `date`, `content-type`, `content-length` first, the origin's fields by name, `server` among them, then `cf-cache-status`, `cf-ray` and `alt-svc`. Cloudflare's own answers read their HTTP/1.1 orders less `connection`: the front's pages (`TRACE`'s `405`, the `400` page of a path it cannot parse) `server, date, content-type, content-length, cf-ray`, and `PURGE`'s `400`, error `1000`, the `520`, too many header fields, `FOO`'s `405` and the unknown host's `404` as the table above has them. One place differs, for a `GET`:
+Render writes an HTTP/2 answer's fields in an HTTP/1.1 answer's order, every name in lower case and with no `connection` or `transfer-encoding`: `date`, `content-type`, `content-length` first, the origin's fields by name, `server` among them, then `cf-cache-status`, `cf-ray` and `alt-svc`. Cloudflare's own answers read their HTTP/1.1 orders less `connection`: the front's pages (`TRACE`'s `405`, the `400` page of a path it cannot parse) `server, date, content-type, content-length, cf-ray`, and `PURGE`'s `400`, error `1000`, the `520`, too many header fields, `FOO`'s `405` and the unknown host's `404` as the table above has them. Two places differ: a `Location`'s ([below](#a-location-over-http2-w8-routine599)), and, for a `GET`:
 
 | Answer | Over HTTP/2 after the origin's fields | Over HTTP/1.1, and over HTTP/2 to `POST`, `PUT`, `PATCH`, `DELETE` |
 | --- | --- | --- |
@@ -1262,6 +1262,26 @@ Render writes an HTTP/2 answer's fields in an HTTP/1.1 answer's order, every nam
 **bex answered** in Go's HTTP/2 order: the Handler's fields sorted, `cf-cache-status` and `cf-ray` first, then the `content-type`, `content-length` and `date` the server adds (the unknown host's `404`: `cf-cache-status, cf-ray, content-type, date, server, x-content-type-options, x-render-routing, content-length`).
 
 **bex answers** in Render's order since the tenant edge runs the build's `bex.26` index, whose patch `0021` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) encodes every HTTP/2 answer's final header in `0016`'s order, moved to `httpcommon` so both servers write one, with `cf-cache-status` after the app's fields of a `GET`'s answer Cloudflare decodes. `TestHTTP2HeaderOrderOnTheDeployedTraefik` pins it on bex's build, and 29 of 30 rows read Render's order on production at 06:55–06:56 UTC, the 30th Render's in 6 of its 8 reads ([w8-routine/536](../../.pm/w8-routine/done/536.md)). A static site's answers read in the order of [§ A static site's answers](#a-static-sites-answers-w8-routine537) over HTTP/2 too, since production runs `43c603af64` ([w8-routine/537](../../.pm/w8-routine/done/537.md)), and `alt-svc` stays ([ADR018 deploys](../ADR018/deploys.md)).
+
+### A `Location` over HTTP/2 (w8-routine/599)
+
+**Captured:** 2026-12-31 07:36–07:40 UTC, `curl` 8.5.0 `--http2`, 132 shapes on `go-httpbin.onrender.com`, twice each: its `/response-headers` with 34 values, with two and three `Location`s, and beside nine other fields, an `ETag` and an `Accept-Ranges` among them, for JSON and an image under four `Accept-Encoding`s; and its `/redirect-to` for six statuses and six methods. Three of the values were read over HTTP/1.1 too, on a `200` and a `302`.
+
+Over HTTP/2 Render's edge writes one `Location` right after `date`, `content-type` and `content-length`, ahead of the fields it passes on, whatever the status, the method and the coding:
+
+| The answer's `Location` | Its place |
+| --- | --- |
+| one that does not start with a slash: `https://example.com/a`, `HTTPS://EXAMPLE.com`, `mailto:a@b.c`, `://x`, and a relative path too, `x`, `a/b:c`, `?u=/x`, `#x` | first |
+| one that does: `/get`, `//example.com/x`, `/x?u=https://x` | by name |
+| an empty one | by name |
+| two or three | the last that does not start with a slash is first, and the rest stand by name, in their order; where that last one is empty, all of them do |
+| any, over HTTP/1.1, and a `Content-Location` | by name |
+
+The other fields keep their places. nginx has this rule for an upstream's answer: [`ngx_http_upstream_rewrite_location`](https://github.com/nginx/nginx/blob/release-1.26.0/src/http/ngx_http_upstream.c#L5436) keeps such a `Location` apart, and its HTTP/2 header filter writes it ahead of the fields it passes on, where its HTTP/1.1 one leaves it in its place.
+
+**A static site's own redirect rule** reads the same whatever it names, since `location` is the first of its fields by name and a header rule adds none to it: 37 live sites found through public `render.yaml`s (names left out), 21 with a URL and 16 with a path for a destination, a `GET` and a `HEAD` each, `location`, `rndr-id`, `vary`, `cf-cache-status`, `server`. An external rewrite's answer follows the table ([w8-routine/597](../../.pm/w8-routine/done/597.md)).
+
+**bex answered** with every `Location` by name. **bex answers** as the table says since its Traefik build's `bex.72` index, whose patch `0056` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) moves that value, on a web service and in the order the static server lists. `TestHTTP2HeaderOrderOnTheDeployedTraefik` pins it on bex's build.
 
 ### A static site's answers (w8-routine/537)
 
@@ -1468,7 +1488,7 @@ After `Date`, `Content-Type`, the framing and `Connection`, the fields stand by 
 
 **The `Vary` Cloudflare adds** where the destination sent none reads `Vary` over HTTP/1.1, the `rewrite-error` `502`'s too, where an origin's reads `vary`. It stands ahead of `cf-cache-status`, or first with none ahead, to a `GET` over HTTP/1.1 and in a `GET`'s `200`; last to a `HEAD`, a `PUT` and over HTTP/2; and, as `vary`, right ahead of the `Content-Encoding` of an answer the destination encoded.
 
-`alt-svc` is Cloudflare's own in every answer, in the place of the destination's where that sent one: a Firebase Hosting destination's names four protocols, and the site's one. Over HTTP/2 a `Location` that names a scheme stands ahead of every other field, on a web service too ([w8-routine/599](../../.pm/w8-routine/599.md)).
+`alt-svc` is Cloudflare's own in every answer, in the place of the destination's where that sent one: a Firebase Hosting destination's names four protocols, and the site's one. Over HTTP/2 a `Location` that does not start with a slash stands ahead of every other field, as on a web service ([§ A `Location` over HTTP/2](#a-location-over-http2-w8-routine599)).
 
 **bex answered** every one by name, then `cf-cache-status`, and passed the destination's `alt-svc` on. **bex answers** by the rule since w8-routine/597 (`listRelayedOrder` in `lego/operator/internal/staticserver/proxyorder.go`), which gives 4,148 of the 4,261 answers to a `GET` or a `HEAD` and 1,166 of the 1,659 others in Render's order, always the more frequent of the two to another method; and sends no `alt-svc` ([ADR018 deploys](../ADR018/deploys.md), HTTP/3). The edge spells the `Vary` since its build's patch `0055` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)). `TestRelayedAnswersListTheOrderCloudflareWritesThem` pins the order, and `TestStaticSiteHeaderOrderOnTheDeployedTraefik` the `502`'s spelling on bex's build. Read through that build beside Render in the same minute, 1,782 of the 1,915 answers to a `GET` or a `HEAD` that both had from the same destination read alike, the case of every name included; most of the others differ because a destination that compresses is asked by bex for what the client takes.
 

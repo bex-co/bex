@@ -320,14 +320,15 @@ image:
   # (w8-routine/592), and a target with a space in it (GET /café menu.pdf)
   # served with its path written again (w8-routine/594), and a field an origin
   # lists written as its list spells it, so the Vary Cloudflare adds to a
-  # rewrite's answer reads Vary (w8-routine/597)
+  # rewrite's answer reads Vary (w8-routine/597), and a Location that names no
+  # path from the root first over HTTP/2 (w8-routine/599)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.71-11a69ba98dad. The chart uses the version before
+  # traefik-3.7.17-bex.72-cec167b56868. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:f76b855d647198c3f50f76d6011921962c2eb1fe4e21c53a084a769b9c182ad4
+  tag: v3.7.17@sha256:4f37156c6fa1438cb9780d63045398c692c0080082cdf9dde99a17290b9131e6
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

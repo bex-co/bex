@@ -128,7 +128,8 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 		// go-httpbin.onrender.com's /response-headers (w8-routine/538):
 		// Accept-Ranges, Age, Cache-Control, Server and Set-Cookie in
 		// Cloudflare's spelling, every other name in lower case, the one the
-		// app wrote as x-API-key too.
+		// app wrote as x-API-key too; and an absolute Location by name, where
+		// it leads over HTTP/2 (w8-routine/599).
 		{"the fields Cloudflare spells itself", tlsBase, request("GET /fields HTTP/1.1", ""),
 			slices.Concat(sized, []string{"Accept-Ranges"}, acao, []string{"Age", "Cache-Control", "etag", "expires", "location", "rndr-id", "Server",
 				"www-authenticate", "x-api-key", "x-render-origin-server", "cf-cache-status", "CF-RAY"})},
@@ -289,7 +290,9 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 // Accept-Ranges Cloudflare dropped where the app named a length
 // (w8-routine/563), which bex.50 fails. An answer of a type only Cloudflare
 // encodes, and a HEAD's, reads as over HTTP/1.1 but for where its
-// cf-cache-status goes (w8-routine/568), which bex.52 fails.
+// cf-cache-status goes (w8-routine/568), which bex.52 fails. Of an answer's
+// Location values the last that does not start with a slash leads the app's
+// fields, and each other stands by name (w8-routine/599), which bex.71 fails.
 // Opt-in: needs Docker.
 func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -419,6 +422,18 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "vary", "cf-cache-status", "content-encoding", "cf-ray"})},
 		{"HEAD of an app's deflate", "HEAD", "/deflate", []string{"accept-encoding", "gzip"},
 			slices.Concat([]string{":status"}, typed, acao, []string{"rndr-id", "server", "x-render-origin-server", "cf-cache-status", "content-encoding", "cf-ray"})},
+		// go-httpbin.onrender.com's /response-headers with a Location or more
+		// (w8-routine/599).
+		{"an absolute Location", "GET", "/located?location=https://example.com/a", nil,
+			slices.Concat([]string{":status"}, typed, []string{"location"}, acao, []string{"content-location", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		{"HEAD of an absolute Location", "HEAD", "/located?location=https://example.com/a", nil,
+			slices.Concat([]string{":status"}, typed, []string{"location"}, acao, []string{"content-location", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		{"a POST of a Location that is a relative path", "POST", "/located?location=x", []string{"accept-encoding", "gzip, deflate, br, zstd"},
+			slices.Concat([]string{":status"}, sized, []string{"location"}, acao, []string{"content-encoding", "content-location", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		{"a Location of a path from the root", "GET", "/located?location=/get", nil,
+			slices.Concat([]string{":status"}, typed, acao, []string{"content-location", "location", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
+		{"two Locations", "GET", "/located?location=https://example.com/a&location=/get", nil,
+			slices.Concat([]string{":status"}, typed, []string{"location"}, acao, []string{"content-location", "location", "rndr-id", "server", "vary", "x-render-origin-server", "cf-cache-status", "cf-ray"})},
 		{"TRACE", "TRACE", "/", nil, front},
 		// The empty 400 (w8-routine/566), for which bex.51 reset the stream.
 		{"a control byte in a value", "GET", "/", []string{"x-v", "a\x01b"}, []string{":status", "date", "content-length", "cf-ray"}},
@@ -605,10 +620,14 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 			h.Set("Cache-Control", "no-cache")
 			h.Set("ETag", `"e"`)
 			h.Set("Expires", "0")
-			h.Set("Location", "/")
+			h.Set("Location", "https://example.com/a")
 			h.Set("WWW-Authenticate", "Basic")
 			// Written as the app wrote it; Go's client canonicalizes it.
 			h["x-API-key"] = []string{"v"}
+		case "/located":
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			h.Set("Content-Location", "https://example.com/a")
+			h["Location"] = req.URL.Query()["location"]
 		case "/tagged", "/tagged-weak", "/tagged-unquoted":
 			h.Set("Content-Type", "application/json; charset=utf-8")
 			if req.URL.Query().Has("font") {
