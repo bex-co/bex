@@ -112,9 +112,9 @@ func TestBlueprintUnknownPropertiesPointAtEachKey(t *testing.T) {
 			{"#/services/0/mid", "mid", 11, 5},
 			{"#/services/0/zeta", "zeta", 9, 5},
 		}},
-		{"two keys in an env var", web + "    envVars:\n      - key: GREETING\n        value: hi\n        colour: blue\n        shade: dark\n", []want{
-			{"#/services/0/envVars/0/colour", "colour", 12, 9},
-			{"#/services/0/envVars/0/shade", "shade", 13, 9},
+		{"two keys in a database reference", web + "    envVars:\n      - key: DATABASE_URL\n        fromDatabase:\n          name: db\n          property: host\n          colour: blue\n          shade: dark\n", []want{
+			{"#/services/0/envVars/0/fromDatabase/colour", "colour", 14, 11},
+			{"#/services/0/envVars/0/fromDatabase/shade", "shade", 15, 11},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

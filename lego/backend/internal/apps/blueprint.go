@@ -1111,9 +1111,9 @@ func (s *Service) validateBlueprintManifest(ctx context.Context, repo, branch, b
 		if err != nil {
 			return BlueprintValidation{}, err
 		}
-		warnings := append(blueprintAliasWarnings(source), blueprintIgnoredGroupVars(source, ir, st)...)
 		return BlueprintValidation{Valid: true, Plan: &plan, EstimatedPricing: blueprintEstimatedPricing(kept),
-			warnings: append(warnings, blueprintInertPreviewWarnings(source)...)}, nil
+			warnings: slices.Concat(blueprintAliasWarnings(source), blueprintIgnoredGroupVars(source, ir, st),
+				blueprintInertPreviewWarnings(source), blueprintIgnoredKeyWarnings(source))}, nil
 	}
 	return blueprintRefusalValidation(source, ir, err)
 }

@@ -128,13 +128,13 @@ func (c *blueprintSchemaCheck) visit(value any, starts []int, within func(any) a
 }
 
 // validate adds the problems of the document window returns, unless there are
-// enough already. Render reads an unquoted true or false as its text wherever
-// its schema wants a string, as go-yaml decodes one into a string field
-// (w8-routine/469): each boolean the schema refuses for wanting a string
-// becomes its authored text in the source, and the window is validated again
-// until no refusal names one. A field the schema types boolean never fails, so
-// it keeps the boolean; an enum string field then fails its enum with the
-// enum's message.
+// enough already. Render reads an unquoted true, false or number as its text
+// wherever its schema wants a string, as go-yaml decodes one into a string
+// field (w8-routine/469, w8-routine/m998): each one the schema refuses for
+// wanting a string becomes its authored text in the source, and the window is
+// validated again until no refusal names one. A field the schema types boolean
+// or number never fails, so it keeps the value; an enum string field then fails
+// its enum with the enum's message.
 func (c *blueprintSchemaCheck) validate(window func() any, starts []int) {
 	for !c.enough() {
 		document := window()
@@ -153,10 +153,10 @@ func (c *blueprintSchemaCheck) validate(window func() any, starts []int) {
 			located := *leaf
 			located.InstanceLocation = blueprintWindowLocation(document, leaf.InstanceLocation, starts)
 			leaves = append(leaves, &located)
-			replaced = c.source.textBooleanWantingString(&located) || replaced
+			replaced = c.source.plainTextWantingString(&located) || replaced
 		})
 		if replaced {
-			continue // each pass leaves fewer booleans, so this ends
+			continue // each pass leaves fewer booleans and numbers, so this ends
 		}
 		c.refusals += blueprintSchemaLeafCount(refusal)
 		for _, leaf := range leaves {
@@ -228,15 +228,15 @@ func blueprintWindowLocation(window any, location []string, starts []int) []stri
 	return located
 }
 
-// textBooleanWantingString replaces the boolean that leaf refuses for wanting
-// a string with its authored text, and reports whether it did.
-func (source *BlueprintSource) textBooleanWantingString(leaf *jsonschema.ValidationError) bool {
+// plainTextWantingString replaces the boolean or number that leaf refuses for
+// wanting a string with its authored text, and reports whether it did.
+func (source *BlueprintSource) plainTextWantingString(leaf *jsonschema.ValidationError) bool {
 	refusal, ok := leaf.ErrorKind.(*kind.Type)
 	location := leaf.InstanceLocation
-	if !ok || refusal.Got != "boolean" || !slices.Contains(refusal.Want, "string") || len(location) == 0 {
+	if !ok || !slices.Contains(refusal.Want, "string") || len(location) == 0 {
 		return false
 	}
-	text, ok := source.booleanText[source.authoredPath(renderSchemaPointer(location))]
+	text, ok := source.plainText[source.authoredPath(renderSchemaPointer(location))]
 	if !ok {
 		return false
 	}

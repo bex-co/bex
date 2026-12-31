@@ -66,6 +66,7 @@ func TestBlueprintCompileAllocatesWithinItsBudgets(t *testing.T) {
 		{"many refused envVars", blueprintOf(4, func(int) string { return listOf("envVars", 8_125, "{a: b}") }), "BLUEPRINT_MORE_PROBLEMS"},
 		{"many refused envVars of an untyped service", "services: [{" + listOf("envVars", 9_999, "a") + "}]", "BLUEPRINT_MORE_PROBLEMS"},
 		{"many refused projects", listOf("projects", 9_999, "{a: b}"), "BLUEPRINT_MORE_PROBLEMS"},
+		{"many numbers that want strings", blueprintOf(4, func(int) string { return listOf("domains", 8_125, "1") }), "BLUEPRINT_MORE_PROBLEMS"},
 		{"an aliased plan", "x: &a X" + long + "\n" + blueprintOf(490, func(int) string { return "plan: *a" }), "BLUEPRINT_YAML_TEXT"},
 		{"an aliased env value", blueprintOf(8, func(i int) string {
 			if i == 0 {
@@ -121,7 +122,7 @@ func TestBlueprintTextBudgetAdmitsLargeFiles(t *testing.T) {
 
 func TestBlueprintProblemsAreListedUpToALimit(t *testing.T) {
 	refused := func(n int) []BlueprintSourceProblem {
-		_, problems := CompileBlueprintSource(blueprintOf(1, func(int) string { return listOf("domains", n, "1") }))
+		_, problems := CompileBlueprintSource(blueprintOf(1, func(int) string { return listOf("domains", n, "{}") }))
 		return problems
 	}
 	if problems := refused(blueprintMaxProblems); len(problems) != blueprintMaxProblems || slices.ContainsFunc(problems, func(p BlueprintSourceProblem) bool { return p.Code != "BLUEPRINT_SCHEMA_INVALID" }) {
@@ -143,15 +144,15 @@ func TestBlueprintProblemsAreLocatedInALongFile(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("services:\n- {type: worker, name: first, runtime: docker}\n- type: web\n  name: s\n  runtime: docker\n  envVars:\n")
 	for i := range 3 * blueprintSchemaWindow {
-		value := "value"
+		field := "value"
 		if i == 2*blueprintSchemaWindow+7 {
-			value = "valeu"
+			field = "fromGroup"
 		}
-		fmt.Fprintf(&b, "  - {key: K%d, %s: v}\n", i, value)
+		fmt.Fprintf(&b, "  - {key: K%d, %s: v}\n", i, field)
 	}
 	_, problems := CompileBlueprintSource(b.String())
 	index := 2*blueprintSchemaWindow + 7
-	want := fmt.Sprintf("#/services/1/envVars/%d/valeu", index)
+	want := fmt.Sprintf("#/services/1/envVars/%d/key", index)
 	if len(problems) != 1 || problems[0].Path != want || problems[0].Line != 7+index || !strings.Contains(problems[0].Message, fmt.Sprintf("'/services/1/envVars/%d'", index)) {
 		t.Fatalf("problems = %+v, want one at %s on line %d", problems, want, 7+index)
 	}

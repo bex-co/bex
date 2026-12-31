@@ -318,10 +318,9 @@ func TestEnvVarAnyOfNamesTheEnvVarFault(t *testing.T) {
 		{"invalid fromDatabase property", `      - key: DATABASE_URL
         fromDatabase: {name: db, property: notAProperty}
 `, "connectionString", "ipAllowList"},
-		{"bogus beside value", `      - key: MESSAGE
-        value: hello
-        extra: true
-`, "extra", "ipAllowList"},
+		{"key beside fromGroup", `      - key: MESSAGE
+        fromGroup: shared
+`, "key", "ipAllowList"},
 		{"fromService missing type", `      - key: HOST
         fromService: {name: other}
 `, "type", "ipAllowList"},

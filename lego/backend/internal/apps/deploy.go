@@ -4566,7 +4566,7 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 			credName, err = blueprintRegistryCredentialName(a.value)
 		}
 		if err != nil {
-			problems = append(problems, blueprintResourceError{kind: BlueprintResourceService, name: decl.Name, err: err})
+			problems = append(problems, blueprintResourceError{kind: BlueprintResourceService, name: decl.Name, err: source.namingIgnoredKeys(ir, decl.Name, err)})
 			continue
 		}
 		pendings = append(pendings, pending{

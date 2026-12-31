@@ -78,9 +78,18 @@ type BlueprintSource struct {
 	// Blueprint that enables no preview environment declares: accepted with
 	// no effect, each earning a warning notice (w32/032, w4/810).
 	inertPreviewFields []string
-	// booleanText maps each YAML boolean's JSON Pointer to its authored
-	// text, which it becomes where the schema wants a string (w8-routine/469).
-	booleanText map[string]string
+	// plainText maps each YAML boolean's and number's JSON Pointer to its
+	// authored text, which it becomes where the schema wants a string
+	// (w8-routine/469, w8-routine/m998).
+	plainText map[string]string
+	// unreadNumbers holds, by JSON Pointer, the refusal of each number JSON
+	// cannot spell (0x1F, 08). Value has its text, which a field that wants a
+	// string takes; any other field gives the refusal.
+	unreadNumbers map[string]BlueprintSourceProblem
+	// ignoredKeys lists, by the JSON Pointer of an envVars entry or of its
+	// fromService, the keys there that Render ignores, in the order written.
+	// Value does not have them (blueprintIgnoredKeyWarnings).
+	ignoredKeys map[string][]string
 }
 
 var renderBlueprintSchemaOnce = sync.OnceValues(compileRenderBlueprintSchema)
@@ -106,6 +115,7 @@ func CompileBlueprintSource(manifest string) (*BlueprintSource, []BlueprintSourc
 	if problems := normalizeBlueprintAliases(source, registry); len(problems) > 0 {
 		return source, listBlueprintSourceProblems(problems, true)
 	}
+	dropEmptyUnreadFields(source)
 	schema, err := renderBlueprintSchemaOnce()
 	if err != nil {
 		return source, []BlueprintSourceProblem{{
@@ -388,11 +398,18 @@ func blueprintProjectEnvironmentsProblems(object map[string]any, path []string, 
 	}}
 }
 
-// blueprintServiceRuntimeProblems covers fields whose meaning depends on a
-// selected build strategy. The registry classifies the field as translated
-// because native runtimes implement it; this check prevents a Dockerfile or
-// prebuilt-image service from retaining the field without an effect.
-func blueprintServiceRuntimeProblems(object map[string]any, path []string, locations map[string]BlueprintSourceLocation, context blueprintCapabilityContext) []BlueprintSourceProblem {
+// blueprintRuntimeField is a service field that only some build strategies
+// read.
+type blueprintRuntimeField struct {
+	field  string
+	unread bool // the service's build strategy does not read it
+	// message says what does read it.
+	message string
+}
+
+// blueprintRuntimeFields judges the fields whose meaning depends on the build
+// strategy the service at context selects.
+func blueprintRuntimeFields(object map[string]any, context blueprintCapabilityContext) []blueprintRuntimeField {
 	if context.kind != blueprintCapabilityServer && context.kind != blueprintCapabilityCron {
 		return nil
 	}
@@ -416,36 +433,65 @@ func blueprintServiceRuntimeProblems(object map[string]any, path []string, locat
 	extension, _ := object["x-bex"].(map[string]any)
 	builder, _ := extension["builder"].(string)
 	dockerfileBuild := runtime == "docker" && !strings.EqualFold(builder, buildBuildpack)
-	var problems []BlueprintSourceProblem
-	for _, rule := range []struct {
-		field   string
-		invalid bool
-		message string
-	}{
+	return []blueprintRuntimeField{
 		{
 			field:   "buildCommand",
-			invalid: !hasImage && !blueprintNativeRuntime(runtime),
+			unread:  hasImage || !blueprintNativeRuntime(runtime),
 			message: "buildCommand requires a native runtime (elixir, go, node, python, ruby, or rust); bex does not run it for Dockerfile or prebuilt-image services",
 		},
 		{
 			field:   "dockerCommand",
-			invalid: !linked && !blueprintReadsDockerCommand(runtime, builder),
+			unread:  !linked && !blueprintReadsDockerCommand(runtime, builder),
 			message: "dockerCommand requires a Dockerfile build or a prebuilt image: runtime docker, without x-bex.builder buildpack, or runtime image; a native or buildpack build takes startCommand",
 		},
-		// The prebuilt-image policy already refuses a dockerfilePath beside an
-		// image, so it is judged here only for a repo build (w5/090).
 		{
 			field:   "dockerfilePath",
-			invalid: !hasImage && !dockerfileBuild,
+			unread:  hasImage || !dockerfileBuild,
 			message: "dockerfilePath requires a Dockerfile build: runtime docker, without x-bex.builder buildpack",
 		},
 		{
 			field:   "dockerContext",
-			invalid: !dockerfileBuild,
+			unread:  !dockerfileBuild,
 			message: "dockerContext requires a Dockerfile build: runtime docker, without x-bex.builder buildpack",
 		},
-	} {
-		if _, declared := object[rule.field]; !declared || !rule.invalid {
+	}
+}
+
+// dropEmptyUnreadFields takes out of each service an empty field its build
+// strategy does not read, so it is as if left out: Render syncs `buildCommand:
+// ""` on a Docker service (w8-routine/m998). One with a value is refused
+// (blueprintServiceRuntimeProblems).
+func dropEmptyUnreadFields(source *BlueprintSource) {
+	root, _ := source.Value.(map[string]any)
+	forEachBlueprintContainer(root, func(c blueprintContainer) {
+		services, _ := c.value["services"].([]any)
+		for _, entry := range services {
+			service, _ := entry.(map[string]any)
+			if _, linked := service["buildSource"]; linked {
+				continue // the schema refuses the build fields beside it, empty or not
+			}
+			for _, field := range blueprintRuntimeFields(service, blueprintServiceCapabilityContext(service)) {
+				if value := service[field.field]; field.unread && (value == nil || value == "") {
+					delete(service, field.field)
+				}
+			}
+		}
+	})
+}
+
+// blueprintServiceRuntimeProblems refuses a field the service's build strategy
+// does not read. The registry classifies the field as translated because
+// native runtimes implement it; this check prevents a Dockerfile or
+// prebuilt-image service from retaining the field without an effect.
+func blueprintServiceRuntimeProblems(object map[string]any, path []string, locations map[string]BlueprintSourceLocation, context blueprintCapabilityContext) []BlueprintSourceProblem {
+	_, hasImage := object["image"]
+	var problems []BlueprintSourceProblem
+	for _, rule := range blueprintRuntimeFields(object, context) {
+		if _, declared := object[rule.field]; !declared || !rule.unread {
+			continue
+		}
+		// blueprintPrebuiltImageProblems refuses it beside an image (w5/090).
+		if hasImage && slices.ContainsFunc(prebuiltImageSourceFields, func(f prebuiltImageSourceField) bool { return f.blueprintName == rule.field }) {
 			continue
 		}
 		fieldPath := append(append([]string(nil), path...), rule.field)
@@ -965,9 +1011,10 @@ func parseBlueprintSource(manifest string) (*BlueprintSource, []BlueprintSourceP
 	if len(document.Content) != 1 {
 		return source, []BlueprintSourceProblem{{Code: "BLUEPRINT_YAML_EMPTY", Path: "#", Message: "Blueprint must contain one YAML document"}}
 	}
-	budget := &blueprintWalkBudget{keys: map[string]BlueprintSourceLocation{}, booleans: map[string]string{}}
+	budget := &blueprintWalkBudget{keys: map[string]BlueprintSourceLocation{}, plainText: map[string]string{}, unreadNumbers: map[string]BlueprintSourceProblem{}, ignoredKeys: map[string][]string{}}
 	value, problems := yamlNodeToBlueprintValue(document.Content[0], "#", "", source.Locations, 0, budget)
-	source.Value, source.keyLocations, source.booleanText = value, budget.keys, budget.booleans
+	source.Value, source.keyLocations, source.plainText = value, budget.keys, budget.plainText
+	source.unreadNumbers, source.ignoredKeys = budget.unreadNumbers, budget.ignoredKeys
 	return source, problems
 }
 
@@ -1021,11 +1068,13 @@ type blueprintWalkBudget struct {
 	text      int
 	resources int
 	bailed    bool
-	// keys records each mapping key's position under its entry's pointer,
-	// and booleans each boolean scalar's authored text under its pointer.
-	// Both are already charged as nodes, so the node budget bounds them.
-	keys     map[string]BlueprintSourceLocation
-	booleans map[string]string
+	// keys records each mapping key's position under its entry's pointer; the
+	// others are the BlueprintSource fields of the same names. All of it is
+	// already charged as nodes, so the node budget bounds it.
+	keys          map[string]BlueprintSourceLocation
+	plainText     map[string]string
+	unreadNumbers map[string]BlueprintSourceProblem
+	ignoredKeys   map[string][]string
 }
 
 // fail marks the walk bailed — every later yamlNodeToBlueprintValue call
@@ -1167,6 +1216,7 @@ func yamlNodeToBlueprintValue(node *yaml.Node, pointer, field string, locations 
 		}
 		values := make(map[string]any, entries)
 		seen := make(map[string]BlueprintSourceLocation, entries)
+		known := blueprintEnvKeysAt(pointer)
 		var problems []BlueprintSourceProblem
 		for i := 0; i < len(node.Content); i += 2 {
 			if budget.bailed {
@@ -1191,8 +1241,9 @@ func yamlNodeToBlueprintValue(node *yaml.Node, pointer, field string, locations 
 			}
 			// Render's Deploy-to-Render templates annotate an env var with
 			// prompt metadata its published schema does not list; Render
-			// accepts and ignores them, so bex does too (w5/m143).
-			if blueprintEnvVarEntryPath.MatchString(pointer) && blueprintEnvVarTemplateMetadata[key.Value] {
+			// accepts and ignores them, so bex does too (w5/m143). They say
+			// nothing about the value, so no warning names them.
+			if known["key"] && blueprintEnvVarTemplateMetadata[key.Value] {
 				continue
 			}
 			childPointer, breach := budget.child(pointer, key.Value, key)
@@ -1212,6 +1263,12 @@ func yamlNodeToBlueprintValue(node *yaml.Node, pointer, field string, locations 
 			if budget.keys != nil {
 				budget.keys[childPointer] = seen[key.Value]
 			}
+			// Render ignores a key it does not know here, whatever its value.
+			if known != nil && !known[key.Value] {
+				budget.ignoredKeys[pointer] = append(budget.ignoredKeys[pointer], key.Value)
+				locations[childPointer] = seen[key.Value]
+				continue
+			}
 			child, childProblems := yamlNodeToBlueprintValue(value, childPointer, key.Value, locations, depth+1, budget)
 			values[key.Value] = child
 			problems = append(problems, childProblems...)
@@ -1230,8 +1287,15 @@ func yamlNodeToBlueprintValue(node *yaml.Node, pointer, field string, locations 
 			return nil, []BlueprintSourceProblem{blueprintInvalidTextProblem("value of", pointer, node)}
 		}
 		value, problems := blueprintJSONScalar(node, pointer)
-		if _, boolean := value.(bool); boolean {
-			budget.booleans[pointer] = node.Value
+		switch node.Tag {
+		case "!!int", "!!float":
+			if len(problems) > 0 && !blueprintEnvValuePath.MatchString(pointer) {
+				budget.unreadNumbers[pointer] = problems[0]
+				return node.Value, nil
+			}
+			budget.plainText[pointer] = node.Value
+		case "!!bool":
+			budget.plainText[pointer] = node.Value
 		}
 		return value, problems
 	default:
@@ -1262,8 +1326,6 @@ var blueprintEnvValuePath = regexp.MustCompile(`^#/((ungrouped|projects/[0-9]+/e
 var (
 	blueprintEnvVarsPath = regexp.MustCompile(`^#/((ungrouped|projects/[0-9]+/environments/[0-9]+)/)?(services|envVarGroups)/[0-9]+/envVars$`)
 	blueprintPlanPath    = regexp.MustCompile(`^#/((ungrouped|projects/[0-9]+/environments/[0-9]+)/)?(services|databases)/[0-9]+/plan$`)
-	// blueprintEnvVarEntryPath matches one envVars[] entry.
-	blueprintEnvVarEntryPath = regexp.MustCompile(`^#/((ungrouped|projects/[0-9]+/environments/[0-9]+)/)?(services|envVarGroups)/[0-9]+/envVars/[0-9]+$`)
 )
 
 // blueprintEnvVarTemplateMetadata are the env-var keys Render's templates use
@@ -1375,6 +1437,9 @@ func renderBlueprintValidationSchema() ([]byte, error) {
 	if err := normalizeRenderResourceContainers(document); err != nil {
 		return nil, err
 	}
+	if err := allowEnvGroupWithoutEnvVars(document); err != nil {
+		return nil, err
+	}
 	if err := addBlueprintExtension(document, extension); err != nil {
 		return nil, err
 	}
@@ -1467,7 +1532,9 @@ func mergedBlueprintMaps[V any](groups ...map[string]V) map[string]V {
 
 // Render's published schema leaves a few nested object definitions open (for
 // example scaling). Blueprint parity is intentionally closed-world: a typo is
-// never allowed to disappear before an adapter sees it. Closing only schema
+// never allowed to disappear before an adapter sees it. The exceptions are an
+// envVars entry and its fromService, whose unknown keys the walk has taken out
+// and the plan warns about (blueprintEnvKeysAt). Closing only schema
 // nodes that already declare named properties preserves all documented fields
 // while making the compiler's unknown-field contract uniform.
 //
@@ -1498,6 +1565,20 @@ func closeBlueprintSchemaObjects(value any) {
 		}
 		closeBlueprintSchemaObjects(child)
 	}
+}
+
+// allowEnvGroupWithoutEnvVars drops envVars from what an env group requires.
+// The published schema wants it, but Render syncs a group that is only a name
+// (w8-routine/m998): an empty group, filled in the dashboard.
+func allowEnvGroupWithoutEnvVars(document map[string]any) error {
+	definitions, _ := document["definitions"].(map[string]any)
+	group, _ := definitions["envVarGroup"].(map[string]any)
+	required, ok := group["required"].([]any)
+	if !ok {
+		return fmt.Errorf("embedded Render Blueprint schema has no required envVarGroup fields")
+	}
+	group["required"] = slices.DeleteFunc(required, func(field any) bool { return field == "envVars" })
+	return nil
 }
 
 func addBlueprintExtension(document, extension map[string]any) error {
@@ -1573,6 +1654,11 @@ func blueprintSchemaLeafProblems(validation *jsonschema.ValidationError, source 
 		return problems
 	}
 	path := renderSchemaPointer(validation.InstanceLocation)
+	if _, mistyped := validation.ErrorKind.(*kind.Type); mistyped {
+		if problem, ok := source.unreadNumbers[source.authoredPath(path)]; ok {
+			return []BlueprintSourceProblem{problem}
+		}
+	}
 	// Only cronPlan lacks free among the service plan enums. A free cron is
 	// refused by the service stage beside a free worker or private service
 	// instead, so a file with several of them reports each in one run
@@ -1584,6 +1670,9 @@ func blueprintSchemaLeafProblems(validation *jsonschema.ValidationError, source 
 	message := "Blueprint does not satisfy the reviewed Render schema"
 	if validation.ErrorKind != nil {
 		message = blueprintSchemaLeafMessage(validation)
+	}
+	if _, missing := validation.ErrorKind.(*kind.Required); missing {
+		message += source.ignoredKeysNote(path)
 	}
 	return []BlueprintSourceProblem{{Code: "BLUEPRINT_SCHEMA_INVALID", Path: path, Message: message, Line: location.Line, Column: location.Column}}
 }

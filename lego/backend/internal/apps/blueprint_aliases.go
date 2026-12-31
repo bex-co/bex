@@ -19,6 +19,7 @@ package apps
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -186,21 +187,26 @@ func blueprintAliasWarnings(source *BlueprintSource) []BlueprintValidationError 
 			notices[alias.field] = alias.notice
 		}
 	}
-	var authored []string
+	authored := map[string]string{}
 	for _, path := range source.authoredPaths {
-		if notices[pointerLeaf(path)] != "" {
-			authored = append(authored, path)
+		if notice := notices[pointerLeaf(path)]; notice != "" {
+			authored[path] = notice
 		}
 	}
-	slices.SortFunc(authored, func(a, b string) int {
+	warnings := make([]BlueprintValidationError, 0, len(authored))
+	for _, path := range source.inSourceOrder(authored) {
+		warnings = append(warnings, blueprintLocatedError(source, authored[path], path))
+	}
+	return warnings
+}
+
+// inSourceOrder is the JSON Pointers that messages has, in the order the file
+// has what they point to.
+func (source *BlueprintSource) inSourceOrder(messages map[string]string) []string {
+	return slices.SortedFunc(maps.Keys(messages), func(a, b string) int {
 		la, lb := lookupBlueprintLocation(a, source.Locations), lookupBlueprintLocation(b, source.Locations)
 		return cmp.Or(cmp.Compare(la.Line, lb.Line), cmp.Compare(la.Column, lb.Column), cmp.Compare(a, b))
 	})
-	warnings := make([]BlueprintValidationError, 0, len(authored))
-	for _, path := range authored {
-		warnings = append(warnings, blueprintLocatedError(source, notices[pointerLeaf(path)], path))
-	}
-	return warnings
 }
 
 // pointerLeaf is the last segment of a JSON Pointer: the field it names.
