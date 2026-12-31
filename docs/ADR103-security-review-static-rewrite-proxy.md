@@ -28,6 +28,8 @@
 | 11 | Any public port and method (scanning or relaying through bex's address) | Accepted, bounded | Render documents "a full, publicly accessible URL" with no port rule; F2's cap bounds the volume |
 | 12 | Bandwidth through the proxy escaping metering | Not a gap | static-site egress is counted from the Traefik router's response bytes (`usage.queryEgressBytesEvidence`), which proxied responses pass through |
 | 13 | Request smuggling, hop-by-hop headers, slow destinations | Blocked | Go's client re-frames the request, `stripHopByHop` (incl. `Connection`-named headers), `ResponseHeaderTimeout` 30 s and a 60 s overall deadline |
+| 14 | A tunnel through an `Upgrade` (`w8-routine/595` passes the field on, as Render does) | Blocked | a destination's `101` is answered `502` and its connection closed, so no byte passes after the handshake; the edge drops `h2c`. `TestExternalRewritePassesAnUpgradeOn` |
+| 15 | The shared server's CPU and memory through the Brotli of rewritten answers (`w8-routine/595`) | Bounded | 32 encodes per server and 8 per site, each holding 2 MiB of the live-body budget; they take turns, so they use one of the two cores at most, and an answer past a bound goes out unencoded. `TestExternalRewriteBoundsItsEncodes`, `TestRewriteEncoderFitsItsLease`, `TestAggregateBudgetInvariant` |
 
 ## Sign-off
 

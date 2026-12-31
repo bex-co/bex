@@ -581,7 +581,7 @@ func serveEmptyMiss(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Vary", "accept-encoding")
 	// In the order Render's hosts wrote it, MISS (vue.onrender.com/%ff,
 	// captured 2026-12-27, w8-routine/537).
-	listEdgeOrder(hdr, []string{"Last-Modified", "Vary", "Rndr-Id", "Accept-Ranges"}, []string{cacheStatusKey, "Server"})
+	listEdgeOrder(hdr, []string{"Last-Modified", "Vary", "Rndr-Id", "Accept-Ranges"}, []string{cacheStatusKey, serverKey})
 	w.WriteHeader(http.StatusOK)
 }
 

@@ -80,6 +80,16 @@ func TestAggregateBudgetInvariant(t *testing.T) {
 		t.Fatalf("brotli encode working set %d MiB exceeds half of the %d MiB live-body budget",
 			encodeWorkingSet>>20, defaultMaxLiveBodyBytes>>20)
 	}
+	// Nor do an external rewrite's (w8-routine/595): both kinds at once still
+	// leave a third of it for serving, and one site cannot hold every slot.
+	rewriteWorkingSet := int64(maxConcurrentRewriteEncodes) * rewriteEncodeLease
+	if encodeWorkingSet+rewriteWorkingSet > defaultMaxLiveBodyBytes*2/3 {
+		t.Fatalf("brotli encode working sets %d and %d MiB leave less than a third of the %d MiB live-body budget",
+			encodeWorkingSet>>20, rewriteWorkingSet>>20, defaultMaxLiveBodyBytes>>20)
+	}
+	if maxSiteRewriteEncodes >= maxConcurrentRewriteEncodes {
+		t.Fatalf("one site may take all %d rewrite encode slots", maxConcurrentRewriteEncodes)
+	}
 	t.Logf("aggregate budget %d MiB of %d MiB allowed (pod limit %d MiB); %d encodes lease %d MiB of %d MiB",
 		aggregate>>20, maxAggregate>>20, cgroupLimitBytes>>20, defaultMaxConcurrentEncodes, encodeWorkingSet>>20, defaultMaxLiveBodyBytes>>20)
 }

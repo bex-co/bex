@@ -656,21 +656,43 @@ func TestExternalRewriteNamesACacheControlForADestinationElsewhere(t *testing.T)
 // TestExternalRewriteAnswersForASilentDestinationAsRender: a destination that
 // gives no answer reads Render's empty 502, which names itself, with none of
 // the site's rules or HSTS (captured 2026-12-31 on 26 static sites,
-// w8-routine/593).
+// w8-routine/593), its fields in the order of the method and the protocol, and to
+// an Upgrade with no Vary (captured the same day, w8-routine/595).
 func TestExternalRewriteAnswersForASilentDestinationAsRender(t *testing.T) {
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
 	h := newDualHostExternalHandler(externalSite(gone.URL + "/*"))
-	for method, want := range map[string]http.Header{
-		http.MethodGet: {
-			"X-Render-Routing": {"rewrite-error"}, "Content-Length": {"0"},
-			"Cf-Cache-Status": {"BYPASS"}, "Vary": {"accept-encoding"},
-		},
-		http.MethodPost: {"X-Render-Routing": {"rewrite-error"}, "Content-Length": {"0"}, "Cf-Cache-Status": {"DYNAMIC"}},
+	const (
+		varyFirst = "Vary, Rndr-Id, X-Render-Routing, Cf-Cache-Status, Server"
+		varyLate  = "Rndr-Id, X-Render-Routing, Cf-Cache-Status, Vary, Server"
+		noVary    = "Rndr-Id, X-Render-Routing, Cf-Cache-Status, Server"
+	)
+	http2, upgrade := http.Header{edgeHTTP2Header: {"1"}}, http.Header{"Connection": {"Upgrade"}, "Upgrade": {"foo"}}
+	for _, tc := range []struct {
+		method                      string
+		header                      http.Header
+		status, vary, length, order string
+	}{
+		{http.MethodGet, nil, "BYPASS", "accept-encoding", "0", varyFirst},
+		{http.MethodGet, http2, "BYPASS", "accept-encoding", "0", varyLate},
+		{http.MethodGet, upgrade, "BYPASS", "", "0", noVary},
+		{http.MethodHead, nil, "BYPASS", "accept-encoding", "", varyLate},
+		{http.MethodHead, http2, "BYPASS", "accept-encoding", "", varyLate},
+		{http.MethodHead, upgrade, "BYPASS", "", "0", noVary},
+		{http.MethodPut, nil, "DYNAMIC", "accept-encoding", "0", varyFirst},
+		{http.MethodPut, http2, "DYNAMIC", "accept-encoding", "0", varyFirst},
+		{http.MethodPost, nil, "DYNAMIC", "", "0", noVary},
+		{http.MethodDelete, http2, "DYNAMIC", "", "0", noVary},
 	} {
-		rr := do(h, method, "/api/x")
+		want := http.Header{"X-Render-Routing": {"rewrite-error"}, "Cf-Cache-Status": {tc.status}, edgeOrderHeader: {tc.order}}
+		for name, value := range map[string]string{"Vary": tc.vary, "Content-Length": tc.length} {
+			if value != "" {
+				want.Set(name, value)
+			}
+		}
+		rr := doWith(h, tc.method, "/api/x", tc.header)
 		if rr.Code != http.StatusBadGateway || rr.Body.Len() != 0 || !maps.EqualFunc(rr.Header(), want, slices.Equal) {
-			t.Errorf("%s = %d %q %v, want an empty 502 with %v", method, rr.Code, rr.Body, rr.Header(), want)
+			t.Errorf("%s %v = %d %q %v, want an empty 502 with %v", tc.method, tc.header, rr.Code, rr.Body, rr.Header(), want)
 		}
 	}
 }
@@ -816,7 +838,7 @@ func TestExternalRewriteStreamsSSEAndChunkedIncrementally(t *testing.T) {
 
 	t.Run("fixed-length non-SSE does not eagerly flush", func(t *testing.T) {
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Type", "application/problem+json")
 			w.Header().Set("Content-Length", "11")
 			_, _ = io.WriteString(w, `{"ok":true}`)
 		}))
@@ -1140,7 +1162,9 @@ func testExternalRewriteNonCanonicalHeaders(t *testing.T) {
 
 func testExternalRewriteWriteErrorReturnsCleanly(t *testing.T) {
 	fw := &failingWriter{hdr: make(http.Header)}
-	copyProxyBody(fw, t.Context(), strings.NewReader("payload"), 64, true)
+	if copyProxyBody(fw, http.NewResponseController(fw), t.Context(), strings.NewReader("payload"), 64, true) {
+		t.Error("a body its client refused reads as copied whole")
+	}
 	if fw.writes != 1 {
 		t.Fatalf("writes = %d, want 1 (stop on first write error)", fw.writes)
 	}

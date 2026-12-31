@@ -187,7 +187,19 @@ func compressionOf(contentType string) compression {
 // .onrender.com, w8-routine/557). An unparseable weight counts as zero, so a
 // malformed offer gets the always-acceptable identity representation.
 func negotiateCoding(header http.Header) string {
-	var brQ, gzipQ float64
+	brQ, gzipQ := codingWeights(header)
+	switch {
+	case brQ > 0 && brQ >= gzipQ:
+		return codingBrotli
+	case gzipQ > 0:
+		return codingGzip
+	}
+	return ""
+}
+
+// codingWeights reads the weights the request's Accept-Encoding gives br and
+// gzip, zero for one it does not name.
+func codingWeights(header http.Header) (brQ, gzipQ float64) {
 	for _, line := range header.Values("Accept-Encoding") {
 		for member := range strings.SplitSeq(line, ",") {
 			coding, params, _ := strings.Cut(member, ";")
@@ -199,13 +211,7 @@ func negotiateCoding(header http.Header) string {
 			}
 		}
 	}
-	switch {
-	case brQ > 0 && brQ >= gzipQ:
-		return codingBrotli
-	case gzipQ > 0:
-		return codingGzip
-	}
-	return ""
+	return brQ, gzipQ
 }
 
 // qvalue extracts the weight from an Accept-Encoding member's parameters:

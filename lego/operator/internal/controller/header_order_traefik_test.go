@@ -681,12 +681,17 @@ func (w agedCopy) WriteHeader(code int) {
 func (w agedCopy) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // orderSite is a probe site served on its platform host, with a route
-// redirect.
+// redirect and a rewrite whose destination the static server refuses to dial.
 type orderSite struct{ probeSite }
 
-func (orderSite) Resolve(string) (staticserver.Site, bool) {
+const refusedDestination = "10.0.0.1"
+
+func (orderSite) Resolve(host string) (staticserver.Site, bool) {
 	return staticserver.Site{AppID: "probe", Revision: "rev-1", PlatformHost: true,
-		Routes: []staticserver.StaticRoute{{Type: "redirect", Source: "/old/*", Destination: "/index.html"}}}, true
+		Routes: []staticserver.StaticRoute{
+			{Type: "redirect", Source: "/old/*", Destination: "/index.html"},
+			{Type: "rewrite", Source: "/gone/*", Destination: "https://" + refusedDestination + "/*"},
+		}}, host != refusedDestination
 }
 
 // TestStaticSiteHeaderOrderOnTheDeployedTraefik is w8-routine/537's
@@ -785,6 +790,14 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat(chunked, []string{"rndr-id", "vary", "x-content-type-options", "cf-cache-status", "Server", "CF-RAY"})},
 		{"POST", tlsBase, request("POST / HTTP/1.1", "Content-Length: 0\r\n"),
 			[]string{"Date", "Content-Length", "Connection", "rndr-id", "cf-cache-status", "Server", "CF-RAY"}},
+		// A rewrite whose destination gives no answer (w8-routine/595), whose
+		// Vary Render spells so.
+		{"a rewrite's 502", tlsBase, request("GET /gone/x HTTP/1.1", ""),
+			[]string{"Date", "Content-Length", "Connection", "vary", "rndr-id", "x-render-routing", "cf-cache-status", "Server", "CF-RAY"}},
+		{"a rewrite's 502 to a HEAD", tlsBase, request("HEAD /gone/x HTTP/1.1", ""),
+			[]string{"Date", "Connection", "rndr-id", "x-render-routing", "cf-cache-status", "vary", "Server", "CF-RAY"}},
+		{"a rewrite's 502 to an Upgrade", tlsBase, request("GET /gone/x HTTP/1.1", "Upgrade: foo\r\n"),
+			[]string{"Date", "Content-Length", "Connection", "Rndr-Id", "X-Render-Routing", "cf-cache-status", "Server", "CF-RAY"}},
 		// Port 80's redirect.
 		{"port 80's 301", base, request("GET / HTTP/1.1", ""),
 			slices.Concat(sized, []string{"Vary", "Location", "cf-cache-status", "Server", "CF-RAY"})},
@@ -863,6 +876,8 @@ func TestStaticSiteHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			slices.Concat([]string{":status", "date", "content-type", "cache-control"}, h2file, []string{"cf-cache-status", "content-encoding", "cf-ray"})},
 		{"a stylesheet, stored, to a client that takes Brotli", "GET", "/h2.css", []string{"accept-encoding", "gzip, deflate, br, zstd"},
 			slices.Concat([]string{":status", "date", "content-type", "content-length", "cache-control", "content-encoding"}, h2file, []string{"accept-ranges", "cf-cache-status", "cf-ray"})},
+		{"a rewrite's 502", "GET", "/gone/x", nil,
+			[]string{":status", "date", "content-length", "rndr-id", "x-render-routing", "cf-cache-status", "vary", "server", "cf-ray"}},
 		{"a bare 404", "GET", "/missing.js", nil,
 			[]string{":status", "date", "content-type", "rndr-id", "vary", "x-content-type-options", "cf-cache-status", "server", "cf-ray"}},
 	} {

@@ -59,9 +59,12 @@ const edgeHTTP2Header = "X-Bex-Edge-Http2"
 // every answer, whatever the list says, and so are never listed.
 var edgeLeadFields = []string{"Date", "Content-Type", "Content-Length", "Transfer-Encoding", "Connection"}
 
+// serverKey is the field Cloudflare names itself in.
+const serverKey = "Server"
+
 // edgeAddedFields are the fields the edge adds to every answer of this
 // server's: the Rndr-Id the edge plugin mints and Cloudflare's Server.
-var edgeAddedFields = []string{"Rndr-Id", "Server"}
+var edgeAddedFields = []string{"Rndr-Id", serverKey}
 
 // cacheStatusKey is the canonical key of the CF-Cache-Status every answer
 // carries (cachestatus.go).
@@ -133,7 +136,7 @@ func setEdgeOrder(hdr http.Header, order []string) {
 // cf-cache-status and its own Server (vue's /nope-537.js → 301
 // /index.html: location, rndr-id, vary, cf-cache-status, Server).
 func listOwnOrder(hdr http.Header) {
-	listEdgeOrder(hdr, nil, []string{cacheStatusKey, "Server"})
+	listEdgeOrder(hdr, nil, []string{cacheStatusKey, serverKey})
 }
 
 // edgeCopyLife is how long Cloudflare's cache answers with a static site's

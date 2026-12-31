@@ -76,6 +76,10 @@ var hopByHop = []string{
 type externalProxy struct {
 	client *http.Client
 	gate   *fetchGate
+	// encodes bounds the answers being encoded and encoding has them take turns
+	// at it (proxyencoding.go).
+	encodes  *fetchGate
+	encoding sync.Mutex
 	// maxResponse bounds the response streamed back (maxProxyResponseBytes).
 	maxResponse int64
 	// timeout bounds the whole upstream request and response copy (proxyTimeout).
@@ -99,7 +103,10 @@ func newExternalProxy(unsafe func(net.IP) bool) *externalProxy {
 		// A redirect is the destination's answer, not this server's to follow: it
 		// would be a second, unvalidated destination.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}, gate: newFetchGate(maxConcurrentProxies, 0, maxSiteProxies), maxResponse: maxProxyResponseBytes, timeout: proxyTimeout}
+	},
+		gate:        newFetchGate(maxConcurrentProxies, 0, maxSiteProxies),
+		encodes:     newFetchGate(maxConcurrentRewriteEncodes, 0, maxSiteRewriteEncodes),
+		maxResponse: maxProxyResponseBytes, timeout: proxyTimeout}
 }
 
 // serveExternalRewrite proxies r to target and relays the answer as Render does
@@ -110,9 +117,10 @@ func newExternalProxy(unsafe func(net.IP) bool) *externalProxy {
 // site's pages never replaces what its API says. The fields the CDN writes are
 // the only ones that differ: its cache status (defaultCacheStatus: it stores no
 // such answer, whatever the Cache-Control allows), its Vary (relayVary) and a
-// Cache-Control where a destination elsewhere sent none. Errors answer 502 (an
-// unreachable or refused destination, serveRewriteError), 508 (a loop), 413 (a
-// body over the budget) or 503 (the site's or the server's proxies all in
+// Cache-Control where a destination elsewhere sent none, and those of the
+// encoding of an answer that came unencoded (encodeRewrite). Errors answer 502
+// (an unreachable or refused destination, serveRewriteError), 508 (a loop), 413
+// (a body over the budget) or 503 (the site's or the server's proxies all in
 // flight), and a response over its budget is aborted.
 func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, site Site, requestPath string, target *url.URL) {
 	// Whatever the destination answers, or its failure, is the destination's,
@@ -155,6 +163,10 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 		out.Header[name] = append([]string(nil), values...)
 	}
 	stripHopByHop(out.Header)
+	if protocol := r.Header.Get("Upgrade"); protocol != "" {
+		out.Header.Set("Connection", "Upgrade")
+		out.Header.Set("Upgrade", protocol)
+	}
 	out.Header.Del("X-Forwarded-Server") // the edge's pod name, not the visitor's (ADR103 F1)
 	out.Header.Del(noAcceptEncodingHeader)
 	out.Header.Del(peerHopHeader) // the pool's own marker (peers.go)
@@ -175,23 +187,42 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		serveRewriteError(w, r)
+		return
+	}
 
 	hdr := w.Header()
 	copyProxyResponseHeaders(hdr, resp.Header, site.PlatformHost)
 	stripHopByHop(hdr)
-	hdr.Del("Content-Length") // re-framed by the response writer below
-	relayVary(hdr, r.Method)
+	enc := h.encodeRewrite(r, site, resp, hdr)
+	defer enc.release()
+	relayVary(hdr, r)
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		hdr.Del("Age") // that of the destination's cache, which Render's CDN leaves out (w8-routine/595)
+	}
 	// Render adds it where the destination runs outside the region its static
 	// sites are served from. Every service of bex's runs beside this server
 	// (ADR128 D5), so there it is a destination that is not bex's.
 	if len(hdr.Values("Cache-Control")) == 0 && !site.onPlatform(target.Hostname()) {
 		hdr.Set("Cache-Control", "max-age=0")
 	}
-	w.WriteHeader(resp.StatusCode)
 	if r.Method == http.MethodHead {
+		w.WriteHeader(resp.StatusCode)
 		return
 	}
-	copyProxyBody(w, r.Context(), resp.Body, h.external.maxResponse, shouldStreamProxyResponse(resp, hdr))
+	stream := shouldStreamProxyResponse(resp, hdr)
+	if enc.coding == "" {
+		w.WriteHeader(resp.StatusCode)
+		if copyProxyBody(w, http.NewResponseController(w), r.Context(), resp.Body, h.external.maxResponse, stream) && enc.unframed {
+			flushUnframed(w)
+		}
+		return
+	}
+	answer := newEncodedAnswer(w, resp.StatusCode, enc.coding, h.external)
+	if copyProxyBody(answer, answer, r.Context(), resp.Body, h.external.maxResponse, stream) {
+		_ = answer.Close()
+	}
 }
 
 // routingRewriteError is Render's X-Render-Routing on the answer to a rewrite
@@ -201,12 +232,26 @@ const routingRewriteError = "rewrite-error"
 // serveRewriteError answers a rewrite whose destination gave no answer, one that
 // cannot be reached, that the dialer refuses or that ran out of time, as Render
 // does: an empty 502 that names itself in X-Render-Routing (captured 2026-12-31
-// on 26 static sites, w8-routine/593).
+// on 26 static sites, w8-routine/593). So does an Upgrade no rewrite carries: a
+// WebSocket its destination opens, which Render's static sites pass on for none,
+// and any other protocol asked of a destination that speaks HTTP/2, which Go's
+// client refuses to send there, Render's as this one (w8-routine/595).
+//
+// Its fields read by name, then cf-cache-status and Cloudflare's Server, and its
+// Vary ahead of them to a GET over HTTP/1.1 and a PUT, or between those two. A
+// HEAD's names no length.
 func serveRewriteError(w http.ResponseWriter, r *http.Request) {
 	hdr := w.Header()
 	hdr.Set(notserving.RoutingHeader, routingRewriteError)
-	hdr.Set("Content-Length", "0")
-	relayVary(hdr, r.Method)
+	if r.Method != http.MethodHead || r.Header.Get("Upgrade") != "" {
+		hdr.Set("Content-Length", "0")
+	}
+	relayVary(hdr, r)
+	if r.Method == http.MethodPut || r.Method == http.MethodGet && r.Header.Get(edgeHTTP2Header) == "" {
+		listEdgeOrder(hdr, []string{"Vary"}, []string{cacheStatusKey, serverKey})
+	} else {
+		listEdgeOrder(hdr, nil, []string{cacheStatusKey, "Vary", serverKey})
+	}
 	w.WriteHeader(http.StatusBadGateway)
 }
 
@@ -215,9 +260,10 @@ func serveRewriteError(w http.ResponseWriter, r *http.Request) {
 // of 37 rewrites, captured 2026-12-31, w8-routine/593): an answer with none
 // reads accept-encoding, one whose first line names neither that nor "*" reads
 // that line with it, the lines after it left out, and any other keeps its own.
-// An answer to another method keeps its own too.
-func relayVary(hdr http.Header, method string) {
-	if method != http.MethodGet && method != http.MethodHead && method != http.MethodPut {
+// An answer to another method, or to an Upgrade (w8-routine/595), keeps its own
+// too.
+func relayVary(hdr http.Header, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPut || r.Header.Get("Upgrade") != "" {
 		return
 	}
 	vary := hdr.Values("Vary")
@@ -265,7 +311,7 @@ func copyProxyResponseHeaders(dst, src http.Header, platformHost bool) {
 // body chunk immediately: SSE (text/event-stream) or unknown-length / chunked
 // streaming bodies, excluding bodyless 204/304 answers.
 func shouldStreamProxyResponse(resp *http.Response, hdr http.Header) bool {
-	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
+	if bodyless(resp.StatusCode) {
 		return false
 	}
 	if resp.ContentLength < 0 {
@@ -275,15 +321,19 @@ func shouldStreamProxyResponse(resp *http.Response, hdr http.Header) bool {
 	return err == nil && mediaType == "text/event-stream"
 }
 
+// bodyless reports whether an answer under code never has a body.
+func bodyless(code int) bool {
+	return code == http.StatusNoContent || code == http.StatusNotModified
+}
+
 // copyProxyBody copies up to limit bytes from body to w, aborting via
 // http.ErrAbortHandler if the upstream exceeds limit (ADR103 F3) or fails
-// mid-stream while the client is still connected. When stream is true, headers
-// and each written chunk are flushed incrementally via ResponseController.
-func copyProxyBody(w http.ResponseWriter, clientCtx context.Context, body io.Reader, limit int64, stream bool) {
-	var rc *http.ResponseController
+// mid-stream while the client is still connected, and reports whether it copied
+// the whole. When stream is true, headers and each written chunk are flushed
+// incrementally.
+func copyProxyBody(w io.Writer, flusher interface{ Flush() error }, clientCtx context.Context, body io.Reader, limit int64, stream bool) bool {
 	if stream {
-		rc = http.NewResponseController(w)
-		_ = rc.Flush()
+		_ = flusher.Flush()
 	}
 	bp := proxyCopyBufPool.Get().(*[]byte)
 	defer proxyCopyBufPool.Put(bp)
@@ -301,16 +351,19 @@ func copyProxyBody(w http.ResponseWriter, clientCtx context.Context, body io.Rea
 				panic(http.ErrAbortHandler)
 			}
 			if _, werr := w.Write(buf[:n]); werr != nil {
-				return
+				return false
 			}
 			written += int64(n)
 			if stream {
-				_ = rc.Flush()
+				_ = flusher.Flush()
 			}
 		}
 		if rerr != nil {
-			if errors.Is(rerr, io.EOF) || clientCtx.Err() != nil {
-				return
+			if errors.Is(rerr, io.EOF) {
+				return true
+			}
+			if clientCtx.Err() != nil {
+				return false
 			}
 			panic(http.ErrAbortHandler)
 		}

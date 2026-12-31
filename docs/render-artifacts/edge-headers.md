@@ -1347,11 +1347,58 @@ A `GET`'s, `HEAD`'s and `PUT`'s `Vary` is rewritten by Render's CDN by the first
 | the first lists `accept-encoding` in any case (`Accept-Encoding`; `Origin, Accept-Encoding` and `Accept-Encoding`) | the same lines |
 | the first does not (`Origin`; `Origin` and `Accept-Encoding`; `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers` and `Accept-Encoding`) | that line alone with it: `Origin, accept-encoding` |
 
-Render's origin encodes an answer of a type it compresses that comes unencoded, with Brotli to a client that takes it, and adds a `Vary: Accept-Encoding` line of its own, to every method, before the CDN reads it (40 answers of six destinations that are not Render's).
+Render's origin encodes an answer of a type it compresses that comes unencoded, with Brotli to a client that takes it, and adds a `Vary: Accept-Encoding` line of its own, to every method, before the CDN reads it ([below](#an-answer-its-destination-did-not-compress-w8-routine595)).
 
 **A destination that gives no answer** reads `502` with an empty body, `Content-Length: 0`, `x-render-routing: rewrite-error`, the request's `rndr-id` and, as above, `BYPASS` and `vary: accept-encoding`, with no header rule and no HSTS: one site whose destination's name does not resolve, and 25 of 37 sites to a `GET` with an `Upgrade: foo`.
 
-**bex answered** with the site's header rules and the static-site HSTS default over the destination's fields, `DYNAMIC` to every method, the destination's `Vary` lines as they came, no `Cache-Control` of its own, and without `X-Render-Origin-Server`, `X-Render-Routing` and the destination's `Rndr-Id`; a destination that gave no answer read a `502` `bad gateway` with the site's rules. **bex answers** as Render does since [w8-routine/593](../../.pm/w8-routine/done/593.md) (`serveExternalRewrite` in `lego/operator/internal/staticserver/proxy.go`), read through the pinned Traefik build with `go-httpbin.onrender.com` and `example.com` as destinations. Every service of bex's runs beside the static server ([ADR128](../ADR128-regions-and-data-centers.md) D5), so the `max-age=0` is for a destination whose host is not under bex's own domain; a bex service named by its custom domain reads it too. The `Domain` cookie filter of the shared `onbex.co` host stays ([ADR103](../ADR103-security-review-static-rewrite-proxy.md) row 9). What is left, an unencoded answer's Brotli, a request with an `Upgrade` and the order of the `502`'s fields, is [w8-routine/595](../../.pm/w8-routine/595.md)'s.
+**bex answered** with the site's header rules and the static-site HSTS default over the destination's fields, `DYNAMIC` to every method, the destination's `Vary` lines as they came, no `Cache-Control` of its own, and without `X-Render-Origin-Server`, `X-Render-Routing` and the destination's `Rndr-Id`; a destination that gave no answer read a `502` `bad gateway` with the site's rules. **bex answers** as Render does since [w8-routine/593](../../.pm/w8-routine/done/593.md) (`serveExternalRewrite` in `lego/operator/internal/staticserver/proxy.go`), read through the pinned Traefik build with `go-httpbin.onrender.com` and `example.com` as destinations. Every service of bex's runs beside the static server ([ADR128](../ADR128-regions-and-data-centers.md) D5), so the `max-age=0` is for a destination whose host is not under bex's own domain; a bex service named by its custom domain reads it too. The `Domain` cookie filter of the shared `onbex.co` host stays ([ADR103](../ADR103-security-review-static-rewrite-proxy.md) row 9).
+
+### An answer its destination did not compress (w8-routine/595)
+
+**Captured:** 2026-12-31 03:37–04:08 UTC, `curl` 8.5.0 and a script, over HTTP/1.1 and HTTP/2, on external rewrites of live static sites found through public `render.yaml`s (412 sites, names left out), which name 28 hosts that are not Render's. Eight of those send answers unencoded (Express, S3, Firebase Hosting, Vercel, Railway, CloudFront, ngrok and unpkg to `br` alone): pages, JSON, XML, scripts and plain text of 21 bytes to 1.4 MB, `200`, `206`, `301`, `400`, `403` and `404`.
+
+Cloudflare asks Render's origin for `gzip, br` whatever the client takes. The origin asks the destination for the same, encodes what comes unencoded, and Cloudflare decodes that for a client that takes no Brotli, and does not gzip it again as it does a stored file. A `GET` with a `Range` is the exception, as on [a web service](#an-answers-etag-and-accept-ranges-w8-routine548): the origin reads the client's own `Accept-Encoding`.
+
+| An answer that came unencoded | Render's |
+| --- | --- |
+| to a client that takes `br` at any weight above zero, `gzip;q=1.0, br;q=0.5` too; any method and status | `Content-Encoding: br`, a `Vary: Accept-Encoding` line of the origin's after the destination's, the destination's `ETag` and `Accept-Ranges`; a short one with its `Content-Length` (25 to 723 bytes of Brotli), one of 15,102 bytes chunked |
+| to `gzip` alone, `identity`, `*`, `zstd` or no `Accept-Encoding` | in no coding, chunked, with that `Vary` line and no `Accept-Ranges`; a strong `ETag` reads weak on a page its destination sent in Brotli itself |
+| to a `HEAD` | the same fields; `Content-Length: 1` to a client that takes `br`, an empty body's Brotli, and none to another |
+| to a `GET` with a `Range` its destination ignores | in Brotli to `br`, in gzip to `gzip` or `x-gzip`; to a client that takes neither, as it came, with its length and `Accept-Ranges`, and no `Vary` of the origin's |
+| a `206` to a client that takes `br` | the part in Brotli (100 bytes as 61), under the `Content-Range` of its 100 bytes |
+| with no type (typed by the origin's sniff), or of a type the origin does not compress (`text/calendar`, 330,152 bytes) | as it came, with its length |
+
+The origin's Brotli is `andybalholm/brotli`'s at quality 4 with a 64 KiB window, to the byte: four answers of 693, 21,265, 320,004 and 1,434,098 bytes read 418, 15,102, 91,664 and 385,554. The last came in chunks, and small ones that came so name their length, so the origin flushes no piece of a stream it encodes.
+
+**A request with an `Upgrade`, over HTTP/1.1,** on 15 destinations. The origin passes the field on with Go's client, which sends no `Upgrade` but a WebSocket's over HTTP/2:
+
+| Request | Render's |
+| --- | --- |
+| `Upgrade: foo` to a destination that offers HTTP/2 (13 of 13) | the empty `502` with `x-render-routing: rewrite-error` |
+| `Upgrade: foo` to one that does not (S3 and another) | the destination's answer |
+| a WebSocket's handshake a destination opens (Socket.IO, `101` when asked directly) | the same `502`: no WebSocket passes a rewrite |
+| one a destination refuses | the destination's answer to the handshake, asked over HTTP/1.1 |
+| `Upgrade: h2c`, or any `Upgrade` over HTTP/2 | as with none: Cloudflare drops it |
+
+An answer to an `Upgrade` keeps the `Vary` it came with, and the `502` has none.
+
+**The order of the `502`'s fields** after `Date`, `Content-Length` (a `HEAD`'s has none but to an `Upgrade`) and `Connection`:
+
+| Request | Render's order |
+| --- | --- |
+| a `GET` over HTTP/1.1, a `PUT` | `Vary`, `rndr-id`, `x-render-routing`, `cf-cache-status`, `Server` |
+| a `GET` over HTTP/2, a `HEAD` | `rndr-id`, `x-render-routing`, `cf-cache-status`, `Vary`, `Server` |
+| any other method, and an `Upgrade` | `rndr-id`, `x-render-routing`, `cf-cache-status`, `Server` |
+
+The `Age` of a destination's own cache is left out of an answer to a `GET` and a `HEAD` (unpkg and jsDelivr) and passes on in one to an `OPTIONS`.
+
+**bex answered** an unencoded answer as it came to every client, without the length of one longer than 2 KiB, an image's or a download's too, and with the destination's `Accept-Ranges`; it dropped the `Upgrade` and asked the destination without it, and passed the `Age` on. **bex answers** as the tables say since [w8-routine/595](../../.pm/w8-routine/done/595.md) (`encodeRewrite` in `lego/operator/internal/staticserver/proxyencoding.go`), with Render's own encoder settings, for the types Render's origin compresses in a site's files (`originCompressed`, [ADR029 § Edge-compressed types](../ADR029-static-sites.md)): of those only the five kinds above were met on a rewrite. A Brotli body of up to 4 KiB names its length, as [a file's](../ADR029-static-sites.md) does. Of 312 shapes of nine destinations read side by side through the pinned Traefik build, 181 agreed in every field and its place and 85 in all but the order. What differs by intent:
+
+- a `206` goes out as it came: its `Content-Range` would not count the bytes sent (signed-off difference (3) of [ADR018 § Deploys](../ADR018/deploys.md), a web service's);
+- a stream that is encoded is flushed piece by piece, so it arrives as its destination sends it, and a short one is chunked where Render's names its length;
+- a destination is asked for what the client takes, so one that gzips reads gzip to a gzip client, where Cloudflare has decoded it on Render.
+
+The rest, a few fields' places and spelling, is [w8-routine/597](../../.pm/w8-routine/597.md)'s.
 
 ## Left for later decisions
 
