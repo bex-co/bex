@@ -1391,7 +1391,7 @@ describe("DeploysListPage search and Manual Build", () => {
       within(notice).getByRole("link", { name: "Learn more" }),
     ).toHaveAttribute(
       "href",
-      "https://render.com/docs/build-pipeline#pipeline-minutes",
+      "https://bex.co/docs/platform/free-and-plan-limits#usage-runs-out",
     );
     await user.click(button);
     expect(triggerDeploy).not.toHaveBeenCalled();

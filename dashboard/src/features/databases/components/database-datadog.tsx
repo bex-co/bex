@@ -155,7 +155,7 @@ export function DatabaseDatadogField({
  * at most 100 characters, the region (US1 by default), the restart warning,
  * Cancel and Enable Datadog. A refusal stays in the dialog, linked as
  * Render's is: to Datadog's authentication docs for an invalid key, else to
- * the Datadog docs' setup section.
+ * the docs, which are bex's (`datadogErrorHref`).
  */
 function AddDatadogAPIKeyDialog({
   databaseId,

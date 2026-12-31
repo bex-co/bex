@@ -2796,7 +2796,7 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
         within(notice).getByRole("link", { name: "Learn more" }),
       ).toHaveAttribute(
         "href",
-        "https://render.com/docs/build-pipeline#pipeline-minutes",
+        "https://bex.co/docs/platform/free-and-plan-limits#usage-runs-out",
       );
       // A click on the disabled item selects nothing; the menu stays open.
       await user.click(rebuild);

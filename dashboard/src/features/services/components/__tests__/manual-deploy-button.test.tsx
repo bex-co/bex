@@ -1141,7 +1141,7 @@ describe("ManualDeployButton — pipeline minutes spent (w3/108)", () => {
       within(notice).getByRole("link", { name: "Learn more" }),
     ).toHaveAttribute(
       "href",
-      "https://render.com/docs/build-pipeline#pipeline-minutes",
+      "https://bex.co/docs/platform/free-and-plan-limits#usage-runs-out",
     );
     expect(trigger).not.toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();

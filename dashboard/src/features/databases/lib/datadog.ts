@@ -15,18 +15,17 @@ export const DEFAULT_DATADOG_SITE = "US1";
 export const DATADOG_API_KEY_MAX_LENGTH = 100;
 
 /**
- * Render's Datadog docs, which its dialog's "Read the docs" opens: bex has no
- * Datadog page of its own yet, so the link is Render's, as the inbound IP
- * rules card's is.
+ * bex's page on Datadog monitoring, which the dialog's "Read the docs" opens
+ * where Render's opens Render's own (w3-routine/363).
  */
-export const DATADOG_DOCS_URL = "https://render.com/docs/datadog";
+export const DATADOG_DOCS_URL = "https://bex.co/docs/platform/postgres-datadog";
 
 /**
- * Where Render's dialog sends an error: Datadog's authentication docs for an
- * invalid key, else the setup section of its own Datadog docs.
+ * Where the dialog sends an error: Datadog's authentication docs for an
+ * invalid key, as Render's does, else the errors on bex's page.
  */
 export function datadogErrorHref(message: string): string {
   return message.includes("invalid Datadog API key")
     ? "https://docs.datadoghq.com/api/latest/authentication/"
-    : `${DATADOG_DOCS_URL}#setting-up-postgres-monitoring`;
+    : `${DATADOG_DOCS_URL}#errors`;
 }

@@ -3,12 +3,11 @@ import { useKnownWorkspacePlan } from "@/features/workspaces/hooks/use-known-wor
 import { inboundIpRulesPlan } from "@/features/workspaces/types";
 
 /**
- * Render's page on inbound IP rules, which Network Access's "Read the docs"
- * opens (w3/155). bex.co/docs has no page on inbound IP rules yet; bex's
- * behavior is that page's (docs/ADR018/identity-workspaces-account.md).
+ * bex's page on inbound IP rules, which Network Access's "Read the docs" opens
+ * where Render's opens Render's own (w3/155, w3-routine/363).
  */
 export const INBOUND_IP_RULES_DOCS_URL =
-  "https://render.com/docs/inbound-ip-rules";
+  "https://bex.co/docs/platform/network-controls#inbound-ip-rules";
 
 /**
  * Resolves which card variant the `/network-access` pending frame should draw

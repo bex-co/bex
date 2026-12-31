@@ -2,11 +2,11 @@ import { Link } from "@tanstack/react-router";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SLOT } from "@/common/lib/translation-slot";
 
-/** Render's page on pipeline minutes, which its notice's Learn more opens.
- *  bex documents no page of its own on them; its behavior is that page's
- *  (docs/ADR030 §13). */
+/** bex's page on what stops when a workspace's usage runs out, its pipeline
+ *  minutes included, which the notice's Learn more opens where Render's opens
+ *  Render's own (w3-routine/363). */
 export const PIPELINE_MINUTES_DOCS_URL =
-  "https://render.com/docs/build-pipeline#pipeline-minutes";
+  "https://bex.co/docs/platform/free-and-plan-limits#usage-runs-out";
 
 const LINK_CLASS = "underline underline-offset-2";
 

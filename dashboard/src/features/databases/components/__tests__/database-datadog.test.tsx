@@ -77,7 +77,7 @@ describe("DatabaseDatadogField", () => {
     );
     expect(
       within(dialog).getByRole("link", { name: "Read the docs" }),
-    ).toHaveAttribute("href", "https://render.com/docs/datadog");
+    ).toHaveAttribute("href", "https://bex.co/docs/platform/postgres-datadog");
     expect(dialog).toHaveTextContent(
       "Enabling Datadog requires a restart of your Postgres instance and will result in some brief downtime. Replicas will also be restarted.",
     );
@@ -131,29 +131,38 @@ describe("DatabaseDatadogField", () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps a refusal in the dialog, linked as Render's is", async () => {
-    add.mockResolvedValue("invalid Datadog API key");
-    const user = userEvent.setup();
-    renderField(false);
-    await user.click(toggle());
-    const dialog = screen.getByRole("dialog", { name: "Add Datadog API Key" });
-    await user.type(within(dialog).getByLabelText("Datadog API Key"), "nope");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Enable Datadog" }),
-    );
-
-    expect(add).toHaveBeenCalledWith("dpg-orders", "nope", "US1");
-    expect(
-      await within(dialog).findByRole("link", {
-        name: "invalid Datadog API key",
-      }),
-    ).toHaveAttribute(
-      "href",
+  it.each([
+    [
+      "invalid Datadog API key",
       "https://docs.datadoghq.com/api/latest/authentication/",
-    );
-    expect(within(dialog).getByText("Error:")).toBeInTheDocument();
-    expect(onChanged).not.toHaveBeenCalled();
-  });
+    ],
+    [
+      "datadogSite must be one of US1, US3, US5, EU1",
+      "https://bex.co/docs/platform/postgres-datadog#errors",
+    ],
+  ])(
+    "keeps the refusal %s in the dialog, linked to %s",
+    async (refusal, docs) => {
+      add.mockResolvedValue(refusal);
+      const user = userEvent.setup();
+      renderField(false);
+      await user.click(toggle());
+      const dialog = screen.getByRole("dialog", {
+        name: "Add Datadog API Key",
+      });
+      await user.type(within(dialog).getByLabelText("Datadog API Key"), "nope");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Enable Datadog" }),
+      );
+
+      expect(add).toHaveBeenCalledWith("dpg-orders", "nope", "US1");
+      expect(
+        await within(dialog).findByRole("link", { name: refusal }),
+      ).toHaveAttribute("href", docs);
+      expect(within(dialog).getByText("Error:")).toBeInTheDocument();
+      expect(onChanged).not.toHaveBeenCalled();
+    },
+  );
 
   it("removes the key only after Render's typed phrase", async () => {
     const user = userEvent.setup();
