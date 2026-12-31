@@ -41,7 +41,7 @@ Total: **8 tasks, about 8h05m**. Estimates are not measured.
 
 ## Ordered with w22/m1174
 
-[w22/m1174](../../../w22/blocked/m1174/README.md) covers the same stretch of code: the layer cache's export and upload, after the image's solve. **Neither waits for the other, and this one goes first.**
+[w22/m1174](../../../w22/m1174/README.md) covers the same stretch of code: the layer cache's export and upload, after the image's solve. **Neither waits for the other, and this one goes first.**
 
 - **Why first.** w22/m1174's code is shipped. What is left is a Wasabi root key only the user can make, then `BEX_BUILD_CACHE_KEYS=workspace` on production and a walk. It has no date, and nothing here needs it.
 - **Both orders have to work.** The switch can come at any time, so t002 to t004 hold in both of `buildkitBesidePush`'s orders:
