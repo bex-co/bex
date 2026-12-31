@@ -66,7 +66,7 @@ A cron job stays refused with the whole file: its enum (`cronPlan`) has no `free
 - **Why now:** w8-routine/m998 took the four other shapes these records answer, and this whole-file refusal is what is left of what they show.
 - **Severity:** minor. The refusal names its cause and its line, and one edit gets past it.
 - **Render parity is included**, because every surface that validates, plans or applies a Blueprint changes.
-- **Not in this milestone:** the dashboard showing a plan's warnings ([w8-routine/601](../../done/601.md)), and a database's deployment on GitHub ([w8-routine/602](../../602.md)).
+- **Not in this milestone:** the dashboard showing a plan's warnings ([w8-routine/601](../../done/601.md)), and a database's deployment on GitHub ([w8-routine/602](../../blocked/602.md)).
 
 ## Findings from triage (2026-12-31, `7e423a1a29`)
 
