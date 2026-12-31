@@ -176,10 +176,11 @@ func sampleApp(name, tenantID string) *appv1alpha1.App {
 
 func TestGetAppCrossTenantByNameIsNotFound(t *testing.T) {
 	// codex round-7 F8: a by-NAME lookup whose every candidate denied collapses
-	// to the absent-resource answer — names like "web" are the one guessable
-	// lookup key, so "a foreign workspace runs `web`" must be indistinguishable
-	// from "nobody does". (A typed srv-… id stays ErrForbidden: ids are
-	// unguessable, and the distinction aids legitimate dual-member callers.)
+	// to the absent-resource answer — a name says what a workspace runs, so "a
+	// foreign workspace runs `web`" must be indistinguishable from "nobody
+	// does". (A typed srv-… id stays ErrForbidden: that says only that the id
+	// exists, and it tells a member of two workspaces that access is the
+	// problem.)
 	cl := fakeAppClient(sampleApp("web", "tea-b"))
 	b := &Base{Client: cl, Namespace: "default", Workspace: fakeWorkspace{"identity-a": "tea-a"}}
 	ctx := WithIdentity(context.Background(), Identity{Subject: "identity-a", Method: "session"})

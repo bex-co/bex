@@ -4,7 +4,7 @@
 --
 -- IDs are Render-style typed opaque strings ("tea-", "srv-", "cdm-" + xid,
 -- e.g. "srv-c185th5c2rvvnhbfiltg"), generated in Go (store.go newID) — typed,
--- k-sortable, non-guessable, and safe to expose in URLs/hostnames (same
+-- k-sortable, unique, and safe to expose in URLs/hostnames (same
 -- reasoning as docs/ADR009-postgresql-management.md §4). No server-side default:
 -- the application is the only writer.
 

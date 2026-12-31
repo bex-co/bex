@@ -2004,16 +2004,14 @@ func (b *Base) resolveAuthorizedApp(ctx context.Context, verb, relation, name st
 				return nil, lastErr // an authz outage is not absence — fail closed
 			}
 			// codex round-7 F8: every workspace running an App with this NAME
-			// denied the caller. Names are the one GUESSABLE lookup key (typed
-			// ids are opaque), so this tier collapses to the absent-resource
-			// answer — authorize against the acting workspace (already resolved
-			// above; no second store round-trip on the worst-case path,
-			// w4/m30/t003), then ErrNotFound — and a by-name probe cannot
-			// distinguish "a foreign workspace runs `web`" from "nobody does".
-			// The per-candidate denial rows above keep the forensic trail. The
-			// typed-id and direct-candidate tiers above keep their 403: their
-			// inputs are unguessable, and the distinction tells a legitimate
-			// dual-member caller their access was the problem, not the resource.
+			// denied the caller. A name says what a workspace runs, so this tier
+			// collapses to the absent-resource answer — authorize against the
+			// acting workspace (already resolved above; no second store
+			// round-trip on the worst-case path, w4/m30/t003), then ErrNotFound —
+			// and a by-name probe cannot distinguish "a foreign workspace runs
+			// `web`" from "nobody does". The per-candidate denial rows above keep
+			// the forensic trail. The typed-id and direct-candidate tiers above
+			// keep their 403 (see GetApp's doc).
 			if err := b.authorizeAndAudit(ctx, relation, WorkspaceObject(acting), ServiceTarget(name), verb, nil); err != nil {
 				return nil, err
 			}
@@ -2623,12 +2621,14 @@ func (b *Base) LiveSuccessor(ctx context.Context, acting, name string, a *appv1a
 //     403 safe: an admin of A who is only a viewer of B still cannot delete B's
 //     App by naming it, because can_create does not hold for them in B.
 //   - The App is in a workspace the caller has no relation on => ErrForbidden,
-//     not ErrNotFound — "not yours," not "doesn't exist." For the typed-id and
-//     direct-candidate tiers this stays 403 (their inputs are unguessable, and
-//     the distinction tells a legitimate caller their access was the problem);
-//     the by-NAME label sweep instead collapses an all-denied probe to
-//     ErrNotFound (codex round-7 F8) — names like "web" are the one guessable
-//     lookup key, and there a foreign-existence oracle is worth closing.
+//     not ErrNotFound — "not yours," not "doesn't exist." The typed-id tier
+//     answers so although an id is no secret (ADR020): the 403 says that the
+//     id exists and nothing else, and it tells a member of two workspaces that
+//     their access was the problem. The direct candidates are read in the
+//     acting workspace's own namespace, so theirs says nothing about another's.
+//     The by-NAME label sweep instead collapses an all-denied probe to
+//     ErrNotFound (codex round-7 F8): a name like "web" says what a foreign
+//     workspace runs, and that oracle is worth closing.
 //
 // A no-identity caller (the git webhook's HMAC-authenticated redeploy, which
 // carries no core.Identity) and the store-off mode skip the gate — neither has a
@@ -2737,9 +2737,9 @@ func (b *Base) getApp(ctx context.Context, relation, name string) (*appv1alpha1.
 		}
 	}
 	// codex round-7 F8: an all-denied by-NAME sweep collapses to ErrNotFound —
-	// names are the guessable lookup key, and a foreign App's existence is not
-	// an answer a cross-tenant probe deserves (AuthorizeApp's fallback does the
-	// same). Anything that is not a plain denial (an authz outage) stays a
+	// a name says what a workspace runs, and that is not an answer a
+	// cross-tenant probe deserves (AuthorizeApp's fallback does the same).
+	// Anything that is not a plain denial (an authz outage) stays a
 	// distinct error so the caller fails closed.
 	if errors.Is(lastErr, ErrForbidden) {
 		return nil, ErrNotFound

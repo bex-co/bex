@@ -82,8 +82,8 @@ linters:
             - $gostd
             - github.com/bex-co/bex/lego/backend/internal/core
             - golang.org/x/sync/singleflight
-        # Only internal/id may import xid — the one legitimate way to mint the
-        # random id suffix. Anywhere else, importing xid means someone is
+        # Only internal/id may import xid — the one legitimate way to mint an
+        # id's suffix. Anywhere else, importing xid means someone is
         # hand-rolling an id (bypassing id.New), which the compiler and the
         # id-package guard test can't see. This is the lint layer of the
         # identifiers ADR (docs/ADR020-identifiers.md §Enforcement).

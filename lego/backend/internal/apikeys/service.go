@@ -991,9 +991,10 @@ func (s *Service) PermissionCatalog(ctx context.Context, ownerID string) ([]Perm
 // — not the caller's default — so a multi-workspace member revokes a key
 // without naming where it lives. It only routes: RevokeAPIKey's one Authorize
 // then answers a caller outside that workspace, or one who may not manage keys
-// there, with 403, audited once (w5/m115). A Hydra client id is a random UUID,
-// as unguessable as a typed bex id, so the 403 confirms nothing a caller could
-// probe for; an unbound or unknown key stays a 404.
+// there, with 403, audited once (w5/m115). As for a typed bex id, the 403 says
+// only that the key exists, and it tells a member of two workspaces that access
+// is the problem; a Hydra client id is a random UUID, unguessable besides. An
+// unbound or unknown key stays a 404.
 func (s *Service) revokeScope(ctx context.Context, ownerID, id string) (context.Context, error) {
 	var owner core.ResourceOwner
 	if s.Binding != nil {

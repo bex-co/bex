@@ -52,7 +52,7 @@ const (
 	// server perform an exact selector instead of returning every tenant App.
 	DeployHookTokenDigestLabel = "bex.co/deploy-hook-token-digest"
 	deployHookTokenPrefix      = "dhk-"
-	deployHookTokenBytes       = 32 // 256 bits; intentionally stronger than xid
+	deployHookTokenBytes       = 32 // 256 bits
 
 	// The per-token budget is Render's deploy row, ten a minute per service
 	// (w8/410): a token names one service, so it never refuses what the
@@ -74,7 +74,7 @@ type DeployHookView struct {
 
 // newDeployHookToken mints a URL-safe, prefixed 256-bit credential. This is a
 // secret rather than a resource id, so crypto/rand is the right primitive;
-// internal/id's xid values are identifiers and provide only 96 bits.
+// internal/id's xid values are names, not secrets (ADR020).
 func newDeployHookToken() (string, error) {
 	b := make([]byte, deployHookTokenBytes)
 	if _, err := rand.Read(b); err != nil {

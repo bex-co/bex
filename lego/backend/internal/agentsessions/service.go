@@ -214,13 +214,11 @@ type SandboxLifecycle interface {
 
 // modelKeySecretPath delegates to the one shared definition in the agentsession
 // contract (ADR047 D7), shared by readiness and the ADR062 model-credential mint
-// so they cannot drift on where the BYO key lives. workspaceID (tea-<xid>) is
-// opaque and unguessable, so
-// folding it into the OpenBao path achieves per-workspace isolation without the
-// store's tenant-context mechanism. Workspace admins set and clear it through
-// the agent environment's write-only modelApiKey / clearModelApiKey
-// (writeModelKey), which also records the model_key_set_at flag that route
-// decisions read.
+// so they cannot drift on where the BYO key lives. Pass only the workspace the
+// verb authorized: that, not the id, keeps one workspace out of another's path.
+// Workspace admins set and clear the key through the agent environment's
+// write-only modelApiKey / clearModelApiKey (writeModelKey), which also records
+// the model_key_set_at flag that route decisions read.
 func modelKeySecretPath(workspaceID string) string {
 	return agentsession.ModelKeySecretPath(workspaceID)
 }

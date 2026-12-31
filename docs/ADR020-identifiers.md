@@ -128,7 +128,7 @@ Prose rules rot; these don't — the enforcement is layered, compiler first:
 
 1. **The registry is closed at COMPILE TIME.** `id.Kind`'s fields are unexported, so no code outside `internal/id` can fabricate a kind — `id.Kind{prefix: "zz"}` is a compile error ("cannot refer to unexported field"). The only kinds that exist are the package's registered vars (`id.Workspace`, …); a new one is added there and nowhere else. `id.New` additionally panics fail-fast on the one thing a caller _can_ pass — the zero `Kind{}` — rather than minting a malformed id.
 2. **One mint path.** `id.New(kind)` is the only way to make an id — nothing concatenates a prefix by hand. The store delegates to it.
-3. **Lint forbids the bypass** (`lego/backend/.golangci.yml`, depguard). Only `internal/id` may import `github.com/rs/xid` — the sole source of the random suffix. Import xid anywhere else (i.e. hand-roll an id like `"tea-" + xid.New()...`) and `make lint-backend` fails. This is the layer the compiler and the guard test can't reach: a hand-rolled id at some other call site. Run via `make lint` (both modules) or `make lint-backend` (backend only).
+3. **Lint forbids the bypass** (`lego/backend/.golangci.yml`, depguard). Only `internal/id` may import `github.com/rs/xid` — the sole source of an id's suffix. Import xid anywhere else (i.e. hand-roll an id like `"tea-" + xid.New()...`) and `make lint-backend` fails. This is the layer the compiler and the guard test can't reach: a hand-rolled id at some other call site. Run via `make lint` (both modules) or `make lint-backend` (backend only).
 4. **A guard test** (`internal/id/id_test.go`, in the spirit of `TestAuthzGuardsEveryVerb`) machine-checks, for every registered kind: the format, prefix uniqueness, **DNS-1123 label safety**, and that the **underscore form is rejected**. This catches what neither the compiler nor lint can — editing the separator literal in `New` from `-` to `_`: flip it and the suite goes red.
 5. **Boundary validation.** `id.WellFormed` / `id.KindOf` let adapters reject a malformed id as a 400 and parse a kind back out, instead of string-slicing prefixes ad hoc. This is the only layer that sees runtime id _values_ (from a client, the DB, another service) — lint and the compiler see code, not data.
 
@@ -147,7 +147,7 @@ Prose rules rot; these don't — the enforcement is layered, compiler first:
 
 - **Underscore (`tea_…`, Stripe/GitHub style).** Rejected: illegal in hostnames and k8s names, and off-parity with Render. Its one real win (double-click-to-select) doesn't outweigh losing DNS-safety.
 - **Bare UUIDs.** Rejected: untyped, not k-sortable, longer, not Render-shaped.
-- **Sequential integer ids.** Rejected: guessable/enumerable (an information leak in URLs) and leaks row counts.
+- **Sequential integer ids.** Rejected: untyped, and the newest one is the row count. That the next one is easy to guess is not the reason: an xid is no secret either (above).
 
 ## Resource names from free-form names (w4/385)
 

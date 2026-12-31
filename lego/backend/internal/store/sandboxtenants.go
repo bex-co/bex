@@ -32,7 +32,7 @@ import (
 // GET /v1/sandbox-tenants tenant-lookup endpoint (store/api.go) to the
 // workspace's `<ws>-sandbox` namespace, then scopes every lifecycle op there.
 // The key is a high-entropy secret (not a resource id) — never minted through
-// internal/id, whose xid values are unguessable-in-practice but not secret.
+// internal/id, whose xid values are names, not secrets (ADR020).
 
 // sandboxKeyBytes is the entropy of a per-workspace OpenSandbox tenant key: 32
 // random bytes (256 bits), base64url-encoded and `osk-` prefixed for provenance.

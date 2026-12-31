@@ -135,10 +135,11 @@ func IsModelKeyPlaceholder(value, sessionID string) bool {
 }
 
 // ModelKeySecretPath is the OpenBao KV v2 path a workspace's BYO agent-session
-// model key is stored at (ADR047 D7). workspaceID (tea-<xid>) is opaque and
-// unguessable, so folding it into the path achieves per-workspace isolation
-// without the store's tenant-context mechanism (the agentsessions feature and
-// the ModelMinter both read through this one definition). Workspace admins
+// model key is stored at (ADR047 D7). Folding workspaceID (tea-<xid>) into the
+// path keeps the workspaces apart without the store's tenant-context mechanism,
+// because callers pass only a workspace they have verified: the one the verb
+// authorized (agentsessions), or the one the sandbox's session belongs to
+// (ModelMinter). The id itself is no secret (ADR020). Workspace admins
 // write and clear it through the agent environment's write-only modelApiKey
 // (ADR091 D7); nothing ever reads it back to a client.
 func ModelKeySecretPath(workspaceID string) string {
