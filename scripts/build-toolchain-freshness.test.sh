@@ -137,6 +137,18 @@ assert "committed digest missing from file fails" 1 \
   env FRESHNESS_ROOT="$tmp/mismatch" FRESHNESS_INVENTORY="$tmp/mismatch/inv.json" \
       FRESHNESS_PIN_SITES="pin.go" "$SCRIPT" validate
 
+# RED: a file that names a copy the workflow does not make.
+write_tree "$tmp/copyname"
+printf 'image := "ghcr.io/bex-co/bex-cnb-run:example-builder-latest-aaaaaaaaaaaa@%s"\n' "$DIGEST_A" >>"$tmp/copyname/pin.go"
+sed -i.bak "s|example/builder@$DIGEST_A|example/builder:latest@$DIGEST_A|" "$tmp/copyname/inv.json"
+assert "a file may name bex's copy of the pin" 0 \
+  env FRESHNESS_ROOT="$tmp/copyname" FRESHNESS_INVENTORY="$tmp/copyname/inv.json" \
+      FRESHNESS_PIN_SITES="pin.go" "$SCRIPT" validate
+sed -i.bak 's|builder-latest-|builder-|' "$tmp/copyname/pin.go"
+assert "a copy under another name fails" 1 \
+  env FRESHNESS_ROOT="$tmp/copyname" FRESHNESS_INVENTORY="$tmp/copyname/inv.json" \
+      FRESHNESS_PIN_SITES="pin.go" "$SCRIPT" validate
+
 # RED: malformed metadata.
 printf '{"schema":"nope","images":[]}\n' >"$tmp/bad.json"
 assert "malformed schema fails" 1 \
@@ -526,8 +538,8 @@ else
   fails=$((fails + 1))
 fi
 
-# native-images writes what the pinned runtime images hold, reads only the ones
-# it lacks, drops the ones nothing pins, and --check refuses an entry that is not
+# native-images writes what the pinned runtime images hold, once bex's copy of
+# each can be pulled. It reads only the ones it lacks, drops the ones nothing pins, and --check refuses an entry that is not
 # what a registry serves. A body that is not its digest's is refused too.
 if native_out="$(python3 - "$here/lib/toolchain-freshness.py" "$tmp/native" <<'PY' 2>&1
 import hashlib, importlib.util, json, os, sys
@@ -552,6 +564,10 @@ def http_bytes(url, headers=None):
     asked.append(url)
     return blobs[url.rsplit("/", 1)[1]]
 m.http_bytes = http_bytes
+copied = set()
+def missing_copies(images):
+    return [image for image in images if image not in copied]
+m.missing_copies = missing_copies
 old, new = "node:24-bookworm@" + image("24.1.0"), "node:24-bookworm@" + image("24.2.0")
 line, exact = "golang:1.27-bookworm@" + image("1.27.5"), "node:24.0.1-bookworm@" + image("24.0.1")
 entries = {"other": ("docker.io/oven/tool:1", "oven/tool:1@" + new[-71:]), "line": ("docker.io/library/golang:1.27-bookworm", line),
@@ -563,31 +579,35 @@ def pin(node):
         {"id": ident, "kind": "native-base", "upstream": upstream, "committed": committed, "resolved_at": "2026-08-18T00:00:00Z",
          "source": "fixture", "files": ["lego/x"]} for ident, (upstream, committed) in pins.items()]}))
 pin(old)
+def refused(what, *args):
+    try:
+        m.main(["x", "native-images", *args])
+    except SystemExit:
+        return
+    sys.exit("native-images passed " + what)
+refused("images no build can pull yet")
+assert not m.native_images_path().exists() and not asked, asked
+copied |= {old, line, exact}
 m.main(["x", "native-images"])
 written = json.loads(m.native_images_path().read_text())
-assert written[0] == {"image": line, "env": ["NODE_VERSION=1.27.5"], "history": ["RUN 1.27.5", ""]}, written
+assert written[0] == {"image": line, "copy": m.copy_of(line), "env": ["NODE_VERSION=1.27.5"], "history": ["RUN 1.27.5", ""]}, written
 assert [entry["image"] for entry in written] == sorted([line, old, exact]), written
 m.main(["x", "native-images", "--check"])
 asked.clear()
 pin(new)
-def refused(what):
-    try:
-        m.main(["x", "native-images", "--check"])
-    except SystemExit:
-        return
-    sys.exit("--check passed " + what)
-refused("a pin with no entry")
+refused("a pin with no entry", "--check")
 asked.clear()
+copied.add(new)
 m.main(["x", "native-images"])
 assert len(asked) == 3 and all(url.startswith("https://mirror.gcr.io/v2/library/node/") for url in asked), asked
 assert {entry["image"] for entry in json.loads(m.native_images_path().read_text())} == {line, new, exact}
 written[0]["history"] = ["RUN something else"]
 m.native_images_path().write_text(json.dumps(written))
 pin(old)
-refused("an entry the registry does not serve")
+refused("an entry the registry does not serve", "--check")
 blobs[old.split("@")[1]] = b"{}"
 m.native_images_path().unlink()
-refused("a body that is not its digest's")
+refused("a body that is not its digest's", "--check")
 PY
 )"; then
   echo "ok: native-images writes, prunes and checks what the runtime images hold"
@@ -810,7 +830,7 @@ text, count = line.entry_re.subn(lambda m: "".join(t + v for t, v in zip(m.group
 if count != 1:
     sys.exit(f"FAIL: native.go's {line.label} entry is not in its entry_re shape, so {cmd}-apply could not bump it")
 (root / "native.go").write_text(text)
-held = [{"image": name + "@" + digest, "env": ["RELEASE=" + digest[-1]], "history": ["RUN " + digest[-1]]}
+held = [{"image": name + "@" + digest, "copy": module.copy_of(name + "@" + digest), "env": ["RELEASE=" + digest[-1]], "history": ["RUN " + digest[-1]]}
         for name, digest in sorted({"node:24-bookworm": a, line.tag(release): b}.items())]
 (root / "native-images.json").write_text(json.dumps(held, indent=2) + "\n")
 (root / "held.json").write_text(json.dumps({digest: {"config": {"Env": ["RELEASE=" + digest[-1]]}, "history": [{"created_by": "RUN " + digest[-1]}]}
@@ -888,7 +908,8 @@ held = {entry["image"]: entry for entry in json.loads((root / "native-images.jso
 kept = {entry["image"]: entry for entry in json.loads((root / "native-images.json.orig").read_text())}
 kept.pop(old[1]["committed"])
 moved = want["committed"]
-if held != kept | {moved: {"image": moved, "env": ["RELEASE=d"], "history": ["RUN d"]}}:
+copy = "ghcr.io/bex-co/bex-cnb-run:" + moved.split("@")[0].replace(":", "-") + "-" + "d" * 12 + "@" + moved.split("@")[1]
+if held != kept | {moved: {"image": moved, "copy": copy, "env": ["RELEASE=d"], "history": ["RUN d"]}}:
     sys.exit(f"FAIL: native-images.json {held!r}")
 if any(go[k] != v for k, v in want.items()) or "Go 1.28.0 (was 1.27.4)" not in go["source"]:
     sys.exit(f"FAIL: native-go entry {go!r}")
@@ -993,7 +1014,8 @@ held = {entry["image"]: entry for entry in json.loads((root / "native-images.jso
 kept = {entry["image"]: entry for entry in json.loads((root / "native-images.json.orig").read_text())}
 kept.pop(old[1]["committed"])
 moved = want["committed"]
-if held != kept | {moved: {"image": moved, "env": ["RELEASE=c"], "history": ["RUN c"]}}:
+copy = "ghcr.io/bex-co/bex-cnb-run:" + moved.split("@")[0].replace(":", "-") + "-" + "c" * 12 + "@" + moved.split("@")[1]
+if held != kept | {moved: {"image": moved, "copy": copy, "env": ["RELEASE=c"], "history": ["RUN c"]}}:
     sys.exit(f"FAIL: native-images.json {held!r}")
 if any(rust[k] != v for k, v in want.items()) or "Rust 1.101.0 (was 1.100.0)" not in rust["source"] \
         or "RUST_VERSION=1.101.0" not in rust["source"] or "rust-line-bump.yml" not in rust["source"]:

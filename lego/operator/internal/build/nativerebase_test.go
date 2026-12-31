@@ -23,6 +23,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -35,6 +36,10 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/registry"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type mockOCIRegistry struct {
 	mu          sync.Mutex
@@ -400,6 +405,36 @@ func TestNativeRollbackRebaseCommonBaseAndPrimaryUpdate(t *testing.T) {
 	gen1After, err := registry.ReadImageDetailForPlatform(context.Background(), srv.Client(), host, "tea-w1/app", "gen-1", "", platform)
 	if err != nil || gen1After.Digest != deploy1Digest {
 		t.Fatalf("deploy 1 was modified: err=%v digest=%s want=%s", err, gen1After.Digest, deploy1Digest)
+	}
+}
+
+// A rollback reads today's runtime from bex's copy, as a build pulls it, not
+// from Docker Hub, whose quota it would spend (w8-routine/m1004). The target
+// is known by its upstream name, as every image built before the copies is.
+func TestNativeRollbackRebaseReadsTheRuntimeFromItsCopy(t *testing.T) {
+	saveRestoreNativeCatalog(t)
+	reg, srv, host := newMockOCIRegistry(t)
+	platform := registry.Platform{OS: "linux", Architecture: "amd64"}
+	common := newMockLayer(t, "common", map[string]string{"etc/bex-base": "v1"})
+	commonRef := host + "/bases/common@" + reg.pushImage(t, "bases/common", "v1", []string{"OS_PATCH=1"}, nil, []mockLayer{common})
+	nativeCommonBase, nativeRuntimeArtifacts = commonRef, map[string]string{}
+	old := "node:24-bookworm@" + exactDigest
+	target := reg.pushImage(t, "tea-w1/app", "gen-1", []string{"NODE_VERSION=24.21.0"},
+		NativeBaseAnnotations("node", "24", "24.21.0", false, commonRef, old, old), []mockLayer{common,
+			newMockLayer(t, "COPY /usr/lib/os-release /opt/bex-primary-os-release", map[string]string{"opt/bex-primary-os-release": "bookworm"}),
+			newMockLayer(t, "COPY /usr/local/ /usr/local/", map[string]string{"usr/local/bin/node": "24.21.0"}),
+			newMockLayer(t, "COPY . .", map[string]string{"opt/render/project/src/app.js": "1"})})
+	var asked []string
+	external := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.URL.Host+r.URL.Path)
+		return nil, errors.New("not in this test")
+	})}
+	res := NativeRollbackRebase(t.Context(), RebaseNativeOptions{TargetImage: host + "/tea-w1/app:gen-1@" + target, DestTag: "gen-2",
+		PlatformHTTPClient: srv.Client(), ExternalHTTPClient: external, Platform: &platform})
+	line, _ := nativeToolchains[nativeNodeRuntime].find("24")
+	_, digest, _ := strings.Cut(line.image, "@")
+	if want := "ghcr.io/v2/bex-co/bex-cnb-run/manifests/" + digest; res.Applied || len(asked) == 0 || slices.ContainsFunc(asked, func(a string) bool { return a != want }) {
+		t.Fatalf("asked %v, want only %s (%+v)", asked, want, res)
 	}
 }
 

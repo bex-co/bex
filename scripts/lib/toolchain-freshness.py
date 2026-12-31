@@ -207,6 +207,9 @@ def validate(path: Path) -> dict:
                 fail(f"{image['id']}: listed file {rel} does not exist")
             if digest not in file_digests(target):
                 fail(f"{image['id']}: digest {digest} missing from {rel}")
+            for name in COPY_RE.findall(target.read_text(encoding="utf-8")):
+                if name.endswith(digest) and name != copy_of(image["committed"]):
+                    fail(f"{image['id']}: {rel} names {name}; its copy is {copy_of(image['committed'])}")
     uncovered: list[str] = []
     for rel in pin_sites():
         target = root / rel
@@ -495,9 +498,10 @@ def line_version_mismatches(images: list[dict], fields: dict[str, dict[str, str 
 
 
 # native-images.json holds what the operator reads of each runtime image the
-# inventory pins: the environment and the build history of its linux/amd64
-# config. The images are pinned by digest, so neither ever changes, and a
-# customer's build asks no registry for them (w8-routine/m1004). go-apply and
+# inventory pins, the environment and the build history of its linux/amd64
+# config, and the copy a build pulls (copy_of). The images are pinned by digest,
+# so none of it ever changes, and a customer's build asks no registry for it
+# (w8-routine/m1004). go-apply and
 # rust-apply move their image's entry with its pin; native-images writes the
 # entry of any other new pin, and TestReviewedImagesShipTheirMetadata names it.
 NATIVE_IMAGES = "native-images.json"
@@ -524,11 +528,20 @@ def native_image(image: str) -> dict:
     env = (document.get("config") or {}).get("Env")
     if not env:
         raise RuntimeError(f"{image}: no linux/amd64 config with an environment")
-    return {"image": image, "env": env, "history": [step.get("created_by", "") for step in document.get("history") or []]}
+    return {"image": image, "copy": copy_of(image), "env": env,
+            "history": [step.get("created_by", "") for step in document.get("history") or []]}
 
 
 def read_native_images(path: Path) -> dict[str, dict]:
     return {entry["image"]: entry for entry in json.loads(path.read_text(encoding="utf-8"))} if path.is_file() else {}
+
+
+def add_native_images() -> None:
+    """native-images: the entries of new pins, once a build can pull their copies."""
+    images = pinned_native_images()
+    require_copies(sorted(images - set(read_native_images(native_images_path()))))
+    read = write_native_images(native_images_path(), images)
+    print(f"{NATIVE_IMAGES}: {len(read)} images read" + "".join(f"\n  {image}" for image in read))
 
 
 def write_native_images(path: Path, images: set[str]) -> list[str]:
@@ -558,6 +571,7 @@ def check_native_images() -> None:
 # one of this repository's own workflows'.
 COPIES = "ghcr.io/bex-co/bex-cnb-run"
 COPIED_KINDS = frozenset({"native-base", "helper"})
+COPY_RE = re.compile(re.escape(COPIES) + r":[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}")
 PINNED_IMAGE_RE = re.compile(r"[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9_][A-Za-z0-9._-]*@sha256:[a-f0-9]{64}")
 SKOPEO_SECONDS = 1800
 
@@ -576,6 +590,8 @@ def copy_of(image: str) -> str:
 
 def missing_copies(images: list[str]) -> list[str]:
     """The images whose copy nobody can pull without a credential, as a build does."""
+    if not images:
+        return []
     registry, repo, _ = parse_upstream(COPIES + ":latest")
     base, headers = f"https://{REGISTRY_API[registry]}/v2/{repo}/manifests", registry_headers(registry, repo)
 
@@ -603,21 +619,25 @@ def publish_copy(image: str) -> None:
     raise RuntimeError(f"{image}: no copy made")
 
 
+def require_copies(images: list[str]) -> None:
+    missing = missing_copies(images)
+    if missing:
+        fail("no copy that can be pulled without a credential, so no build can use the pin; run "
+             "`gh workflow run native-image-copies.yml -f image=<image>`:\n  " + "\n  ".join(missing))
+
+
 def copies(args: list[str]) -> None:
     """--check fails on a pin without a copy; --publish [image…] makes the missing ones."""
     images = args[1:] or copied_images(load_inventory(inventory_path(None)))
     for image in images:
         if not PINNED_IMAGE_RE.fullmatch(image):
             raise RuntimeError(f"{image!r} is not a Docker Hub image as name:tag@sha256:<digest>")
-    missing = missing_copies(images)
-    if args[0] == "--publish" and missing:
+    if args[0] == "--publish":
+        missing = missing_copies(images)
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(publish_copy, missing))
-        print("\n".join(copy_of(image) for image in missing))
-        missing = missing_copies(missing)
-    if missing:
-        fail("no copy that can be pulled without a credential, so no build can use the pin; run "
-             "`gh workflow run native-image-copies.yml -f image=<image>`:\n  " + "\n  ".join(missing))
+        print("".join(copy_of(image) + "\n" for image in missing), end="")
+    require_copies(images)
     print(f"PASS: {len(images)} images have their copy")
 
 
@@ -1189,8 +1209,7 @@ def main(argv: list[str]) -> None:
                 check_native_images()
                 print(f"PASS: {NATIVE_IMAGES}")
             else:
-                read = write_native_images(native_images_path(), pinned_native_images())
-                print(f"{NATIVE_IMAGES}: {len(read)} images read" + "".join(f"\n  {image}" for image in read))
+                add_native_images()
         except (OSError, RuntimeError, KeyError, TypeError, ValueError) as err:
             fail(f"{cmd}: {err}")
         return

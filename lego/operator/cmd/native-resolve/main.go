@@ -78,7 +78,8 @@ func main() {
 	quietDefaultNode := os.Getenv(build.NativeQuietDefaultNodeEnv) == "1"
 	var narration, pip strings.Builder
 	packed := packSource(os.Getenv(build.NativeSourceEnv), build.NativeSourceArchive)
-	code := run(ctx, exact, created, time.Now(), os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
+	code := run(ctx, exact, created, time.Now(),
+		os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
 		"/native/render-env", "/native/Dockerfile", os.Getenv(build.NativeBuildCommandEnv), quietDefaultNode,
 		&narration, &pip, os.Stderr)
 	// Last, on the Dockerfile the resolver rewrote.
@@ -111,10 +112,14 @@ func packSource(dir, archive string) <-chan error {
 // run writes the narration to stdout, and a static site's Python, Poetry and
 // uv lines to pip (build.NarrateNativeChoices). exact resolves a service's
 // exact pinned version to an official image (w8/175).
-func run(ctx context.Context, exact build.ExactImageResolver, created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerfile, buildCommand string,
+func run(ctx context.Context, exact build.ExactImageResolver, created, now time.Time,
+	runtime, sourceDir, projectDir, bundle, dockerfile, buildCommand string,
 	quietDefaultNode bool, stdout, pip, stderr io.Writer) int {
 	choices, err := build.ResolveNativeBuildExact(ctx, exact, created, runtime,
 		bundle, dockerfile, sourceDir, buildCommand)
+	if err == nil {
+		err = build.PullNativeImagesFromCopies(dockerfile)
+	}
 	var unsupported *build.UnsupportedVersionError
 	var limited *build.RateLimitedError
 	switch {

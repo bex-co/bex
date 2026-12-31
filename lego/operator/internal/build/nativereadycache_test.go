@@ -83,7 +83,7 @@ func (p *servicePods) build(o Options, copied func(root string), env ...string) 
 
 // holds is a node's copy that holds toolchains.
 func (p *servicePods) holds(toolchains ...string) func(string) {
-	return func(root string) { writeReadyCopy(p.t, root, defaultBuildkitImage, toolchains...) }
+	return func(root string) { writeReadyCopy(p.t, root, readyBuildkit, toolchains...) }
 }
 
 // stores says what the store has of the service's layers: "whole" for a layout

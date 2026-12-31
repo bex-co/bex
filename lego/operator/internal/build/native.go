@@ -156,7 +156,7 @@ func nativeFileMounts(o Options) (mounts, assemble string) {
 // would exfiltrate every tenant build secret. The tag is kept readable for
 // humans; the digest is the 1.37.0 multi-arch OCI index.
 const (
-	nativePreparerImage = "busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+	nativePreparerImage = "ghcr.io/bex-co/bex-cnb-run:busybox-1.37.0-5b0da975d434@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
 	nativeNodeRuntime   = "node"
 	nativePythonRuntime = "python"
 	nativeRubyRuntime   = "ruby"
@@ -512,6 +512,12 @@ const nativeOneStream = "exec 2>&1\n"
 // BEX_NATIVE_ prefix is refused as a user name, so carriers cannot collide.
 const nativeLiteralEnvPrefix = "BEX_NATIVE_LITERAL_"
 
+// nativeDockerfileFrontend is docker/dockerfile:1.7, bex's copy of it by
+// digest: the frontend every generated Dockerfile is read with. BuildKit asks a
+// registry for it before anything else in the file, and used to look its tag up
+// on Docker Hub in every build (w8-routine/m1004).
+const nativeDockerfileFrontend = "ghcr.io/bex-co/bex-cnb-run:docker-dockerfile-1.7-a57df69d0ea8@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e"
+
 func nativeDockerfile(o Options) string {
 	fileMounts, assembleFiles := nativeFileMounts(o)
 	// The decoder is resolved once, under the image's PATH, into a function a
@@ -536,7 +542,7 @@ done < ` + nativeEnvSecretPath + "\n" + nativeOIDCExports(o) + nativeLockedBundl
 	if carried {
 		from += nativeStaticBuildAlias
 	}
-	base := fmt.Sprintf(`# syntax=docker/dockerfile:1.7
+	base := fmt.Sprintf(`# syntax=`+nativeDockerfileFrontend+`
 FROM %s
 %s%sCOPY <<'%s' %s
 %s%s

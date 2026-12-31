@@ -126,6 +126,17 @@
       ]
     },
     {
+      "id": "native-dockerfile-frontend",
+      "kind": "helper",
+      "upstream": "docker.io/docker/dockerfile:1.7",
+      "committed": "docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e",
+      "resolved_at": "2026-12-31T20:30:00Z",
+      "source": "Docker Hub docker/dockerfile:1.7 multi-arch index (1.7.1), the digest the tag had on 2026-12-31, when every native build still looked it up (w8-routine/m1004): the frontend BuildKit reads the generated Dockerfile with",
+      "files": [
+        "lego/operator/internal/build/native.go"
+      ]
+    },
+    {
       "id": "native-elixir",
       "kind": "native-base",
       "upstream": "docker.io/library/elixir:1.18",

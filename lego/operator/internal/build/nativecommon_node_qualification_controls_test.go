@@ -408,8 +408,12 @@ func TestCommonNodeDonorMatchesDatedPrimaryRecipe(t *testing.T) {
 	executed, overlay, err := commonNodeQualificationRecipe(string(canonical), node)
 	must(t, err)
 	const admitted = "bfb69e89663dca857603313450eda728baaa89e1215d517bb84be1f800e9690e"
-	if overlay || executed != string(canonical) || fmt.Sprintf("%x", sha256.Sum256(canonical)) != admitted {
-		t.Fatalf("donor branch changed the admitted primary canonical recipe (sha256 %x) or acquired an overlay (%v)", sha256.Sum256(canonical), overlay)
+	// The recipe was admitted under Docker Hub's names. bex's copies have the
+	// same digests (w8-routine/m1004), so only the names are set back.
+	asAdmitted := strings.NewReplacer(nativeDockerfileFrontend, "docker/dockerfile:1.7", nativeFFmpegImage, upstreamOfCopy(nativeFFmpegImage),
+		nativePreparerImage, upstreamOfCopy(nativePreparerImage)).Replace(string(canonical))
+	if sum := fmt.Sprintf("%x", sha256.Sum256([]byte(asAdmitted))); overlay || executed != string(canonical) || sum != admitted {
+		t.Fatalf("donor branch changed the admitted primary canonical recipe (sha256 %s) or acquired an overlay (%v)", sum, overlay)
 	}
 	for _, asked := range fake.asked {
 		if strings.HasPrefix(asked, "node source ") {

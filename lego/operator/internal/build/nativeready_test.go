@@ -256,6 +256,7 @@ func TestTheReadyCopyHoldsTheToolchainARealBuildRuns(t *testing.T) {
 			if _, err := ResolveNativeBuildExact(context.Background(), readyExact(), service.created, nativeRuntime(service.o), bundle, dockerfile, source, service.o.BuildCommand); err != nil {
 				t.Fatal(err)
 			}
+			must(t, PullNativeImagesFromCopies(dockerfile))
 			resolved, err := os.ReadFile(dockerfile)
 			if err != nil {
 				t.Fatal(err)
@@ -298,6 +299,11 @@ func copyServes(t *testing.T, dockerfile, held string) bool {
 	return !slices.ContainsFunc(r.calls(), func(c string) bool { return callTarget(c) == "cache" })
 }
 
+// readyBuildkit is the builds' BuildKit as a ready copy names it: production's
+// operator accepts a copy made from newer source, and a newer one a copy made
+// before builds ran bex's own copy of BuildKit (w8-routine/m1004).
+var readyBuildkit = upstreamOfCopy(defaultBuildkitImage)
+
 // A runtime pin that moves, an official image rebuilt under an exact
 // release's tag and a new BuildKit each change the key, so the copy is made
 // again with nothing else to edit. The same inputs keep it.
@@ -336,7 +342,7 @@ func TestTheReadyCopysKeyFollowsThePins(t *testing.T) {
 	if files, err := NativeReadyFiles(context.Background(), unreachable, renderNodeDefault20261221.Add(time.Hour)); err == nil {
 		t.Errorf("a registry that refused its reads still gave key %s", files["key"])
 	}
-	if files["buildkit-image"] != defaultBuildkitImage+"\n" || files["seed"] != nativeReadySeed {
+	if !strings.HasPrefix(readyBuildkit, "moby/buildkit:v") || files["buildkit-image"] != readyBuildkit+"\n" || files["seed"] != nativeReadySeed {
 		t.Error("the copy is made with another BuildKit or checked with another seed than the builds'")
 	}
 }
@@ -366,7 +372,7 @@ func TestANativeBuildReachesItsCommandWithinItsBudget(t *testing.T) {
 			name     string
 			buildkit string // whose copy the node holds, "" for none
 			ready    bool
-		}{{"with the copy", defaultBuildkitImage, true}, {"without it", "", false}, {"with another BuildKit's", "moby/buildkit:v0.1.0@sha256:01", false}} {
+		}{{"with the copy", readyBuildkit, true}, {"without it", "", false}, {"with another BuildKit's", "moby/buildkit:v0.1.0@sha256:01", false}} {
 			t.Run(shape.name+"/"+copied.name, func(t *testing.T) {
 				bothOrders(t, func(t *testing.T, p *servicePods) {
 					p.narration = nodeNarration(t)

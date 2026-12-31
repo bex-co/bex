@@ -71,8 +71,8 @@ const (
 // node, and its default process sandbox keeps Dockerfile RUN processes out of
 // the daemon's PID namespace.
 const (
-	defaultBuildkitImage = "moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f"
-	defaultGitImage      = "alpine/git:v2.52.0@sha256:4a0e72d49596a1f5d3701aeedafdadc5c0da4062be4657c7bdc4017387f591cc"
+	defaultBuildkitImage = "ghcr.io/bex-co/bex-cnb-run:moby-buildkit-v0.30.0-0168606be231@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f"
+	defaultGitImage      = "ghcr.io/bex-co/bex-cnb-run:alpine-git-v2.52.0-4a0e72d49596@sha256:4a0e72d49596a1f5d3701aeedafdadc5c0da4062be4657c7bdc4017387f591cc"
 	// The digest is the OCI IMAGE INDEX quay.io actually stores for v1.22.2.
 	// The previous pin (sha256:c7d3c512…) 404s by digest: quay converts an index
 	// to a Docker manifest list on the fly when a client asks for that media

@@ -22,7 +22,7 @@ package build
 // libvpx, x264 and the rest compiled in), so they need no library closure and
 // run unchanged on every reviewed toolchain base; the pin is a multi-arch
 // index (linux/amd64 + linux/arm64), inventoried in toolchain-freshness.json.
-const nativeFFmpegImage = "mwader/static-ffmpeg:9.0.2-1@sha256:f5d100184884eb3e82b0eb14bb5ebf98da99826ac824989720297fb9ef21c822"
+const nativeFFmpegImage = "ghcr.io/bex-co/bex-cnb-run:mwader-static-ffmpeg-9.0.2-1-f5d100184884@sha256:f5d100184884eb3e82b0eb14bb5ebf98da99826ac824989720297fb9ef21c822"
 
 // nativeMediaTools is the generated step that puts ffmpeg and ffprobe on the
 // image PATH before the source and the authored build, so the build, the

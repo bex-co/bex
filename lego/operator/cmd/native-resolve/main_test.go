@@ -20,11 +20,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,6 +78,15 @@ func (stubExact) ImageMetadata(_ context.Context, image string) (env, history []
 		[]string{"# debian.sh --arch 'amd64' out/ 'bookworm' '@1749513600'"}, nil
 }
 
+// runStub is run with a registry that has every tag (stubExact).
+func runStub(t *testing.T, now time.Time,
+	runtime, sourceDir, projectDir, bundle, dockerfile, buildCommand string,
+	quietDefaultNode bool, stdout, pip, stderr io.Writer) int {
+	t.Helper()
+	return run(t.Context(), stubExact{}, time.Time{}, now, runtime, sourceDir, projectDir,
+		bundle, dockerfile, buildCommand, quietDefaultNode, stdout, pip, stderr)
+}
+
 // limitedExact is a Docker Hub that still refuses when the build's wait is over.
 type limitedExact struct{ stubExact }
 
@@ -86,14 +100,72 @@ func (limitedExact) ResolveTag(_ context.Context, repo, tag string) (string, boo
 func TestRunEndsTheBuildOnDockerHubsLimit(t *testing.T) {
 	dir := t.TempDir()
 	bundle, dockerfile := filepath.Join(dir, "render-env"), filepath.Join(dir, "Dockerfile")
-	if err := os.WriteFile(bundle, []byte("NODE_VERSION="+base64.StdEncoding.EncodeToString([]byte("25.8.1"))+"\n"), 0o600); err != nil {
+	pinned := "NODE_VERSION=" + base64.StdEncoding.EncodeToString([]byte("25.8.1")) + "\n"
+	if err := os.WriteFile(bundle, []byte(pinned), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	code := run(t.Context(), limitedExact{}, time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
-		false, &out, io.Discard, &errOut)
-	if want := "==> Docker Hub still rate-limits the read of node:25.8.1-bookworm (HTTP 429)\n"; code != build.ExitWaited || errOut.String() != want || out.Len() != 0 {
-		t.Fatalf("exit %d, stderr %q, stdout %q; want exit %d and %q", code, errOut.String(), out.String(), build.ExitWaited, want)
+	code := run(t.Context(), limitedExact{}, time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir,
+		bundle, dockerfile, "", false, &out, io.Discard, &errOut)
+	const want = "==> Docker Hub still rate-limits the read of node:25.8.1-bookworm (HTTP 429)\n"
+	if code != build.ExitWaited || errOut.String() != want || out.Len() != 0 {
+		t.Fatalf("exit %d, stderr %q, stdout %q; want exit %d and %q", code, &errOut, &out, build.ExitWaited, want)
+	}
+}
+
+// The whole phase, as the binary runs it, for a service with no version setting
+// and Docker Hub refusing everything: it asks for nothing, and nothing in the
+// Dockerfile is left there for BuildKit (w8-routine/m1004). The build package
+// walks every date of every default table.
+func TestRunNeedsNothingOfDockerHubForADefaultRuntime(t *testing.T) {
+	var asked atomic.Int32
+	hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer hub.Close()
+	exact := &build.DockerHubResolver{Client: hub.Client(),
+		AuthURL: hub.URL, RegistryURL: hub.URL, HubURL: hub.URL, NodeDistURL: hub.URL}
+	held, err := os.ReadFile("../../internal/build/native-images.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulled := regexp.MustCompile(`(?m)(?:^FROM |from=)(\S+@sha256:\S+)`)
+	day := func(month time.Month, day int) time.Time { return time.Date(2026, month, day, 0, 0, 0, 0, time.UTC) }
+	for runtime, image := range map[string]string{ // the line the preparer's Dockerfile starts from
+		"node": "node:24-bookworm", "python": "python:3.13-bookworm", "ruby": "ruby:3.4-bookworm",
+		"go": "golang:1.27-bookworm", "rust": "rust:1-bookworm", "elixir": "elixir:1.18",
+	} {
+		from := regexp.MustCompile(regexp.QuoteMeta(image) + `@sha256:[0-9a-f]{64}`).FindString(string(held))
+		for _, created := range []time.Time{day(time.June, 5), day(time.October, 25), day(time.December, 31)} {
+			dir := t.TempDir()
+			bundle, dockerfile := filepath.Join(dir, "render-env"), filepath.Join(dir, "Dockerfile")
+			prepared := "# syntax=x\nFROM " + from + "\nCOPY . .\n"
+			if err := errors.Join(os.WriteFile(bundle, nil, 0o600),
+				os.WriteFile(dockerfile, []byte(prepared), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			code := run(t.Context(), exact, created, created, runtime, dir, build.NativeWorkdir, bundle, dockerfile, "",
+				false, &out, io.Discard, &errOut)
+			if code != 0 || asked.Load() != 0 {
+				t.Fatalf("%s created %s: exit %d after %d requests: %s%s",
+					runtime, created.Format(time.DateOnly), code, asked.Load(), &out, &errOut)
+			}
+			resolved, err := os.ReadFile(dockerfile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			images := pulled.FindAllStringSubmatch(string(resolved), -1)
+			if len(images) == 0 {
+				t.Errorf("%s: no image in\n%s", runtime, resolved)
+			}
+			for _, m := range images {
+				if !strings.HasPrefix(m[1], "ghcr.io/") {
+					t.Errorf("%s created %s: BuildKit pulls %s", runtime, created.Format(time.DateOnly), m[1])
+				}
+			}
+		}
 	}
 }
 
@@ -117,7 +189,7 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 
 	write("3.11.9")
 	var out, errOut bytes.Buffer
-	if code := run(t.Context(), stubExact{}, time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile, "",
+	if code := runStub(t, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile, "",
 		false, &out, io.Discard, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
@@ -134,7 +206,7 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 	write("2.7.18")
 	out.Reset()
 	errOut.Reset()
-	code := run(t.Context(), stubExact{}, time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile, "",
+	code := runStub(t, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile, "",
 		false, &out, io.Discard, &errOut)
 	if code != build.ExitTenantError {
 		t.Fatalf("unsupported exit = %d, want ExitTenantError", code)
@@ -175,7 +247,7 @@ func TestRunReadsAStaticSitesBuildCommand(t *testing.T) {
 			}
 		}
 		var out, pip, errOut bytes.Buffer
-		if code := run(t.Context(), stubExact{}, time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, command,
+		if code := runStub(t, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, command,
 			false, &out, &pip, &errOut); code != 0 {
 			t.Fatalf("%q: exit %d: %s", command, code, errOut.String())
 		}
@@ -205,7 +277,7 @@ func TestRunNarratesAnOptedInBun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	code := run(t.Context(), stubExact{}, time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
+	code := runStub(t, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
 		false, &out, io.Discard, &errOut)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
@@ -234,7 +306,7 @@ func TestRunNamesAVersionFileUnderTheProjectDir(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	projectDir := build.NativeWorkdir + "/apps/web"
-	if code := run(t.Context(), stubExact{}, time.Time{}, time.Time{}, "node", dir, projectDir, bundle, dockerfile, "",
+	if code := runStub(t, time.Time{}, "node", dir, projectDir, bundle, dockerfile, "",
 		false, &out, io.Discard, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
@@ -262,7 +334,7 @@ func TestRunEchoesANodeRangeBeforeItsVersion(t *testing.T) {
 		}
 	}
 	var out, errOut bytes.Buffer
-	code := run(t.Context(), stubExact{}, time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
+	code := runStub(t, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
 		false, &out, io.Discard, &errOut)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
@@ -312,7 +384,7 @@ func TestRunWarnsOfANodeReleasePastItsEndOfLife(t *testing.T) {
 				}
 			}
 			var out, errOut bytes.Buffer
-			if code := run(t.Context(), stubExact{}, time.Time{}, built, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
+			if code := runStub(t, built, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
 				false, &out, io.Discard, &errOut); code != 0 {
 				t.Fatalf("exit %d: %s", code, errOut.String())
 			}
@@ -407,7 +479,7 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 				}
 			}
 			var out, errOut bytes.Buffer
-			if code := run(t.Context(), stubExact{}, time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
+			if code := runStub(t, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, "",
 				tc.quiet, &out, io.Discard, &errOut); code != 0 {
 				t.Fatalf("exit %d: %s", code, errOut.String())
 			}

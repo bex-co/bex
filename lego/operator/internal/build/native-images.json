@@ -1,6 +1,7 @@
 [
   {
     "image": "elixir:1.17@sha256:230d6d952c8fbae32161c5306f1bb4b20114ead71a2eefef48d27c14665c653a",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.17-230d6d952c8f@sha256:230d6d952c8fbae32161c5306f1bb4b20114ead71a2eefef48d27c14665c653a",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "OTP_VERSION=27.3.4.21",
@@ -28,6 +29,7 @@
   },
   {
     "image": "elixir:1.18@sha256:655f4e816c97653eba05f9f87b66c004ea55819854d4924c86bfc5236199cb5e",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.18-655f4e816c97@sha256:655f4e816c97653eba05f9f87b66c004ea55819854d4924c86bfc5236199cb5e",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "OTP_VERSION=28.5.0.11",
@@ -55,6 +57,7 @@
   },
   {
     "image": "elixir:1.19@sha256:e251147697977aba16f633a32c46f9b34c9f473d583c5ba16ee926b77520f1f5",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.19-e25114769797@sha256:e251147697977aba16f633a32c46f9b34c9f473d583c5ba16ee926b77520f1f5",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "OTP_VERSION=28.5.0.11",
@@ -82,6 +85,7 @@
   },
   {
     "image": "elixir:1.20@sha256:236299437b11381a951b01fb245507e3cd183e387b06096184aef3ded823b854",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20-236299437b11@sha256:236299437b11381a951b01fb245507e3cd183e387b06096184aef3ded823b854",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "OTP_VERSION=29.2.1",
@@ -109,6 +113,7 @@
   },
   {
     "image": "erlang:28.0.2.0@sha256:bf9213a78489130ebb37e2553a77bfaaa1d40eddfe4510889c3c8efefadeb8f3",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:erlang-28.0.2.0-bf9213a78489@sha256:bf9213a78489130ebb37e2553a77bfaaa1d40eddfe4510889c3c8efefadeb8f3",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "OTP_VERSION=28.0.2",
@@ -131,6 +136,7 @@
   },
   {
     "image": "golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:golang-1.27-bookworm-d545147393d9@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e",
     "env": [
       "PATH=/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "GOLANG_VERSION=1.27.5",
@@ -153,6 +159,7 @@
   },
   {
     "image": "hexpm/elixir:1.18.4-erlang-28.0.2-debian-trixie-20260610@sha256:72349e8bd3937d66caa265e774d06e464d27cc2de484f549065fb2abac4c9f73",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:hexpm-elixir-1.18.4-erlang-28.0.2-debian-trixie-20260610-72349e8bd393@sha256:72349e8bd3937d66caa265e774d06e464d27cc2de484f549065fb2abac4c9f73",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8"
@@ -167,6 +174,7 @@
   },
   {
     "image": "hexpm/erlang:28.5.0.11-debian-bookworm-20261218@sha256:2fe287ed775b9c7b3f00a4b6a6ac3ee4f0f41e4cc607f94d8aac2e88fe69fa3b",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:hexpm-erlang-28.5.0.11-debian-bookworm-20261218-2fe287ed775b@sha256:2fe287ed775b9c7b3f00a4b6a6ac3ee4f0f41e4cc607f94d8aac2e88fe69fa3b",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8"
@@ -180,6 +188,7 @@
   },
   {
     "image": "hexpm/erlang:29.2.1-debian-bookworm-20261218@sha256:1cff2571a82356a33f7abc21f11948474a900751607666e94ed00aac2585b63f",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:hexpm-erlang-29.2.1-debian-bookworm-20261218-1cff2571a823@sha256:1cff2571a82356a33f7abc21f11948474a900751607666e94ed00aac2585b63f",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8"
@@ -193,6 +202,7 @@
   },
   {
     "image": "node:14-bullseye@sha256:c0bff0d29a742f40650d5f0305dd581351c10954e6cb6676fc96f47590b9666e",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-14-bullseye-c0bff0d29a74@sha256:c0bff0d29a742f40650d5f0305dd581351c10954e6cb6676fc96f47590b9666e",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=14.21.3",
@@ -217,6 +227,7 @@
   },
   {
     "image": "node:14.21.2-bullseye@sha256:cc748803fe49871926c433ae6aafbfd59b765eed6005dc0843b916eb74f67b12",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-14.21.2-bullseye-cc748803fe49@sha256:cc748803fe49871926c433ae6aafbfd59b765eed6005dc0843b916eb74f67b12",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=14.21.2",
@@ -241,6 +252,7 @@
   },
   {
     "image": "node:16-bookworm@sha256:73e677f85fbc56d22c817b4e5d7f72086c5343c0859f3bf8aaadab22aab29ce6",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-16-bookworm-73e677f85fbc@sha256:73e677f85fbc56d22c817b4e5d7f72086c5343c0859f3bf8aaadab22aab29ce6",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=16.20.2",
@@ -264,6 +276,7 @@
   },
   {
     "image": "node:18-bookworm@sha256:c6ae79e38498325db67193d391e6ec1d224d96c693a8a4d943498556716d3783",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-18-bookworm-c6ae79e38498@sha256:c6ae79e38498325db67193d391e6ec1d224d96c693a8a4d943498556716d3783",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=18.20.8",
@@ -286,6 +299,7 @@
   },
   {
     "image": "node:20-bookworm@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28bac7d1c01c9ba5",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-20-bookworm-8f693eaa7e0a@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28bac7d1c01c9ba5",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=20.20.2",
@@ -308,6 +322,7 @@
   },
   {
     "image": "node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-22-bookworm-9e8b1147e80a@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=22.24.0",
@@ -330,6 +345,7 @@
   },
   {
     "image": "node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-24-bookworm-94e2ee3f505e@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=24.24.0",
@@ -352,6 +368,7 @@
   },
   {
     "image": "node:24.14.1-bookworm@sha256:80fc934952c8f1b2b4d39907af7211f8a9fff1a4c2cf673fb49099292c251cec",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-24.14.1-bookworm-80fc934952c8@sha256:80fc934952c8f1b2b4d39907af7211f8a9fff1a4c2cf673fb49099292c251cec",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=24.14.1",
@@ -374,6 +391,7 @@
   },
   {
     "image": "node:24.21.0-bookworm@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-24.21.0-bookworm-3d27e5c11e57@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=24.21.0",
@@ -396,6 +414,7 @@
   },
   {
     "image": "node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-24.22.1-bookworm-d862bb5d082c@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=24.22.1",
@@ -418,6 +437,7 @@
   },
   {
     "image": "node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:node-26-bookworm-46b1474ea201@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "NODE_VERSION=26.15.1"
@@ -437,6 +457,7 @@
   },
   {
     "image": "oven/bun:1.1.0@sha256:5707c7133c2aed32f30c8c2ba08d11a3b7c10609209c34e2b5f634a2da327886",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.1.0-5707c7133c2a@sha256:5707c7133c2aed32f30c8c2ba08d11a3b7c10609209c34e2b5f634a2da327886",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0"
@@ -456,6 +477,7 @@
   },
   {
     "image": "oven/bun:1.2.20@sha256:78f46b81b82d767ee8d729411f6f95089a403c21f17c20a5789df00263d7c5b5",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.2.20-78f46b81b82d@sha256:78f46b81b82d767ee8d729411f6f95089a403c21f17c20a5789df00263d7c5b5",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin",
       "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0",
@@ -479,6 +501,7 @@
   },
   {
     "image": "oven/bun:1.2@sha256:6ebf306367da43ad75c4d5119563e24de9b66372929ad4fa31546be053a16f74",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.2-6ebf306367da@sha256:6ebf306367da43ad75c4d5119563e24de9b66372929ad4fa31546be053a16f74",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin",
       "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0",
@@ -502,6 +525,7 @@
   },
   {
     "image": "oven/bun:1.3.4@sha256:7608db4aeb44f1fe8169cc8ec7055376b3013557b106407ccf092b00e426407d",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.3.4-7608db4aeb44@sha256:7608db4aeb44f1fe8169cc8ec7055376b3013557b106407ccf092b00e426407d",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin",
       "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0",
@@ -525,6 +549,7 @@
   },
   {
     "image": "oven/bun:1.3@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.3-e10577f0db68@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin",
       "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0",
@@ -548,6 +573,7 @@
   },
   {
     "image": "oven/bun:1.4.2@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.4.2-9114c058aeae@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin",
       "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0",
@@ -572,6 +598,7 @@
   },
   {
     "image": "oven/bun:1.4.3@sha256:ec06c3b6cea04192ae6770c434f668ca41d343ad19fa6472216c7b48be39c598",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.4.3-ec06c3b6cea0@sha256:ec06c3b6cea04192ae6770c434f668ca41d343ad19fa6472216c7b48be39c598",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin",
       "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0",
@@ -596,6 +623,7 @@
   },
   {
     "image": "oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.4.4-1d22548f177f@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin",
       "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0",
@@ -620,6 +648,7 @@
   },
   {
     "image": "oven/bun:1.4@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.4-3aa040e5445e@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin",
       "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0",
@@ -644,6 +673,7 @@
   },
   {
     "image": "oven/bun:1.5@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:oven-bun-1.5-01967713f116@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8",
     "env": [
       "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bun-node-fallback-bin",
       "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0",
@@ -668,6 +698,7 @@
   },
   {
     "image": "python:3.10-bookworm@sha256:f72a86806f92fe13a49f49aeca1db0b19ea5cf4a0470b842a01b0e14314945b8",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.10-bookworm-f72a86806f92@sha256:f72a86806f92fe13a49f49aeca1db0b19ea5cf4a0470b842a01b0e14314945b8",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -693,6 +724,7 @@
   },
   {
     "image": "python:3.11-bookworm@sha256:59ce5371bb6eb927616f5882ac7a38a9230df547ef128c25f2e52327c2639fc6",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.11-bookworm-59ce5371bb6e@sha256:59ce5371bb6eb927616f5882ac7a38a9230df547ef128c25f2e52327c2639fc6",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -718,6 +750,7 @@
   },
   {
     "image": "python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.12-bookworm-1881c05f01b2@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -743,6 +776,7 @@
   },
   {
     "image": "python:3.13-bookworm@sha256:13fd93ea124518ab0c504b2eabd13e11d22706a958c82c0091b0399f22c2f82f",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.13-bookworm-13fd93ea1245@sha256:13fd93ea124518ab0c504b2eabd13e11d22706a958c82c0091b0399f22c2f82f",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -768,6 +802,7 @@
   },
   {
     "image": "python:3.14-bookworm@sha256:e49d39abd1c4bea92dcd5ef3fc2d7af4428bddae392507ab0e9fcca47dbe50d4",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.14-bookworm-e49d39abd1c4@sha256:e49d39abd1c4bea92dcd5ef3fc2d7af4428bddae392507ab0e9fcca47dbe50d4",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -791,6 +826,7 @@
   },
   {
     "image": "python:3.14.10-bookworm@sha256:13a57226943464d23f343a209504f1c2771d497f23b3306c3eda85ec214ac9ca",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.14.10-bookworm-13a572269434@sha256:13a57226943464d23f343a209504f1c2771d497f23b3306c3eda85ec214ac9ca",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -814,6 +850,7 @@
   },
   {
     "image": "python:3.14.3-bookworm@sha256:084a6aca614be8c886f856f671010adeb3658b1bf64b76bbcb81eeca28bf46e0",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.14.3-bookworm-084a6aca614b@sha256:084a6aca614be8c886f856f671010adeb3658b1bf64b76bbcb81eeca28bf46e0",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "PYTHON_VERSION=3.14.3",
@@ -835,6 +872,7 @@
   },
   {
     "image": "python:3.14.8-bookworm@sha256:d971782704801eedcce987f5a3aa473500e255094e86400e2078a74652973b74",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.14.8-bookworm-d97178270480@sha256:d971782704801eedcce987f5a3aa473500e255094e86400e2078a74652973b74",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "PYTHON_VERSION=3.14.8",
@@ -856,6 +894,7 @@
   },
   {
     "image": "python:3.15-bookworm@sha256:24821a1f4b9c4e486aa3f4229dee2c509587aa71e52141ed8bb7aca96f83ab14",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.15-bookworm-24821a1f4b9c@sha256:24821a1f4b9c4e486aa3f4229dee2c509587aa71e52141ed8bb7aca96f83ab14",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -879,6 +918,7 @@
   },
   {
     "image": "python:3.7-bullseye@sha256:f36f6fe9ddb2622aab9803944cbe7e2bc50be75d624a081f7895e60e7c6b7f0a",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.7-bullseye-f36f6fe9ddb2@sha256:f36f6fe9ddb2622aab9803944cbe7e2bc50be75d624a081f7895e60e7c6b7f0a",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -912,6 +952,7 @@
   },
   {
     "image": "python:3.8-bookworm@sha256:d411270700143fa2683cc8264d9fa5d3279fd3b6afff62ae81ea2f9d070e390c",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.8-bookworm-d41127070014@sha256:d411270700143fa2683cc8264d9fa5d3279fd3b6afff62ae81ea2f9d070e390c",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -936,6 +977,7 @@
   },
   {
     "image": "python:3.9-bookworm@sha256:ff12c273af1e1814efcd8dfdefe16a70a4d901afe94dce721ffed8a34176f285",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:python-3.9-bookworm-ff12c273af1e@sha256:ff12c273af1e1814efcd8dfdefe16a70a4d901afe94dce721ffed8a34176f285",
     "env": [
       "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -961,6 +1003,7 @@
   },
   {
     "image": "ruby:3.0-bullseye@sha256:dcb8a8a6ee981f949da505cb9f4f15cde696e7bcb088955bc1f92f23a4cd7a72",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:ruby-3.0-bullseye-dcb8a8a6ee98@sha256:dcb8a8a6ee981f949da505cb9f4f15cde696e7bcb088955bc1f92f23a4cd7a72",
     "env": [
       "PATH=/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -992,6 +1035,7 @@
   },
   {
     "image": "ruby:3.1-bookworm@sha256:91627f55e8969006aab67d15c92fb930500ff73948803da1330b8a853fecebb5",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:ruby-3.1-bookworm-91627f55e896@sha256:91627f55e8969006aab67d15c92fb930500ff73948803da1330b8a853fecebb5",
     "env": [
       "PATH=/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -1022,6 +1066,7 @@
   },
   {
     "image": "ruby:3.2-bookworm@sha256:bf13a46a498fb4055d0e52495c351a2648c8bc8d41b473ee3f734041a74c7f56",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:ruby-3.2-bookworm-bf13a46a498f@sha256:bf13a46a498fb4055d0e52495c351a2648c8bc8d41b473ee3f734041a74c7f56",
     "env": [
       "PATH=/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -1052,6 +1097,7 @@
   },
   {
     "image": "ruby:3.3-bookworm@sha256:20ffbb0a184b19ac2023651efbe8e838240a49339645fe7666fade23d644ae89",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:ruby-3.3-bookworm-20ffbb0a184b@sha256:20ffbb0a184b19ac2023651efbe8e838240a49339645fe7666fade23d644ae89",
     "env": [
       "PATH=/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -1082,6 +1128,7 @@
   },
   {
     "image": "ruby:3.4-bookworm@sha256:be3c89fc9dc7303d785963dee26b0ce14a871bd5e935b97574e7c28e0cdc69b8",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:ruby-3.4-bookworm-be3c89fc9dc7@sha256:be3c89fc9dc7303d785963dee26b0ce14a871bd5e935b97574e7c28e0cdc69b8",
     "env": [
       "PATH=/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -1112,6 +1159,7 @@
   },
   {
     "image": "ruby:3.4.12-bookworm@sha256:d7c312a48736dd291d7ce043c847f04dfde9bdf7334491ca6a545a4a184395be",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:ruby-3.4.12-bookworm-d7c312a48736@sha256:d7c312a48736dd291d7ce043c847f04dfde9bdf7334491ca6a545a4a184395be",
     "env": [
       "PATH=/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -1142,6 +1190,7 @@
   },
   {
     "image": "ruby:3.4.4-bookworm@sha256:f7ab76e2c36ab406ebc36aeba20624b26a8fae7c2998acabbe9662e2a73f00f3",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:ruby-3.4.4-bookworm-f7ab76e2c36a@sha256:f7ab76e2c36ab406ebc36aeba20624b26a8fae7c2998acabbe9662e2a73f00f3",
     "env": [
       "PATH=/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -1172,6 +1221,7 @@
   },
   {
     "image": "ruby:4.0-bookworm@sha256:24aa2a6ced93ea15c4aa8ac5b3da69b1858a89fddc8449c4e7e3c229e373aeae",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:ruby-4.0-bookworm-24aa2a6ced93@sha256:24aa2a6ced93ea15c4aa8ac5b3da69b1858a89fddc8449c4e7e3c229e373aeae",
     "env": [
       "PATH=/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -1202,6 +1252,7 @@
   },
   {
     "image": "ruby:4.1-bookworm@sha256:effdf217300f6c0425982d51ec3ff2c531f26c24904a6a28f0dc0d7eed03b697",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:ruby-4.1-bookworm-effdf217300f@sha256:effdf217300f6c0425982d51ec3ff2c531f26c24904a6a28f0dc0d7eed03b697",
     "env": [
       "PATH=/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "LANG=C.UTF-8",
@@ -1232,6 +1283,7 @@
   },
   {
     "image": "rust:1-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:rust-1-bookworm-2c873f08f668@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19",
     "env": [
       "PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       "RUSTUP_HOME=/usr/local/rustup",

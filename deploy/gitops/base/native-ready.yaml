@@ -68,7 +68,7 @@ spec:
         - name: hold
           # Any image every build node already has: this is the build's own
           # (= lego/operator/internal/build/build.go defaultBuildkitImage).
-          image: moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
+          image: ghcr.io/bex-co/bex-cnb-run:moby-buildkit-v0.30.0-0168606be231@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
           # A copy without its last file is not whole: the pod then fails, and
           # builds go on without it.
           command: ["/bin/sh", "-ec", "cat /native-ready/bex-ready; while true; do sleep 3600; done"]

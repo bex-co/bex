@@ -64,6 +64,15 @@ error: failed to solve: failed to load cache key: invalid response status 502`,
 		{"a helper image copied into the main stage", `#30 [stage-0 6/14] COPY --link --from=mwader/static-ffmpeg:9.0.2-1@sha256:f5d1 /ffmpeg /ffprobe /
 #30 ERROR: failed to copy: httpReadSeeker: failed open: unexpected status code https://registry-1.docker.io/v2/mwader/static-ffmpeg/blobs/sha256:aa: 429 Too Many Requests`,
 			PlatformFetch{Tool: "FFmpeg toolchain", Host: "docker.io", Status: "429"}},
+		{"bex's copy of a runtime image", `#30 [stage-0 6/14] COPY --link --from=` + copyOfImage(nativeToolchains[nativePythonRuntime].defaultImage()) + ` /usr/local/ /usr/local/
+#30 ERROR: failed to copy: unexpected status from GET request to https://ghcr.io/v2/bex-co/bex-cnb-run/blobs/sha256:aa: 502 Bad Gateway`,
+			PlatformFetch{Tool: "python toolchain", Host: "ghcr.io", Status: "502"}},
+		{"bex's copy of FFmpeg", `#6 [internal] load metadata for ` + nativeFFmpegImage + `
+#6 ERROR: 503 Service Unavailable`,
+			PlatformFetch{Tool: "FFmpeg toolchain", Host: "ghcr.io", Status: "503"}},
+		{"the Dockerfile's frontend", `#2 resolve image config for docker-image://` + nativeDockerfileFrontend + `
+#2 ERROR: 503 Service Unavailable`,
+			PlatformFetch{Tool: "Dockerfile frontend", Host: "ghcr.io", Status: "503"}},
 		{"the native base image", `#2 [internal] load metadata for docker.io/library/busybox:1.37.0@sha256:bdf5
 #2 ERROR: failed to resolve source metadata for docker.io/library/busybox:1.37.0: 500 Internal Server Error`,
 			PlatformFetch{Tool: "build helper image", Host: "docker.io", Status: "500"}},

@@ -249,7 +249,7 @@ func NativeRollbackRebase(ctx context.Context, opts RebaseNativeOptions) RebaseN
 	}
 
 	readExternal := func(imageRef string) (registry.ImageSource, registry.ImageDetail, error) {
-		host, repo, tag, digest, parsed := registry.ParseImageRef(imageRef)
+		host, repo, tag, digest, parsed := registry.ParseImageRef(copyOfImage(imageRef))
 		if !parsed {
 			return registry.ImageSource{}, registry.ImageDetail{}, fmt.Errorf("invalid base image ref %q", imageRef)
 		}

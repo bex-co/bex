@@ -68,7 +68,10 @@ const (
 	// scripts/lib/native_ready.py writes. Raise it in both when it changes.
 	nativeReadyFormat = "1"
 	// nativeReadyMarker says the copy is whole: "<format> <BuildKit image>
-	// <snapshots> <blobs>", the layer's last member.
+	// <snapshots> <blobs>", the layer's last member. BuildKit goes by its
+	// upstream name, as it did before builds ran bex's copy of it: the nodes hold
+	// a new ready copy hours before production's operator is as new, and one it
+	// does not accept would have its builds pull everything again.
 	nativeReadyMarker = nativeReadyMount + "/bex-ready"
 	// nativeReadyToolchains names the toolchains the copy holds whole, one
 	// nativeToolchainKey to a line. A copy made before there was such a list
@@ -142,7 +145,8 @@ func NativeReadyFiles(ctx context.Context, exact ExactImageResolver, now time.Ti
 	files, seen := map[string]string{}, map[string]bool{}
 	key := sha256.New()
 	// The list's name is in it, so a copy from before the list is made again.
-	_, _ = fmt.Fprintf(key, "%s\n%s\n%s\n", nativeReadyFormat, nativeReadyToolchains, defaultBuildkitImage)
+	buildkit := upstreamOfCopy(defaultBuildkitImage)
+	_, _ = fmt.Fprintf(key, "%s\n%s\n%s\n", nativeReadyFormat, nativeReadyToolchains, buildkit)
 	for _, shape := range nativeReadyShapes() {
 		prefix, err := shape.prefix(ctx, exact, now, filepath.Join(dir, shape.name))
 		if err != nil {
@@ -157,7 +161,7 @@ func NativeReadyFiles(ctx context.Context, exact ExactImageResolver, now time.Ti
 		_, _ = fmt.Fprintf(key, "%s %d\n%s", shape.name, len(prefix), prefix)
 	}
 	files["key"] = hex.EncodeToString(key.Sum(nil)) + "\n"
-	files["buildkit-image"] = defaultBuildkitImage + "\n"
+	files["buildkit-image"] = buildkit + "\n"
 	tools, ok := nativeToolchains[nativePythonRuntime].find(nativeReadyToolsPython)
 	if !ok {
 		return nil, fmt.Errorf("no reviewed Python %s image", nativeReadyToolsPython)
@@ -198,6 +202,9 @@ func (s nativeReadyShape) prefix(ctx context.Context, exact ExactImageResolver, 
 	}
 	if reads.err != nil {
 		return "", reads.err
+	}
+	if err := PullNativeImagesFromCopies(dockerfile); err != nil {
+		return "", err
 	}
 	resolved, err := os.ReadFile(dockerfile)
 	if err != nil {
@@ -293,7 +300,7 @@ func withNativeReady(o Options, buildkit *corev1.Container, volumes []corev1.Vol
 	if !o.nativeReady() {
 		return volumes
 	}
-	buildkit.Env = append(buildkit.Env, corev1.EnvVar{Name: "BEX_BUILDKIT_IMAGE", Value: buildkit.Image})
+	buildkit.Env = append(buildkit.Env, corev1.EnvVar{Name: "BEX_BUILDKIT_IMAGE", Value: upstreamOfCopy(buildkit.Image)})
 	buildkit.VolumeMounts = append(buildkit.VolumeMounts, corev1.VolumeMount{Name: NativeReadyVolume, MountPath: nativeReadyMount, ReadOnly: true})
 	return append(volumes, corev1.Volume{Name: NativeReadyVolume, VolumeSource: corev1.VolumeSource{
 		Image: &corev1.ImageVolumeSource{Reference: o.NativeReadyImage, PullPolicy: corev1.PullIfNotPresent},

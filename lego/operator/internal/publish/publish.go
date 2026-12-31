@@ -55,11 +55,11 @@ import (
 // DefaultAWSCLIImage is the S3 uploader image. Pinned < 2.23 because newer AWS
 // CLIs send CRC64 checksums that S3-compatibles (Wasabi/Hetzner) reject — the
 // same pin the etcd/OpenBao backup CronJobs use (docs/ADR011-etcd-backup-restore.md).
-const DefaultAWSCLIImage = "amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2"
+const DefaultAWSCLIImage = "ghcr.io/bex-co/bex-cnb-run:amazon-aws-cli-2.22.35-6977c83ae3dc@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2"
 
 // DefaultGitImage is the clone image the direct (no-Dockerfile) publish path
 // uses (w9/010) — pinned like every other platform-plane image.
-const DefaultGitImage = "alpine/git:v2.52.0@sha256:4a0e72d49596a1f5d3701aeedafdadc5c0da4062be4657c7bdc4017387f591cc"
+const DefaultGitImage = "ghcr.io/bex-co/bex-cnb-run:alpine-git-v2.52.0-4a0e72d49596@sha256:4a0e72d49596a1f5d3701aeedafdadc5c0da4062be4657c7bdc4017387f591cc"
 
 // publishTimeout bounds a single publish Job's wall-clock; the Job's own
 // activeDeadlineSeconds matches so a stuck upload is reaped, not left lingering.

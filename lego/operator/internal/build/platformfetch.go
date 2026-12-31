@@ -40,9 +40,12 @@ var (
 	// `------` block, the one a capped capture keeps when the progress header
 	// scrolled off: ` > [bex-hugo-amd64 1/1] ADD …:`.
 	buildkitSummaryHeader = regexp.MustCompile(`^ > \[([^\]]+)\] (.*?):?$`)
-	platformStage         = regexp.MustCompile(`^bex-([a-z0-9]+)`)
-	fetchImageStep        = regexp.MustCompile(`^(?:load metadata for |FROM |COPY (?:--\S+ )*--from=)(\S+/\S+)`)
-	fetchURL              = regexp.MustCompile(`https?://([^/\s]+)/(?:\S*/)?([^/\s]+)`)
+	// frontendStep is the step that resolves the Dockerfile's frontend, in the
+	// progress and in that block. It alone names no stage.
+	frontendStep   = regexp.MustCompile(`^(#[0-9]+ | > )(resolve image config for )`)
+	platformStage  = regexp.MustCompile(`^bex-([a-z0-9]+)`)
+	fetchImageStep = regexp.MustCompile(`^(?:load metadata for |resolve image config for docker-image://|FROM |COPY (?:--\S+ )*--from=)(\S+/\S+)`)
+	fetchURL       = regexp.MustCompile(`https?://([^/\s]+)/(?:\S*/)?([^/\s]+)`)
 	// The HTTP status of a failed fetch, as BuildKit's HTTP source
 	// (`invalid response status 504`) or a registry client (`… 503 Service
 	// Unavailable`) reports it.
@@ -69,6 +72,7 @@ var platformToolNames = map[string]string{
 	"cnb-run":       "native runtime image",
 	"static-ffmpeg": "FFmpeg toolchain",
 	"busybox":       "build helper image",
+	"dockerfile":    "Dockerfile frontend",
 }
 
 // PlatformFetch is a native build step that failed fetching something bex
@@ -90,6 +94,7 @@ func platformFetchFailure(transcript string) *PlatformFetch {
 	headers := map[string]string{}
 	var failed, header string
 	for l := range strings.SplitSeq(transcript, "\n") {
+		l = frontendStep.ReplaceAllString(l, "${1}[internal] $2")
 		if m := buildkitStepHeader.FindStringSubmatch(l); m != nil {
 			if _, seen := headers[m[1]]; !seen {
 				headers[m[1]] = "[" + m[2] + "] " + m[3]
@@ -141,14 +146,20 @@ func platformFetchFailure(transcript string) *PlatformFetch {
 // imageSource is the registry host an image reference pulls from and the name
 // its repository goes by, without a `bex-` prefix: ghcr.io/bex-co/bex-hugo:…
 // is ("ghcr.io", "hugo"), docker.io/library/busybox:… is ("docker.io", "busybox").
+// A copy goes by its upstream's name.
 func imageSource(ref string) (host, name string) {
-	ref, _, _ = strings.Cut(ref, "@")
-	if slash := strings.LastIndexByte(ref, '/'); strings.LastIndexByte(ref, ':') > slash {
-		ref = ref[:strings.LastIndexByte(ref, ':')]
+	upstream := upstreamOfCopy(ref)
+	image, _, _ := strings.Cut(ref, "@")
+	if slash := strings.LastIndexByte(image, '/'); strings.LastIndexByte(image, ':') > slash {
+		image = image[:strings.LastIndexByte(image, ':')]
 	}
 	host = dockerHubHost
-	if first, rest, found := strings.Cut(ref, "/"); found && strings.ContainsAny(first, ".:") {
-		host, ref = first, rest
+	if first, rest, found := strings.Cut(image, "/"); found && strings.ContainsAny(first, ".:") {
+		host, image = first, rest
 	}
-	return host, strings.TrimPrefix(ref[strings.LastIndexByte(ref, '/')+1:], "bex-")
+	if host != dockerHubHost && upstream != ref {
+		_, name = imageSource(upstream)
+		return host, name
+	}
+	return host, strings.TrimPrefix(image[strings.LastIndexByte(image, '/')+1:], "bex-")
 }

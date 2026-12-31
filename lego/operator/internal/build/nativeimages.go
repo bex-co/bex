@@ -17,9 +17,12 @@ limitations under the License.
 package build
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"os"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -44,10 +47,11 @@ import (
 //go:embed native-images.json
 var nativeImagesJSON []byte
 
-// nativeImage is what ImageMetadata returns of one pinned image: its
-// linux/amd64 config's environment and build history.
+// nativeImage is one pinned image: bex's copy of it, and what ImageMetadata
+// returns of it, its linux/amd64 config's environment and build history.
 type nativeImage struct {
 	Image   string   `json:"image"`
+	Copy    string   `json:"copy"`
 	Env     []string `json:"env"`
 	History []string `json:"history"`
 }
@@ -105,3 +109,63 @@ func shippedBuilds(repo, prefix string) []string {
 	}
 	return tags
 }
+
+// nativeImageRef is a digest-pinned image reference in a generated Dockerfile.
+var nativeImageRef = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9._:/-]*@(sha256:[0-9a-f]{64})`)
+
+// PullNativeImagesFromCopies is the resolve phase's last word on the Dockerfile
+// at path (pulledFromCopies). It comes after ResolveNativeBuildExact, for which,
+// as for the annotations and the build log's lines, an image goes by its
+// upstream name.
+func PullNativeImagesFromCopies(path string) error {
+	dockerfile, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(pulledFromCopies(string(dockerfile))), 0o600)
+}
+
+// pulledFromCopies names bex's own copy in place of every Docker Hub image that
+// a resolved Dockerfile takes from a reviewed pin (docs/ADR060 D7,
+// w8-routine/m1004). A copy has its upstream's digest, so what a build installs
+// is the same bytes. An exact version bex has not reviewed keeps its official
+// image. Up to the source copy every line is the platform's own; what follows
+// holds the customer's build command and is left alone.
+func pulledFromCopies(dockerfile string) string {
+	toolchain, rest, found := strings.Cut(dockerfile, "\n"+nativeSourceCopyLine+"\n")
+	toolchain = nativeImageRef.ReplaceAllStringFunc(toolchain, copyOfImage)
+	if !found {
+		return toolchain
+	}
+	return toolchain + "\n" + nativeSourceCopyLine + "\n" + rest
+}
+
+// copyOfImage is bex's copy of a digest-pinned image, or image itself when bex
+// has none.
+func copyOfImage(image string) string {
+	_, digest, _ := strings.Cut(image, "@")
+	return cmp.Or(nativeImages().byDigest[digest].Copy, image)
+}
+
+// upstreamOfCopy is the Docker Hub image that a copy, of a runtime or of a tool,
+// was made from, or ref itself when it is none.
+func upstreamOfCopy(ref string) string {
+	_, digest, _ := strings.Cut(ref, "@")
+	return cmp.Or(copiedImages()[digest], ref)
+}
+
+// copiedImages is every image toolchain-freshness.json pins on Docker Hub, by
+// digest.
+var copiedImages = sync.OnceValue(func() map[string]string {
+	inventory, err := LoadToolchainInventory()
+	if err != nil {
+		panic(err) // part of the binary, and TestLoadToolchainInventory reads it
+	}
+	images := map[string]string{}
+	for _, image := range inventory.Images {
+		if strings.HasPrefix(image.Upstream, dockerHubHost+"/") {
+			images[image.Digest()] = image.Committed
+		}
+	}
+	return images
+})

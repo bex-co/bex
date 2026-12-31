@@ -630,8 +630,10 @@ func TestNativeToolchainLinesAreInventoried(t *testing.T) {
 	if pnpm := "pnpm-" + nativePnpm.version + ".tgz@" + nativePnpm.checksum; !committed[pnpm] {
 		t.Errorf("pnpm %s is not in toolchain-freshness.json", pnpm)
 	}
-	if !committed[nativeFFmpegImage] {
-		t.Errorf("ffmpeg %s is not in toolchain-freshness.json", nativeFFmpegImage)
+	for _, copied := range []string{nativeFFmpegImage, nativePreparerImage, nativeDockerfileFrontend} {
+		if !committed[upstreamOfCopy(copied)] {
+			t.Errorf("%s is not in toolchain-freshness.json", copied)
+		}
 	}
 }
 
