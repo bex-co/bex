@@ -29,6 +29,7 @@ import {
   parseGitHubPage,
   type GitHubPage,
 } from "@/common/lib/utils/git-url";
+import { isEnterPress } from "@/common/lib/confirm-on-enter";
 import { cn } from "@/common/lib/utils/utils";
 import { rewriteImageInput } from "@/common/lib/utils/docker-image";
 import { CREATE_INPUT_CLASS } from "@/common/components/create-form";
@@ -285,12 +286,12 @@ export function ServiceSourcePicker({
   onGitUrlChange: (url: string, linkReading: boolean) => void;
   /**
    * A pasted GitHub folder page leaves its repository in the field and hands
-   * its branch and folder here when the field loses focus, and a file page is
-   * refused (w4/576). As on Render, the branch is the longest start of the
-   * page's path that is a branch of the repository, and the folder the rest
-   * (w2/m863); when none is, both are empty and the repository's default
-   * branch deploys. A repository bex cannot read splits at the first segment.
-   * Without it the field takes the URL as typed.
+   * its branch and folder here when the field loses focus or on Enter, and a
+   * file page is refused (w4/576). As on Render, the branch is the longest
+   * start of the page's path that is a branch of the repository, and the
+   * folder the rest (w2/m863); when none is, both are empty and the
+   * repository's default branch deploys. A repository bex cannot read splits
+   * at the first segment. Without it the field takes the URL as typed.
    */
   onGitHubPage?: (page: GitHubPage) => void;
   image?: ImageSourceOption;
@@ -366,6 +367,31 @@ export function ServiceSourcePicker({
     onGitHubPage !== undefined && parseGitHubPage(gitUrl)?.file === true;
   const gitUrlInvalid =
     gitUrl !== "" && (!isValidGitUrl(gitUrl) || gitUrlFilePage);
+
+  /** Reads which branch and folder a pasted folder page names; false when the
+   *  field holds none. */
+  function readGitHubPage(): boolean {
+    const fill = onGitHubPage;
+    const page = fill && parseGitHubPage(gitUrl);
+    if (!fill || !page || page.file) return false;
+    pageReadRef.current = page;
+    onGitUrlChange(page.repo, true);
+    const ref = page.rootDir ? `${page.branch}/${page.rootDir}` : page.branch;
+    void refBranch(page.repo, ref).then((branch) => {
+      if (pageReadRef.current !== page) return;
+      onGitUrlChange(page.repo, false);
+      fill(
+        branch === null
+          ? page
+          : {
+              ...page,
+              branch,
+              rootDir: branch ? splitRef(ref, branch).rest : "",
+            },
+      );
+    });
+    return true;
+  }
 
   // When connected, GitCredentialsMenu owns the focus refetch. When disconnected
   // the menu isn't mounted, so the picker refreshes here to catch a connection
@@ -701,28 +727,13 @@ export function ServiceSourcePicker({
                 pageReadRef.current = null;
                 onGitUrlChange(e.target.value, false);
               }}
-              onBlur={() => {
-                const fill = onGitHubPage;
-                const page = fill && parseGitHubPage(gitUrl);
-                if (!fill || !page || page.file) return;
-                pageReadRef.current = page;
-                onGitUrlChange(page.repo, true);
-                const ref = page.rootDir
-                  ? `${page.branch}/${page.rootDir}`
-                  : page.branch;
-                void refBranch(page.repo, ref).then((branch) => {
-                  if (pageReadRef.current !== page) return;
-                  onGitUrlChange(page.repo, false);
-                  fill(
-                    branch === null
-                      ? page
-                      : {
-                          ...page,
-                          branch,
-                          rootDir: branch ? splitRef(ref, branch).rest : "",
-                        },
-                  );
-                });
+              onBlur={readGitHubPage}
+              onKeyDown={(event) => {
+                // As Render's Connect does. A form around the picker would
+                // send the link before its branch and folder are known.
+                if (isEnterPress(event) && readGitHubPage()) {
+                  event.preventDefault();
+                }
               }}
               placeholder={t("services.createPublicUrlPlaceholder")}
               autoComplete="off"

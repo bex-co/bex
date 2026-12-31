@@ -4,7 +4,7 @@ import {
   CreateActionBarSkeleton,
   CreateAdvancedSkeleton,
   CreateFieldSkeleton,
-  CreateForm,
+  CreateFields,
 } from "@/common/components/create-form";
 import {
   Card,
@@ -217,7 +217,7 @@ export function CreateBuildSourceRouteSkeleton() {
           />
         }
       >
-        <CreateForm>
+        <CreateFields>
           <div data-skeleton-region="source-picker">
             <CreateFieldSkeleton
               label={t("buildSources.fieldSource")}
@@ -268,7 +268,7 @@ export function CreateBuildSourceRouteSkeleton() {
           <div data-skeleton-region="link-services">
             <LinkServicesCardSkeleton />
           </div>
-        </CreateForm>
+        </CreateFields>
       </PageFrame>
     </DashboardLayout>
   );

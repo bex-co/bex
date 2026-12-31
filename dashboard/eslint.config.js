@@ -86,6 +86,14 @@ const RESTRICTED_SYNTAX = [
     message:
       'Enter submits from this field alone, also while the button is off: put the fields and the button in a form (DialogForm in a dialog), with a type="submit" button.',
   },
+  // Button says so itself. In a create page's form the press would pay for
+  // what the form makes (w3-routine/351).
+  {
+    selector:
+      "JSXOpeningElement[name.name='button']:not(:has(JSXAttribute[name.name='type'])):not(:has(JSXSpreadAttribute))",
+    message:
+      'A <button> without a type submits the form around it: give it type="button", or type="submit" where it should.',
+  },
   // A date with no locale, or the browser's (undefined, [] or "default").
   {
     selector:

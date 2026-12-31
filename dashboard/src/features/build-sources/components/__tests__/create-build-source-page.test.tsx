@@ -13,6 +13,7 @@ import {
 } from "@tanstack/react-router";
 import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
 import { mockCapabilities } from "@/test/mocks/capabilities";
+import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
 import { holdRepoRuntimes } from "@/test/repo-runtimes";
 import type { Capabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { BuildSourcePartiallyLinked } from "@/features/build-sources/types";
@@ -179,6 +180,9 @@ vi.mock("@/common/components/dashboard-layout", () => ({
   ),
 }));
 
+/** Holds the new Build Source's page while it loads. */
+let opening: Promise<void> | undefined;
+
 function renderWizard(ui: React.ReactNode) {
   const rootRoute = createRootRoute();
   const routes = [
@@ -190,6 +194,7 @@ function renderWizard(ui: React.ReactNode) {
     createRoute({
       getParentRoute: () => rootRoute,
       path: "/build-sources/$buildSourceId",
+      loader: () => opening,
       component: () => <div data-testid="build-source-detail-dest" />,
     }),
     createRoute({
@@ -226,6 +231,7 @@ function renderWizard(ui: React.ReactNode) {
 }
 
 beforeEach(() => {
+  opening = undefined;
   vi.clearAllMocks();
   client.setLink(ApolloLink.empty());
   createHookState.busy = false;
@@ -937,5 +943,103 @@ describe("CreateBuildSourcePage", () => {
     expect(
       ready.container.querySelector("[data-page-footer]"),
     ).toHaveTextContent("Choose a Git repository or Docker image to continue.");
+  });
+});
+
+// w3-routine/351: Enter did nothing here, where Render's form submits.
+describe("CreateBuildSourcePage's Enter", () => {
+  const APP = "https://github.com/acme/app";
+  const CREATED = { id: "bds-new", name: "app" };
+
+  /** Opens the page on a public repository, which names the Build Source. */
+  async function publicRepository() {
+    mockCreate.mockResolvedValue(CREATED);
+    const user = userEvent.setup();
+    const view = renderWizard(<CreateBuildSourcePage />);
+    await user.click(await screen.findByRole("tab", { name: /Public Git/i }));
+    await user.click(screen.getByLabelText("Repository URL"));
+    await user.paste(APP);
+    return { user, ...view };
+  }
+
+  it("creates one Build Source from Name, and none without a source", async () => {
+    const next = held<void>();
+    opening = next.promise;
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage />);
+    const name = await screen.findByLabelText(/^Name/);
+    await user.type(name, "backend{Enter}");
+    expect(mockCreate).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("tab", { name: /Existing Image/i }));
+    await user.type(screen.getByLabelText("Image URL"), "nginx:1.27");
+    await expectEnterCreatesOnce({
+      user,
+      field: name,
+      create: mockCreate,
+      created: CREATED,
+    });
+    next.release();
+    expect(await screen.findByTestId("build-source-detail-dest")).toBeVisible();
+  });
+
+  it("stays in the source and in the lists being filled in", async () => {
+    const { user } = await publicRepository();
+    expect(
+      screen.getByRole("button", { name: "Create Build Source" }),
+    ).toBeEnabled();
+    await user.keyboard("{Enter}");
+
+    await user.click(screen.getByRole("button", { name: /Advanced/i }));
+    await user.type(screen.getByLabelText("Variable 1 key"), "A{Enter}");
+    await user.click(screen.getByRole("button", { name: "Add ignored path" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Ignored Paths" }),
+      "docs/**{Enter}",
+    );
+    await user.click(screen.getByRole("button", { name: "Add Secret File" }));
+    await user.type(
+      screen.getByLabelText("File name for secret file 1"),
+      ".env{Enter}",
+    );
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  // The folder's answer is on its way, and is what a click a moment later
+  // would send.
+  it("waits for the folder's runtime, then creates with it, if the customer still may", async () => {
+    const { user, setCapabilities } = await publicRepository();
+    let allowed = true;
+    setCapabilities({ allows: () => allowed });
+    const enterFolder = async (typed: string) => {
+      const asked = holdRepoRuntimes(client);
+      await user.type(
+        screen.getByLabelText(/^Root Directory/),
+        `${typed}{Enter}`,
+      );
+      await waitFor(() => expect(asked).toHaveLength(1));
+      return asked[0];
+    };
+
+    const withdrawn = await enterFolder("api");
+    allowed = false;
+    await act(async () => withdrawn.answer("python"));
+    expect(mockCreate).not.toHaveBeenCalled();
+
+    allowed = true;
+    const read = await enterFolder("/v2");
+    expect(read).toMatchObject({ repo: APP, rootDir: "api/v2" });
+    expect(mockCreate).not.toHaveBeenCalled();
+    await act(async () => read.answer("go"));
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        git: {
+          repoUrl: APP,
+          rootDir: "api/v2",
+          runtime: "go",
+          buildCommand: "go build -o app .",
+        },
+      }),
+    );
   });
 });

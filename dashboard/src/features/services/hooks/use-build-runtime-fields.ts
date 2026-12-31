@@ -88,12 +88,12 @@ export function useBuildRuntimeFields(
     hasRuntime?: boolean;
   },
 ) {
-  const { value, update, fill } = useRepoField(source, { start: START });
+  const { value, typed, update, fill } = useRepoField(source, { start: START });
 
   const { tab, selectedRepo } = source;
   const gitTab = tab === "github" ? "github" : "git";
   const repo = hasRuntime ? repoToRead(source) : "";
-  const detected = useRepoRuntimeDetection({
+  const { runtime: detected, answer } = useRepoRuntimeDetection({
     repo,
     branch,
     rootDir,
@@ -108,6 +108,13 @@ export function useBuildRuntimeFields(
 
   return {
     ...value,
+    /** The fields to submit: with the runtime still being read, when it is to
+     *  replace these. A press right after an edit of the folder, as Enter in
+     *  its field is, would otherwise build it as the last one. */
+    answered: async (): Promise<BuildFields> => {
+      const runtime = typed ? null : await answer?.();
+      return runtime ? buildFieldsFor(runtime) : value;
+    },
     setRuntime: (runtime: GitRuntime) =>
       update((fields) => onRuntime(fields, runtime)),
     setBuildCommand: (buildCommand: string) =>

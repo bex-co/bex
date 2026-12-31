@@ -12,6 +12,7 @@ import { NewBlueprintPage } from "@/features/blueprints/pages/new-blueprint-page
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import type { BlueprintPreviewResult } from "@/features/blueprints/types";
 import i18n from "@/i18n/init";
+import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
 
 // --- git connection mock ---
 const connectionState: {
@@ -226,6 +227,9 @@ function matchedPreview(): BlueprintPreviewResult {
   };
 }
 
+/** Holds the new Blueprint's page while it loads. */
+let opening: Promise<void> | undefined;
+
 function renderPage(entry = "/blueprints/new") {
   const rootRoute = createRootRoute();
   const newRoute = createRoute({
@@ -236,6 +240,7 @@ function renderPage(entry = "/blueprints/new") {
   const detailRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/blueprints/$blueprintId",
+    loader: () => opening,
     component: () => <div>blueprint detail</div>,
   });
   const router = createRouter({
@@ -248,6 +253,7 @@ function renderPage(entry = "/blueprints/new") {
 }
 
 beforeEach(() => {
+  opening = undefined;
   connectionState.connection = {
     connected: true,
     accountLogin: "acme",
@@ -2056,5 +2062,69 @@ describe("deploy link prefill", () => {
     expect(
       screen.getByRole("button", { name: /deploy blueprint/i }),
     ).toBeDisabled();
+  });
+});
+
+// w3-routine/351: Enter did nothing here, where Render's form submits.
+describe("NewBlueprintPage's Enter", () => {
+  const deploy = () =>
+    screen.getByRole("button", { name: /deploy blueprint/i });
+
+  async function pickedRepository(preview = validPreview()) {
+    reposState.repos = [repo()];
+    previewState.preview = preview;
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("acme/hello-go"));
+    return user;
+  }
+
+  it("deploys one Blueprint from its name", async () => {
+    const next = held<void>();
+    opening = next.promise;
+    const user = await pickedRepository();
+    await expectEnterCreatesOnce({
+      user,
+      field: screen.getByLabelText("Blueprint Name"),
+      create,
+      created: { status: "success", blueprint: { id: "blp-new1" } },
+    });
+    next.release();
+    expect(await screen.findByText("blueprint detail")).toBeVisible();
+  });
+
+  it("deploys nothing while the file is reviewed, nor from the source or a secret value", async () => {
+    const preview = validPreview();
+    preview.validation!.plan!.syncFalseVars = ["SMTP_PASSWORD"];
+    previewState.loading = true;
+    const user = await pickedRepository(preview);
+    await user.type(screen.getByLabelText("Blueprint Name"), "{Enter}");
+    expect(deploy()).toBeDisabled();
+
+    previewState.loading = false;
+    await user.type(screen.getByLabelText("Blueprint Name"), "-2");
+    await user.type(
+      screen.getByRole("textbox", { name: /search repositories/i }),
+      "hello{Enter}",
+    );
+    await user.type(await screen.findByLabelText("SMTP_PASSWORD"), "x{Enter}");
+    expect(deploy()).toBeEnabled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("asks for the phrase a protected environment needs, as Deploy does", async () => {
+    const user = await pickedRepository();
+    create.mockResolvedValueOnce({
+      status: "confirmation_required",
+      resourceName: "production",
+      confirmation: "sudo change environment production",
+      takeover: null,
+    } as never);
+    await user.type(screen.getByLabelText("Blueprint Name"), "{Enter}");
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "sudo change environment production",
+    );
+    await user.keyboard("{Enter}");
+    expect(create).toHaveBeenCalledTimes(1);
   });
 });

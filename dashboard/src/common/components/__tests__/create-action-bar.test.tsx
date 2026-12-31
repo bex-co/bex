@@ -27,7 +27,6 @@ function Bar({
   return (
     <CreateActionBar
       submitLabel="Deploy Web Service"
-      onSubmit={vi.fn()}
       canSubmit={canSubmit}
       busy={busy}
       cancelLabel="Cancel"
@@ -141,7 +140,6 @@ describe("CreateActionBar reserve (w1/184)", () => {
     render(
       <CreateActionBar
         submitLabel="Deploy Blueprint"
-        onSubmit={vi.fn()}
         canSubmit
         busy={false}
         cancelLabel="Cancel"
@@ -190,7 +188,6 @@ describe("CreateActionBarSkeleton (w1/190)", () => {
       render(
         <CreateActionBar
           submitLabel="Create database"
-          onSubmit={vi.fn()}
           canSubmit={false}
           busy={false}
           cancelLabel="Cancel"

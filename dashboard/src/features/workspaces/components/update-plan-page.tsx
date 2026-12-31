@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ExternalLink, Info } from "lucide-react";
-import { CreateActionBar } from "@/common/components/create-form";
+import { CreateActionBar, CreateForm } from "@/common/components/create-form";
 import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -146,17 +146,21 @@ export function UpdatePlanPage({ search }: { search: UpdatePlanSearch }) {
       title={<UpdatePlanTitle name={currentWorkspace.name} />}
       back={returnPath}
       footer={
-        <CreateActionBar
-          submitLabel={t("workspaces.updatePlanSubmit")}
-          onSubmit={() => void handleSubmit()}
-          canSubmit={canSubmit}
-          busy={change.busy}
-          cancelLabel={t("workspaces.updatePlanCancel")}
-          onCancel={leave}
-          blocked={
-            summary ? { reason: summary, fieldId: "update-plan-errors" } : null
-          }
-        />
+        // Around the bar alone: Enter in the page's fields changes no plan.
+        <CreateForm onSubmit={handleSubmit}>
+          <CreateActionBar
+            submitLabel={t("workspaces.updatePlanSubmit")}
+            canSubmit={canSubmit}
+            busy={change.busy}
+            cancelLabel={t("workspaces.updatePlanCancel")}
+            onCancel={leave}
+            blocked={
+              summary
+                ? { reason: summary, fieldId: "update-plan-errors" }
+                : null
+            }
+          />
+        </CreateForm>
       }
     >
       <div className="space-y-10">

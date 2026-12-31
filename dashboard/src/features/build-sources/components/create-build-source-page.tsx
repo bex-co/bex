@@ -8,6 +8,7 @@ import {
   CreateActionBar,
   CreateAdvanced,
   CreateField,
+  CreateFields,
   CreateForm,
   CreateSection,
   CreateSelectField,
@@ -305,18 +306,20 @@ export function CreateBuildSourcePage({
     let branch = form.branch;
     if (branchTarget) {
       const checked = await branchCheck.check();
-      if (checked === null || !allows("can_create")) return;
+      if (checked === null) return;
       // The repository's own spelling is the one saved, as on Render.
       if (checked !== branchTarget.branch) {
         branch = checked;
         setBranch(branch);
       }
     }
+    const built = await build.answered();
+    if (!allows("can_create")) return;
     const created = await create(
-      buildCreateBuildSourceParams({ ...form, branch }),
+      buildCreateBuildSourceParams({ ...form, ...built, branch }),
     );
     if (!created) return;
-    void navigate({
+    await navigate({
       to: "/build-sources/$buildSourceId",
       params: { buildSourceId: created.id },
     });
@@ -367,439 +370,462 @@ export function CreateBuildSourcePage({
 
   return (
     <DashboardLayout>
-      <PageFrame
-        width="standard"
-        header={header}
-        footer={
-          <CreateActionBar
-            submitLabel={t("buildSources.createSubmit")}
-            onSubmit={() => void handleSubmit()}
-            canSubmit={submittable}
-            busy={busy || branchCheck.checking}
-            cancelLabel={t("common.cancel")}
-            onCancel={() => void navigate({ to: "/build-sources" })}
-            blocked={
-              canCreate
-                ? blocked
-                : {
-                    reason: t(
-                      reasonKey("can_create") ?? "capabilities.actionChecking",
-                    ),
-                  }
-            }
-          />
-        }
-      >
-        {partiallyLinked ? (
-          <Alert variant="destructive" role="alert">
-            <AlertTriangle className="size-4" aria-hidden="true" />
-            <AlertTitle>{t("buildSources.partiallyLinkedTitle")}</AlertTitle>
-            <AlertDescription className="space-y-2">
-              <p>
-                {t("buildSources.partiallyLinkedDescription", {
-                  id: partiallyLinked.buildSourceId,
-                })}
-              </p>
-              {partiallyLinked.linkedServiceIds.length > 0 ? (
-                <p className="text-xs">
-                  {t("buildSources.partiallyLinkedSucceeded", {
-                    services: partiallyLinked.linkedServiceIds
-                      .map((id) => serviceNameById.get(id) ?? id)
-                      .join(", "),
+      <CreateForm onSubmit={handleSubmit}>
+        <PageFrame
+          width="standard"
+          header={header}
+          footer={
+            <CreateActionBar
+              submitLabel={t("buildSources.createSubmit")}
+              canSubmit={submittable}
+              busy={busy || branchCheck.checking}
+              cancelLabel={t("common.cancel")}
+              onCancel={() => void navigate({ to: "/build-sources" })}
+              blocked={
+                canCreate
+                  ? blocked
+                  : {
+                      reason: t(
+                        reasonKey("can_create") ??
+                          "capabilities.actionChecking",
+                      ),
+                    }
+              }
+            />
+          }
+        >
+          {partiallyLinked ? (
+            <Alert variant="destructive" role="alert">
+              <AlertTriangle className="size-4" aria-hidden="true" />
+              <AlertTitle>{t("buildSources.partiallyLinkedTitle")}</AlertTitle>
+              <AlertDescription className="space-y-2">
+                <p>
+                  {t("buildSources.partiallyLinkedDescription", {
+                    id: partiallyLinked.buildSourceId,
                   })}
                 </p>
-              ) : null}
-              {partiallyLinked.failedServiceId ? (
-                <p className="text-xs">
-                  {t("buildSources.partiallyLinkedFailed", {
-                    service:
-                      serviceNameById.get(partiallyLinked.failedServiceId) ??
-                      partiallyLinked.failedServiceId,
-                  })}
-                </p>
-              ) : null}
-              <div className="pt-1">
-                <Button asChild size="sm" variant="outline">
-                  {partiallyLinked.buildSourceId ? (
-                    <Link
-                      to="/build-sources/$buildSourceId"
-                      params={{ buildSourceId: partiallyLinked.buildSourceId }}
-                    >
-                      {t("buildSources.viewBuildSource")}
-                    </Link>
-                  ) : (
-                    <Link to="/build-sources">
-                      {t("buildSources.viewBuildSources")}
-                    </Link>
-                  )}
-                </Button>
-              </div>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
-        <CreateForm>
-          <div data-region="source-picker">
-            <CreateField
-              label={t("buildSources.fieldSource")}
-              description={t("buildSources.fieldSourceDescription")}
-              required
-            >
-              {form.tab === "github" && form.selectedRepo && !editingSource ? (
-                <CreateSourceSummary
-                  repo={form.selectedRepo}
-                  branch={form.branch || form.selectedRepo.defaultBranch}
-                  onEdit={() => setEditingSource(true)}
-                />
-              ) : (
-                <ServiceSourcePicker
-                  titleKey={null}
-                  primed
-                  idPrefix="bds"
-                  tab={form.tab}
-                  onTabChange={handleTabChange}
-                  selectedRepo={form.selectedRepo}
-                  onSelectRepo={(selectedRepo) => {
-                    setSource({ selectedRepo });
-                    setEditingSource(false);
-                  }}
-                  gitUrl={form.gitUrl}
-                  onGitUrlChange={(gitUrl, linkReading) =>
-                    setSource({ gitUrl, linkReading })
-                  }
-                  onGitHubPage={fillFromPage}
-                  image={{
-                    value: form.imageUrl,
-                    onChange: (imageUrl) => setSource({ imageUrl }),
-                    registryCredentialId: form.imageRegistryCredentialId,
-                    onRegistryCredentialChange: (imageRegistryCredentialId) =>
-                      setSource({ imageRegistryCredentialId }),
-                  }}
-                />
-              )}
-            </CreateField>
-          </div>
-
-          <div data-region="details" className="space-y-8">
-            <CreateField
-              label={t("buildSources.fieldName")}
-              htmlFor="bds-name"
-              description={t("buildSources.fieldNameDescription")}
-              required
-            >
-              <Input
-                id="bds-name"
-                value={form.name}
-                onChange={(event) => {
-                  clearNameTaken();
-                  patch({ name: event.target.value });
-                }}
-                placeholder={t("buildSources.fieldNamePlaceholder")}
-                autoComplete="off"
-                aria-invalid={showNameInvalid || showNameTaken}
-                aria-describedby={
-                  showNameInvalid || showNameTaken
-                    ? "bds-name-error"
-                    : undefined
-                }
-                className={CREATE_INPUT_CLASS}
-              />
-              {showNameInvalid ? (
-                <LabelError id="bds-name-error" value={form.name} />
-              ) : showNameTaken ? (
-                <p
-                  id="bds-name-error"
-                  role="alert"
-                  className="text-destructive text-sm"
-                >
-                  {t("buildSources.errorNameTaken", { name: form.name.trim() })}
-                </p>
-              ) : null}
-            </CreateField>
-
-            <CreateField
-              label={t("buildSources.fieldProject")}
-              htmlFor="bds-project"
-              optional
-              description={t("buildSources.fieldProjectDescription")}
-            >
-              <div>
-                <Select
-                  value={form.projectId ?? NONE_VALUE}
-                  onValueChange={(value) =>
-                    patch({ projectId: value === NONE_VALUE ? null : value })
-                  }
-                >
-                  <SelectTrigger
-                    id="bds-project"
-                    className={CREATE_SELECT_CLASS}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NONE_VALUE}>
-                      {t("buildSources.fieldProjectNone")}
-                    </SelectItem>
-                    {projects.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        {project.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </CreateField>
-
-            <CreateDataCenterField />
-          </div>
-
-          {isGit ? (
-            <div data-region="build-settings" className="space-y-8">
-              <CreateSelectField
-                id="bds-runtime"
-                label={t("buildSources.fieldRuntime")}
-                description={t("buildSources.fieldRuntimeDescription")}
-                value={form.runtime}
-                onValueChange={(value) => build.setRuntime(value as GitRuntime)}
-              >
-                {RUNTIME_DEFS.map(({ id, labelKey }) => (
-                  <SelectItem key={id} value={id}>
-                    {t(labelKey)}
-                  </SelectItem>
-                ))}
-              </CreateSelectField>
-
-              <CreateTextField
-                id="bds-branch"
-                label={t("buildSources.fieldBranch")}
-                optional
-                value={form.branch}
-                onChange={setBranch}
-                placeholder={
-                  (form.tab === "github" && form.selectedRepo?.defaultBranch) ||
-                  t("services.createFieldBranchPlaceholder")
-                }
-                description={t("buildSources.fieldBranchDescription")}
-                error={branchCheck.error ?? undefined}
-              />
-
-              {!isDocker ? (
-                <CreateTextField
-                  id="bds-build-command"
-                  label={t("services.createFieldBuildCommand")}
-                  optional
-                  command
-                  value={form.buildCommand}
-                  onChange={build.setBuildCommand}
-                  placeholder={buildCommandPlaceholder}
-                  description={t("services.createFieldBuildCommandDescription")}
-                />
-              ) : (
-                <>
-                  <CreateTextField
-                    id="bds-dockerfile-path"
-                    label={t("services.dockerfilePathLabel")}
-                    optional
-                    mono
-                    value={form.dockerfilePath}
-                    onChange={build.setDockerfilePath}
-                    placeholder="./Dockerfile"
-                    description={t("services.dockerfilePathHint")}
-                    error={
-                      fieldErrors.dockerfilePath
-                        ? t(fieldErrors.dockerfilePath)
-                        : undefined
-                    }
-                  />
-                  <CreateTextField
-                    id="bds-docker-context"
-                    label={t("services.dockerContextLabel")}
-                    optional
-                    mono
-                    value={form.dockerContext}
-                    onChange={(dockerContext) => patch({ dockerContext })}
-                    placeholder="."
-                    description={t("services.dockerContextHint")}
-                    error={
-                      fieldErrors.dockerContext
-                        ? t(fieldErrors.dockerContext)
-                        : undefined
-                    }
-                  />
-                  <CreateField
-                    label={t("services.createRegistryCredentialLabel")}
-                    htmlFor="bds-git-registry-credential"
-                    optional
-                    description={t("buildSources.fieldGitRegistryDescription")}
-                  >
-                    <RegistryCredentialSelect
-                      id="bds-git-registry-credential"
-                      hideLabel
-                      value={form.gitRegistryCredentialId}
-                      onValueChange={(gitRegistryCredentialId) =>
-                        patch({ gitRegistryCredentialId })
-                      }
-                      description={t(
-                        "services.createRegistryCredentialDescription",
-                      )}
-                    />
-                  </CreateField>
-                </>
-              )}
-
-              <CreateTextField
-                id="bds-root-dir"
-                label={t("services.createFieldRootDir")}
-                optional
-                mono
-                value={form.rootDir}
-                onChange={setRootDir}
-                placeholder={t("services.createFieldRootDirPlaceholder")}
-                description={t("services.createFieldRootDirHint")}
-                error={fieldErrors.rootDir ? t(fieldErrors.rootDir) : undefined}
-              />
-
-              <CreateAdvanced forceOpen={advancedInvalid}>
-                <CreateField
-                  label={t("services.buildFilterLabel")}
-                  optional
-                  description={t("services.buildFilterHint")}
-                >
-                  <div className="space-y-4">
-                    <PathList
-                      title={t("services.buildFilterIncludedTitle")}
-                      hint={t("services.buildFilterIncludedHint")}
-                      placeholder={t("services.buildFilterIncludedPlaceholder")}
-                      addLabel={t("services.buildFilterAddIncluded")}
-                      removeLabel={t("services.buildFilterRemoveIncluded")}
-                      values={form.buildFilterPaths}
-                      onChange={(buildFilterPaths) =>
-                        patch({ buildFilterPaths })
-                      }
-                      validate={patternError}
-                    />
-                    <PathList
-                      title={t("services.buildFilterIgnoredTitle")}
-                      hint={t("services.buildFilterIgnoredHint")}
-                      placeholder={t("services.buildFilterIgnoredPlaceholder")}
-                      addLabel={t("services.buildFilterAddIgnored")}
-                      removeLabel={t("services.buildFilterRemoveIgnored")}
-                      values={form.buildFilterIgnored}
-                      onChange={(buildFilterIgnored) =>
-                        patch({ buildFilterIgnored })
-                      }
-                      validate={patternError}
-                    />
-                  </div>
-                </CreateField>
-
-                <CreateEnvVarEditor
-                  id="bds-env"
-                  rows={form.envVars}
-                  onChange={(envVars) => patch({ envVars })}
-                  showRequired={envKeys.showRequired}
-                />
-
-                <CreateSecretFileEditor
-                  rows={form.secretFiles}
-                  onChange={(secretFiles) => patch({ secretFiles })}
-                  access="build-time-only"
-                />
-
-                <CreateField
-                  label={t("buildSources.fieldEnvGroups")}
-                  optional
-                  description={t("buildSources.fieldEnvGroupsDescription")}
-                >
-                  {workspaceEnvGroups.length === 0 ? (
-                    <p className="text-muted-foreground text-sm">
-                      {t("buildSources.fieldEnvGroupsEmpty")}
-                    </p>
-                  ) : (
-                    <div className="space-y-2 rounded-md border p-3">
-                      {workspaceEnvGroups.map((group) => {
-                        const checked = form.envGroupIds.includes(group.id);
-                        const checkboxId = `bds-env-group-${group.id}`;
-                        return (
-                          <div
-                            key={group.id}
-                            className="flex items-center gap-2.5"
-                          >
-                            <Checkbox
-                              id={checkboxId}
-                              checked={checked}
-                              onCheckedChange={() => toggleEnvGroup(group.id)}
-                            />
-                            <Label
-                              htmlFor={checkboxId}
-                              className="min-w-0 flex-1 cursor-pointer font-normal"
-                            >
-                              <span className="truncate font-medium">
-                                {group.name}
-                              </span>
-                            </Label>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </CreateField>
-              </CreateAdvanced>
-            </div>
+                {partiallyLinked.linkedServiceIds.length > 0 ? (
+                  <p className="text-xs">
+                    {t("buildSources.partiallyLinkedSucceeded", {
+                      services: partiallyLinked.linkedServiceIds
+                        .map((id) => serviceNameById.get(id) ?? id)
+                        .join(", "),
+                    })}
+                  </p>
+                ) : null}
+                {partiallyLinked.failedServiceId ? (
+                  <p className="text-xs">
+                    {t("buildSources.partiallyLinkedFailed", {
+                      service:
+                        serviceNameById.get(partiallyLinked.failedServiceId) ??
+                        partiallyLinked.failedServiceId,
+                    })}
+                  </p>
+                ) : null}
+                <div className="pt-1">
+                  <Button asChild size="sm" variant="outline">
+                    {partiallyLinked.buildSourceId ? (
+                      <Link
+                        to="/build-sources/$buildSourceId"
+                        params={{
+                          buildSourceId: partiallyLinked.buildSourceId,
+                        }}
+                      >
+                        {t("buildSources.viewBuildSource")}
+                      </Link>
+                    ) : (
+                      <Link to="/build-sources">
+                        {t("buildSources.viewBuildSources")}
+                      </Link>
+                    )}
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
           ) : null}
 
-          <div data-region="link-services">
-            <CreateSection
-              title={t("buildSources.linkServicesTitle")}
-              description={t("buildSources.linkServicesDescription")}
-            >
-              {linkableServices.length === 0 ? (
-                <p className="text-muted-foreground text-sm">
-                  {t("buildSources.linkServicesEmpty")}
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {linkableServices.map((service) => {
-                    const checked = form.serviceIds.includes(service.id);
-                    const checkboxId = `bds-service-${service.id}`;
-                    const typeKey = deriveServiceType(service.type);
-                    return (
-                      <div
-                        key={service.id}
-                        className="flex items-center gap-3 rounded-md border px-3 py-2.5"
-                      >
-                        <Checkbox
-                          id={checkboxId}
-                          checked={checked}
-                          onCheckedChange={() => toggleService(service.id)}
-                        />
-                        <Label
-                          htmlFor={checkboxId}
-                          className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center justify-between gap-2 font-normal"
-                        >
-                          <span className="truncate font-medium">
-                            {shownName(service.name, service.id)}
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1.5">
-                            <Badge variant="outline">
-                              {t(SERVICE_TYPE_LABEL[typeKey])}
-                            </Badge>
-                            {service.dataCenter ? (
-                              <Badge variant="secondary">
-                                {dataCenterLabel(service.dataCenter, t)}
-                              </Badge>
-                            ) : null}
-                          </span>
-                        </Label>
-                      </div>
-                    );
-                  })}
+          <CreateFields>
+            <div data-region="source-picker">
+              <CreateField
+                label={t("buildSources.fieldSource")}
+                description={t("buildSources.fieldSourceDescription")}
+                required
+                ownEnter
+              >
+                {form.tab === "github" &&
+                form.selectedRepo &&
+                !editingSource ? (
+                  <CreateSourceSummary
+                    repo={form.selectedRepo}
+                    branch={form.branch || form.selectedRepo.defaultBranch}
+                    onEdit={() => setEditingSource(true)}
+                  />
+                ) : (
+                  <ServiceSourcePicker
+                    titleKey={null}
+                    primed
+                    idPrefix="bds"
+                    tab={form.tab}
+                    onTabChange={handleTabChange}
+                    selectedRepo={form.selectedRepo}
+                    onSelectRepo={(selectedRepo) => {
+                      setSource({ selectedRepo });
+                      setEditingSource(false);
+                    }}
+                    gitUrl={form.gitUrl}
+                    onGitUrlChange={(gitUrl, linkReading) =>
+                      setSource({ gitUrl, linkReading })
+                    }
+                    onGitHubPage={fillFromPage}
+                    image={{
+                      value: form.imageUrl,
+                      onChange: (imageUrl) => setSource({ imageUrl }),
+                      registryCredentialId: form.imageRegistryCredentialId,
+                      onRegistryCredentialChange: (imageRegistryCredentialId) =>
+                        setSource({ imageRegistryCredentialId }),
+                    }}
+                  />
+                )}
+              </CreateField>
+            </div>
+
+            <div data-region="details" className="space-y-8">
+              <CreateField
+                label={t("buildSources.fieldName")}
+                htmlFor="bds-name"
+                description={t("buildSources.fieldNameDescription")}
+                required
+              >
+                <Input
+                  id="bds-name"
+                  value={form.name}
+                  onChange={(event) => {
+                    clearNameTaken();
+                    patch({ name: event.target.value });
+                  }}
+                  placeholder={t("buildSources.fieldNamePlaceholder")}
+                  autoComplete="off"
+                  aria-invalid={showNameInvalid || showNameTaken}
+                  aria-describedby={
+                    showNameInvalid || showNameTaken
+                      ? "bds-name-error"
+                      : undefined
+                  }
+                  className={CREATE_INPUT_CLASS}
+                />
+                {showNameInvalid ? (
+                  <LabelError id="bds-name-error" value={form.name} />
+                ) : showNameTaken ? (
+                  <p
+                    id="bds-name-error"
+                    role="alert"
+                    className="text-destructive text-sm"
+                  >
+                    {t("buildSources.errorNameTaken", {
+                      name: form.name.trim(),
+                    })}
+                  </p>
+                ) : null}
+              </CreateField>
+
+              <CreateField
+                label={t("buildSources.fieldProject")}
+                htmlFor="bds-project"
+                optional
+                description={t("buildSources.fieldProjectDescription")}
+              >
+                <div>
+                  <Select
+                    value={form.projectId ?? NONE_VALUE}
+                    onValueChange={(value) =>
+                      patch({ projectId: value === NONE_VALUE ? null : value })
+                    }
+                  >
+                    <SelectTrigger
+                      id="bds-project"
+                      className={CREATE_SELECT_CLASS}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE_VALUE}>
+                        {t("buildSources.fieldProjectNone")}
+                      </SelectItem>
+                      {projects.map((project) => (
+                        <SelectItem key={project.id} value={project.id}>
+                          {project.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
-              )}
-            </CreateSection>
-          </div>
-        </CreateForm>
-      </PageFrame>
+              </CreateField>
+
+              <CreateDataCenterField />
+            </div>
+
+            {isGit ? (
+              <div data-region="build-settings" className="space-y-8">
+                <CreateSelectField
+                  id="bds-runtime"
+                  label={t("buildSources.fieldRuntime")}
+                  description={t("buildSources.fieldRuntimeDescription")}
+                  value={form.runtime}
+                  onValueChange={(value) =>
+                    build.setRuntime(value as GitRuntime)
+                  }
+                >
+                  {RUNTIME_DEFS.map(({ id, labelKey }) => (
+                    <SelectItem key={id} value={id}>
+                      {t(labelKey)}
+                    </SelectItem>
+                  ))}
+                </CreateSelectField>
+
+                <CreateTextField
+                  id="bds-branch"
+                  label={t("buildSources.fieldBranch")}
+                  optional
+                  value={form.branch}
+                  onChange={setBranch}
+                  placeholder={
+                    (form.tab === "github" &&
+                      form.selectedRepo?.defaultBranch) ||
+                    t("services.createFieldBranchPlaceholder")
+                  }
+                  description={t("buildSources.fieldBranchDescription")}
+                  error={branchCheck.error ?? undefined}
+                />
+
+                {!isDocker ? (
+                  <CreateTextField
+                    id="bds-build-command"
+                    label={t("services.createFieldBuildCommand")}
+                    optional
+                    command
+                    value={form.buildCommand}
+                    onChange={build.setBuildCommand}
+                    placeholder={buildCommandPlaceholder}
+                    description={t(
+                      "services.createFieldBuildCommandDescription",
+                    )}
+                  />
+                ) : (
+                  <>
+                    <CreateTextField
+                      id="bds-dockerfile-path"
+                      label={t("services.dockerfilePathLabel")}
+                      optional
+                      mono
+                      value={form.dockerfilePath}
+                      onChange={build.setDockerfilePath}
+                      placeholder="./Dockerfile"
+                      description={t("services.dockerfilePathHint")}
+                      error={
+                        fieldErrors.dockerfilePath
+                          ? t(fieldErrors.dockerfilePath)
+                          : undefined
+                      }
+                    />
+                    <CreateTextField
+                      id="bds-docker-context"
+                      label={t("services.dockerContextLabel")}
+                      optional
+                      mono
+                      value={form.dockerContext}
+                      onChange={(dockerContext) => patch({ dockerContext })}
+                      placeholder="."
+                      description={t("services.dockerContextHint")}
+                      error={
+                        fieldErrors.dockerContext
+                          ? t(fieldErrors.dockerContext)
+                          : undefined
+                      }
+                    />
+                    <CreateField
+                      label={t("services.createRegistryCredentialLabel")}
+                      htmlFor="bds-git-registry-credential"
+                      optional
+                      description={t(
+                        "buildSources.fieldGitRegistryDescription",
+                      )}
+                    >
+                      <RegistryCredentialSelect
+                        id="bds-git-registry-credential"
+                        hideLabel
+                        value={form.gitRegistryCredentialId}
+                        onValueChange={(gitRegistryCredentialId) =>
+                          patch({ gitRegistryCredentialId })
+                        }
+                        description={t(
+                          "services.createRegistryCredentialDescription",
+                        )}
+                      />
+                    </CreateField>
+                  </>
+                )}
+
+                <CreateTextField
+                  id="bds-root-dir"
+                  label={t("services.createFieldRootDir")}
+                  optional
+                  mono
+                  value={form.rootDir}
+                  onChange={setRootDir}
+                  placeholder={t("services.createFieldRootDirPlaceholder")}
+                  description={t("services.createFieldRootDirHint")}
+                  error={
+                    fieldErrors.rootDir ? t(fieldErrors.rootDir) : undefined
+                  }
+                />
+
+                <CreateAdvanced forceOpen={advancedInvalid}>
+                  <CreateField
+                    label={t("services.buildFilterLabel")}
+                    optional
+                    description={t("services.buildFilterHint")}
+                    ownEnter
+                  >
+                    <div className="space-y-4">
+                      <PathList
+                        title={t("services.buildFilterIncludedTitle")}
+                        hint={t("services.buildFilterIncludedHint")}
+                        placeholder={t(
+                          "services.buildFilterIncludedPlaceholder",
+                        )}
+                        addLabel={t("services.buildFilterAddIncluded")}
+                        removeLabel={t("services.buildFilterRemoveIncluded")}
+                        values={form.buildFilterPaths}
+                        onChange={(buildFilterPaths) =>
+                          patch({ buildFilterPaths })
+                        }
+                        validate={patternError}
+                      />
+                      <PathList
+                        title={t("services.buildFilterIgnoredTitle")}
+                        hint={t("services.buildFilterIgnoredHint")}
+                        placeholder={t(
+                          "services.buildFilterIgnoredPlaceholder",
+                        )}
+                        addLabel={t("services.buildFilterAddIgnored")}
+                        removeLabel={t("services.buildFilterRemoveIgnored")}
+                        values={form.buildFilterIgnored}
+                        onChange={(buildFilterIgnored) =>
+                          patch({ buildFilterIgnored })
+                        }
+                        validate={patternError}
+                      />
+                    </div>
+                  </CreateField>
+
+                  <CreateEnvVarEditor
+                    id="bds-env"
+                    rows={form.envVars}
+                    onChange={(envVars) => patch({ envVars })}
+                    showRequired={envKeys.showRequired}
+                  />
+
+                  <CreateSecretFileEditor
+                    rows={form.secretFiles}
+                    onChange={(secretFiles) => patch({ secretFiles })}
+                    access="build-time-only"
+                  />
+
+                  <CreateField
+                    label={t("buildSources.fieldEnvGroups")}
+                    optional
+                    description={t("buildSources.fieldEnvGroupsDescription")}
+                  >
+                    {workspaceEnvGroups.length === 0 ? (
+                      <p className="text-muted-foreground text-sm">
+                        {t("buildSources.fieldEnvGroupsEmpty")}
+                      </p>
+                    ) : (
+                      <div className="space-y-2 rounded-md border p-3">
+                        {workspaceEnvGroups.map((group) => {
+                          const checked = form.envGroupIds.includes(group.id);
+                          const checkboxId = `bds-env-group-${group.id}`;
+                          return (
+                            <div
+                              key={group.id}
+                              className="flex items-center gap-2.5"
+                            >
+                              <Checkbox
+                                id={checkboxId}
+                                checked={checked}
+                                onCheckedChange={() => toggleEnvGroup(group.id)}
+                              />
+                              <Label
+                                htmlFor={checkboxId}
+                                className="min-w-0 flex-1 cursor-pointer font-normal"
+                              >
+                                <span className="truncate font-medium">
+                                  {group.name}
+                                </span>
+                              </Label>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </CreateField>
+                </CreateAdvanced>
+              </div>
+            ) : null}
+
+            <div data-region="link-services">
+              <CreateSection
+                title={t("buildSources.linkServicesTitle")}
+                description={t("buildSources.linkServicesDescription")}
+              >
+                {linkableServices.length === 0 ? (
+                  <p className="text-muted-foreground text-sm">
+                    {t("buildSources.linkServicesEmpty")}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {linkableServices.map((service) => {
+                      const checked = form.serviceIds.includes(service.id);
+                      const checkboxId = `bds-service-${service.id}`;
+                      const typeKey = deriveServiceType(service.type);
+                      return (
+                        <div
+                          key={service.id}
+                          className="flex items-center gap-3 rounded-md border px-3 py-2.5"
+                        >
+                          <Checkbox
+                            id={checkboxId}
+                            checked={checked}
+                            onCheckedChange={() => toggleService(service.id)}
+                          />
+                          <Label
+                            htmlFor={checkboxId}
+                            className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center justify-between gap-2 font-normal"
+                          >
+                            <span className="truncate font-medium">
+                              {shownName(service.name, service.id)}
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              <Badge variant="outline">
+                                {t(SERVICE_TYPE_LABEL[typeKey])}
+                              </Badge>
+                              {service.dataCenter ? (
+                                <Badge variant="secondary">
+                                  {dataCenterLabel(service.dataCenter, t)}
+                                </Badge>
+                              ) : null}
+                            </span>
+                          </Label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </CreateSection>
+            </div>
+          </CreateFields>
+        </PageFrame>
+      </CreateForm>
     </DashboardLayout>
   );
 }

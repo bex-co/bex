@@ -66,10 +66,10 @@ vi.mock("@/features/services/hooks/use-repo-runtime-detection", () => ({
     rootDir: string;
   }) => {
     if (!repo || detectionFailure || rootDir === "unknown") {
-      return null;
+      return { runtime: null, answer: null };
     }
     const runtime: GitRuntime = rootDir === "services/python" ? "python" : "go";
-    return runtime;
+    return { runtime, answer: null };
   },
 }));
 

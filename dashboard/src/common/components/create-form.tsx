@@ -1,4 +1,11 @@
-import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  createContext,
+  use,
+  useId,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronDown, Loader2 } from "lucide-react";
 import {
@@ -20,6 +27,7 @@ import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import { Switch } from "@/common/components/ui/switch";
 import type { ComputePlanTier } from "@/common/components/compute-plan-list";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { isEnterPress } from "@/common/lib/confirm-on-enter";
 import { planPriceLabel } from "@/common/lib/plan-list";
 import { cn } from "@/common/lib/utils/utils";
 import {
@@ -37,11 +45,55 @@ import { upgradePlanTarget } from "@/features/workspaces/lib/update-plan";
  * Rows measure the page body's container, not the viewport, so an open
  * sidebar at 768 px stacks them too.
  */
-export function CreateForm({ children }: { children: ReactNode }) {
+export function CreateFields({ children }: { children: ReactNode }) {
   return (
     <HydrationFieldset>
       <div className="space-y-8">{children}</div>
     </HydrationFieldset>
+  );
+}
+
+/** Whether the form's submit is under way. */
+const SendingContext = createContext(false);
+
+/**
+ * The form around a create page's frame: Enter in a field presses the action
+ * bar's button (w3-routine/351), as on Render. That button is off from the
+ * press until `onSubmit` settles, which is once the page it opens has loaded,
+ * so what costs money is made once. A field inside `ownEnter` keeps its Enter.
+ *
+ * It adds no box, so the frame stays the layout's own.
+ */
+export function CreateForm({
+  onSubmit,
+  children,
+}: {
+  onSubmit: () => Promise<void>;
+  children: ReactNode;
+}) {
+  const [sending, setSending] = useState(false);
+  return (
+    // eslint-disable-next-line jsx-a11y-x/no-noninteractive-element-interactions -- the form only leaves Enter to the fields that keep it
+    <form
+      noValidate
+      className="contents"
+      onKeyDown={(event) => {
+        if (
+          isEnterPress(event) &&
+          event.target instanceof HTMLInputElement &&
+          event.target.closest("[data-own-enter]")
+        ) {
+          event.preventDefault();
+        }
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        setSending(true);
+        void onSubmit().finally(() => setSending(false));
+      }}
+    >
+      <SendingContext value={sending}>{children}</SendingContext>
+    </form>
   );
 }
 
@@ -56,6 +108,7 @@ export function CreateField({
   required = false,
   description,
   descriptionId,
+  ownEnter,
   children,
 }: {
   label: ReactNode;
@@ -67,11 +120,14 @@ export function CreateField({
   description?: ReactNode;
   /** The description's id, for the control's `aria-describedby`. */
   descriptionId?: string;
+  /** Enter in these fields does not submit the page: a search, a source to
+   *  look up, a list being filled in. */
+  ownEnter?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslations();
   return (
-    <div className={CREATE_FIELD_GRID_CLASS}>
+    <div className={CREATE_FIELD_GRID_CLASS} data-own-enter={ownEnter}>
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
           {htmlFor ? (
@@ -114,10 +170,10 @@ export function CreateSwitch({
   ...props
 }: ComponentProps<typeof Switch>) {
   return (
-    // Before hydration Radix adds a hidden checkbox after the switch, which
-    // then took the column's gap onto the switch's line: the row shrank 4 px
-    // on a phone once the checkbox went (w1/190). An inline box of their own
-    // keeps that line as the switch alone lays it out.
+    // Radix adds a hidden checkbox after the switch, before hydration and in a
+    // form, which then took the column's gap onto the switch's line: the row
+    // shrank 4 px on a phone once the checkbox went (w1/190). An inline box of
+    // their own keeps that line as the switch alone lays it out.
     <span className="inline-flex">
       <Switch
         {...props}
@@ -164,8 +220,8 @@ export function CreateSelectField({
       optional={optional}
       description={description}
     >
-      {/* Its own box: before hydration Radix adds a hidden native <select>
-          beside the trigger, which must not take the row's gap. */}
+      {/* Its own box: Radix adds a hidden native <select> beside the trigger,
+          before hydration and in a form, which must not take the row's gap. */}
       <div>
         <Select value={value} onValueChange={onValueChange} disabled={disabled}>
           <SelectTrigger id={id} className={CREATE_SELECT_CLASS}>
@@ -189,15 +245,19 @@ export const PROJECT_SELECTS_GRID_CLASS =
 export function CreateSection({
   title,
   description,
+  ownEnter,
   children,
 }: {
   title: string;
   description?: ReactNode;
+  /** As `CreateField`'s. */
+  ownEnter?: boolean;
   children: ReactNode;
 }) {
   const titleId = useId();
   return (
     <section
+      data-own-enter={ownEnter}
       aria-labelledby={titleId}
       className="space-y-4 rounded-lg border p-4 sm:p-6"
     >
@@ -296,12 +356,12 @@ export function GoToFieldButton({
 /**
  * The sticky action bar under every create page (PageFrame's `footer`):
  * the type-specific submit first, Cancel, then what the choice costs, as on
- * Render. While Submit is held, `blocked` says why in words; with a
- * `fieldId`, the reason is a button that takes the user (and focus) to it.
+ * Render. Its submit runs the `CreateForm` around it, and nothing outside one.
+ * While Submit is held, `blocked` says why in words; with a `fieldId`, the
+ * reason is a button that takes the user (and focus) to it.
  */
 export function CreateActionBar({
   submitLabel,
-  onSubmit,
   canSubmit,
   busy,
   cancelLabel,
@@ -311,7 +371,6 @@ export function CreateActionBar({
   reserve,
 }: {
   submitLabel: string;
-  onSubmit: () => void;
   canSubmit: boolean;
   busy: boolean;
   cancelLabel: string;
@@ -325,7 +384,9 @@ export function CreateActionBar({
   reserve?: string | null;
 }) {
   const reasonId = useId();
-  const held = canSubmit || busy ? null : blocked;
+  const sending = use(SendingContext);
+  const working = busy || sending;
+  const held = canSubmit || working ? null : blocked;
   const blockedReason = held?.reason;
   const blockedFieldId = held?.fieldId;
   const reserved = blockedReason ? null : reserve;
@@ -333,13 +394,13 @@ export function CreateActionBar({
     <HydrationFieldset>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Button
+          type="submit"
           size="lg"
           className="h-11 px-5 sm:h-10"
-          onClick={onSubmit}
-          disabled={!canSubmit}
+          disabled={!canSubmit || sending}
           aria-describedby={blockedReason ? reasonId : undefined}
         >
-          {busy ? <Loader2 className="animate-spin" /> : null}
+          {working ? <Loader2 className="animate-spin" /> : null}
           {submitLabel}
         </Button>
         <Button
@@ -347,7 +408,7 @@ export function CreateActionBar({
           size="lg"
           className="h-11 sm:h-10"
           onClick={onCancel}
-          disabled={busy}
+          disabled={working}
         >
           {cancelLabel}
         </Button>
@@ -633,7 +694,6 @@ export function CreateActionBarSkeleton({
   return (
     <CreateActionBar
       submitLabel={submitLabel}
-      onSubmit={() => {}}
       canSubmit={false}
       busy={false}
       cancelLabel={cancelLabel}

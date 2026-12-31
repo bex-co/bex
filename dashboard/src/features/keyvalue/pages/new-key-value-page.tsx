@@ -10,6 +10,7 @@ import {
   CreateActionBar,
   CreateCapLimitAlert,
   CreateField,
+  CreateFields,
   CreateForm,
   CreateSelectField,
   PlanSummary,
@@ -144,7 +145,7 @@ export function NewKeyValuePage({
       () => dryRun(input()),
     );
     if (id) {
-      void navigate({
+      await navigate({
         to: "/keyvalue/$keyValueId",
         params: { keyValueId: id },
       });
@@ -157,151 +158,155 @@ export function NewKeyValuePage({
 
   return (
     <DashboardLayout>
-      <PageFrame
-        width="standard"
-        header={
-          <PageHeader
-            title={t(pageCopy.title)}
-            description={t(pageCopy.description)}
-            actions={
-              <DatastoreViewDocsLink href={DATASTORE_DOCS_HREF.keyvalue} />
-            }
-          />
-        }
-        footer={
-          <CreateActionBar
-            submitLabel={t(pageCopy.submit)}
-            onSubmit={() => void handleSubmit()}
-            canSubmit={canSubmit}
-            busy={busy}
-            cancelLabel={t(pageCopy.cancel)}
-            onCancel={() => void navigate({ to: "/" })}
-            summary={
-              <PlanSummary plan={selectedPlan} loading={catalogLoading} />
-            }
-            blocked={
-              !nameValid
-                ? { reason: t("common.createBlockedName"), fieldId: "kv-name" }
-                : selectedPlan == null && catalogLoading
-                  ? { reason: t("common.createBlockedLoadingPlans") }
-                  : null
-            }
-          />
-        }
-      >
-        <CreateForm>
-          <PageSections
-            sections={datastoreCreateSections("keyvalue", {
-              project: !firstProject.hidden,
-            })}
-            draw={{
-              name: (
-                <CreateTextField
-                  id="kv-name"
-                  {...copy("name")}
-                  value={name}
-                  onChange={setName}
-                  placeholder={t("keyvalue.fieldNamePlaceholder")}
-                />
-              ),
-              "project-environment": (
-                <ProjectEnvironmentSelector
-                  projectId={projectId}
-                  environmentId={environmentId}
-                  onProjectChange={setProjectId}
-                  onEnvironmentChange={setEnvironmentId}
-                />
-              ),
-              "data-center": <CreateDataCenterField />,
-              "memory-policy": (
-                <CreateSelectField
-                  id="kv-maxmemory"
-                  {...copy("memory-policy")}
-                  value={maxmemoryPolicy}
-                  onValueChange={setMaxmemoryPolicy}
-                >
-                  {MAXMEMORY_POLICIES.map((p) => (
-                    <SelectItem key={p} value={p}>
-                      {p}
-                      {p === RECOMMENDED_MAXMEMORY_POLICY
-                        ? recommendedSuffix(
-                            t("keyvalue.fieldMaxmemoryRecommended"),
-                          )
-                        : ""}
-                    </SelectItem>
-                  ))}
-                </CreateSelectField>
-              ),
-              persistence: (
-                <CreateSelectField
-                  id="kv-persistence"
-                  {...copy("persistence")}
-                  description={
-                    freeChosen
-                      ? t("keyvalue.persistenceFreeHint")
-                      : copy("persistence").description
-                  }
-                  value={effectivePersistence}
-                  onValueChange={setPersistenceMode}
-                  disabled={freeChosen}
-                >
-                  {PERSISTENCE_MODES.map((m) => (
-                    <SelectItem key={m} value={m}>
-                      {t(PERSISTENCE_LABEL_KEYS[m])}
-                    </SelectItem>
-                  ))}
-                </CreateSelectField>
-              ),
-              "plan-picker": (
-                <CreateField {...copy("plan-picker")}>
-                  {/* The ready list's inert rows, one per catalog plan with its
+      <CreateForm onSubmit={handleSubmit}>
+        <PageFrame
+          width="standard"
+          header={
+            <PageHeader
+              title={t(pageCopy.title)}
+              description={t(pageCopy.description)}
+              actions={
+                <DatastoreViewDocsLink href={DATASTORE_DOCS_HREF.keyvalue} />
+              }
+            />
+          }
+          footer={
+            <CreateActionBar
+              submitLabel={t(pageCopy.submit)}
+              canSubmit={canSubmit}
+              busy={busy}
+              cancelLabel={t(pageCopy.cancel)}
+              onCancel={() => void navigate({ to: "/" })}
+              summary={
+                <PlanSummary plan={selectedPlan} loading={catalogLoading} />
+              }
+              blocked={
+                !nameValid
+                  ? {
+                      reason: t("common.createBlockedName"),
+                      fieldId: "kv-name",
+                    }
+                  : selectedPlan == null && catalogLoading
+                    ? { reason: t("common.createBlockedLoadingPlans") }
+                    : null
+              }
+            />
+          }
+        >
+          <CreateFields>
+            <PageSections
+              sections={datastoreCreateSections("keyvalue", {
+                project: !firstProject.hidden,
+              })}
+              draw={{
+                name: (
+                  <CreateTextField
+                    id="kv-name"
+                    {...copy("name")}
+                    value={name}
+                    onChange={setName}
+                    placeholder={t("keyvalue.fieldNamePlaceholder")}
+                  />
+                ),
+                "project-environment": (
+                  <ProjectEnvironmentSelector
+                    projectId={projectId}
+                    environmentId={environmentId}
+                    onProjectChange={setProjectId}
+                    onEnvironmentChange={setEnvironmentId}
+                  />
+                ),
+                "data-center": <CreateDataCenterField />,
+                "memory-policy": (
+                  <CreateSelectField
+                    id="kv-maxmemory"
+                    {...copy("memory-policy")}
+                    value={maxmemoryPolicy}
+                    onValueChange={setMaxmemoryPolicy}
+                  >
+                    {MAXMEMORY_POLICIES.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {p}
+                        {p === RECOMMENDED_MAXMEMORY_POLICY
+                          ? recommendedSuffix(
+                              t("keyvalue.fieldMaxmemoryRecommended"),
+                            )
+                          : ""}
+                      </SelectItem>
+                    ))}
+                  </CreateSelectField>
+                ),
+                persistence: (
+                  <CreateSelectField
+                    id="kv-persistence"
+                    {...copy("persistence")}
+                    description={
+                      freeChosen
+                        ? t("keyvalue.persistenceFreeHint")
+                        : copy("persistence").description
+                    }
+                    value={effectivePersistence}
+                    onValueChange={setPersistenceMode}
+                    disabled={freeChosen}
+                  >
+                    {PERSISTENCE_MODES.map((m) => (
+                      <SelectItem key={m} value={m}>
+                        {t(PERSISTENCE_LABEL_KEYS[m])}
+                      </SelectItem>
+                    ))}
+                  </CreateSelectField>
+                ),
+                "plan-picker": (
+                  <CreateField {...copy("plan-picker")}>
+                    {/* The ready list's inert rows, one per catalog plan with its
                       connection-limit column, while the catalog first loads,
                       so nothing below jumps (w4/330, w6/m459); a settled failed
                       or empty catalog says so and retries in place (w4/m218). */}
-                  {catalogLoading && instanceTypes.length === 0 ? (
-                    <PlanTierSlots
-                      count={KEY_VALUE_PLAN_SLOTS}
-                      connections
-                      collapsedCount={CREATE_PLAN_ROWS}
+                    {catalogLoading && instanceTypes.length === 0 ? (
+                      <PlanTierSlots
+                        count={KEY_VALUE_PLAN_SLOTS}
+                        connections
+                        collapsedCount={CREATE_PLAN_ROWS}
+                      />
+                    ) : instanceTypes.length === 0 ? (
+                      <PlanCatalogUnavailable
+                        onRetry={() => void retryCatalog()}
+                        retrying={catalogRetrying}
+                      />
+                    ) : (
+                      <ComputePlanList
+                        instanceTypes={instanceTypes}
+                        value={plan}
+                        ariaLabel={t("keyvalue.fieldPlan")}
+                        onChange={setPlanOverride}
+                        collapsedCount={CREATE_PLAN_ROWS}
+                      />
+                    )}
+                  </CreateField>
+                ),
+                "public-access": (
+                  <CreateField {...copy("public-access")} htmlFor="kv-public">
+                    <CreateSwitch
+                      id="kv-public"
+                      checked={isPublic}
+                      onCheckedChange={setIsPublic}
                     />
-                  ) : instanceTypes.length === 0 ? (
-                    <PlanCatalogUnavailable
-                      onRetry={() => void retryCatalog()}
-                      retrying={catalogRetrying}
-                    />
-                  ) : (
-                    <ComputePlanList
-                      instanceTypes={instanceTypes}
-                      value={plan}
-                      ariaLabel={t("keyvalue.fieldPlan")}
-                      onChange={setPlanOverride}
-                      collapsedCount={CREATE_PLAN_ROWS}
-                    />
-                  )}
-                </CreateField>
-              ),
-              "public-access": (
-                <CreateField {...copy("public-access")} htmlFor="kv-public">
-                  <CreateSwitch
-                    id="kv-public"
-                    checked={isPublic}
-                    onCheckedChange={setIsPublic}
-                  />
-                </CreateField>
-              ),
-            }}
-          />
-
-          {capLimit ? (
-            <CreateCapLimitAlert
-              title={t("keyvalue.capLimitTitle")}
-              message={capLimit}
-              upgradeLabel={t("keyvalue.capLimitUpgrade")}
-              showUpgrade={capLimitUpgrade}
+                  </CreateField>
+                ),
+              }}
             />
-          ) : null}
-        </CreateForm>
-      </PageFrame>
+
+            {capLimit ? (
+              <CreateCapLimitAlert
+                title={t("keyvalue.capLimitTitle")}
+                message={capLimit}
+                upgradeLabel={t("keyvalue.capLimitUpgrade")}
+                showUpgrade={capLimitUpgrade}
+              />
+            ) : null}
+          </CreateFields>
+        </PageFrame>
+      </CreateForm>
     </DashboardLayout>
   );
 }

@@ -49,6 +49,22 @@ describe("Button", () => {
     expect(screen.getByRole("button")).toBeDisabled();
   });
 
+  // w3-routine/351: in a form, HTML's own default would submit it.
+  it("submits a form only when it says so, and leaves a link's tag alone", () => {
+    render(
+      <>
+        <Button>Add</Button>
+        <Button type="submit">Save</Button>
+        <Button asChild>
+          <a href="/docs">Docs</a>
+        </Button>
+      </>,
+    );
+    expect(screen.getByText("Add")).toHaveAttribute("type", "button");
+    expect(screen.getByText("Save")).toHaveAttribute("type", "submit");
+    expect(screen.getByText("Docs")).not.toHaveAttribute("type");
+  });
+
   it("should apply custom className", () => {
     render(<Button className="custom-class">Click me</Button>);
     expect(screen.getByRole("button")).toHaveClass("custom-class");

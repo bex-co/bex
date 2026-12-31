@@ -32,6 +32,7 @@ import {
   CREATE_INPUT_CLASS,
   CreateActionBar,
   CreateField,
+  CreateFields,
   CreateForm,
   CreateSection,
 } from "@/common/components/create-form";
@@ -927,7 +928,7 @@ export function NewBlueprintPage() {
     }
     if (result.status === "success") {
       setPendingConfirmation(null);
-      void navigate({
+      await navigate({
         to: "/blueprints/$blueprintId",
         params: { blueprintId: result.blueprint.id },
       });
@@ -957,112 +958,113 @@ export function NewBlueprintPage() {
 
   return (
     <DashboardLayout>
-      <PageFrame
-        width="standard"
-        header={
-          <PageHeader
-            title={t("blueprints.createTitle")}
-            description={t("blueprints.createDescription")}
-          />
-        }
-        footer={
-          <CreateActionBar
-            submitLabel={t("blueprints.createAction")}
-            onSubmit={() => void handleCreate()}
-            canSubmit={canSubmit}
-            busy={busy}
-            cancelLabel={t("blueprints.createCancel")}
-            onCancel={() => void navigate({ to: "/blueprints" })}
-            blocked={blockedReason ? { reason: blockedReason } : null}
-            // The file is reviewed again on every branch or path edit.
-            reserve={
-              sourceValid ? t("blueprints.createBlockedReviewing") : null
-            }
-          />
-        }
-      >
-        <CreateForm>
-          <CreateField label={t("blueprints.createSourceTitle")}>
-            <ServiceSourcePicker
-              titleKey={null}
-              primed
-              idPrefix="bp"
-              tab={tab}
-              onTabChange={(next) => {
-                setTab(next);
-                setSelectedRepo(null);
+      <CreateForm onSubmit={() => handleCreate()}>
+        <PageFrame
+          width="standard"
+          header={
+            <PageHeader
+              title={t("blueprints.createTitle")}
+              description={t("blueprints.createDescription")}
+            />
+          }
+          footer={
+            <CreateActionBar
+              submitLabel={t("blueprints.createAction")}
+              canSubmit={canSubmit}
+              busy={busy}
+              cancelLabel={t("blueprints.createCancel")}
+              onCancel={() => void navigate({ to: "/blueprints" })}
+              blocked={blockedReason ? { reason: blockedReason } : null}
+              // The file is reviewed again on every branch or path edit.
+              reserve={
+                sourceValid ? t("blueprints.createBlockedReviewing") : null
+              }
+            />
+          }
+        >
+          <CreateFields>
+            <CreateField label={t("blueprints.createSourceTitle")} ownEnter>
+              <ServiceSourcePicker
+                titleKey={null}
+                primed
+                idPrefix="bp"
+                tab={tab}
+                onTabChange={(next) => {
+                  setTab(next);
+                  setSelectedRepo(null);
+                }}
+                selectedRepo={selectedRepo}
+                onSelectRepo={setSelectedRepo}
+                gitUrl={gitUrl}
+                onGitUrlChange={setGitUrl}
+              />
+            </CreateField>
+
+            <BlueprintNameField
+              name={name}
+              onChange={(value) => {
+                setName(value);
+                setNameEdited(value !== "");
               }}
-              selectedRepo={selectedRepo}
-              onSelectRepo={setSelectedRepo}
-              gitUrl={gitUrl}
-              onGitUrlChange={setGitUrl}
+              inputRef={nameInput}
+              nameTaken={nameTaken}
+              taken={taken}
+              descriptionId={nameDescriptionId}
             />
-          </CreateField>
 
-          <BlueprintNameField
-            name={name}
-            onChange={(value) => {
-              setName(value);
-              setNameEdited(value !== "");
-            }}
-            inputRef={nameInput}
-            nameTaken={nameTaken}
-            taken={taken}
-            descriptionId={nameDescriptionId}
-          />
+            {/* The Combobox names itself (ariaLabel), so the label has no `for`. */}
+            <CreateField
+              label={t("blueprints.createBranchLabel")}
+              description={t("blueprints.createBranchHint")}
+            >
+              <Combobox
+                options={branchOptions}
+                value={branch}
+                onValueChange={setBranch}
+                placeholder={t("blueprints.createBranchPlaceholder")}
+                ariaLabel={t("blueprints.createBranchLabel")}
+                allowCustom
+                className={CREATE_INPUT_CLASS}
+              />
+            </CreateField>
 
-          {/* The Combobox names itself (ariaLabel), so the label has no `for`. */}
-          <CreateField
-            label={t("blueprints.createBranchLabel")}
-            description={t("blueprints.createBranchHint")}
-          >
-            <Combobox
-              options={branchOptions}
-              value={branch}
-              onValueChange={setBranch}
-              placeholder={t("blueprints.createBranchPlaceholder")}
-              ariaLabel={t("blueprints.createBranchLabel")}
-              allowCustom
-              className={CREATE_INPUT_CLASS}
-            />
-          </CreateField>
-
-          {/* w2/m97 t002: an invalid path is this field's problem, not a
+            {/* w2/m97 t002: an invalid path is this field's problem, not a
               "Blueprint file not found" panel down the page. */}
-          <CreateTextField
-            id="bp-path"
-            label={t("blueprints.createPathLabel")}
-            description={t("blueprints.createPathHint")}
-            value={path}
-            onChange={setPath}
-            placeholder={t("blueprints.createPathPlaceholder")}
-            error={invalidPathMessage ?? undefined}
-          />
-
-          <CreateSection title={t("blueprints.previewTitle")}>
-            <BlueprintReview
-              sourceValid={sourceValid}
-              sourceRepo={sourceRepo}
-              branch={branch}
-              path={path}
-              preview={preview}
-              previewLoading={previewLoading}
-              previewError={previewError}
-              refetchPreview={refetchPreview}
-              failed={failed}
-              invalidPathMessage={invalidPathMessage}
-              reviewedAsNew={reviewedAsNew}
-              previewConflictOnly={previewConflictOnly}
-              secrets={{
-                prompts,
-                envVarValues,
-                setEnvVarValues,
-                secretIdPrefix,
-              }}
+            <CreateTextField
+              id="bp-path"
+              label={t("blueprints.createPathLabel")}
+              description={t("blueprints.createPathHint")}
+              value={path}
+              onChange={setPath}
+              placeholder={t("blueprints.createPathPlaceholder")}
+              error={invalidPathMessage ?? undefined}
             />
-          </CreateSection>
-        </CreateForm>
-      </PageFrame>
+
+            <CreateSection title={t("blueprints.previewTitle")} ownEnter>
+              <BlueprintReview
+                sourceValid={sourceValid}
+                sourceRepo={sourceRepo}
+                branch={branch}
+                path={path}
+                preview={preview}
+                previewLoading={previewLoading}
+                previewError={previewError}
+                refetchPreview={refetchPreview}
+                failed={failed}
+                invalidPathMessage={invalidPathMessage}
+                reviewedAsNew={reviewedAsNew}
+                previewConflictOnly={previewConflictOnly}
+                secrets={{
+                  prompts,
+                  envVarValues,
+                  setEnvVarValues,
+                  secretIdPrefix,
+                }}
+              />
+            </CreateSection>
+          </CreateFields>
+        </PageFrame>
+      </CreateForm>
 
       <BlueprintConfirmationDialog
         pending={pendingConfirmation}

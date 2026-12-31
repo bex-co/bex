@@ -45,6 +45,7 @@ import {
   answerDefaultDataCenter,
   expectDataCenterRowAndNoRegion,
 } from "@/test/mocks/data-center";
+import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
 import { holdRepoRuntimes } from "@/test/repo-runtimes";
 
 // The form tells Apollo's cache about its create (useFirstProject); its reads
@@ -388,6 +389,9 @@ function TestPage() {
   );
 }
 
+/** Holds the new service's page while it loads. */
+let opening: Promise<void> | undefined;
+
 function renderPage(initialEntry = "/") {
   const rootRoute = createRootRoute();
   const newRoute = createRoute({
@@ -404,6 +408,7 @@ function renderPage(initialEntry = "/") {
   const deployRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/services/$serviceId/deploys/$deployId",
+    loader: () => opening,
     component: () => <div>deploy landing</div>,
   });
   const staticDeployRoute = createRoute({
@@ -498,6 +503,7 @@ async function openAdvanced(user: ReturnType<typeof userEvent.setup>) {
 // ── setup ─────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
+  opening = undefined;
   instanceTypesState.instanceTypes = [FREE, STARTER];
   instanceTypesState.loading = false;
   instanceTypesState.error = undefined;
@@ -2855,6 +2861,46 @@ describe("NewServicePage runtime of the repository", () => {
     await waitFor(() => expect(values()).toEqual(PYTHON));
   });
 
+  // w3-routine/351: Enter there comes before the answer that a click on Deploy
+  // would find.
+  it("deploys from Root Directory with the runtime its folder turns out to have", async () => {
+    const asked = holdRepoRuntimes(client);
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    await act(async () => asked[0].answer("go"));
+    await user.type(screen.getByLabelText(/^Root Directory/), "api{Enter}");
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
+
+    await act(async () => asked[1].answer("python"));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rootDir: "api",
+          runtime: "python",
+          buildCommand: PYTHON[1],
+          startCommand: PYTHON[2],
+        }),
+      ),
+    );
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a pasted link on Enter in its field, and deploys nothing", async () => {
+    refBranch.mockResolvedValueOnce("dev");
+    const { user, paste } = await publicTab();
+    await paste(`${OTHER}/tree/dev/api`);
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Root Directory/)).toHaveValue("api"),
+    );
+    expect(screen.getByLabelText(/^Branch/)).toHaveValue("dev");
+    await user.keyboard("{Enter}");
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("asks for no static site's, and for the same repository's once it is a web service", async () => {
     const asked = holdRepoRuntimes(client, { [REPO.cloneUrl]: "go" });
     const user = userEvent.setup();
@@ -3933,5 +3979,101 @@ describe("NewServicePage's Free note (w4/m727)", () => {
     await pickRepo(user);
     await screen.findByRole("radio", { name: /Starter/i });
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
+// w3-routine/351: Enter did nothing here, where Render's form submits.
+describe("NewServicePage's Enter", () => {
+  const deploy = () => screen.getByRole("button", { name: /^Deploy / });
+
+  it("deploys one service from Name, and none while the name is taken", async () => {
+    const next = held<void>();
+    opening = next.promise;
+    const user = userEvent.setup();
+    const { router } = renderPage();
+    await pickRepo(user);
+    const name = screen.getByLabelText("Name");
+    nameAvailabilityState.taken = true;
+    await user.type(name, "s{Enter}");
+    expect(deploy()).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
+
+    nameAvailabilityState.taken = false;
+    await user.type(name, "2");
+    await expectEnterCreatesOnce({
+      user,
+      field: name,
+      create,
+      created: { id: "srv-1", deployId: "dep-1" },
+    });
+    next.release();
+    await waitFor(() =>
+      expect(router.state.location.pathname).toContain("srv-1/deploys/dep-1"),
+    );
+  });
+
+  it("deploys from a command, whose Enter has no line to break", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    await user.type(screen.getByLabelText(/^Start Command/), "{Enter}");
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  });
+
+  it("stays in the source and in the lists being filled in", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    await user.type(screen.getByLabelText("Variable 1 key"), "A{Enter}");
+    await openAdvanced(user);
+    await user.click(screen.getByRole("button", { name: "Add included path" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Included Paths" }),
+      "src/**{Enter}",
+    );
+    await user.click(screen.getByRole("button", { name: "Add Secret File" }));
+    await user.type(
+      screen.getByLabelText("File name for secret file 1"),
+      ".env{Enter}",
+    );
+    await user.click(screen.getByRole("button", { name: "Change source" }));
+    await user.type(
+      screen.getByRole("textbox", { name: /Search repositories/ }),
+      "web{Enter}",
+    );
+    expect(deploy()).toBeEnabled();
+
+    await user.click(screen.getByRole("tab", { name: /Existing Image/i }));
+    await user.type(
+      screen.getByPlaceholderText("docker.io/library/nginx:latest"),
+      "nginx:1.27{Enter}",
+    );
+    expect(deploy()).toBeEnabled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("adds a credential from its dialog, and deploys nothing", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    await user.click(screen.getByRole("combobox", { name: /Runtime/i }));
+    await user.click(screen.getByRole("option", { name: "Docker" }));
+    await openAdvanced(user);
+    await user.click(
+      screen.getByRole("combobox", { name: /Registry credential/i }),
+    );
+    await user.click(screen.getByRole("option", { name: "Add credential" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByLabelText("Name"), "GHCR");
+    await user.click(dialog.getByRole("combobox", { name: "Registry" }));
+    await user.click(await screen.findByRole("option", { name: "GitHub" }));
+    await user.type(dialog.getByLabelText("Username"), "robot");
+    await user.type(
+      dialog.getByLabelText("Personal Access Token"),
+      "token{Enter}",
+    );
+    expect(createRegistryCredential).toHaveBeenCalledTimes(1);
+    expect(deploy()).toBeEnabled();
+    expect(create).not.toHaveBeenCalled();
   });
 });

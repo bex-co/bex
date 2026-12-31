@@ -21,6 +21,7 @@ import {
 import { NewKeyValuePage } from "@/features/keyvalue/pages/new-key-value-page";
 import { KeyValueCreatePageSkeleton } from "@/common/components/datastore-create-skeletons";
 import { expectSameSections } from "@/test/page-sections";
+import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import type { KeyValueInstanceTypeView } from "@/features/keyvalue/types";
 import { CREATE_PLAN_ROWS } from "@/common/components/compute-plan-list";
@@ -104,6 +105,9 @@ const STARTER: KeyValueInstanceTypeView = {
   connectionLimit: 250,
 };
 
+/** Holds the new instance's page while it loads. */
+let opening: Promise<void> | undefined;
+
 function renderPage(props: React.ComponentProps<typeof NewKeyValuePage> = {}) {
   const rootRoute = createRootRoute();
   const newRoute = createRoute({
@@ -114,6 +118,7 @@ function renderPage(props: React.ComponentProps<typeof NewKeyValuePage> = {}) {
   const detailRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/keyvalue/$keyValueId",
+    loader: () => opening,
     component: () => <p>Key Value destination</p>,
   });
   const router = createRouter({
@@ -133,6 +138,7 @@ function renderPage(props: React.ComponentProps<typeof NewKeyValuePage> = {}) {
 
 beforeEach(() => {
   instanceTypesState.instanceTypes = [FREE, STARTER];
+  opening = undefined;
   create.mockReset();
   create.mockResolvedValue("red-returned-id");
 });
@@ -512,5 +518,38 @@ describe("the New Key Value page and its loading frame", () => {
     );
     expect(framePlans).not.toBeNull();
     expect(framePlans).not.toHaveTextContent("Free instances");
+  });
+});
+
+// w3-routine/351: Enter did nothing here, where Render's form submits.
+describe("NewKeyValuePage's Enter", () => {
+  it("creates one instance from Name, and none without a name", async () => {
+    const next = held<void>();
+    opening = next.promise;
+    const user = userEvent.setup();
+    renderPage();
+    const name = await screen.findByLabelText("Name");
+    await user.type(name, "{Enter}");
+    expect(create).not.toHaveBeenCalled();
+
+    await user.type(name, "cache");
+    await expectEnterCreatesOnce({
+      user,
+      field: name,
+      create,
+      created: "red-1",
+    });
+    next.release();
+    expect(await screen.findByText("Key Value destination")).toBeVisible();
+  });
+
+  it("creates again after a create that failed", async () => {
+    create.mockResolvedValueOnce(null);
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(await screen.findByLabelText("Name"), "cache{Enter}");
+    expect(await screen.findByLabelText("Name")).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(create).toHaveBeenCalledTimes(2);
   });
 });

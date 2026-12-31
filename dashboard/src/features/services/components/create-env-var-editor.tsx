@@ -82,6 +82,7 @@ export function CreateEnvVarEditor({
     <CreateSection
       title={t("services.createFieldEnvVarsTitle")}
       description={t("services.createEnvVarsDescription")}
+      ownEnter
     >
       {/* From @2xl the header and every row share one grid (rows are
           `contents`), so the headings sit over their columns whatever the

@@ -29,7 +29,12 @@ function renderDetection(initialProps: Question) {
       <ApolloProvider client={client}>{children}</ApolloProvider>
     ),
   });
-  return { asked, runtime: () => result.current, to: rerender };
+  return {
+    asked,
+    runtime: () => result.current.runtime,
+    answer: () => result.current.answer,
+    to: rerender,
+  };
 }
 
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -107,6 +112,36 @@ describe("useRepoRuntimeDetection", () => {
       await wait(0);
       expect(form.runtime()).toBeNull();
     }
+  });
+
+  // A submit needs the answer the form is still waiting for (w3-routine/351).
+  it("hands out the answer under way: of what is being typed at once, and of a question already sent without another", async () => {
+    const form = renderDetection(NONE);
+    expect(form.answer()).toBeNull();
+    form.to({ ...NONE, repo: MONO, rootDir: "api" });
+    const typed = form.answer()!();
+    expect(form.asked).toMatchObject([{ repo: MONO, rootDir: "api" }]);
+    form.asked[0].answer("go");
+    expect(await typed).toBe("go");
+
+    form.to({ ...NONE, repo: MONO, picked: true });
+    await wait(0);
+    expect(form.asked).toHaveLength(2);
+    const sent = form.answer()!();
+    expect(form.asked).toHaveLength(2);
+    form.asked[1].answer("python");
+    expect(await sent).toBe("python");
+    await wait(0);
+    expect(form.runtime()).toBe("python");
+    expect(form.answer()).toBeNull();
+  });
+
+  it("answers null for a read that fails", async () => {
+    const form = renderDetection(NONE);
+    form.to({ ...NONE, repo: MONO, rootDir: "api" });
+    const typed = form.answer()!();
+    form.asked[0].fail();
+    expect(await typed).toBeNull();
   });
 
   // A render of the form some 400 ms after a pick could come between a press

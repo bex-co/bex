@@ -67,6 +67,9 @@ function Button({
   return (
     <Comp
       data-slot="button"
+      // HTML's own default submits the form around it: only a button that says
+      // so may (w3-routine/351).
+      type={asChild ? undefined : "button"}
       className={cn(
         buttonVariants({ variant, size, wrap, className }),
         isLoading && "relative",

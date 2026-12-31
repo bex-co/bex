@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { CreateActionBar } from "@/common/components/create-form";
+import { CreateActionBar, CreateForm } from "@/common/components/create-form";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import {
   Alert,
@@ -128,14 +128,16 @@ export function UpdatePlanConfirmPage({
     <UpdatePlanFrame
       title={<UpdatePlanConfirmTitle name={currentWorkspace.name} />}
       footer={
-        <CreateActionBar
-          submitLabel={t("workspaces.updatePlanConfirmSubmit")}
-          onSubmit={() => void handleConfirm()}
-          canSubmit={canConfirm}
-          busy={change.busy}
-          cancelLabel={t("workspaces.updatePlanBack")}
-          onCancel={back}
-        />
+        // Around the bar alone: only the phrase field's Enter confirms.
+        <CreateForm onSubmit={handleConfirm}>
+          <CreateActionBar
+            submitLabel={t("workspaces.updatePlanConfirmSubmit")}
+            canSubmit={canConfirm}
+            busy={change.busy}
+            cancelLabel={t("workspaces.updatePlanBack")}
+            onCancel={back}
+          />
+        </CreateForm>
       }
     >
       <div className="space-y-10">

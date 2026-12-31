@@ -28,6 +28,7 @@ import {
   CreateAdvanced,
   CreateCapLimitAlert,
   CreateField,
+  CreateFields,
   CreateForm,
   CreateSelectField,
   PlanSummary,
@@ -222,9 +223,11 @@ export function NewServicePage({
         setBranch(branch);
       }
     }
+    const built = await build.answered();
     const input = (environmentId?: string) =>
       buildCreateServiceInput({
         ...form,
+        ...built,
         branch,
         environmentId: environmentId ?? null,
       });
@@ -236,7 +239,7 @@ export function NewServicePage({
     // A static site lands in its own tree: through `/services/…` the loader
     // would redirect it, a second address change (w1/240).
     const base = serviceBaseForType(form.serviceType);
-    void (result.deployId
+    await (result.deployId
       ? navigate({
           to: `${base}/$serviceId/deploys/$deployId`,
           params: { serviceId: result.id, deployId: result.deployId },
@@ -249,135 +252,136 @@ export function NewServicePage({
 
   return (
     <DashboardLayout>
-      <PageFrame
-        width="standard"
-        header={<ServiceCreateHeader serviceType={form.serviceType} />}
-        footer={
-          revealed ? (
-            <CreateActionBar
-              submitLabel={t(createCopy.submitKey)}
-              onSubmit={() => void handleSubmit()}
-              canSubmit={canSubmit}
-              busy={busy}
-              cancelLabel={t("services.createCancel")}
-              onCancel={() => void navigate({ to: "/" })}
-              summary={
-                shape.showPlan ? (
-                  <PlanSummary
-                    plan={selectedPlan}
-                    runTimePricing={shape.isCronType}
-                    loading={catalog.loading}
-                  />
-                ) : null
-              }
-              blocked={blocked}
-              // The image is checked again on every edit (w1/184).
-              reserve={
-                shape.isImageSource
-                  ? t("services.createBlockedImageChecking")
-                  : null
-              }
+      <CreateForm onSubmit={handleSubmit}>
+        <PageFrame
+          width="standard"
+          header={<ServiceCreateHeader serviceType={form.serviceType} />}
+          footer={
+            revealed ? (
+              <CreateActionBar
+                submitLabel={t(createCopy.submitKey)}
+                canSubmit={canSubmit}
+                busy={busy}
+                cancelLabel={t("services.createCancel")}
+                onCancel={() => void navigate({ to: "/" })}
+                summary={
+                  shape.showPlan ? (
+                    <PlanSummary
+                      plan={selectedPlan}
+                      runTimePricing={shape.isCronType}
+                      loading={catalog.loading}
+                    />
+                  ) : null
+                }
+                blocked={blocked}
+                // The image is checked again on every edit (w1/184).
+                reserve={
+                  shape.isImageSource
+                    ? t("services.createBlockedImageChecking")
+                    : null
+                }
+              />
+            ) : undefined
+          }
+        >
+          <CreateFields>
+            <ServiceSourceField
+              form={form}
+              setSource={(patch) => {
+                // Another source brings its own name.
+                clearNameConflict();
+                setSource(patch);
+              }}
+              fillFromPage={fillFromPage}
+              setTab={(tab) => {
+                clearNameConflict();
+                setTab(tab);
+              }}
+              buildSources={buildSources}
+              shape={shape}
+              imageCheck={imageCheck}
+              imageRefusal={imageRefusal}
+              clearImageRefusal={clearImageRefusal}
             />
-          ) : undefined
-        }
-      >
-        <CreateForm>
-          <ServiceSourceField
-            form={form}
-            setSource={(patch) => {
-              // Another source brings its own name.
-              clearNameConflict();
-              setSource(patch);
-            }}
-            fillFromPage={fillFromPage}
-            setTab={(tab) => {
-              clearNameConflict();
-              setTab(tab);
-            }}
-            buildSources={buildSources}
-            shape={shape}
-            imageCheck={imageCheck}
-            imageRefusal={imageRefusal}
-            clearImageRefusal={clearImageRefusal}
-          />
 
-          {revealed ? (
-            <>
-              <ServiceNameField
-                name={name}
-                showNameTaken={showNameTaken}
-                clearNameConflict={clearNameConflict}
-              />
-
-              {firstProject.hidden ? null : (
-                <ProjectEnvironmentSelector
-                  projectId={form.projectId}
-                  environmentId={form.environmentId}
-                  onProjectChange={(projectId) => set({ projectId })}
-                  onEnvironmentChange={(environmentId) =>
-                    set({ environmentId })
-                  }
+            {revealed ? (
+              <>
+                <ServiceNameField
+                  name={name}
+                  showNameTaken={showNameTaken}
+                  clearNameConflict={clearNameConflict}
                 />
-              )}
 
-              <CreateDataCenterField />
+                {firstProject.hidden ? null : (
+                  <ProjectEnvironmentSelector
+                    projectId={form.projectId}
+                    environmentId={form.environmentId}
+                    onProjectChange={(projectId) => set({ projectId })}
+                    onEnvironmentChange={(environmentId) =>
+                      set({ environmentId })
+                    }
+                  />
+                )}
 
-              <ServiceBuildFields
-                form={form}
-                set={set}
-                setBranch={setBranch}
-                setRootDir={setRootDir}
-                build={build}
-                shape={shape}
-                fieldErrors={fieldErrors}
-                branchError={branchCheck.error}
-                scheduleProblem={scheduleProblem}
-              />
+                <CreateDataCenterField />
 
-              {shape.showPlan ? (
-                <ServicePlanField
+                <ServiceBuildFields
                   form={form}
                   set={set}
+                  setBranch={setBranch}
+                  setRootDir={setRootDir}
+                  build={build}
                   shape={shape}
-                  instanceTypes={instanceTypes}
-                  catalog={catalog}
+                  fieldErrors={fieldErrors}
+                  branchError={branchCheck.error}
+                  scheduleProblem={scheduleProblem}
                 />
-              ) : null}
 
-              <CreateEnvVarEditor
-                id="svc-env"
-                rows={form.envVars}
-                onChange={(envVars) => set({ envVars })}
-                showRequired={envKeys.showRequired}
-              />
+                {shape.showPlan ? (
+                  <ServicePlanField
+                    form={form}
+                    set={set}
+                    shape={shape}
+                    instanceTypes={instanceTypes}
+                    catalog={catalog}
+                  />
+                ) : null}
 
-              <ServiceAdvancedCard
-                form={form}
-                set={set}
-                build={build}
-                shape={shape}
-                fieldErrors={fieldErrors}
-                envGroups={envGroups}
-              />
-
-              {capLimit ? (
-                <CreateCapLimitAlert
-                  title={t("services.capLimitTitle")}
-                  message={capLimit}
-                  upgradeLabel={t("services.capLimitUpgrade")}
+                <CreateEnvVarEditor
+                  id="svc-env"
+                  rows={form.envVars}
+                  onChange={(envVars) => set({ envVars })}
+                  showRequired={envKeys.showRequired}
                 />
-              ) : null}
-              {freeHoursExhausted ? (
-                <Alert variant="destructive" ref={scrollIntoViewOnMount}>
-                  <AlertDescription>
-                    {t("services.freeInstanceHoursExhausted")}
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-            </>
-          ) : null}
-        </CreateForm>
-      </PageFrame>
+
+                <ServiceAdvancedCard
+                  form={form}
+                  set={set}
+                  build={build}
+                  shape={shape}
+                  fieldErrors={fieldErrors}
+                  envGroups={envGroups}
+                />
+
+                {capLimit ? (
+                  <CreateCapLimitAlert
+                    title={t("services.capLimitTitle")}
+                    message={capLimit}
+                    upgradeLabel={t("services.capLimitUpgrade")}
+                  />
+                ) : null}
+                {freeHoursExhausted ? (
+                  <Alert variant="destructive" ref={scrollIntoViewOnMount}>
+                    <AlertDescription>
+                      {t("services.freeInstanceHoursExhausted")}
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+              </>
+            ) : null}
+          </CreateFields>
+        </PageFrame>
+      </CreateForm>
     </DashboardLayout>
   );
 }
@@ -511,7 +515,7 @@ function ServiceSourceField({
   const { t } = useTranslations();
   const [editingSource, setEditingSource] = useState(false);
   return (
-    <CreateField label={t("services.createSourceTitle")}>
+    <CreateField label={t("services.createSourceTitle")} ownEnter>
       {form.tab === "github" && form.selectedRepo && !editingSource ? (
         <CreateSourceSummary
           repo={form.selectedRepo}
@@ -1115,6 +1119,7 @@ function ServiceAdvancedCard({
         <CreateField
           label={t("services.buildFilterLabel")}
           description={t("services.buildFilterHint")}
+          ownEnter
         >
           <div className="space-y-6">
             <PathList
@@ -1194,25 +1199,31 @@ function BuildSourceCreatePicker({
         <Label htmlFor="svc-build-source">
           {t("services.sourceBuildSourceLabel")}
         </Label>
-        <Select value={value} onValueChange={onValueChange}>
-          <SelectTrigger id="svc-build-source" className={CREATE_SELECT_CLASS}>
-            <SelectValue
-              placeholder={t("services.sourceBuildSourcePlaceholder")}
-            />
-          </SelectTrigger>
-          <SelectContent>
-            {sources.map((source) => (
-              <SelectItem key={source.id} value={source.id}>
-                <span>{source.name}</span>
-                {source.source ? (
-                  <span className="ml-2 font-mono text-xs text-muted-foreground">
-                    {buildSourceDisplayLabel(source)}
-                  </span>
-                ) : null}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {/* Its own box, as CreateSelectField's. */}
+        <div>
+          <Select value={value} onValueChange={onValueChange}>
+            <SelectTrigger
+              id="svc-build-source"
+              className={CREATE_SELECT_CLASS}
+            >
+              <SelectValue
+                placeholder={t("services.sourceBuildSourcePlaceholder")}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {sources.map((source) => (
+                <SelectItem key={source.id} value={source.id}>
+                  <span>{source.name}</span>
+                  {source.source ? (
+                    <span className="ml-2 font-mono text-xs text-muted-foreground">
+                      {buildSourceDisplayLabel(source)}
+                    </span>
+                  ) : null}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
       {selected ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">

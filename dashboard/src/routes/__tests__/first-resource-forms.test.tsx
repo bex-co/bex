@@ -70,7 +70,7 @@ vi.mock("@/features/keyvalue/hooks/use-key-value-instance-types", () => ({
 
 // A repository with a Dockerfile needs no commands, whatever the type.
 vi.mock("@/features/services/hooks/use-repo-runtime-detection", () => ({
-  useRepoRuntimeDetection: () => "docker",
+  useRepoRuntimeDetection: () => ({ runtime: "docker", answer: null }),
 }));
 vi.mock("@/features/services/hooks/use-service-name-availability", () => ({
   useServiceNameAvailability: () => ({

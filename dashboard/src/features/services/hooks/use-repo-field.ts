@@ -236,5 +236,11 @@ export function useRepoField<T>(
   );
 
   const shown = shownDraft(drafts, tab, origin);
-  return { value: shown ? shown.value : start, update, fill };
+  return {
+    value: shown ? shown.value : start,
+    /** The value is the customer's own, which `fill` leaves. */
+    typed: shown?.typed ?? false,
+    update,
+    fill,
+  };
 }

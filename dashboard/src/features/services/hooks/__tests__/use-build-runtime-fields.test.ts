@@ -1,8 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FormSource } from "@/features/services/hooks/use-repo-field";
+import type { useRepoRuntimeDetection } from "@/features/services/hooks/use-repo-runtime-detection";
 
-const asked = vi.fn((_question: { repo: string }) => null);
+type Detection = ReturnType<typeof useRepoRuntimeDetection>;
+const NOTHING_READ: Detection = { runtime: null, answer: null };
+const asked = vi.fn((_question: { repo: string }) => NOTHING_READ);
 vi.mock("@/features/services/hooks/use-repo-runtime-detection", () => ({
   useRepoRuntimeDetection: (question: { repo: string }) => asked(question),
 }));
@@ -96,5 +99,46 @@ describe("useBuildRuntimeFields choosing a runtime", () => {
       startCommand: "npm start",
       dockerfilePath: "",
     });
+  });
+});
+
+// Enter in Root Directory submits before the folder is read (w3-routine/351).
+describe("useBuildRuntimeFields submitting", () => {
+  afterEach(() => {
+    asked.mockImplementation(() => NOTHING_READ);
+  });
+
+  function answering(runtime: Detection["runtime"]) {
+    const answer = vi.fn(async () => runtime);
+    asked.mockImplementation(() => ({ runtime: null, answer }));
+    return answer;
+  }
+
+  it("takes the runtime still being read, with its commands", async () => {
+    answering("go");
+    expect(await render(git(URL)).current.answered()).toEqual({
+      runtime: "go",
+      buildCommand: "go build -o app .",
+      startCommand: "./app",
+      dockerfilePath: "",
+    });
+  });
+
+  it("keeps its own fields when none is being read, or it names none", async () => {
+    const own = { runtime: "node", buildCommand: "npm install" };
+    expect(await render(git(URL)).current.answered()).toMatchObject(own);
+    answering(null);
+    expect(await render(git(URL)).current.answered()).toMatchObject(own);
+  });
+
+  it("waits for none where the customer set the fields", async () => {
+    const answer = answering("go");
+    const form = render(git(URL));
+    act(() => form.current.setBuildCommand("make"));
+    expect(await form.current.answered()).toMatchObject({
+      runtime: "node",
+      buildCommand: "make",
+    });
+    expect(answer).not.toHaveBeenCalled();
   });
 });

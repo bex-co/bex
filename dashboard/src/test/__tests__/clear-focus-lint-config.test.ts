@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 
 // `yarn lint` refuses a button that empties a search (w3-routine/338), loads
 // more rows or clears filters (w3-routine/343) and leaves the keyboard on no
-// element, and a field that Enter does not submit from (w3-routine/344): these
+// element, a field that Enter does not submit from (w3-routine/344), and a
+// button that submits without saying so (w3-routine/351): these
 // ask ESLint itself, with the real config. The fixture is not on disk, so the
 // type-aware rules are off.
 const FIXTURE = "src/features/clear-focus-fixture.tsx";
@@ -80,7 +81,10 @@ describe("the Load more lint", () => {
 describe("the cleared filters lint", () => {
   it.each([
     ["clearFilters", `<Button onClick={go}>{t("logs.clearFilters")}</Button>`],
-    ["resetFilters", `<button>{t("metrics.projectResetFilters")}</button>`],
+    [
+      "resetFilters",
+      `<button type="button">{t("metrics.projectResetFilters")}</button>`,
+    ],
     ["filtersReset", `<Button>{t("metrics.filtersReset")}<Icon /></Button>`],
     ["filterShowAll", `<Button>{t("services.eventsFilterShowAll")}</Button>`],
   ])("refuses a plain button named %s", async (_, element) => {
@@ -113,6 +117,7 @@ describe("the Enter lint", () => {
       "a field that submits by itself",
       `<Input onKeyDown={(e) => { if (e.key === "Enter") void save(); }} />`,
     ],
+    ["a button that says nothing", `<button onClick={add}>Add</button>`],
     [
       "one that does while its button is on",
       `<Input onKeyDown={(e) => { if (e.key === "Enter" && canSave) save(); }} />`,
@@ -130,6 +135,8 @@ describe("the Enter lint", () => {
       "a form of the dialog's own",
       `<DialogContent><form onSubmit={save}><Input />${SAVE}</form></DialogContent>`,
     ],
+    ["a button of a type", `<button type="button">Add</button>`],
+    ["a button of its caller's", `<button {...props}>Add</button>`],
     ["a dialog without a field", `<DialogContent>${SAVE}</DialogContent>`],
     [
       "a field that takes Enter from its form",

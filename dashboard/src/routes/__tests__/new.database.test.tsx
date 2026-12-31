@@ -14,6 +14,7 @@ import {
 import { NewDatabasePage } from "@/features/databases/pages/new-database-page";
 import { DatabaseCreatePageSkeleton } from "@/common/components/datastore-create-skeletons";
 import { expectSameSections } from "@/test/page-sections";
+import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import type { DatabaseInstanceTypeView } from "@/features/databases/types";
 import type { UseCreateDatabaseResult } from "@/features/databases/hooks/use-create-database";
@@ -117,6 +118,9 @@ const BASIC: DatabaseInstanceTypeView = {
   storageMonthlyUsdPerGB: "0.21",
 };
 
+/** Holds the new database's page while it loads. */
+let opening: Promise<void> | undefined;
+
 function renderPage(props: React.ComponentProps<typeof NewDatabasePage> = {}) {
   const rootRoute = createRootRoute();
   const newRoute = createRoute({
@@ -127,6 +131,7 @@ function renderPage(props: React.ComponentProps<typeof NewDatabasePage> = {}) {
   const detailRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/databases/$databaseId",
+    loader: () => opening,
     component: () => <p>Database destination</p>,
   });
   const overviewRoute = createRoute({
@@ -165,6 +170,7 @@ const pickPlan = (user: ReturnType<typeof userEvent.setup>, name: RegExp) =>
   user.click(screen.getByRole("radio", { name }));
 
 beforeEach(() => {
+  opening = undefined;
   instanceTypesState.instanceTypes = [FREE, BASIC];
   instanceTypesState.loading = false;
   instanceTypesState.error = undefined;
@@ -1084,5 +1090,42 @@ describe("the New Postgres page and its loading frame", () => {
       );
       expect(docs).toHaveAttribute("target", "_blank");
     }
+  });
+});
+
+// w3-routine/351: Enter did nothing here, where Render's form submits.
+describe("NewDatabasePage's Enter", () => {
+  it("creates one database from Name, and none without a name", async () => {
+    const next = held<void>();
+    opening = next.promise;
+    const user = userEvent.setup();
+    renderPage();
+    const name = await screen.findByLabelText("Name");
+    await user.type(name, "{Enter}");
+    expect(create).not.toHaveBeenCalled();
+
+    await user.type(name, "orders");
+    await expectEnterCreatesOnce({
+      user,
+      field: name,
+      create,
+      created: "dpg-1",
+    });
+    next.release();
+    expect(await screen.findByText("Database destination")).toBeVisible();
+  });
+
+  it("creates none from Storage while its size is refused", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(await screen.findByLabelText("Name"), "orders");
+    await pickPlan(user, /Basic 1GB/);
+    const storage = screen.getByRole("spinbutton");
+    await user.type(storage, "99999{Enter}");
+    expect(submitButton()).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
+    await user.clear(storage);
+    await user.type(storage, "20{Enter}");
+    expect(create).toHaveBeenCalledTimes(1);
   });
 });

@@ -54,6 +54,7 @@ export function CreateSecretFileEditor({
     <CreateField
       label={t("services.createFieldSecretFilesTitle")}
       description={t(SECRET_FILES_DESCRIPTION[access])}
+      ownEnter
     >
       {rows.map((row, i) => {
         // A file with contents needs its name, as Render's Secret File
