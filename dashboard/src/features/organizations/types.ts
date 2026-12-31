@@ -113,10 +113,5 @@ export function organizationRoleBadgeKey(
     : undefined;
 }
 
-/** The org's three pages, in the order its navigation lists them. */
-export const ORGANIZATION_SECTIONS = [
-  "workspaces",
-  "members",
-  "settings",
-] as const;
-export type OrganizationSection = (typeof ORGANIZATION_SECTIONS)[number];
+/** The org's three pages, by the last part of their address. */
+export type OrganizationSection = "workspaces" | "members" | "settings";

@@ -19,9 +19,10 @@ export type ContextualRailKind =
   | "blueprint"
   | "sandboxGroup";
 
-/** The resources whose trail ends with their open page: those with a rail,
- *  and those whose pages are tabs. */
-export type PageCrumbKind = ContextualRailKind | "webhook" | "buildSource";
+/** What has its open page at the end of the trail: the resources with a rail,
+ *  and what has its pages as tabs. */
+export type PageCrumbKind =
+  ContextualRailKind | "webhook" | "buildSource" | "organization";
 
 export interface ContextualRailParams {
   projectId?: string;
@@ -32,6 +33,7 @@ export interface ContextualRailParams {
   sandboxGroupId?: string;
   webhookId?: string;
   buildSourceId?: string;
+  orgId?: string;
 }
 
 export interface PreloadableRail<P extends object> {
@@ -133,6 +135,9 @@ export const PAGE_CRUMBS: Readonly<
   buildSource: createPreloadableRail(() =>
     import("./tabbed-page-crumbs").then((m) => m.BuildSourcePageCrumb),
   ),
+  organization: createPreloadableRail(() =>
+    import("./tabbed-page-crumbs").then((m) => m.OrganizationPageCrumb),
+  ),
 };
 
 /**
@@ -174,6 +179,9 @@ export async function preloadContextualRail(
   }
   if (params.webhookId) return PAGE_CRUMBS.webhook.preload();
   if (params.buildSourceId) return PAGE_CRUMBS.buildSource.preload();
+  // An organization's New Workspace page, elsewhere, has no such crumb.
+  if (params.orgId && isNavItemActive(pathname, "/org"))
+    return PAGE_CRUMBS.organization.preload();
   if (isNavItemActive(pathname, "/agents"))
     return AGENT_SESSIONS_RAIL.preload();
 }

@@ -8,7 +8,6 @@ import {
   CalendarClock,
   Network,
   Boxes,
-  Building2,
   CreditCard,
   Database,
   FolderKanban,
@@ -83,7 +82,8 @@ import { environmentCreateLink } from "@/features/environments/lib/environment-c
 import { workspaceAliasLandingPath } from "@/common/lib/render-alias";
 import { PAGE_CRUMBS, type PageCrumbKind } from "./contextual-rails";
 import { NAV_GROUPS } from "./dashboard-nav";
-import { isCatchAllRouteMatch } from "./nav-active";
+import { isCatchAllRouteMatch, isNavItemActive } from "./nav-active";
+import { useShownPathname } from "./resource-page-nav";
 import {
   BreadcrumbSeparator,
   Crumb,
@@ -108,6 +108,7 @@ type DashboardParams = {
   blueprintId?: string;
   sandboxGroupId?: string;
   webhookId?: string;
+  orgId?: string;
 };
 
 /** The entries of the workspace's navigation that a trail leads back to. */
@@ -204,11 +205,10 @@ function OpenPage({ kind, id }: { kind: PageCrumbKind; id: string }) {
 
 /** Contextual hierarchy shown on the left of every dashboard topbar. */
 export function DashboardBreadcrumbs() {
-  // The location the page on screen rendered, not one still navigating: the
-  // trail changes together with the body, never ahead of it.
-  const pathname = useRouterState({
-    select: (state) => (state.resolvedLocation ?? state.location).pathname,
-  });
+  // The page on screen's, as the params are, so the trail changes together with
+  // the body: not ahead of it, and not a moment behind it, as the router's
+  // resolved location does (w3-routine/349).
+  const pathname = useShownPathname();
   const params = useParams({ strict: false }) as DashboardParams;
   const onEnvironmentSettings = useRouterState({
     select: (state) =>
@@ -290,6 +290,15 @@ export function DashboardBreadcrumbs() {
   }
   if (params.webhookId) {
     return <WebhookBreadcrumbs id={params.webhookId} />;
+  }
+  // An organization's New Workspace page has its id too, and none of its tabs.
+  if (params.orgId && isNavItemActive(pathname, "/org")) {
+    // Render's names the page alone, not the organization (w3-routine/349).
+    return (
+      <Trail>
+        <OpenPage kind="organization" id={params.orgId} />
+      </Trail>
+    );
   }
   return <PageBreadcrumb pathname={pathname} params={params} />;
 }
@@ -1369,21 +1378,6 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/billing"),
     labelKey: "common.navUsage",
     icon: CreditCard,
-  },
-  {
-    match: (path) => /^\/org\/[^/]+\/workspaces/.test(path),
-    labelKey: "organizations.workspacesTitle",
-    icon: Building2,
-  },
-  {
-    match: (path) => /^\/org\/[^/]+\/members/.test(path),
-    labelKey: "organizations.membersTitle",
-    icon: Building2,
-  },
-  {
-    match: (path) => /^\/org\/[^/]+\/settings/.test(path),
-    labelKey: "organizations.settingsTitle",
-    icon: Building2,
   },
   {
     match: (path) => path.startsWith("/workspace/settings"),

@@ -53,7 +53,7 @@ Read without signing in on 2026-12-30 from Render's entry chunk `index-D8BgFBVb.
 
 - **Every trail** starts with the open entry of the workspace's navigation, or with Projects where none is open. A trail that already starts there does not get it twice.
 - **It is an icon alone**, a link whose name only a screen reader gets, at every width. It has its name in view where nothing follows it, as on Projects itself.
-- **Projects** starts the trail of a project, a service, a cron job, a Postgres, a Key Value and a sandbox group, whether they are in a project or not: `Projects › orders › Info` for a Postgres in none. So does a create page's and the account settings'. A webhook's reads `Projects › Webhooks › name`, as the Webhooks entry is open on the list alone.
+- **Projects** starts the trail of a project, a service, a cron job, a Postgres, a Key Value and a sandbox group, whether they are in a project or not: `Projects › orders › Info` for a Postgres in none. So does a create page's, the account settings' and an organization's. A webhook's reads `Projects › Webhooks › name`, as the Webhooks entry is open on the list alone.
 - **Environment Groups** starts an environment group's, also in a project: `Environment Groups › project › environment › group`. Blueprints, Build Sources and Billing start the trails of the pages under them.
 
 bex does the same. What is its own:
@@ -103,13 +103,14 @@ Read in the same chunk on the same day, with the `DeployContainer`, `CronJobDepl
 - **The menu**, "Switch page", lists the navigation's entries in their order across its groups, and starts on the open one. With one entry there is a crumb and no menu.
 - **The kinds** that have it: a service, a cron job, a Postgres, a Key Value, a project, a Blueprint, a webhook, a sandbox group, a build source, a workflow and its tasks, a private link, a dedicated IP, and an organization. An environment group has one page and no such crumb.
 - **An environment's settings** read `project › environment › Overview`, and an environment's own URL `project › Overview`.
+- **An organization's pages** ([w3-routine/349](../../.pm/w3-routine/done/349.md)) read `Projects › Members`, without the organization's name, also for one that cannot be read. The menu lists Workspaces, Members, Billing and Settings. Billing is there for an owner, behind the flag `org_default_payment_method`.
 - **A deploy's page** has the Deploys crumb before the deploy's: `service › Deploys › dep-…`.
 - **The upgrade badge** of a Free service's Shell, Disk and One-Off Jobs is in the crumb and the rows too.
 
 bex does the same on all of these that it has, from the lists its sidebars and tabs draw. What is its own:
 
-- An organization's pages do not have it yet ([w3-routine/349](../../.pm/w3-routine/349.md)). On Render their trail starts with [Projects](#the-first-crumb) too.
-- The crumb is in the chunk of the sidebar that draws the same list, loaded before the page is drawn, and not in the entry chunk.
+- An organization's menu has no Billing, as bex has no such page: each workspace pays for its own ([ADR115](../ADR115-organizations.md)).
+- The crumb is in the chunk of the sidebar that draws the same list, loaded before the page is drawn, and not in the entry chunk. Those of a webhook, a build source and an organization, whose pages are tabs, share one.
 
 ## The trail's width
 

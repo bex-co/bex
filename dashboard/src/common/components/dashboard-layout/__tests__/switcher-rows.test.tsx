@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -34,6 +35,7 @@ import { PageCrumb } from "../page-crumb";
 // open on the current one too.
 // w3-routine/346: the trail ends with the open page, whose crumb opens Render's
 // "Switch page" menu: the resource's pages in the order of its sidebar or tabs.
+// w3-routine/349: so do an organization's pages.
 // w3-routine/347: a crumb's name is a link to its page, or on that page plain
 // text, and the arrow after it is the button that opens its menu.
 // w3-routine/348: the trail starts with an icon that leads to the workspace's
@@ -180,6 +182,7 @@ async function renderAt(
     "/webhook/$webhookId",
     "/project/$projectId",
     "/project/$projectId/environment/$environmentId",
+    "/org/$orgId",
   ];
   const routes = [
     ...resources,
@@ -732,6 +735,11 @@ const buildSource = (more: Answers) => ({
   },
 });
 const BUILDS: [string, string, string] = ["Builds", "package", ""];
+const ORGANIZATION_PAGES = under("/org/org-1", [
+  ["Workspaces", "layout-dashboard", "/workspaces"],
+  ["Members", "users", "/members"],
+  ["Settings", "settings", "/settings"],
+]);
 
 const CASES: PageCase[] = [
   {
@@ -925,6 +933,14 @@ const CASES: PageCase[] = [
       ["Settings", "settings", "/settings"],
     ]),
   },
+  ...ORGANIZATION_PAGES.map(([open, icon, path]) => ({
+    kind: `an organization's ${open}`,
+    path,
+    given: {},
+    open,
+    icon,
+    pages: ORGANIZATION_PAGES,
+  })),
 ];
 
 describe("the open page's crumb and Switch page menu (w3-routine/346)", () => {
@@ -948,6 +964,20 @@ describe("the open page's crumb and Switch page menu (w3-routine/346)", () => {
       expect(await a11yViolations(screen.getByRole("menu"))).toEqual([]);
     },
   );
+
+  // The app's own name is the label of a page the trail does not know.
+  it("goes to the next page's trail with nothing between them", async () => {
+    const { router } = await renderAt("/org/org-1/members", {});
+    const seen: (string | null)[] = [];
+    const observer = new MutationObserver(() =>
+      seen.push(screen.getByRole("navigation").textContent),
+    );
+    observer.observe(document.body, { childList: true, subtree: true });
+    await act(() => router.navigate({ to: "/settings" }));
+    await crumb("Account Settings");
+    observer.disconnect();
+    expect([...new Set(seen)]).toEqual(["ProjectsAccount Settings"]);
+  });
 
   it("marks what a Free service must upgrade for, as its sidebar does", async () => {
     const user = userEvent.setup();
@@ -1397,6 +1427,7 @@ const FIRST: [
     PROJECTS_CRUMB,
     "Webhooks",
   ],
+  ["an organization", "/org/org-1/members", {}, PROJECTS_CRUMB, "Members"],
   ["a create page", "/web/new", {}, PROJECTS_CRUMB, "New Web Service"],
   [
     "an environment's create page",

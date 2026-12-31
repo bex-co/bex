@@ -4,30 +4,18 @@ import { Badge } from "@/common/components/ui/badge";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
+import { ORGANIZATION_PAGES } from "@/features/organizations/lib/nav";
 import {
   ORGANIZATION_ROLE_LABEL_KEYS,
-  ORGANIZATION_SECTIONS,
   type OrganizationRole,
   type OrganizationSection,
 } from "@/features/organizations/types";
 
-/** Each page's tab label and the description its header shows. */
-const SECTION_KEYS: Record<
-  OrganizationSection,
-  { label: string; description: string }
-> = {
-  workspaces: {
-    label: "organizations.navWorkspaces",
-    description: "organizations.workspacesDescription",
-  },
-  members: {
-    label: "organizations.navMembers",
-    description: "organizations.membersDescription",
-  },
-  settings: {
-    label: "organizations.navSettings",
-    description: "organizations.settingsDescription",
-  },
+/** The description each page's header shows. */
+const DESCRIPTION_KEYS: Record<OrganizationSection, string> = {
+  workspaces: "organizations.workspacesDescription",
+  members: "organizations.membersDescription",
+  settings: "organizations.settingsDescription",
 };
 
 const TAB_CLASS =
@@ -51,12 +39,12 @@ function OrganizationNav({
       aria-label={t("organizations.navLabel")}
       className="flex gap-1 overflow-x-auto border-b"
     >
-      {ORGANIZATION_SECTIONS.map((item) => {
-        const active = item === section;
+      {ORGANIZATION_PAGES.map(({ to, labelKey }) => {
+        const active = to === `/org/$orgId/${section}`;
         return (
           <Link
-            key={item}
-            to={`/org/$orgId/${item}`}
+            key={to}
+            to={to}
             params={{ orgId: organizationId }}
             aria-current={active ? "page" : undefined}
             className={cn(
@@ -66,7 +54,7 @@ function OrganizationNav({
                 : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
-            {t(SECTION_KEYS[item].label)}
+            {t(labelKey)}
           </Link>
         );
       })}
@@ -115,7 +103,7 @@ export function OrganizationPageHeader({
       <PageHeader
         title={title}
         titleAddon={roleBadge}
-        description={t(SECTION_KEYS[section].description)}
+        description={t(DESCRIPTION_KEYS[section])}
       />
       <OrganizationNav organizationId={organizationId} section={section} />
     </div>
