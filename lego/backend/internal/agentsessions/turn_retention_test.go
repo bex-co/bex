@@ -42,6 +42,8 @@ func TestTurnRetentionReadsTheStoredRecord(t *testing.T) {
 		{"kept, with its time", store.AgentSessionTurn{Interrupted: true, Retention: store.TurnRetentionKept, RetainedUntil: &later}, RetentionKept, &later, ""},
 		{"kept, but its time has passed", store.AgentSessionTurn{Interrupted: true, Retention: store.TurnRetentionKept, RetainedUntil: &earlier}, RetentionLost, nil, RetentionLostReasonExpired},
 		{"kept, to the instant", store.AgentSessionTurn{Interrupted: true, Retention: store.TurnRetentionKept, RetainedUntil: &now}, RetentionLost, nil, RetentionLostReasonExpired},
+		{"held by the next start, in its time", store.AgentSessionTurn{Interrupted: true, Retention: store.TurnRetentionInUse, RetainedUntil: &later}, RetentionKept, &later, ""},
+		{"held by the next start past its time", store.AgentSessionTurn{Interrupted: true, Retention: store.TurnRetentionInUse, RetainedUntil: &earlier}, RetentionKept, nil, ""},
 		{"kept, with no time recorded", store.AgentSessionTurn{Interrupted: true, Retention: store.TurnRetentionKept}, RetentionNone, nil, ""},
 		{"continued", store.AgentSessionTurn{Interrupted: true, Retention: store.TurnRetentionContinued, RetainedUntil: &later}, RetentionContinued, nil, ""},
 		{"lost, no reason recorded", store.AgentSessionTurn{Interrupted: true, Retention: store.TurnRetentionLost}, RetentionLost, nil, ""},

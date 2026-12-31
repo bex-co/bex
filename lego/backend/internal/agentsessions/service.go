@@ -982,12 +982,14 @@ func (s *Service) dispatch(ctx context.Context, record store.AgentSession, spec 
 	// spent until the turn is bound to the sandbox that booted from it: a
 	// dispatch that ends before that, however early, lets it go, so a later
 	// message can use it. Registered first, before any early return.
-	claimed, bound := spec.retained, false
-	defer func() {
-		if claimed != nil && !bound {
-			s.Retention.unclaim(record, claimed.ID)
+	claimed := spec.retained
+	letGo := func() {
+		if claimed != nil {
+			s.Retention.unclaim(s.Now, record, claimed.ID)
+			claimed = nil
 		}
-	}()
+	}
+	defer letGo()
 	// CreateAgentSessionSandbox blocks until the pod is Running with an IP (or
 	// fails/times out), so its wall-clock is the provisioning latency the user
 	// waits through after the fast create-accept (w5/m81 t002).
@@ -1066,6 +1068,9 @@ func (s *Service) dispatch(ctx context.Context, record store.AgentSession, spec 
 			cause := sandbox.StartCauseOf(err)
 			failure = store.AgentSessionFailure{Reason: sandbox.StartFailureWords(cause, waitedOf(err)), Code: sandbox.CodeSandboxStartFailed, Cause: string(cause)}
 		}
+		// Before the session stops waiting for a machine, which is what held
+		// the disk once the claim's lease had passed.
+		letGo()
 		s.abandonDispatch(ctx, record, spec.turn, failure)
 		s.settleDispatchTurn(ctx, record.ID, spec.turn, "sandbox provisioning failed")
 		return store.AgentSession{}, err
@@ -1100,15 +1105,11 @@ func (s *Service) dispatch(ctx context.Context, record store.AgentSession, spec 
 		s.settleDispatchTurn(ctx, record.ID, spec.turn, "sandbox dispatch record failed")
 		return store.AgentSession{}, mapStoreError(record.ID, err)
 	}
-	bound = true
+	claimed = nil
 	if spec.delivery == DeliveryRedispatch {
 		// A turn is now running in a sandbox: the disk it booted from is
 		// spent, and any other retained image of the session is stale.
-		usedID := ""
-		if retained != nil {
-			usedID = retained.ID
-		}
-		s.Retention.finish(ctx, s.Now, record, usedID)
+		s.Retention.finish(ctx, s.Now, record, retained)
 	}
 	return boundRecord, nil
 }
@@ -2630,19 +2631,27 @@ func (s *Service) runSteerDispatch(ctx context.Context, record store.AgentSessio
 	// image to boot from. This comes before the previous sandbox is torn
 	// down, since the save is pausing that very sandbox. A disk that could not
 	// be saved stays in that sandbox, and this turn does not start: a fresh
-	// one would end the only copy of the work.
+	// one would end the only copy of the work. Nor does it start when it cannot
+	// be told whether a disk is kept.
+	var err error
 	if s.Completer != nil && spec.previousSandboxID != "" && spec.turn > 1 {
 		prev := record
 		prev.Turns, prev.SandboxID = spec.turn-1, spec.previousSandboxID
 		stop := s.keepDispatchIntent(ctx, record.ID, spec.turn)
 		var held bool
-		spec.retained, held = s.Completer.continueFrom(ctx, prev, record, spec.template)
+		spec.retained, held, err = s.Completer.continueFrom(ctx, prev, record, spec.template)
 		stop()
 		if held && s.holdDispatch(ctx, record, spec) {
 			return
 		}
 	} else {
-		spec.retained = s.Retention.claim(ctx, s.Now, record, spec.template)
+		spec.retained, err = s.Retention.claim(ctx, s.Now, record, spec.template)
+	}
+	if err != nil {
+		// Whether a disk is kept is not known, so nothing starts without it.
+		log.Printf("agent-session steer: the turn does not start: what is kept for it could not be read (session=%s turn=%d): %v", record.ID, spec.turn, err)
+		_, _ = s.failDispatch(ctx, record, spec.turn, keptUnreadFailure, err)
+		return
 	}
 	// Tell the agent where its checkout comes from, and, when the previous
 	// turn's undelivered work was lost, the user too (the turn's start note).
@@ -2709,6 +2718,12 @@ func (s *Service) holdDispatch(ctx context.Context, record store.AgentSession, s
 // before it could not be saved yet.
 var heldSandboxFailure = store.AgentSessionFailure{
 	Reason: "The previous turn's changes could not be saved yet, so this message was not started. They are safe in that turn's sandbox, and saving them is tried again. Send the message again in a few minutes.",
+}
+
+// keptUnreadFailure is what a turn that did not start says when the database
+// did not answer whether work is kept for it.
+var keptUnreadFailure = store.AgentSessionFailure{
+	Reason: "bex could not read whether changes from an earlier turn are kept, so this message was not started. Anything that was kept still is. Send the message again in a few minutes.",
 }
 
 // AttachTicket mints a fresh attach ticket for an already-started session

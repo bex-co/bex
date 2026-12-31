@@ -108,7 +108,8 @@ type turnRetentionView struct {
 // turnRetention reads a turn's retention record at now. A disk still recorded
 // as kept after its time is lost, as the next message treats it (the claim
 // refuses an image past its time), without waiting for the Completer's sweep to
-// say so.
+// say so. One held by a start that came in time is not lost: it stays kept,
+// with no time to show, until that start has ended.
 func turnRetention(turn store.AgentSessionTurn, now time.Time) turnRetentionView {
 	view := turnRetentionState(turn, now)
 	if view.State == RetentionNone {
@@ -130,11 +131,14 @@ func turnRetentionState(turn store.AgentSessionTurn, now time.Time) turnRetentio
 	switch turn.Retention {
 	case store.TurnRetentionSaving:
 		return turnRetentionView{State: RetentionSaving}
-	case store.TurnRetentionKept:
+	case store.TurnRetentionKept, store.TurnRetentionInUse:
 		if turn.RetainedUntil == nil {
 			return turnRetentionView{State: RetentionNone}
 		}
 		if !now.Before(*turn.RetainedUntil) {
+			if turn.Retention == store.TurnRetentionInUse {
+				return turnRetentionView{State: RetentionKept}
+			}
 			return turnRetentionView{State: RetentionLost, LostReason: RetentionLostReasonExpired}
 		}
 		until := *turn.RetainedUntil
@@ -151,7 +155,7 @@ func turnRetentionState(turn store.AgentSessionTurn, now time.Time) turnRetentio
 // the two say the same thing (REST carries the same JSON as MCP).
 const (
 	retentionDescription           = "What became of the work the turn's sandbox held undelivered (its disk): none (nothing was kept and nothing is owed: the turn left nothing undelivered, retention is off, or the session was archived), saving (being saved now), kept (until retainedUntil; the next message continues from it), continued (the next turn started from it) or lost (retentionLostReason says why, when it is known). A stopped turn's disk is always kept; a turn that failed, was left idle until its sandbox closed, or was followed by a message keeps its disk when its checkout held uncommitted changes or unpushed commits." // ADR047 D12
-	retainedUntilDescription       = "When the disk of a kept turn expires (RFC 3339); null for every other retention."
+	retainedUntilDescription       = "When the disk of a kept turn expires (RFC 3339); null for every other retention, and once that time has passed while a message or an editor that came before it still starts from the disk."
 	retentionLostReasonDescription = "Why a lost disk was lost: expired, storage_full (the workspace's storage cap was full), save_failed, editor_open (an editor was open on the sandbox when it was stopped or replaced), canceled, archived, not_restored (the next turn could not start from it) or sandbox_lost (the sandbox was gone before its disk could be kept)."
 	retentionCauseDescription      = "What ended the sandbox whose disk was kept or lost: stopped (a person stopped the turn), failed (the turn failed), replaced (the next message replaced the sandbox) or idle_closed (the sandbox was closed after the session sat idle)."
 	unpushedCommitsDescription     = "How many commits the turn's checkout held that were not on the remote session branch, for a turn whose disk was kept or lost."

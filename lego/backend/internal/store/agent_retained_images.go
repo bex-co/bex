@@ -51,12 +51,15 @@ const (
 
 // A turn's retention outcome (agent_session_turns.retention). A stopped turn
 // reads "" until its save has ended; TurnRetentionSaving is what a read says
-// for it meanwhile, derived from the image's row and never stored.
+// for it meanwhile, and TurnRetentionInUse what it says for a kept disk that a
+// starting turn or editor holds, whose time does not run out until that start
+// has ended. Both are derived from the image's row and never stored.
 const (
 	TurnRetentionKept      = "kept"
 	TurnRetentionContinued = "continued"
 	TurnRetentionLost      = "lost"
 	TurnRetentionSaving    = "saving"
+	TurnRetentionInUse     = "in_use"
 )
 
 // Why a retained image was released (agent_session_retained_images.release_reason).
@@ -388,9 +391,10 @@ func (s *PGStore) ReserveAgentSessionRetainedImage(ctx context.Context, workspac
 }
 
 // KeepAgentSessionRetainedImage settles a saving retention with the image it
-// copied, kept until `until`, and records on the turn that its disk is kept.
-// false when the retention is no longer saving (it was released while the
-// copy ran), and the image it just wrote is then named by nothing.
+// copied, kept until `until`, and records on the turn that its disk is kept. A
+// repeat for the same image changes nothing and says the same, so a call whose
+// answer was lost can be made again. false when the retention was released
+// while the copy ran, and the image it just wrote is then named by nothing.
 func (s *PGStore) KeepAgentSessionRetainedImage(ctx context.Context, id, digest string, until time.Time) (bool, error) {
 	kept := false
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
@@ -401,7 +405,8 @@ func (s *PGStore) KeepAgentSessionRetainedImage(ctx context.Context, id, digest 
 			WHERE id = $1 AND state = 'saving'
 			RETURNING session_id, turn`, id, digest, until).Scan(&sessionID, &turn)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_session_retained_images
+				WHERE id = $1 AND state IN ('kept', 'in_use') AND image_digest = $2)`, id, digest).Scan(&kept)
 		}
 		if err != nil {
 			return err
@@ -470,12 +475,20 @@ func (s *PGStore) ClaimAgentSessionRetainedImage(ctx context.Context, begun Agen
 }
 
 // UnclaimAgentSessionRetainedImage lets go of the claim of begun, which did not
-// use the image, so a later message can. A claim already released, by a cancel
-// or the sweep, stays released. ErrNotFound as for whileBegunLast.
-func (s *PGStore) UnclaimAgentSessionRetainedImage(ctx context.Context, begun AgentSession, id string) error {
+// use the image, so a later message can: it is kept until its time, and at
+// least until atLeast. A claim already released, by a cancel or the sweep,
+// stays released. ErrNotFound as for whileBegunLast.
+func (s *PGStore) UnclaimAgentSessionRetainedImage(ctx context.Context, begun AgentSession, id string, atLeast time.Time) error {
 	return s.whileBegunLast(ctx, begun, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE agent_session_retained_images
-			SET state = 'kept', claimed_until = NULL WHERE id = $1 AND state = 'in_use'`, id)
+		_, err := tx.Exec(ctx, `
+			WITH kept AS (
+			  UPDATE agent_session_retained_images
+			  SET state = 'kept', claimed_until = NULL, retained_until = greatest(retained_until, $2)
+			  WHERE id = $1 AND state = 'in_use'
+			  RETURNING session_id, turn, retained_until
+			)
+			UPDATE agent_session_turns t SET retained_until = k.retained_until
+			FROM kept k WHERE t.session_id = k.session_id AND t.turn = k.turn`, id, atLeast)
 		return err
 	})
 }
@@ -489,15 +502,22 @@ func (s *PGStore) RefuseAgentSessionRetainedImage(ctx context.Context, begun Age
 }
 
 // FinishAgentSessionRetainedImages settles a session's retained images once
-// begun has its sandbox: the one the sandbox booted from (usedID, or "" for a
-// turn that started fresh) is released as continued, and every other live one
-// as superseded, since a turn has since changed the session's disk and an older
-// image would carry it back. Their turns record the outcome. ErrNotFound as for
-// whileBegunLast.
-func (s *PGStore) FinishAgentSessionRetainedImages(ctx context.Context, begun AgentSession, usedID string, now time.Time) error {
+// begun has its sandbox: the one the sandbox booted from (used, nil for a turn
+// that started fresh) is released as continued, and every other live one as
+// superseded, since a turn has since changed the session's disk and an older
+// image would carry it back. Their turns record the outcome. The used one's
+// turn reads continued also when the claim lapsed before this, and the clock
+// let the image go or released it: its work is in begun's sandbox. ErrNotFound
+// as for whileBegunLast.
+func (s *PGStore) FinishAgentSessionRetainedImages(ctx context.Context, begun AgentSession, used *AgentRetainedImage, now time.Time) error {
 	return s.whileBegunLast(ctx, begun, func(tx pgx.Tx) error {
-		if usedID != "" {
-			if err := releaseRetainedImagesTx(ctx, tx, `id = $1 AND session_id = $2 AND state = 'in_use'`, RetainedReleaseContinued, now, usedID, begun.ID); err != nil {
+		if used != nil {
+			if err := releaseRetainedImagesTx(ctx, tx, `id = $1 AND session_id = $2`, RetainedReleaseContinued, now, used.ID, begun.ID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE agent_session_turns SET retention = $3, retention_reason = ''
+				WHERE session_id = $1 AND turn = $2 AND retention = $4 AND retention_reason = $5`,
+				begun.ID, used.Turn, TurnRetentionContinued, TurnRetentionLost, RetainedReleaseExpired); err != nil {
 				return err
 			}
 		}
@@ -568,12 +588,18 @@ func releaseRetainedImagesCount(ctx context.Context, tx pgx.Tx, where, reason st
 // ExpireAgentSessionRetainedImages applies the clock to the retained images:
 // a kept one past its time is released as expired, a saving one past its
 // deadline (its Completer is gone) as abandoned, and a claim whose dispatch
-// never finished is let go. It reports how many images it released.
+// never finished is let go. A message that waits for a sandbox machine keeps
+// its claim past the lease for as long as its session waits: that wait has a
+// bound of its own, and one whose replica stopped is resumed or abandoned by
+// dispatch recovery. It reports how many images it released.
 func (s *PGStore) ExpireAgentSessionRetainedImages(ctx context.Context, now time.Time) (int64, error) {
 	var released int64
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE agent_session_retained_images
-			SET state = 'kept', claimed_until = NULL WHERE state = 'in_use' AND claimed_until <= $1`, now); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE agent_session_retained_images i
+			SET state = 'kept', claimed_until = NULL
+			WHERE state = 'in_use' AND claimed_until <= $1 AND NOT EXISTS (
+			  SELECT 1 FROM agent_sessions s
+			  WHERE s.id = i.session_id AND s.phase = 'redispatching' AND s.sandbox_wait_since IS NOT NULL)`, now); err != nil {
 			return err
 		}
 		for _, r := range []struct{ where, reason string }{

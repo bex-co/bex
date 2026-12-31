@@ -50,11 +50,16 @@ import (
 //     save, up to its deadline, instead of racing it;
 //   - a dispatch claims it (kept → in_use) in one statement that also checks
 //     its time, so an expiry and a Steer never both win, and releases it once
-//     its sandbox is up. It takes it over from an earlier dispatch or editor's
-//     start that is over and still holds it, whose own end then leaves it alone;
+//     its sandbox is up. It holds it for as long as it waits for a sandbox
+//     machine. It takes it over from an earlier dispatch or editor's start that
+//     is over and still holds it, whose own end then leaves it alone;
 //   - expiry, Cancel, archive, Delete, a turn that started in another sandbox
 //     and the workspace delete release it, and the purge deletes every
 //     released image from the registry before its row goes, so none is left.
+//
+// The disk is the only copy of the work, so one database call that fails
+// decides nothing about it: it is made again (insist), and when it still fails
+// the start ends, to be tried again, and what is kept stays kept.
 
 // DefaultRetentionTTL is how long a turn's kept disk is kept, whatever ended
 // the turn (BEX_AGENT_INTERRUPT_RETENTION). MaxRetentionTTL bounds the setting
@@ -92,11 +97,15 @@ var (
 	// keeps its intent from dispatch recovery, renewed every third of it.
 	retentionIntentLease = 15 * time.Minute
 	// retentionClaimLease is how long a dispatch may hold a kept image while
-	// it boots the sandbox from it; a lapsed claim is let go by the sweep.
-	retentionClaimLease = 15 * time.Minute
+	// it boots the sandbox from it: its own ceiling. A lapsed claim is let go
+	// by the sweep, unless the session waits for a sandbox machine, which
+	// restarts that ceiling.
+	retentionClaimLease = dispatchTimeout
 	// retentionWaitPoll is how often the next turn looks at a save it waits
 	// for.
 	retentionWaitPoll = time.Second
+	// retentionStoreRetry spaces the attempts of one database call (insist).
+	retentionStoreRetry = 2 * time.Second
 )
 
 // retentionPurgeTimeout bounds one purge, which runs on the Completer's one
@@ -115,9 +124,38 @@ const (
 	// retentionTranscriptTries bounds how often a save reads the transcript
 	// before it goes on without it.
 	retentionTranscriptTries = 3
+	// retentionStoreTries bounds how often insist makes one database call,
+	// about a minute in all.
+	retentionStoreTries = 30
 	// maxRetentionSaves bounds the saves one replica runs at once.
 	maxRetentionSaves = 4
+	// retentionRetryGrace is how long an image stays kept, at least, after a
+	// start that was to continue from it did not start, although its time ran
+	// out meanwhile: the failure asks the person to send the message again.
+	retentionRetryGrace = time.Hour
 )
+
+// insist makes call, one read or write of what a session keeps, until it is
+// answered, at most retentionStoreTries times and until ctx ends. ErrNotFound
+// is an answer. What it returns otherwise is the last failure, which says
+// nothing about whether there is a disk.
+func insist(ctx context.Context, what, sessionID string, call func() error) error {
+	for try := 1; ; try++ {
+		err := call()
+		if err == nil || errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		log.Printf("agent-session retention: %s failed, try %d of %d (session=%s): %v", what, try, retentionStoreTries, sessionID, err)
+		if try == retentionStoreTries {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(retentionStoreRetry):
+		}
+	}
+}
 
 // RetainedImageStore is the handle table of retained images; *store.PGStore
 // implements it.
@@ -128,9 +166,9 @@ type RetainedImageStore interface {
 	AgentSessionRetainedImage(ctx context.Context, sessionID string) (store.AgentRetainedImage, error)
 	AgentSessionRetainedImages(ctx context.Context, sessionID string) ([]store.AgentRetainedImage, error)
 	ClaimAgentSessionRetainedImage(ctx context.Context, begun store.AgentSession, now time.Time, lease time.Duration) (store.AgentRetainedImage, error)
-	UnclaimAgentSessionRetainedImage(ctx context.Context, begun store.AgentSession, id string) error
+	UnclaimAgentSessionRetainedImage(ctx context.Context, begun store.AgentSession, id string, atLeast time.Time) error
 	RefuseAgentSessionRetainedImage(ctx context.Context, begun store.AgentSession, id, reason string, now time.Time) error
-	FinishAgentSessionRetainedImages(ctx context.Context, begun store.AgentSession, usedID string, now time.Time) error
+	FinishAgentSessionRetainedImages(ctx context.Context, begun store.AgentSession, used *store.AgentRetainedImage, now time.Time) error
 	ReleaseAgentSessionRetainedImage(ctx context.Context, id, reason string, now time.Time) (bool, error)
 	ReleaseAgentSessionRetainedImages(ctx context.Context, sessionID, reason string, now time.Time) error
 	ExpireAgentSessionRetainedImages(ctx context.Context, now time.Time) (int64, error)
@@ -197,57 +235,66 @@ func (r *Retention) saveSlots() chan struct{} {
 // from a fresh sandbox, when there is nothing to continue from: no image, one
 // that expired, one still being saved at its deadline, one saved on an older
 // agent image than the template's now, or one that is for what began after
-// begun.
-func (r *Retention) claim(ctx context.Context, now func() time.Time, begun store.AgentSession, template string) *store.AgentRetainedImage {
+// begun. An error says that it could not find out: begun must not start, since
+// a fresh sandbox would have the image, if there is one, deleted as stale.
+func (r *Retention) claim(ctx context.Context, now func() time.Time, begun store.AgentSession, template string) (*store.AgentRetainedImage, error) {
 	if !r.active() {
-		return nil
+		return nil, nil
 	}
 	sessionID := begun.ID
 	for {
-		img, err := r.Store.AgentSessionRetainedImage(ctx, sessionID)
+		var img store.AgentRetainedImage
+		err := insist(ctx, "read the retained image", sessionID, func() (err error) {
+			img, err = r.Store.AgentSessionRetainedImage(ctx, sessionID)
+			return err
+		})
 		if errors.Is(err, store.ErrNotFound) {
-			return nil
+			return nil, nil
 		}
 		if err != nil {
-			log.Printf("agent-session retention: read the retained image failed (session=%s): %v", sessionID, err)
-			return nil
+			return nil, err
 		}
 		if img.State != store.RetainedImageSaving {
 			break
 		}
 		if !now().Before(img.SaveDeadline) {
-			return nil
+			return nil, nil
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return nil, ctx.Err()
 		case <-time.After(retentionWaitPoll):
 		}
 	}
-	claimed, err := r.Store.ClaimAgentSessionRetainedImage(ctx, begun, now(), retentionClaimLease)
+	var claimed store.AgentRetainedImage
+	err := insist(ctx, "claim the retained image", sessionID, func() (err error) {
+		claimed, err = r.Store.ClaimAgentSessionRetainedImage(ctx, begun, now(), retentionClaimLease)
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			log.Printf("agent-session retention: claim the retained image failed (session=%s): %v", sessionID, err)
-		}
-		return nil
+		return nil, err
 	}
 	if base := r.Sandboxes.AgentTemplateImage(template); claimed.BaseImage != base {
 		// The disk carries an older driver than the template boots now.
 		log.Printf("agent-session retention: the retained image ran on agent image %q, the template is now %q; starting fresh (session=%s)", claimed.BaseImage, base, sessionID)
 		r.refuse(ctx, now, begun, claimed.ID, store.RetainedReleaseNewAgent)
-		return nil
+		return nil, nil
 	}
-	return &claimed
+	return &claimed, nil
 }
 
-// unclaim lets go of an image begun claimed and did not use. Once another turn
-// or start has begun the image is that one's, and this changes nothing.
-func (r *Retention) unclaim(begun store.AgentSession, id string) {
+// unclaim lets go of an image begun claimed and did not use, and leaves the
+// person who is told to try again retentionRetryGrace to do it. Once another
+// turn or start has begun the image is that one's, and this changes nothing.
+func (r *Retention) unclaim(now func() time.Time, begun store.AgentSession, id string) {
 	ctx, done := context.WithTimeout(context.Background(), retentionSettleTimeout)
 	defer done()
-	if err := r.Store.UnclaimAgentSessionRetainedImage(ctx, begun, id); err != nil && !errors.Is(err, store.ErrNotFound) {
-		log.Printf("agent-session retention: let go of the retained image failed (id=%s): %v", id, err)
-	}
+	_ = insist(ctx, "let go of the retained image", begun.ID, func() error {
+		return r.Store.UnclaimAgentSessionRetainedImage(ctx, begun, id, now().Add(retentionRetryGrace))
+	})
 }
 
 // refuse marks an image begun claimed and cannot use for deletion, unless it is
@@ -258,24 +305,31 @@ func (r *Retention) refuse(ctx context.Context, now func() time.Time, begun stor
 	}
 }
 
-// release marks an image for deletion; the purge deletes it.
-func (r *Retention) release(ctx context.Context, now func() time.Time, id, reason string) {
+// release marks an image for deletion; the purge deletes it. false when that
+// could not be recorded.
+func (r *Retention) release(ctx context.Context, now func() time.Time, id, reason string) bool {
 	if _, err := r.Store.ReleaseAgentSessionRetainedImage(ctx, id, reason, now()); err != nil {
 		log.Printf("agent-session retention: release the retained image failed (id=%s reason=%s): %v", id, reason, err)
+		return false
 	}
+	return true
 }
 
 // finish settles the session's retained images once begun has its sandbox: the
-// one the sandbox booted from is spent, any other is stale. Both go to the
-// purge, which deletes them at once. It leaves them to what began after begun.
-func (r *Retention) finish(ctx context.Context, now func() time.Time, begun store.AgentSession, usedID string) {
+// one the sandbox booted from (used, nil for none) is spent, any other is
+// stale. Both go to the purge, which deletes them at once. It leaves them to
+// what began after begun. A spent image left standing would keep the disk of
+// begun's own sandbox from being saved, and be booted again in its place, so
+// this insists too, whatever is left of the dispatch's own time.
+func (r *Retention) finish(ctx context.Context, now func() time.Time, begun store.AgentSession, used *store.AgentRetainedImage) {
 	if !r.active() {
 		return
 	}
-	if err := r.Store.FinishAgentSessionRetainedImages(ctx, begun, usedID, now()); err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			log.Printf("agent-session retention: settle the retained images failed (session=%s): %v", begun.ID, err)
-		}
+	ctx, done := context.WithTimeout(context.WithoutCancel(ctx), retentionSettleTimeout)
+	defer done()
+	if err := insist(ctx, "settle the retained images", begun.ID, func() error {
+		return r.Store.FinishAgentSessionRetainedImages(ctx, begun, used, now())
+	}); err != nil {
 		return
 	}
 	r.purge(ctx, now(), begun.ID)

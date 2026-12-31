@@ -19,6 +19,7 @@ package agentsessions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -171,7 +172,11 @@ func (c *Completer) saveRetention(ctx context.Context, record store.AgentSession
 		c.sandboxEnded(settleCtx, record)
 	}
 	until := c.now().Add(r.ttl())
-	kept, err := r.Store.KeepAgentSessionRetainedImage(settleCtx, img.ID, commit.Digest, until)
+	kept := false
+	err = insist(settleCtx, "record the kept image", record.ID, func() (err error) {
+		kept, err = r.Store.KeepAgentSessionRetainedImage(settleCtx, img.ID, commit.Digest, until)
+		return err
+	})
 	done()
 	if err == nil && kept {
 		c.Metrics.retention(retentionKept)
@@ -183,11 +188,15 @@ func (c *Completer) saveRetention(ctx context.Context, record store.AgentSession
 	// the image just written is named by nothing, so it goes now. Recording
 	// or releasing it can time out, so each cleanup gets its own deadline.
 	if err != nil {
-		log.Printf("agent-session retention: record the kept image failed (session=%s): %v", record.ID, err)
 		c.Metrics.retention(retentionFailed)
 		releaseCtx, cancelRelease := settle()
-		r.release(releaseCtx, c.now, img.ID, store.RetainedReleaseSaveFailed)
+		released := r.release(releaseCtx, c.now, img.ID, store.RetainedReleaseSaveFailed)
 		cancelRelease()
+		if !released {
+			// The database may have the image as kept, its answer lost: the
+			// row decides, and the sweep deletes the image of one it releases.
+			return false
+		}
 	} else {
 		c.Metrics.retention(retentionSuperseded)
 	}
@@ -257,7 +266,11 @@ func (c *Completer) retainOnClose(ctx context.Context, record store.AgentSession
 	default:
 		return false
 	}
-	checkout, _, ok := c.undelivered(ctx, record)
+	checkout, _, ok, err := c.undelivered(ctx, record)
+	if err != nil {
+		log.Printf("agent-session retention: the sandbox is not closed yet: what it holds undelivered could not be read (session=%s): %v", record.ID, err)
+		return true // the next tick reads it again; nothing is ended meanwhile
+	}
 	if !ok || !checkout.Undelivered() {
 		return false
 	}
@@ -295,7 +308,14 @@ func (c *Completer) retainReplaced(ctx context.Context, prev store.AgentSession)
 	if !c.keepsDisk(prev) || prev.SandboxID == "" || prev.Turns < 1 {
 		return replacedDiskSettled
 	}
-	checkout, editorOpen, ok := c.undelivered(ctx, prev)
+	var checkout store.TurnCheckout
+	var editorOpen, ok bool
+	if err := insist(ctx, "read what the turn left undelivered", prev.ID, func() (err error) {
+		checkout, editorOpen, ok, err = c.undelivered(ctx, prev)
+		return err
+	}); err != nil {
+		return replacedDiskHeld
+	}
 	if !ok || !checkout.Undelivered() {
 		return replacedDiskSettled
 	}
@@ -338,21 +358,25 @@ const (
 
 // continueFrom readies what begun, the message or the editor's start replacing
 // prev, continues from: prev's disk, saved now or by a save already running,
-// which it waits for. held says that the disk is still only in prev's sandbox,
-// so nothing must replace it.
-func (c *Completer) continueFrom(ctx context.Context, prev, begun store.AgentSession, template string) (img *store.AgentRetainedImage, held bool) {
+// which it waits for. held says that the disk is, or may be, still only in
+// prev's sandbox, so nothing must replace it. An error is claim's: nothing is
+// owed from prev's sandbox any more, and begun must not start.
+func (c *Completer) continueFrom(ctx context.Context, prev, begun store.AgentSession, template string) (img *store.AgentRetainedImage, held bool, err error) {
 	for range 2 {
 		disk := c.retainReplaced(ctx, prev)
-		if img := c.Retention.claim(ctx, c.now, begun, template); img != nil {
-			return img, false
-		}
-		if disk != replacedDiskSaving {
-			return nil, disk == replacedDiskHeld
+		img, err := c.Retention.claim(ctx, c.now, begun, template)
+		switch {
+		case img != nil:
+			return img, false, nil
+		case disk == replacedDiskSettled:
+			return nil, false, err
+		case disk == replacedDiskHeld || err != nil:
+			return nil, true, nil
 		}
 		// The save it waited for left no image: the disk is lost, or that
 		// save gave up and left it to the next one, which is this message's.
 	}
-	return nil, true
+	return nil, true, nil
 }
 
 // beginRetention begins keeping the disk of the turn record is on
@@ -382,21 +406,25 @@ func (c *Completer) beginRetention(ctx context.Context, record store.AgentSessio
 // sandbox is one resume started for an editor, whose checkout is not the
 // turn's (ADR054 D8): then the checkout is read in the sandbox. A sandbox that
 // stands but cannot be read, as one an earlier save left paused, is believed to
-// hold what was last recorded. ok is false when it cannot be told.
-func (c *Completer) undelivered(ctx context.Context, record store.AgentSession) (checkout store.TurnCheckout, editorOpen, ok bool) {
+// hold what was last recorded. ok is false when it cannot be told. An error is
+// a read of the database that failed, which says nothing about the checkout:
+// the caller asks again, and ends nothing meanwhile.
+func (c *Completer) undelivered(ctx context.Context, record store.AgentSession) (checkout store.TurnCheckout, editorOpen, ok bool, err error) {
 	turn, found, err := c.currentTurn(ctx, record)
-	if err != nil || !found {
-		return store.TurnCheckout{}, false, false
+	if err != nil {
+		return store.TurnCheckout{}, false, false, fmt.Errorf("read the turn: %w", err)
+	}
+	if !found {
+		return store.TurnCheckout{}, false, false, nil
 	}
 	open, lastEnded, err := c.Store.AgentSessionSSHActivity(ctx, record.ID, c.now().Add(-c.sshGraceTTL()))
 	if err != nil {
-		log.Printf("agent-session retention: ssh-activity check failed (session=%s): %v", record.ID, err)
-		return store.TurnCheckout{}, false, false
+		return store.TurnCheckout{}, false, false, fmt.Errorf("read whether an editor is open: %w", err)
 	}
 	recorded, known := turn.Checkout()
 	edited := open || record.EditorSandbox() || (lastEnded != nil && (turn.CompletedAt == nil || lastEnded.After(*turn.CompletedAt)))
 	if known && !edited {
-		return recorded, false, true
+		return recorded, false, true, nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, statusReadTimeout)
 	defer cancel()
@@ -405,12 +433,12 @@ func (c *Completer) undelivered(ctx context.Context, record store.AgentSession) 
 		if !errors.Is(err, core.ErrNotFound) {
 			log.Printf("agent-session retention: read the checkout failed (session=%s sandbox=%s): %v", record.ID, record.SandboxID, err)
 			if known {
-				return recorded, open, true
+				return recorded, open, true, nil
 			}
 		}
-		return store.TurnCheckout{}, open, false
+		return store.TurnCheckout{}, open, false, nil
 	}
-	return read, open, true
+	return read, open, true, nil
 }
 
 // recordCheckout records on the turn what its checkout held undelivered when

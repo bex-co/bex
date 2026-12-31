@@ -140,6 +140,7 @@ type AgentSessionTurn struct {
 	// Retention is what became of a stopped turn's disk (ADR047 D12,
 	// w22/m413): "" when nothing was kept, TurnRetentionSaving while its save
 	// runs (derived by the read), TurnRetentionKept until RetainedUntil,
+	// TurnRetentionInUse while the next start holds it (derived too),
 	// TurnRetentionContinued once the next turn started from it,
 	// TurnRetentionLost when it could not be kept or was released unused.
 	// StartNote is a sentence this turn adds to its delivery note when it
@@ -828,14 +829,19 @@ const agentSessionTurnsSQL = `SELECT ` + agentSessionTurnColumns + `,
 		FROM agent_session_turns WHERE session_id=$1 ORDER BY turn`
 
 // agentSessionTurnsWithRetentionSQL is agentSessionTurnsSQL with a turn's
-// save in progress read as TurnRetentionSaving, from the image's saving row.
-// Whatever ended the turn (w10/m491), its save begins with its retention
+// save in progress read as TurnRetentionSaving, from the image's saving row,
+// and a kept disk the next start holds as TurnRetentionInUse, from its in_use
+// row. Whatever ended the turn (w10/m491), its save begins with its retention
 // reset to none recorded, so any such turn probes.
 const agentSessionTurnsWithRetentionSQL = `SELECT ` + agentSessionTurnColumns + `,
 		       CASE WHEN retention = '' AND EXISTS (
 		              SELECT 1 FROM agent_session_retained_images r
 		              WHERE r.session_id = t.session_id AND r.turn = t.turn AND r.state = 'saving')
-		            THEN 'saving' ELSE retention END,
+		            THEN 'saving'
+		            WHEN retention = 'kept' AND EXISTS (
+		              SELECT 1 FROM agent_session_retained_images r
+		              WHERE r.session_id = t.session_id AND r.turn = t.turn AND r.state = 'in_use')
+		            THEN 'in_use' ELSE retention END,
 		       retained_until, start_note, retention_reason,
 		       retention_cause, checkout_dirty, unpushed_commits
 		FROM agent_session_turns t WHERE session_id=$1 ORDER BY turn`
@@ -865,8 +871,9 @@ func (s *PGStore) AgentSessionTurns(ctx context.Context, sessionID string) ([]Ag
 
 // AgentSessionTurnsWithRetention is AgentSessionTurns with a stopped turn's
 // retention as the API says it (ADR047 D12, w22/m413 t004): a turn whose disk
-// is still being saved reads TurnRetentionSaving, derived from the image's
-// saving row and never stored. It reads agent_session_retained_images, which
+// is still being saved reads TurnRetentionSaving, and one whose kept disk the
+// next start holds TurnRetentionInUse, derived from the image's row and never
+// stored. It reads agent_session_retained_images, which
 // the SSH gateway's role cannot, so only bex-api's own paths call it.
 func (s *PGStore) AgentSessionTurnsWithRetention(ctx context.Context, sessionID string) ([]AgentSessionTurn, error) {
 	return s.agentSessionTurns(ctx, agentSessionTurnsWithRetentionSQL, sessionID)

@@ -207,9 +207,11 @@ const retentionTTL = 24 * time.Hour
 
 func newRetainEnv(t *testing.T) *retainEnv {
 	t.Helper()
-	prevPoll, prevRetry := retentionWaitPoll, retentionSaveRetry
-	retentionWaitPoll, retentionSaveRetry = time.Millisecond, time.Millisecond
-	t.Cleanup(func() { retentionWaitPoll, retentionSaveRetry = prevPoll, prevRetry })
+	prevPoll, prevRetry, prevStoreRetry := retentionWaitPoll, retentionSaveRetry, retentionStoreRetry
+	retentionWaitPoll, retentionSaveRetry, retentionStoreRetry = time.Millisecond, time.Millisecond, time.Millisecond
+	t.Cleanup(func() {
+		retentionWaitPoll, retentionSaveRetry, retentionStoreRetry = prevPoll, prevRetry, prevStoreRetry
+	})
 	e := &retainEnv{queueEnv: newQueueEnv(t)}
 	e.clock = &schedClock{t: time.Now().UTC().Truncate(time.Millisecond)}
 	e.svc.Clock = e.clock.Now

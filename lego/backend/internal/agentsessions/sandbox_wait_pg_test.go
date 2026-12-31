@@ -45,11 +45,17 @@ func startFailure(cause sandbox.StartCause) error {
 func waitEnv(t *testing.T) lineageEnv {
 	t.Helper()
 	e := newLineageEnv(t)
+	fastWaits(t)
+	e.svc.Metrics = NewCompletionMetrics(prometheus.NewRegistry())
+	return e
+}
+
+// fastWaits shortens the waits for a sandbox machine for one test.
+func fastWaits(t *testing.T) {
+	t.Helper()
 	prevBackoff, prevWatch, prevBound := sandboxWaitBackoff, sandboxWaitWatch, sandboxWaitBound
 	sandboxWaitBackoff, sandboxWaitWatch = time.Millisecond, 5*time.Millisecond
 	t.Cleanup(func() { sandboxWaitBackoff, sandboxWaitWatch, sandboxWaitBound = prevBackoff, prevWatch, prevBound })
-	e.svc.Metrics = NewCompletionMetrics(prometheus.NewRegistry())
-	return e
 }
 
 func (e lineageEnv) row(t *testing.T, id string) store.AgentSession {

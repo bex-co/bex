@@ -666,7 +666,8 @@ type TranscriptTurn struct {
 	// Retention says what became of the work the turn's sandbox held
 	// undelivered (its disk, ADR047 D12, w22/m413, w10/m491): one of the
 	// Retention* values, "none" for every turn that kept nothing and owed
-	// nothing. RetainedUntil is when a "kept" disk expires;
+	// nothing. RetainedUntil is when a "kept" disk expires, absent once a
+	// start that came in time holds the disk past it;
 	// RetentionLostReason is why a "lost" one was, one of the
 	// RetentionLostReason* values, absent when the reason is not one of them.
 	// RetentionCause is what ended the sandbox (RetentionCause*), and

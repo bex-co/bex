@@ -19,6 +19,7 @@ package agentsessions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -150,8 +151,8 @@ func TestAMessageDoesNotWaitForAStoppedReplicasClaim(t *testing.T) {
 	kept := e.live(t)
 	pending := e.starts()
 	e.resume(t)
-	if img := e.r.claim(context.Background(), e.clock.Now, e.session(t), "agent"); img == nil || img.ID != kept.ID {
-		t.Fatalf("claim = %+v, want the kept disk %s", img, kept.ID)
+	if img, err := e.r.claim(context.Background(), e.clock.Now, e.session(t), "agent"); err != nil || img == nil || img.ID != kept.ID {
+		t.Fatalf("claim = %+v / %v, want the kept disk %s", img, err, kept.ID)
 	}
 	started := e.session(t)
 	e.c.Now = func() time.Time { return started.UpdatedAt.Add(editorStartBound) }
@@ -170,9 +171,7 @@ func TestAMessageDoesNotWaitForAStoppedReplicasClaim(t *testing.T) {
 func TestAWaitThatIsOverLeavesTheKeptDiskAlone(t *testing.T) {
 	ctx := context.Background()
 	e := newRetainEnv(t)
-	prevBackoff := sandboxWaitBackoff
-	sandboxWaitBackoff = time.Millisecond
-	t.Cleanup(func() { sandboxWaitBackoff = prevBackoff })
+	fastWaits(t)
 	kept := e.stopped(t)
 
 	e.svc.Sandbox = &turnSandboxes{fakeLifecycle: e.lc, stop: 2}
@@ -211,5 +210,125 @@ func TestAWaitThatIsOverLeavesTheKeptDiskAlone(t *testing.T) {
 	}
 	if turn := e.turn(t, 1); turn.Retention != store.TurnRetentionContinued {
 		t.Fatalf("turn 1 retention = %q (%s), want continued", turn.Retention, turn.RetentionReason)
+	}
+}
+
+// stoppedRetention is the retention store of a replica that stops: it lets go of
+// nothing it claimed.
+type stoppedRetention struct{ RetainedImageStore }
+
+func (stoppedRetention) UnclaimAgentSessionRetainedImage(context.Context, store.AgentSession, string, time.Time) error {
+	return nil
+}
+
+// A message holds the kept disk for as long as it waits for a sandbox machine,
+// which can take longer than the claim's lease, and the disk's own time may run
+// out meanwhile. Its turn boots from the disk, also when another replica carries
+// the wait on, and nothing says meanwhile or afterwards that the work is lost.
+func TestAWaitForAMachineHoldsTheKeptDisk(t *testing.T) {
+	ctx := context.Background()
+	fastWaits(t)
+	for _, resumed := range []bool{false, true} {
+		for _, left := range []time.Duration{retentionTTL, 5 * time.Minute} {
+			t.Run(fmt.Sprintf("resumed %t, begun %s before the disk's end", resumed, left), func(t *testing.T) {
+				e := newRetainEnv(t)
+				kept := e.stopped(t)
+				e.clock.Advance(retentionTTL - left)
+				waited := func(spec sandbox.AgentSessionSandbox) {
+					e.clock.Advance(retentionClaimLease + time.Minute)
+					e.sweep()
+					if n := e.rs.deletions(kept.ID); spec.Image.ID != kept.ID || n != 0 {
+						t.Errorf("the turn boots %+v, deleted %d times meanwhile, want the kept disk %s", spec.Image, n, kept.ID)
+					}
+					page, err := e.svc.Transcript(caller("alice"), e.id, -1, 0)
+					if err != nil || page.Turns[0].Retention != RetentionKept {
+						t.Errorf("turn 1 while its disk is held = %+v / %v, want kept", page.Turns, err)
+					}
+				}
+				creates := 0
+				e.lc.createQueue = []error{startFailure(sandbox.StartCausePoolFull)}
+				e.lc.onCreate = func(spec sandbox.AgentSessionSandbox) {
+					if creates++; creates == 2 {
+						waited(spec)
+					}
+				}
+				if resumed {
+					// The replica stops during the second create, which its own
+					// sandboxes stand in for, and another finds the wait due.
+					e.svc.Sandbox = &turnSandboxes{fakeLifecycle: e.lc, stop: 2}
+					e.svc.Retention = &Retention{Store: stoppedRetention{e.pg}, Sandboxes: e.rs, TTL: retentionTTL}
+				}
+				e.send(t, "alice", "carry on")
+				if resumed {
+					e.clock.Advance(sandboxWaitLease)
+					e.sweep()
+					if row := e.session(t); row.Phase != PhaseRedispatching || row.SandboxWaitSince == nil {
+						t.Fatalf("after its replica stopped = %+v, want turn 2 still waiting", row)
+					}
+					if _, err := e.pg.Pool.Exec(ctx, `UPDATE agent_session_dispatches SET next_check_at = now() - interval '1 second' WHERE session_id=$1`, e.id); err != nil {
+						t.Fatal(err)
+					}
+					svc, c := e.replica(e.lc)
+					svc.Clock, svc.Retention, c.Retention = e.clock.Now, e.r, e.r
+					c.recoverDispatches(ctx)
+				}
+				if row := e.session(t); creates != 2 || row.Phase != PhaseRunning || row.Turns != 2 {
+					t.Fatalf("after %d creates the session is %s on turn %d (%s), want turn 2 running after two", creates, row.Phase, row.Turns, row.FailureReason)
+				}
+				if turn := e.turn(t, 1); turn.Retention != store.TurnRetentionContinued || turn.RetentionReason != "" {
+					t.Fatalf("turn 1 = %q (%s), want continued", turn.Retention, turn.RetentionReason)
+				}
+				if n := e.rs.deletions(kept.ID); n != 1 || e.handles(t) != 0 {
+					t.Fatalf("the spent disk was deleted %d times and left %d handles, want one and none", n, e.handles(t))
+				}
+			})
+		}
+	}
+}
+
+// sweepOnEnd runs the sweep whenever the service ends a turn's sandboxes, as
+// another replica's may.
+type sweepOnEnd struct {
+	*fakeLifecycle
+	sweep func()
+}
+
+func (s sweepOnEnd) CleanupAgentDispatches(ctx context.Context, d []store.AgentDispatch) error {
+	s.sweep()
+	return s.fakeLifecycle.CleanupAgentDispatches(ctx, d)
+}
+
+// A wait that ends with no machine tells the person to send the message again.
+// The disk is there when they do, although its time ran out during the wait.
+func TestAWaitThatFindsNoMachineLeavesTheDiskForTheNextMessage(t *testing.T) {
+	fastWaits(t)
+	e := newRetainEnv(t)
+	kept := e.stopped(t)
+	e.clock.Advance(retentionTTL - 5*time.Minute)
+	e.svc.Sandbox = sweepOnEnd{fakeLifecycle: e.lc, sweep: e.sweep}
+	full := startFailure(sandbox.StartCausePoolFull)
+	e.lc.createQueue = []error{full, full}
+	creates := 0
+	e.lc.onCreate = func(sandbox.AgentSessionSandbox) {
+		if creates++; creates == 2 {
+			e.clock.Advance(retentionClaimLease + time.Minute)
+			sandboxWaitBound = 0
+		}
+	}
+	e.send(t, "alice", "carry on")
+	if row := e.session(t); row.Phase != PhaseFailed || row.FailureCause != string(sandbox.StartCausePoolFull) {
+		t.Fatalf("session = %s (%s), want the start failed on the full pool", row.Phase, row.FailureCause)
+	}
+	e.sweep()
+	img := e.live(t)
+	if img.ID != kept.ID || img.State != store.RetainedImageKept || !img.RetainedUntil.Equal(e.clock.Now().Add(retentionRetryGrace)) {
+		t.Fatalf("the disk after the failed start = %+v, want %s kept for %s", img, kept.ID, retentionRetryGrace)
+	}
+	if turn := e.turn(t, 1); turn.Retention != store.TurnRetentionKept || !turn.RetainedUntil.Equal(*img.RetainedUntil) {
+		t.Fatalf("turn 1 = %q until %v, want kept until %v", turn.Retention, turn.RetainedUntil, img.RetainedUntil)
+	}
+	e.send(t, "alice", "carry on")
+	if e.lc.image.ID != kept.ID || e.phase(t, e.id) != PhaseRunning {
+		t.Fatalf("the next message booted %+v in phase %s, want the kept disk", e.lc.image, e.phase(t, e.id))
 	}
 }

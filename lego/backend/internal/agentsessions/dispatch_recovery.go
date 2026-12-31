@@ -93,27 +93,37 @@ func (c *Completer) recoverDispatches(ctx context.Context) {
 // holdInterrupted keeps the previous turn's sandbox of a dispatch whose
 // replica stopped while it was saving that sandbox's disk: abandoning the
 // dispatch would end the only copy of the work. A disk that was saved needs no
-// sandbox, and the next message starts from it.
+// sandbox, and the next message starts from it. While the database does not
+// answer which of the two it is, the dispatch stays as it is for the next tick.
 func (c *Completer) holdInterrupted(ctx context.Context, d store.AgentDispatch) bool {
 	if !c.Retention.retains() || d.PreviousSandboxID == "" || d.SessionDeleted || d.Turn < 2 {
 		return false
 	}
-	if _, err := c.Retention.Store.AgentSessionRetainedImage(ctx, d.SessionID); !errors.Is(err, store.ErrNotFound) {
+	undecided := func(err error) bool {
+		log.Printf("agent-session dispatch recovery: decide whether to hold the previous sandbox failed (session=%s turn=%d): %v", d.SessionID, d.Turn, err)
+		return true
+	}
+	if _, err := c.Retention.Store.AgentSessionRetainedImage(ctx, d.SessionID); err == nil {
 		return false
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return undecided(err)
 	}
 	prev, found, err := c.currentTurn(ctx, store.AgentSession{ID: d.SessionID, Turns: d.Turn - 1})
-	if err != nil || !found {
+	if err != nil {
+		return undecided(err)
+	}
+	if !found {
 		return false
 	}
 	if checkout, known := prev.Checkout(); !known || !checkout.Undelivered() {
 		return false
 	}
 	fact, err := c.Store.HoldAgentSessionSandbox(ctx, d.SessionID, d.Turn, d.PreviousSandboxID, heldSandboxFailure, c.now())
-	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			log.Printf("agent-session dispatch recovery: hold the previous sandbox failed (session=%s turn=%d): %v", d.SessionID, d.Turn, err)
-		}
+	if errors.Is(err, store.ErrNotFound) {
 		return false
+	}
+	if err != nil {
+		return undecided(err)
 	}
 	c.Metrics.observeDispatchFailed(fact)
 	return true
