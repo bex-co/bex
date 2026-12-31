@@ -1,0 +1,81 @@
+# w8-routine · m1001 — A build unpacks an archive whose files belong to a user id above 65,535, as on Render, so `flutter build web` works
+
+**Worker:** worker8 **Goal:** root in a build or a service can give a file any owner id an archive in common use names, so the Flutter sites and Dockerfiles that build on Render build on bex. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Every node template gives a pod 1,048,576 ids instead of 65,536 | 45m | — |
+| [t002](t002.md) | Until the nodes are replaced, a native build's `tar` leaves the archive's owner out | 30m | — |
+| [t003](t003.md) | The ledger and the ADRs say which owner ids a pod can hold | 30m | t001, t002 |
+| [t004](t004.md) | The nodes are replaced, and production is walked | 1h | t001, t002, t003 |
+| [t005](t005.md) | Render parity | 20m | t004 |
+| [t006](t006.md) | Simplify | 15m | t005 |
+| [t007](t007.md) | Test coverage | 20m | t005 |
+| [t008](t008.md) | Closeout | 10m | t006, t007 |
+
+## Definition of done
+
+- On production, the static site under [Repro](#repro) goes live with the bex CLI, with no `TAR_OPTIONS` of its own, and serves Flutter's page.
+- A Dockerfile whose `RUN` step runs `flutter precache --web` as root builds.
+- `tar -xzf` of an archive with owner `397546:5000` exits 0 as root in a native build, a Dockerfile's `RUN` step and a running service.
+- Two pods on one node still hold ranges of host ids that do not overlap.
+
+## Repro
+
+Released `bex` v0.12.0 (Render CLI v2.46.1), production pin `8f3f6ddb2044`, workspace `bex-canary`, human device login, 2026-12-31 14:49–15:19 UTC.
+
+```bash
+bex services create --type static_site --name qa-flutter --repo https://github.com/octocat/Spoon-Knife \
+  --publish-directory hello/build/web --confirm -o json --build-command \
+  'git clone -q --depth 1 -b 3.44.0 https://github.com/flutter/flutter.git _flutter && _flutter/bin/flutter create --platforms web hello && cd hello && ../_flutter/bin/flutter build web'
+```
+
+It ends `build_failed` in about a minute. Its log:
+
+```text
+/usr/bin/tar: gradlew: Cannot change ownership to uid 397546, gid 5000: Invalid argument
+/usr/bin/tar: Exiting with failure status due to previous errors
+Flutter could not download and/or extract https://storage.googleapis.com/flutter_infra_release/gradle-wrapper/…/gradle-wrapper.tgz.
+```
+
+| Build | bex |
+| --- | --- |
+| the command above | `build_failed` |
+| the same with `--env-var TAR_OPTIONS=--no-same-owner` | live in 2 minutes |
+| a public repository's Flutter 3.44.0 site, which Render serves | `build_failed`; live with the same variable, and its 5,736,705-byte `main.dart.js` is then Render's byte for byte |
+| a public repository's Flutter 3.47.2 site, which Render serves | `build_failed` |
+| a public Dockerfile: `FROM debian:12-slim`, Flutter 3.44.4 cloned, `flutter precache --web` as root | `build_failed`, the same lines |
+| a public Dockerfile that runs Flutter as a user of its own | builds: `tar` restores no owner unless it is root |
+| a public Dockerfile `FROM ghcr.io/cirruslabs/flutter:stable` | live |
+
+**Which ids fail.** A probe in a native build packed one file under each owner and unpacked it: `1000`, `65534` and `65535` exit 0; `65536`, `397546` and `1000660000` exit 2 with the message above. `/proc/self/uid_map` read `0 3506438144 65536`. A running Free service gave the same two answers (`0 1672085504 65536`, exit 2).
+
+## Cause
+
+- Builds, services, cron runs and pre-deploy commands run in a pod user namespace (`hostUsers: false`; [ADR022](../../../docs/ADR022-tenant-isolation.md), [ADR089](../../../docs/ADR089-render-container-compatibility.md)). The kubelet maps 65,536 ids into each, its default (`userNamespaces.idsPerPod` in `KubeletConfiguration`, a setting since the gate bex already turns on). The kernel refuses `chown` to an id with no mapping with `EINVAL`.
+- GNU `tar` restores the owner when it runs as root, and exits 2 when it cannot. Flutter runs `tar -xzf` on an archive Google packed as `397546:5000` (`gradle-wrapper.tgz`), on the first `flutter build web` or `flutter precache` after a clone, in the three versions built here.
+- **Render runs no user namespace** ([container-privileges.md](../../../docs/render-artifacts/container-privileges.md), the `uid_map` row), so root there can give a file any owner. Four public repositories whose `render.yaml` builds Flutter for a static site were live on Render on 2026-12-31, the newest published 2026-12-12.
+
+## Fix
+
+- **For good (t001, t004):** `idsPerPod: 1048576`, sixteen times the default. It covers every tool, builds and services alike, and needs new nodes. Kubernetes v1.35's kubelet refuses to start unless the length is a multiple of 65,536 and the node's range holds `max-pods` of them. 220 pods take 230,686,720 of the 2^32 ids.
+- **Until then (t002):** `TAR_OPTIONS=--no-same-owner` in the native build step. It reaches no Dockerfile and no running service.
+- **Not fixed by either:** an id above 1,048,575, such as OpenShift's `1000660000`, in a Dockerfile. t003 records it.
+
+## Unverified
+
+- Whether Render builds a Dockerfile in a user namespace. Its services run in none, and its native builds unpack this archive.
+- An image whose `USER` is above 65,535, and the `builder: buildpack` extension.
+- That t001's change takes effect with the node images in use: nothing was tried on a node.
+
+## Source + Goal linkage
+
+- **Source:** routine `cli-qa`, sweep `7f3c`, 2026-12-31. It built 24 public repositories Render had deployed, with their own `render.yaml` settings, by the bex CLI. The two that run Flutter as root are the only ones whose build failed.
+- **Severity:** major. A first Flutter web build cannot succeed on bex without a workaround no page names. GitHub's code search lists about 130 public `render.yaml` files that build Flutter for a static site, and 1,126 Dockerfiles that clone Flutter and build for the web.
+- **Goal linkage:** ADR008 § Render parity first: a repository that deploys on Render deploys on bex.
+- **Expected outcome:** the recipe the Flutter community uses on Render works unchanged.
+- **Why now:** the customer sees a network error from Flutter ("Ensure you have network connectivity"), which points nowhere near the cause.
+- **Dedupe:** `scripts/pm-search.py --all` finds no item for the `tar` message, `idsPerPod` or Flutter web builds. w9-routine/m493 passes `--no-same-owner` for bex's own cache archive only.
+- **Render parity is included:** builds and services are tenant-facing.
