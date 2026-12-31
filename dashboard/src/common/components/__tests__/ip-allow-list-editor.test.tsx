@@ -816,9 +816,9 @@ describe("IPAllowListEditor Save (w3-routine/316)", () => {
   });
 
   /** As the pages draw it: anew from the rules it saved (w3-routine/353). */
-  function renderSaving() {
+  function renderSaving(rules: IPAllowListEntryDraft[] = [corp]) {
     function Saving() {
-      const [entries, setEntries] = useState<IPAllowListEntryDraft[]>([corp]);
+      const [entries, setEntries] = useState(rules);
       return (
         <IPAllowListEditor
           {...guarded}
@@ -884,6 +884,39 @@ describe("IPAllowListEditor Save (w3-routine/316)", () => {
     await user.click(button("Add"));
     leaveDisabled();
     await act(() => new Promise((done) => setTimeout(done, 200)));
+    expect(document.body).toHaveFocus();
+  });
+
+  const lab = { cidrBlock: "192.0.2.0/24", description: "lab" };
+  const vpn = { cidrBlock: "198.51.100.0/24", description: "vpn" };
+
+  it("goes on to a moved rule's other arrow at each end of the list (w3-routine/361)", async () => {
+    const user = renderSaving([corp, lab, vpn]);
+    const up = () => button("Move up 198.51.100.0/24");
+    const down = () => button("Move down 198.51.100.0/24");
+
+    // In the middle the pressed arrow is still on, and keeps the keyboard.
+    await press(user, up());
+    await waitFor(() => expect(up()).toHaveFocus());
+    await press(user, up());
+    await waitFor(() => expect(down()).toHaveFocus());
+    expect(up()).toBeDisabled();
+    expect(field("CIDR block for rule 1")).toHaveValue("198.51.100.0/24");
+
+    await press(user, down());
+    await waitFor(() => expect(down()).toHaveFocus());
+    await press(user, down());
+    await waitFor(() => expect(up()).toHaveFocus());
+    expect(down()).toBeDisabled();
+    expect(field("CIDR block for rule 3")).toHaveValue("198.51.100.0/24");
+  });
+
+  it("leaves the focus alone after a move by mouse", async () => {
+    const user = renderSaving([corp, lab]);
+    await user.click(button("Move up 192.0.2.0/24"));
+    leaveDisabled();
+    await act(() => new Promise((done) => setTimeout(done, 200)));
+    expect(field("CIDR block for rule 1")).toHaveValue("192.0.2.0/24");
     expect(document.body).toHaveFocus();
   });
 

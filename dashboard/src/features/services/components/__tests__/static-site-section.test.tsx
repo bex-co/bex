@@ -1,7 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import {
   UnsavedChangesContext,
   type UnsavedField,
@@ -13,6 +21,7 @@ import {
 } from "@/features/services/components/static-site-section";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
+import { press } from "@/test/press";
 import type {
   ServiceView,
   StaticHeaderView,
@@ -1079,6 +1088,26 @@ describe("RoutesEditor Render column order and priority reordering (w33/m1112)",
         destination: "https://api.example.com/v1",
       },
     ]);
+  });
+
+  it("goes on to a moved rule's other arrow at each end of the list (w3-routine/361)", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <FocusKeeper />
+        <RoutesEditor
+          routes={initialRoutes.slice(0, 2)}
+          onSave={vi.fn(async () => ({ ok: true }))}
+          busy={false}
+        />
+      </>,
+    );
+    const button = (name: string) => screen.getByRole("button", { name });
+
+    await press(user, button("Move rule 2 up"));
+    await waitFor(() => expect(button("Move rule 1 down")).toHaveFocus());
+    await press(user, button("Move rule 1 down"));
+    await waitFor(() => expect(button("Move rule 2 up")).toHaveFocus());
   });
 
   it("holds Move up and Move down disabled for read-only callers even on multi-row lists", async () => {

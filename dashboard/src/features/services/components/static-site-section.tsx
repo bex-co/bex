@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import {
   Table,
   TableHeader,
@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { MoveButtons } from "@/common/components/move-buttons";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -440,30 +441,14 @@ export function RoutesEditor({
                   </TableCell>
                   <TableCell className="align-top">
                     <div className="flex items-center justify-end gap-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("services.routeMoveUp", {
-                          n: String(i + 1),
-                        })}
-                        disabled={denied || i === 0}
-                        onClick={() => moveRow(i, i - 1)}
-                      >
-                        <ArrowUp />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("services.routeMoveDown", {
-                          n: String(i + 1),
-                        })}
-                        disabled={denied || i === draft.length - 1}
-                        onClick={() => moveRow(i, i + 1)}
-                      >
-                        <ArrowDown />
-                      </Button>
+                      <MoveButtons
+                        index={i}
+                        count={draft.length}
+                        disabled={denied}
+                        up={t("services.routeMoveUp", { n: String(i + 1) })}
+                        down={t("services.routeMoveDown", { n: String(i + 1) })}
+                        onMove={(by) => moveRow(i, i + by)}
+                      />
                       <Button
                         type="button"
                         variant="ghost"

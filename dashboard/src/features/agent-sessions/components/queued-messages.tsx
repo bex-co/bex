@@ -1,8 +1,6 @@
 import { useState } from "react";
 import {
   AlertCircle,
-  ArrowDown,
-  ArrowUp,
   Cpu,
   Loader2,
   Paperclip,
@@ -11,6 +9,7 @@ import {
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
+import { MoveButtons } from "@/common/components/move-buttons";
 import { Button } from "@/common/components/ui/button";
 import { Textarea } from "@/common/components/ui/textarea";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -251,28 +250,20 @@ function QueuedMessageRows({
                         >
                           <Zap />
                         </RowButton>
-                        <RowButton
-                          label={t("agentSessions.queueMoveUp")}
-                          disabled={busy || index === 0}
-                          onClick={() =>
-                            void run(message.id, async () => {
-                              await move(message.id, index);
+                        <MoveButtons
+                          index={index}
+                          count={messages.length}
+                          disabled={busy}
+                          up={t("agentSessions.queueMoveUp")}
+                          down={t("agentSessions.queueMoveDown")}
+                          tooltip
+                          className="size-7"
+                          onMove={(by) =>
+                            run(message.id, async () => {
+                              await move(message.id, index + 1 + by);
                             })
                           }
-                        >
-                          <ArrowUp />
-                        </RowButton>
-                        <RowButton
-                          label={t("agentSessions.queueMoveDown")}
-                          disabled={busy || index === messages.length - 1}
-                          onClick={() =>
-                            void run(message.id, async () => {
-                              await move(message.id, index + 2);
-                            })
-                          }
-                        >
-                          <ArrowDown />
-                        </RowButton>
+                        />
                         <RowButton
                           label={t("agentSessions.queueEdit")}
                           disabled={busy}

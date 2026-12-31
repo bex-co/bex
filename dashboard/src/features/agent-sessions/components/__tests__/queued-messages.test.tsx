@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { QueuedMessageList } from "@/features/agent-sessions/components/queued-messages";
 import { AgentSessionError } from "@/features/agent-sessions/lib/errors";
 import type { QueuedMessageView } from "@/features/agent-sessions/types";
 import { agentSessionView } from "@/test/mocks/agent-session";
+import { press } from "@/test/press";
 
 const mutations = vi.hoisted(() => ({
   edit: vi.fn(),
@@ -171,6 +173,60 @@ describe("QueuedMessageList reordering and removal", () => {
     await waitFor(() =>
       expect(mutations.move).toHaveBeenCalledWith("aqm-2", 3),
     );
+  });
+
+  describe("by keyboard (w3-routine/361)", () => {
+    const [first, second, third] = THREE;
+    const arrow = (name: string) => row("aqm-2").getByRole("button", { name });
+    const list = (messages: QueuedMessageView[]) => (
+      <>
+        <FocusKeeper />
+        <QueuedMessageList session={session} messages={messages} />
+      </>
+    );
+
+    /** Presses an arrow of the second message. The queue is drawn as `after`,
+     *  and the move is then answered. */
+    async function move(
+      name: string,
+      after: QueuedMessageView[],
+      answer: () => Promise<QueuedMessageView[]> = async () => after,
+    ) {
+      let settle: () => void = () => undefined;
+      mutations.move.mockReturnValue(
+        new Promise<void>((resolve) => (settle = resolve)).then(answer),
+      );
+      const { rerender } = render(list(THREE));
+      await press(userEvent.setup(), arrow(name));
+      expect(arrow("Move up")).toBeDisabled();
+      expect(arrow("Move down")).toBeDisabled();
+      rerender(list(after));
+      await act(async () => settle());
+    }
+
+    it.each([
+      ["up", "first", [second, first, third], "Move down"],
+      ["down", "last", [first, third, second], "Move up"],
+    ])(
+      "goes on to the other arrow once a move %s has put the message %s",
+      async (way, _, after, other) => {
+        await move(`Move ${way}`, after);
+        await waitFor(() => expect(arrow(other)).toHaveFocus());
+      },
+    );
+
+    it("comes back to the pressed arrow when the move is refused", async () => {
+      await move("Move up", THREE, async () => {
+        throw new Error("offline");
+      });
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      await waitFor(() => expect(arrow("Move up")).toHaveFocus());
+    });
+
+    it("goes on to the message's next control when it is the last one left", async () => {
+      await move("Move up", [second]);
+      await waitFor(() => expect(arrow("Edit")).toHaveFocus());
+    });
   });
 
   it("cannot move the first message up or the last one down", () => {

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Loader2, Plus, Trash2 } from "lucide-react";
+import { Loader2, Plus, Trash2 } from "lucide-react";
+import { MoveButtons } from "@/common/components/move-buttons";
 import { Button } from "@/common/components/ui/button";
 import {
   Dialog,
@@ -405,28 +406,15 @@ function StepList({
                         className="min-h-9 min-w-0 flex-1 resize-y py-1.5 font-mono text-xs md:text-xs"
                       />
                       <div className="flex shrink-0 items-center justify-end">
-                        <Button
-                          type="button"
-                          variant="ghost"
+                        <MoveButtons
+                          index={index}
+                          count={rows.length}
+                          up={t(keys.moveUp, { position })}
+                          down={t(keys.moveDown, { position })}
+                          tooltip
                           size="icon"
-                          aria-label={t(keys.moveUp, { position })}
-                          title={t(keys.moveUp, { position })}
-                          disabled={index === 0}
-                          onClick={() => move(index, -1)}
-                        >
-                          <ArrowUp className="size-4" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={t(keys.moveDown, { position })}
-                          title={t(keys.moveDown, { position })}
-                          disabled={index === rows.length - 1}
-                          onClick={() => move(index, 1)}
-                        >
-                          <ArrowDown className="size-4" />
-                        </Button>
+                          onMove={(by) => move(index, by)}
+                        />
                         <Button
                           type="button"
                           variant="ghost"

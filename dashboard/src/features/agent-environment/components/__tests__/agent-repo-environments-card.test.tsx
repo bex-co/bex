@@ -1,10 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
+import { press } from "@/test/press";
 import { AgentRepoEnvironmentsCard } from "@/features/agent-environment/components/agent-repo-environments-card";
 import type { UseAgentRepoEnvironmentsResult } from "@/features/agent-environment/hooks/use-agent-repo-environments";
 import {
@@ -145,7 +153,12 @@ function setup(
     saving: false,
     ...over,
   };
-  render(<AgentRepoEnvironmentsCard ownerId="tea-1" />);
+  render(
+    <>
+      <FocusKeeper />
+      <AgentRepoEnvironmentsCard ownerId="tea-1" />
+    </>,
+  );
   return { set, remove, buildNow, user: userEvent.setup() };
 }
 
@@ -498,6 +511,21 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
       checks: [{ name: "test", run: "npm test -- --ci" }],
     });
   });
+
+  it.each(["setup step", "check"])(
+    "goes on to a moved %s's other arrow at each end of the list (w3-routine/361)",
+    async (step) => {
+      const { user } = setup();
+      await user.click(screen.getByRole("button", { name: "Edit acme/api" }));
+      const button = (name: string) =>
+        within(dialog()).getByRole("button", { name });
+
+      await press(user, button(`Move ${step} 2 up`));
+      await waitFor(() => expect(button(`Move ${step} 1 down`)).toHaveFocus());
+      await press(user, button(`Move ${step} 1 down`));
+      await waitFor(() => expect(button(`Move ${step} 2 up`)).toHaveFocus());
+    },
+  );
 
   // The empty rows a new environment opens with are dropped, not refused.
   it("drops blank rows", async () => {

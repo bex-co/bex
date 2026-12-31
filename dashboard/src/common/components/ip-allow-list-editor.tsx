@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, Loader2, Plus, Trash2 } from "lucide-react";
+import { Loader2, Plus, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { MoveButtons } from "@/common/components/move-buttons";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Skeleton } from "@/common/components/ui/skeleton";
@@ -421,26 +422,14 @@ export function IPAllowListEditor({
                 className={RULE_FIELD}
               />
               <div className={RULE_ACTIONS}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={labels.moveUp(entry.cidrBlock)}
-                  disabled={off || index === 0}
-                  onClick={() => move(index, -1)}
-                >
-                  <ArrowUp />
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={labels.moveDown(entry.cidrBlock)}
-                  disabled={off || index === draft.length - 1}
-                  onClick={() => move(index, 1)}
-                >
-                  <ArrowDown />
-                </Button>
+                <MoveButtons
+                  index={index}
+                  count={draft.length}
+                  disabled={off}
+                  up={labels.moveUp(entry.cidrBlock)}
+                  down={labels.moveDown(entry.cidrBlock)}
+                  onMove={(by) => move(index, by)}
+                />
                 <Button
                   type="button"
                   variant="ghost"
