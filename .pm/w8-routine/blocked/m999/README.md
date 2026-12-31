@@ -1,19 +1,19 @@
 # w8-routine · m999 — A Blueprint service's deploys show on GitHub as deployments, as Render's do
 
-**Worker:** worker8 **Goal:** each deploy of a Blueprint's service, on a repository connected through bex's GitHub App, is a GitHub deployment named `<branch> - <service>` with its state, the app's URL and a link to bex's deploy page. **Status:** todo
+**Worker:** worker8 **Goal:** each deploy of a Blueprint's service, on a repository connected through bex's GitHub App, is a GitHub deployment named `<branch> - <service>` with its state, the app's URL and a link to bex's deploy page. **Status:** blocked (t001–t004, t007 and t008 done in `0e7ae29f13`; t005's walk needs the App's new permission, and t006's comparison and t009 wait for the walk)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Render's deployment records are captured: what gets one, its fields, and the states a deploy goes through | 45m | — |
-| [t002](t002.md) | bex's GitHub client creates a deployment and its statuses with a token that can do nothing else | 45m | t001 |
-| [t003](t003.md) | A worker writes each deploy's record and keeps it in step, without ever holding a deploy up | 1h30m | t002 |
-| [t004](t004.md) | The App's permission: manifest, ADR026, and what an installation that has not granted it sees | 30m | t002 |
+| [t001](done/t001.md) | Render's deployment records are captured: what gets one, its fields, and the states a deploy goes through — **DONE** | 45m | — |
+| [t002](done/t002.md) | bex's GitHub client creates a deployment and its statuses with a token that can do nothing else — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | A worker writes each deploy's record and keeps it in step, without ever holding a deploy up — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | The App's permission: manifest, ADR026, and what an installation that has not granted it sees — **DONE** | 30m | t002 |
 | [t005](t005.md) | Production walk in workspace `bex` | 45m | t003, t004 |
 | [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 ## Definition of done
@@ -40,9 +40,9 @@ Read from public repositories with `gh api`, 2026-12-31.
 
 ## Source + Goal linkage
 
-- **Source:** routine `cli-qa`, sweep `d31a`, 2026-12-31. The records were read as evidence for [w8-routine/m998](../blocked/m998/README.md); w2/m1205 used them the same way for `checksPass`. Neither the board nor ADR018 says that bex writes none.
+- **Source:** routine `cli-qa`, sweep `d31a`, 2026-12-31. The records were read as evidence for [w8-routine/m998](../m998/README.md); w2/m1205 used them the same way for `checksPass`. Neither the board nor ADR018 says that bex writes none.
 - **Severity:** minor. **Attribution:** server (bex-api and the GitHub App). No CLI command shows it.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** a team that moves a Blueprint from Render keeps its repository's Environments list and **View deployment** links, and its GitHub Actions workflows on `deployment_status` still run.
 - **Why now:** the contract can be read in full from public records, and a new App permission reaches customers only as each one approves it, so it should be asked for early.
-- **Not covered by an anti-goal:** [DO_NOT_DO](../../DO_NOT_DO.md) rejects pull request previews. This is the production deploy only.
+- **Not covered by an anti-goal:** [DO_NOT_DO](../../../DO_NOT_DO.md) rejects pull request previews. This is the production deploy only.
