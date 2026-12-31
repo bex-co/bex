@@ -9390,13 +9390,17 @@ func (r *AppReconciler) outOfBuildMinutes(ctx context.Context, app *appv1alpha1.
 
 // endedByPullFailure is why a pending pre-deploy plane Job can never start
 // its command, "" while it still may: a malformed reference at once, a
-// permanent pull error after the retry grace window. The Job is deleted
+// permanent pull error after the retry grace window, or a container the
+// runtime cannot create past its grace from scheduling. The Job is deleted
 // before the message is returned, so a late pull cannot run the command after
 // its failure is on record; a failed delete is an error, never a verdict it
 // cannot back. A build's failure is worded as the rollout words it, never
 // with the kubelet's line.
 func (r *AppReconciler) endedByPullFailure(ctx context.Context, job *batchv1.Job) (string, error) {
 	msg := predeploy.PullFailure(ctx, r.Client, job, time.Now(), r.platformBuild)
+	if msg == "" {
+		msg = predeploy.CreateFailure(ctx, r.Client, job, time.Now())
+	}
 	if msg == "" {
 		return "", nil
 	}
