@@ -117,6 +117,27 @@ class Credentials(Repo):
             "${{ secrets.HCLOUD_TOKEN }}", "${{ secrets['GITHUB_TOKEN'] }}"))
         self.assert_clean()
 
+    def test_a_secret_anywhere_in_an_expression_is_a_credential(self):
+        self.write("scripts/b.sh", "echo b\n")
+        workflow = secret_job("bash scripts/b.sh")
+        for expression, held in (("inputs.a && secrets.HCLOUD_TOKEN", "secrets.HCLOUD_TOKEN"),
+                                 ("format('{0}', secrets.HCLOUD_TOKEN)", "secrets.HCLOUD_TOKEN"),
+                                 ("format('}}{0}', secrets.HCLOUD_TOKEN)", "secrets.HCLOUD_TOKEN"),
+                                 ("secrets.GITHUB_TOKEN || secrets['HCLOUD_TOKEN']", "secrets.HCLOUD_TOKEN"),
+                                 ("SECRETS.HCLOUD_TOKEN", "secrets.HCLOUD_TOKEN"),
+                                 ("toJSON(secrets)", "secrets"),
+                                 ("secrets[inputs.name]", "secrets")):
+            with self.subTest(expression=expression):
+                self.write(".github/workflows/w.yml", workflow.replace("secrets.HCLOUD_TOKEN", expression))
+                problems = self.problems()
+                self.assertEqual(len(problems), 1, problems)
+                self.assertTrue(problems[0].endswith(f"which holds {held}"), problems)
+        for expression in ("inputs.a && secrets.GITHUB_TOKEN", "github.token || secrets['github_token']",
+                           "needs.secrets.outputs.ok", "steps.list-secrets.outcome", "format('secrets.{0}', inputs.a)"):
+            with self.subTest(expression=expression):
+                self.write(".github/workflows/w.yml", workflow.replace("secrets.HCLOUD_TOKEN", expression))
+                self.assert_clean()
+
     def test_id_token_write_inline_or_quoted_is_a_credential(self):
         # YAML flow maps and quoted scalars grant the same id-token: write as
         # the block form; the job holds an OIDC credential either way.
@@ -180,6 +201,20 @@ class Runs(Repo):
         self.write(".github/workflows/w.yml", secret_job("true").replace("run: |\n          true", "run: scripts/b.sh"))
         self.assert_flags("scripts/b.sh")
 
+    def test_a_script_given_to_any_command_is_a_run(self):
+        self.write("scripts/b.sh", "echo b\n")
+        for line in ("bash -o pipefail scripts/b.sh", "timeout 60 scripts/b.sh", "bash -c 'scripts/b.sh'",
+                     "TOKEN=x nohup ./scripts/b.sh &", "cat scripts/b.sh | bash", "for s in scripts/*.sh; do",
+                     "echo start; timeout 60 scripts/b.sh", 'echo "out=$(timeout 60 scripts/b.sh)" >>"$GITHUB_OUTPUT"'):
+            with self.subTest(line=line):
+                self.write(".github/workflows/w.yml", secret_job(line))
+                self.assert_flags("scripts/b.sh")
+        self.write(".github/workflows/w.yml", secret_job("python3 scripts/ops/a.py"))
+        for line in ("subprocess.run(['bash', 'scripts/b.sh'])", 'subprocess.run(["timeout", "60", ROOT + "/x", "scripts/b.sh"])'):
+            with self.subTest(line=line):
+                self.write("scripts/ops/a.py", f"import subprocess\n{line}\n")
+                self.assert_flags("scripts/b.sh")
+
     def test_a_default_and_a_path_in_the_environment_are_runs(self):
         self.write("scripts/ops/live.sh", 'bash "${PROBE:-scripts/probe.sh}"\n')
         self.write("scripts/probe.sh", "echo\n")
@@ -210,8 +245,11 @@ class Runs(Repo):
 
     def test_a_name_in_a_message_or_comment_is_no_run(self):
         self.write("scripts/b.sh", "echo b\n")
-        self.write("scripts/ops/a.sh", '# see scripts/b.sh\necho "push the keys with scripts/b.sh" >&2\n')
-        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/a.sh", "echo 'then run scripts/b.sh'"))
+        self.write("scripts/ops/a.sh", '# see scripts/b.sh\n#bash scripts/b.sh\necho "push the keys with scripts/b.sh" >&2\n'
+                                       'true || { printf "%s\\n" "no \\"key\\"; run scripts/b.sh"; exit 1; }\n')
+        self.write("scripts/ops/a.cjs", "/*\n * Called by scripts/b.sh.\n */\n// see scripts/b.sh\n")
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/a.sh", "node scripts/ops/a.cjs",
+                                                         "echo 'then run scripts/b.sh'"))
         self.assert_clean()
 
     def test_a_pinned_path_stays_put(self):

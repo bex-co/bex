@@ -24,20 +24,18 @@ run beside them, so one CODEOWNERS line can name who approves a change to them.
 Nobody has to approve one until main requires an owner's review
 (docs/runbooks/main-owner-review.md).
 
-A job holds a credential when it reads a secret other than the automatic
-GITHUB_TOKEN (`${{ secrets.NAME }}`, or its bracket form
-`${{ secrets['NAME'] }}`, in the job, or in the workflow's top-level env)
-or may mint an OIDC token (`id-token: write` — block or flow map, quoted
-or not — in the job's permissions, or the workflow's when the job sets
-none). Every script such a
-job runs must sit under scripts/ops/ or .github/, and so must every script
-those run or import, transitively. A run is what ci_test_inputs.shell_words
-counts as one (bash, sh, source, `.`, python, exec, a path in command
-position or in a variable that is then run), a `run: <path>` step, the
-default of `${VAR:-path}`, a path in an environment variable, `node <file>`,
-an interpreter fed a file on stdin, a Go file built or run, and a Python
-import of a module beside the importer, in its lib/, or one directory up. A
-path built at run time from other words is not resolved.
+A job holds a credential when a `${{ }}` expression in it, or in the
+workflow's top-level env, reads any secret but the automatic GITHUB_TOKEN
+(`secrets.NAME`, `secrets['NAME']` or the whole `secrets` object, anywhere in
+the expression), or when it may mint an OIDC token (`id-token: write` — block
+or flow map, quoted or not — in the job's permissions, or the workflow's when
+the job sets none). Every script such a job runs must sit under scripts/ops/ or
+.github/, and so must every script those run or import, transitively. Naming a
+script's path counts as running it, whatever command takes the path, except in
+a comment or in what an `echo` or `printf` prints. A path with an expansion in
+an environment variable, a Go file built or run, and a Python import of a
+module beside the importer, in its lib/, or one directory up count too. A path
+built at run time from other words is not resolved.
 
 PINNED files keep a path outside scripts/ops/ that others depend on.
 
@@ -48,7 +46,7 @@ whose author is its only owner. The file may be missing only while
 .github/main-review.json records the review as off.
 
 Not covered: other code such a job runs (Go packages it builds or tests,
-terraform and packer configurations, npm packages), files it only reads, and
+terraform and packer configurations, npm packages), data files it reads, and
 what the GITHUB_TOKEN's own write permissions allow.
 
   python3 scripts/ops_boundary_guard.py [--repo DIR]          # check
@@ -84,15 +82,19 @@ REVIEWED = (OPS, ".github/", *PINNED)
 WORKFLOWS = ".github/workflows/"
 CODE = (".sh", ".bash", ".py", ".js", ".cjs", ".mjs")
 
-_SECRET = re.compile(r"\$\{\{\s*secrets\s*(?:\.\s*(\w+)|\[\s*['\"](\w+)['\"]\s*\])")
+# An expression ends at the first `}}` outside a quoted literal.
+_EXPRESSION = re.compile(r"\$\{\{(?:[^}']|\}(?!\})|'[^']*')*")
+# A quoted literal, or a read of the secrets context and the one secret it
+# names, if any: toJSON(secrets) and secrets[matrix.name] name none.
+_SECRET = re.compile(r"""'[^']*'|(?<![\w.-])(secrets)(?![\w-])(?:\s*\.\s*(\w+)|\s*\[\s*['"](\w+)['"]\s*\])?""", re.I)
 _ID_TOKEN = re.compile(r"(?:^|[\s{,\[])['\"]?id-token['\"]?\s*:\s*['\"]?write\b", re.M)
 _WRITE_ALL = re.compile(r"^\s*permissions:\s*write-all\b", re.M)
 _JOB = re.compile(r"^  ([\w-]+):\s*(?:#.*)?$")
-# `run: <command>` on one line: the command is in command position.
-_RUN_KEY = re.compile(r"^(\s*)(?:-\s+)?run:\s+(?![|>])")
-_NODE = re.compile(r"(?:^|[\s;&|(])node(?:\s+-[\w=-]+)*\s+[\"']?(\0?/?[\w.@/-]+\.[cm]?js)\b")
-# An interpreter reading its program from a redirect: `node - <file.mjs`.
-_STDIN = re.compile(r"(?:^|[\s;&|(])(?:node|bash|sh|python3?)\b[^;&|<]*<\s*[\"']?(\0?/?[\w.@/-]+\.(?:sh|bash|py|[cm]?js))")
+# A line that is a comment. JavaScript and Go have their own (cti._COMMENT),
+# whose `*` and `/*` start a case arm in a shell script.
+_COMMENT = re.compile(r"^\s*#")
+# An echo or printf and what it prints, up to the next command or a `$(…)`.
+_MESSAGE = re.compile(r"""(?:^|[\s;&|({])(?:echo|printf)\b(?:"(?:\\.|(?!\$\()[^"\\])*"|'[^']*'|\\.|(?!\$\()[^;&|"'\\])*""")
 # A Go file the job builds or runs: verify-sandbox-isolation.sh builds
 # m35-netprobe.go and runs the binary in production Pods.
 _GO = re.compile(r"(?:^|[\s;&|(])go\s+(?:run|build)\b[^;&|]*?\s[\"']?(\0?/?[\w.@/-]+\.go)\b")
@@ -142,9 +144,9 @@ def _permissions(text: str, indent: int) -> str | None:
 
 def credentials(top: str, job: str) -> list[str]:
     """What the job holds beyond the automatic GITHUB_TOKEN."""
-    held = sorted({name for match in _SECRET.finditer(job + "\n" + top)
-                   if (name := match.group(1) or match.group(2)) and name != "GITHUB_TOKEN"})
-    found = [f"secrets.{name}" for name in held]
+    reads = [read for expression in _EXPRESSION.findall(job + "\n" + top) for read in _SECRET.finditer(expression) if read[1]]
+    names = {read[2] or read[3] or "" for read in reads}
+    found = [f"secrets.{name}" if name else "secrets" for name in sorted(names) if name.upper() != "GITHUB_TOKEN"]
     permissions = _permissions(job, 4)
     if permissions is None:
         permissions = _permissions(top, 0) or ""
@@ -191,7 +193,7 @@ def _env_paths(value: str, source: str, tracked: set[str]) -> list[str]:
 
 
 def _run_paths(value: str, source: str, tracked: set[str]) -> list[str]:
-    """The code files a run word names. After a hole the file may also be in
+    """The code files a word names. After a hole the file may also be in
     the source's lib/: operator-pins.sh runs `"$lib/sni_proxy_diagnose_public.py"`."""
     paths = cti.shell_paths(value, source, tracked)
     if not paths and value.startswith(cti.HOLE) and "/" not in value[1:].lstrip("/"):
@@ -201,21 +203,23 @@ def _run_paths(value: str, source: str, tracked: set[str]) -> list[str]:
 
 
 def runs(source: str, text: str, tracked: set[str]) -> set[str]:
-    """The tracked code files text, from source, runs or imports."""
+    """The tracked code files text, from source, runs (or names) or imports."""
     if source.endswith((".yml", ".yaml")):
-        text = "\n".join(_RUN_KEY.sub(r"\1", line) for line in cti._jobs(text).splitlines())
+        text = cti._jobs(text)
     text = _DEFAULT.sub(r"\1", text)
+    comment = cti._COMMENT if source.endswith((".js", ".cjs", ".mjs", ".go")) else _COMMENT
     found = set()
-    for value, run in cti.shell_words(text):
-        if run:
-            found.update(_run_paths(value, source, tracked))
     for line in text.replace("\\\n", " ").splitlines():
+        if comment.match(line):
+            continue
         line = cti._SHELL_COMMENT.sub("", line)
         for match in _ENV_PATH.finditer(line):
             found.update(_env_paths(match[1], source, tracked))
         holed = cti._SHELL_HOLE.sub(cti.HOLE, line)
-        for match in [*_NODE.finditer(holed), *_STDIN.finditer(holed), *_GO.finditer(holed)]:
+        for match in _GO.finditer(holed):
             found.update(cti.shell_paths(match[1], source, tracked))
+        for word in cti._SHELL_WORD.findall(_MESSAGE.sub(" ", holed)):
+            found.update(_run_paths(word, source, tracked))
     if source.endswith(".py"):
         found |= _imports(source, text, tracked)
     return found
@@ -308,7 +312,8 @@ def main(argv: list[str]) -> int:
         print(f"FAIL: {problem}", file=sys.stderr)
     if problems:
         print("ops-boundary: a job that holds a credential runs only scripts under scripts/ops/: move each "
-              "script above there with its tests (git mv), and point its callers at the new path", file=sys.stderr)
+              "script above there with its tests (git mv), and point its callers at the new path; a path that is "
+              "only named belongs in a comment, an echo or a printf", file=sys.stderr)
     for gap in gaps:
         print(f"FAIL: {CODEOWNERS}: {gap} (docs/runbooks/main-owner-review.md)", file=sys.stderr)
     if problems or gaps:

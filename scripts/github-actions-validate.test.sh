@@ -179,6 +179,13 @@ assert "same-repository gate does not admit a credentialed PR job" 1 "$(pr_wf "i
 # RED: pull_request_target needs its own exclusion.
 assert "credentialed pull_request_target job fails" 1 "$(pr_wf "if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" '    environment: production-deploy\n' pull_request_target)" \
   "credential-bearing job must reject pull_request events"
+# RED: the event test in a comment, under a `!`, beside an `||`, or beside a
+# ${{ }}, which makes the whole line a string and so always true.
+for cond in "always() # github.event_name != 'pull_request'" "!(github.event_name != 'pull_request')" \
+  "always() || github.event_name != 'pull_request'" "\${{ always() }} && github.event_name != 'pull_request'"; do
+  assert "credentialed PR job with if: $cond fails" 1 "$(pr_wf "if: $cond" '    environment: production-infra\n')" \
+    "credential-bearing job must reject pull_request events"
+done
 # GREEN: the infra.yml terraform shape -- PR events excluded before scheduling.
 assert "PR-excluded credentialed job passes" 0 "$(pr_wf "if: github.event_name != 'pull_request'" '    environment: production-infra\n    env:\n      T: ${{ secrets.PRODUCTION_TOKEN }}\n')"
 # GREEN: an uncredentialed same-repository PR job, and credentials off PR workflows.
@@ -254,6 +261,8 @@ assert "ORed main gate fails" 1 "$(build_job "github.ref == 'refs/heads/main' ||
   "registry-publishing job must be gated to refs/heads/main"
 assert "negated term beside the main gate fails" 1 "$(build_job "github.ref == 'refs/heads/main' && !cancelled()")" \
   "registry-publishing job must be gated to refs/heads/main"
+assert "main gate only in a comment on the if: line fails" 1 "$(build_job "always() # && github.ref == 'refs/heads/main'")" \
+  "registry-publishing job must be gated to refs/heads/main"
 assert "main gate only in a comment fails" 1 "$(build_job "always()" "    # if: github.ref == 'refs/heads/main'\n")" \
   "registry-publishing job must be gated to refs/heads/main"
 # RED: workflow-level packages: write reaches a job without its own permissions.
@@ -300,6 +309,25 @@ assert "unguarded fork PR job fails" 1 "$(pr_job_body "name: unguarded")" \
 assert "same-repository PR guard passes" 0 "$(pr_job_body "if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository")"
 # GREEN: a job in a mixed-event workflow may instead exclude all PR events.
 assert "PR-excluded job passes" 0 "$(pr_job_body "if: github.event_name != 'pull_request'")"
+# RED: the guard where it does not decide whether the job starts: in a comment,
+# a script, a step's `if:`, or the job's `if:` beside an `||`, a `!` or a ${{ }}.
+FORK_GUARD="${SAME_REPO#if: }"
+assert "fork guard in a comment fails" 1 "$(pr_job_body "# $SAME_REPO")" "reject public fork heads"
+assert "fork guard in a comment on the if: line fails" 1 "$(pr_job_body "if: always() # $FORK_GUARD")" "reject public fork heads"
+assert "fork guard in an echo fails" 1 "$(pr_job_body 'name: x')"$'\n'"      - run: echo \"$FORK_GUARD\"" "reject public fork heads"
+assert "fork guard on a step fails" 1 "$(pr_job_body 'name: x')"$'\n'"      - $SAME_REPO"$'\n        run: make test' "reject public fork heads"
+for cond in "always() || $FORK_GUARD" "always() || ($FORK_GUARD)" "$FORK_GUARD || inputs.force" "!($FORK_GUARD)" \
+  "(inputs.force || ($FORK_GUARD)) && always()" "\${{ always() }} && ($FORK_GUARD)" "github.event_name != 'pull_request_target'"; do
+  assert "PR job with if: $cond fails" 1 "$(pr_job_body "if: $cond")" "reject public fork heads"
+done
+# RED: pull_request_target needs its own event test here too.
+assert "pull_request_target job with the pull_request guard fails" 1 "$(pr_wf "$SAME_REPO" '' pull_request_target)" "reject public fork heads"
+# GREEN: the guard joined to other conditions with `&&`, as the workflows write it.
+for cond in "needs.gate.outputs.run == 'true' && ($FORK_GUARD)" "\${{ !cancelled() && ($FORK_GUARD) }}" "$FORK_GUARD # note" \
+  "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository" \
+  "(inputs.a || inputs.b) && github.event_name != 'pull_request'"; do
+  assert "PR job with if: $cond passes" 0 "$(pr_job_body "if: $cond")"
+done
 
 # --- check 10: bounded uncredentialed jobs (opt-in for fixtures) --------------
 export BOUNDED_JOBS_CHECK=1

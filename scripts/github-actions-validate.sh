@@ -352,6 +352,30 @@ if [ -n "$invalid_runner_contract" ]; then
   exit 1
 fi
 
+# What a job's own `if:` requires, for checks 6 and 7. That line alone decides
+# whether the job starts: the same words in a comment, a step or a script do not.
+# shellcheck disable=SC2016 # an awk program: nothing here is the shell's
+JOB_IF_AWK='
+  # The condition of the job in text: the line of its `if:`, without a comment
+  # or the ${{ }} around the whole. With anything beside its ${{ }}, GitHub
+  # reads a string, which is always true, so that is no condition.
+  function job_if(text,    cond) {
+    if (!match(text, /\n    if: [^\n]*/)) return ""
+    cond = substr(text, RSTART + 9, RLENGTH - 9)
+    sub(/[[:space:]]+#.*/, "", cond)
+    if (cond ~ /^[[:space:]]*\$\{\{.*\}\}[[:space:]]*$/) { sub(/\$\{\{/, "", cond); sub(/\}\}[[:space:]]*$/, "", cond) }
+    gsub(/^[[:space:]]+|[[:space:]]+$/, "", cond)
+    return cond ~ /\$\{\{|\}\}/ ? "" : cond
+  }
+  # Whether cond holds only when term does: it is term, or joins term to the
+  # rest with `&&`, outside any parentheses and with no `||` beside it.
+  function requires(cond, term) {
+    while (sub(/\([^()]*\)/, "", cond)) {}
+    return cond !~ /\|\|/ && index(" && " cond " && ", " && " term " && ") > 0
+  }
+  function not_event(event) { return "github.event_name != \047" event "\047" }
+'
+
 # 6. Credential boundary, keyed on what the retired trust pools signaled.
 #
 # 6a (was "bex-ci holds no credential; bex-production rejects PRs"): a job that
@@ -372,7 +396,7 @@ fi
 runner_trust_violations() {
   local wf
   for wf in $(collect_workflow_files); do
-    awk -v file="$wf" '
+    awk -v file="$wf" "$JOB_IF_AWK"'
       function check_job() {
         if (job == "" || block !~ /\n    runs-on:/) return
         foreign_secret = workflow_foreign_secret || block_foreign_secret(block)
@@ -386,31 +410,19 @@ runner_trust_violations() {
         own_permissions = block ~ /\n    permissions:/
         publishes = block ~ /\n      packages:[[:space:]]*write([[:space:]]|$)/ \
           || job_write_all || (!own_permissions && (workflow_packages_write || workflow_write_all))
-        if (credentialed && ((has_pull_request && !rejects_event(block, "pull_request")) \
-          || (has_pull_request_target && !rejects_event(block, "pull_request_target")))) {
+        if (credentialed && ((has_pull_request && !requires(job_if(block), not_event("pull_request"))) \
+          || (has_pull_request_target && !requires(job_if(block), not_event("pull_request_target"))))) {
           print file ":" job ": credential-bearing job must reject pull_request events"
         }
         if (publishes && !environment) {
           if (foreign_secret) print file ":" job ": registry-publishing job may hold only GITHUB_TOKEN, not another secret"
           if (workflow_write_all || job_write_all) print file ":" job ": registry-publishing job must not use write-all"
-          if (!main_gated(block)) print file ":" job ": registry-publishing job must be gated to refs/heads/main"
+          if (!main_gated(job_if(block))) print file ":" job ": registry-publishing job must be gated to refs/heads/main"
         }
       }
-      # The job-level single-line `if:` ANDs in `github.event_name != <event>`.
-      # An `||` (as in the fork guard "!= pull_request || same repository")
-      # would still schedule same-repository PRs, so it does not count.
-      function rejects_event(text, event,    cond) {
-        if (!match(text, /\n    if: [^\n]*/)) return 0
-        cond = substr(text, RSTART + 9, RLENGTH - 9)
-        if (cond ~ /\|\|/) return 0
-        return index(cond, "github.event_name != \047" event "\047") > 0
-      }
-      # The job-level single-line `if:` ANDs in the exact main ref; any `||`
-      # or negation (other than a `!=` comparison) could re-open other refs.
-      function main_gated(text,    cond) {
-        if (!match(text, /\n    if: [^\n]*/)) return 0
-        cond = substr(text, RSTART + 9, RLENGTH - 9)
-        sub(/[[:space:]]+$/, "", cond)
+      # The condition ANDs in the exact main ref; any `||` or negation (other
+      # than a `!=` comparison) could re-open other refs.
+      function main_gated(cond) {
         if (cond ~ /\|\|/) return 0
         gsub(/!=/, "", cond)
         if (cond ~ /!/) return 0
@@ -528,7 +540,9 @@ fi
 # things before GitHub schedules it: the PR head belongs to this repository, or
 # the job excludes pull_request events entirely. This is defense in depth with
 # the repository's "Require approval for all external contributors" setting;
-# neither control substitutes for the other.
+# neither control substitutes for the other. The proof is in the job's own `if:`:
+# the identity test, the event test, or `<event test> || <identity test>` (in
+# parentheses beside anything else), alone or joined to the rest with `&&`.
 pull_request_workflows() {
   grep -lE '^  pull_request(_target)?:' "$WORKFLOWS_DIR"/*.yml 2>/dev/null || true
 }
@@ -536,15 +550,18 @@ pull_request_workflows() {
 unguarded_pr_jobs() {
   local wf
   for wf in $(pull_request_workflows); do
-    awk -v file="$wf" '
+    awk -v file="$wf" "$JOB_IF_AWK"'
+      function rejects_forks(cond, event,    same, guard, at) {
+        same = "github.event.pull_request.head.repo.full_name == github.repository"
+        guard = not_event(event) " || " same
+        if (cond == guard) return 1
+        if (at = index(cond, "(" guard ")")) cond = substr(cond, 1, at - 1) same substr(cond, at + length(guard) + 2)
+        return requires(cond, same) || requires(cond, not_event(event))
+      }
       function check_job() {
         if (job == "" || block !~ /\n    runs-on:/) return
-        same_repository = block ~ /github\.event\.pull_request\.head\.repo\.full_name[[:space:]]*==[[:space:]]*github\.repository/
-        excludes_pr = block ~ /github\.event_name[[:space:]]*!=[[:space:]]*[^[:space:]]*pull_request/
-        excludes_pr_target = block ~ /github\.event_name[[:space:]]*!=[[:space:]]*[^[:space:]]*pull_request_target/
-        if (!same_repository \
-          && ((has_pull_request && !excludes_pr) \
-            || (has_pull_request_target && !excludes_pr_target))) print file ":" job
+        if ((has_pull_request && !rejects_forks(job_if(block), "pull_request")) \
+          || (has_pull_request_target && !rejects_forks(job_if(block), "pull_request_target"))) print file ":" job
       }
       /^  pull_request:[[:space:]]*$/ { has_pull_request = 1 }
       /^  pull_request_target:[[:space:]]*$/ { has_pull_request_target = 1 }
@@ -567,7 +584,8 @@ if [ -n "$unguarded_fork_jobs" ]; then
   echo "FAIL: jobs reachable from pull_request must reject public fork heads:" >&2
   printf '  %s\n' $unguarded_fork_jobs >&2
   echo "      Require github.event.pull_request.head.repo.full_name == github.repository," >&2
-  echo "      or explicitly exclude pull_request events from the job." >&2
+  echo "      or explicitly exclude pull_request events from the job, in its own if: on one" >&2
+  echo "      line, joined to any other condition with &&." >&2
   exit 1
 fi
 
