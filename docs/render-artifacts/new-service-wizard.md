@@ -70,7 +70,7 @@ Read in Render's public bundle, in the chunks the next section names, not seen s
 
 |  | Render | bex |
 | --- | --- | --- |
-| Starts on | the suggestion's language (`repoSuggestion.primarySuggestion`), else the repository's languages (`repoSuggestion.languages`), else the first in the list | the runtime its manifests name ([runtime-inference.md](runtime-inference.md)), else Node |
+| Starts on | the suggestion's language (`repoSuggestion.primarySuggestion`), else the repository's `languages` in [an order of the form's own](runtime-inference.md#two-languages-in-one-repository-read-2026-12-31-w3-routine359), else the first in the list | the runtime its manifests name ([runtime-inference.md](runtime-inference.md)), else Node |
 | Commands | the suggestion's, else the language's sample | the runtime's own |
 | New Build Source's Build Command | filled in and required | filled in; empty runs none |
 | Read again | New Service: on leaving Root Directory, for its folder and the branch. New Build Source: never | both forms: when the branch or Root Directory has settled |

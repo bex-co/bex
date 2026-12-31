@@ -20,6 +20,24 @@ The observations below paraphrase client behavior; no production source is vendo
 - Before applying a root-directory suggestion, the form checks whether the runtime/environment, build command, start command, or static publish path has been touched. A later suggestion does not replace an explicit edit. A shared update helper additionally guards each suggested command with its own touched state.
 - The client receives one `primarySuggestion`; it does not contain the server-side manifest-ranking algorithm. Render's public [language-support](https://render.com/docs/language-support), [Docker](https://render.com/docs/docker), and [monorepo](https://render.com/docs/monorepo-support) documentation establishes supported runtime and Root Directory behavior but does not specify how conflicting manifests are ranked.
 
+## Two languages in one repository (read 2026-12-31, w3-routine/359)
+
+**Not known:** which language Render's form offers for a repository whose root names two, such as a Rails app with a `package.json`. The choice is made by its server. It takes a signed-in look at a few repositories, listed in [w3-routine/359](../../.pm/w3-routine/blocked/359.md).
+
+What the public bundle does say (`FieldWithLabel-BTXvdiZg.js`, sha256 `b2c8a8b28a42…`; `languages-9XK9Q66u.js`, sha256 `d0a4e28488b8…`):
+
+- The server's answer, `suggestion(serviceType, directory, ref)`, holds one `primarySuggestion` and a list, `environmentSuggestions`. The form takes its language from the first only, and the variables of the whole list. The list suggests that the server can see several languages and still names one.
+- The form knows six languages by their id in that answer: Docker, static, Node, Python 3, Ruby and Go. For no suggestion, or another one, it goes on to the repository's own `languages`, a field beside the suggestion and not in it:
+
+  1. `Dockerfile` in the list: Docker.
+  2. `Go` in the list: Go.
+  3. The first in the list that one of the form's languages has in its name.
+  4. None of them: Docker. An empty list: static where the form offers it, else the form's first language.
+
+- That is the fallback's order, not the suggestion's. Nothing public says when the server suggests nothing, so it settles no pair.
+
+Searched without an answer: Render's docs (`llms-full.txt`) and changelog, its public repositories (CLI, MCP server, SDK, skills), and its feedback and community sites. The docs have the customer choose the language. The `render.yaml` of an example repository says what its authors chose, not what the form offers.
+
 ## bex parity decision
 
 bex follows the same semantic lifecycle: repository selection produces a suggestion, changing Root Directory re-runs inference, and an explicit runtime, build-command, start-command, or Dockerfile-path edit prevents a later result from rewriting the coupled build fields. bex requests after a 400 ms Root Directory debounce instead of Render's blur trigger, so the result appears while typing rather than after focus leaves the field.
