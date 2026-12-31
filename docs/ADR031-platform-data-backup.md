@@ -29,8 +29,8 @@ The platform stores and paid KeyValue backups use the same Wasabi/Hetzner Object
   - etcd / OpenBao / Prometheus (static CronJobs): the `bex-backup-age` ConfigMap (key `AGE_PUBLIC_KEY`) in `kube-system`, `secrets` and `monitoring` respectively. Production's are in Git (`deploy/gitops/overlays/prod/backup-age-key.yaml`), so Argo CD restores them on a rebuild and reverts a `kubectl` edit, and its overlay sets `AGE_REQUIRED`, so without a key the Job fails before the upload. On another cluster, create them; without one the backup is uploaded unencrypted.
   - paid KeyValue (operator-templated Job): set the operator env `BEX_BACKUP_AGE_PUBLIC_KEY`.
   - The private half is `AGE_BACKUP_PRIVATE_KEY` in `.env`/GitHub Actions (custodied like the OpenBao unseal keys); `scripts/ops/restore-*.sh` source it to decrypt. OpenBao's Raft snapshot is already encrypted at rest, so its `age` layer is transport-only — a full OpenBao restore chains three secrets in order: reader S3 credential → `AGE_BACKUP_PRIVATE_KEY` → original `BAO_UNSEAL_KEY_1/2/3`.
-- **Tier B — provider SSE** (`encryption: AES256`) on the three Barman `ObjectStore` CRs, since bex does not control that upload pipeline. This is explicitly weaker (SSE decrypts transparently on an authenticated `GetObject`); the write-only credential below is what protects Tier B confidentiality against a leaked credential.
-- **Write-only, per-store credentials** replace the shared `TF_STATE_*` key in every backup Secret. `scripts/backup-s3-credentials.sh` (`provision`/`verify`/`revoke-legacy`, mirroring `static-s3-credentials.sh`) mints a `<store>-backup-writer` IAM identity (Put/Delete/List, **no** Get) per prefix for the Jobs, and a `<store>-backup-reader` (Get/List) recorded in `.env` and used **only** by the restore scripts. `restore-postgres.sh` builds the recovery Cluster's credential Secret from the reader identity rather than cloning the (now write-only) source Secret. Policies live in `infra/wasabi/backup-{writer,reader}-policy.json`.
+- **Tier B — provider SSE** (`encryption: AES256`) on the three Barman `ObjectStore` CRs, since bex does not control that upload pipeline. This is explicitly weaker (SSE decrypts transparently on an authenticated `GetObject`), and Barman's own key must read what it wrote to apply retention, so a leaked Postgres backup key reads that one store's backups.
+- **Write-only, per-store credentials** replace the shared `TF_STATE_*` key in every backup Secret. `scripts/backup-s3-credentials.sh` (`provision`/`verify`/`revoke-legacy`, mirroring `static-s3-credentials.sh`) mints a `<store>-backup-writer` IAM identity (Put/Delete/List, **no** Get but for the Postgres stores) per prefix for the Jobs, and a `<store>-backup-reader` (Get/List) recorded in `.env` and used **only** by the restore scripts. `restore-postgres.sh` builds the recovery Cluster's credential Secret from the reader identity rather than cloning the (now write-only) source Secret. Policies live in `infra/wasabi/backup-{writer,readwrite,reader}-policy.json`.
 
 ## Barman Cloud plugin
 
@@ -286,6 +286,14 @@ It needs the reader's lines in `.env` (or `TF_STATE_*`) and `AGE_BACKUP_PRIVATE_
 
 ## Drill records
 
+### Paid KeyValue restore with the store's own reader — 2026-12-31 (production)
+
+The first Key Value restore since the 2026-12-18 rebuild, and the first that reads with `bex-backup-reader-keyvalue` instead of the shared `TF_STATE_*` key, which can no longer read any backup. It ran `restore-keyvalue.sh` on an operator's machine with that checkout's `.env`, not the workflow.
+
+- **Source.** The scheduled snapshot of 03:37:35Z that day, `.rdb.gz.age`, of `red-dbpf5q5me2kc73f2l0og` in `bex-canary`. The live store held a marker key already.
+- **Result.** The snapshot was decrypted and checksum-validated, and the marker read back with AOF off and again after the AOF rewrite and restart. That took 65 seconds. `restore-kv-20261230` was deleted, and the source stayed `Ready`.
+- **Every reader works.** `scripts/backup-s3-credentials.sh verify` passed for `etcd`, `openbao`, `keyvalue`, `bex-db`, `auth-dbs`, `prometheus` and `loki` the same day, writer and reader: 19 checks each.
+
 ### Log store restore — 2026-12-28 (local cluster)
 
 A private kind cluster ran production's Loki chart (3.6.7) and values, with shorter flush and compaction times, and the backup CronJob itself against MinIO holding the two Wasabi policies.
@@ -455,7 +463,7 @@ What bex actually promises per store — internal engineering objectives, not cu
 | --- | --- | --- | --- | --- |
 | **etcd** (App/Database/KeyValue CRs) | ≤ 24 h | daily 03:15 UTC snapshot, 7 rolling | ≤ 1 h to re-applied CR manifests on a healthy cluster (cluster rebuild itself is a separate procedure) | minutes — scripted extraction of 9 CRs from a fresh production snapshot (2026-07-31; decrypt-then-restore re-proven 2026-08-04) |
 | **OpenBao** (tenant env-var secrets) | ≤ 24 h | daily 03:45 UTC Raft snapshot, 7 rolling | ≤ 1 h to a restored, unsealed, verified instance | 2m44s workflow job for fresh snapshot, decrypt, scripted restore/unseal, verification, and teardown (2026-08-26) |
-| **paid KeyValue** | ≤ 24 h — nightly snapshot only, **no PITR** | per-id RDB slot 03:20–03:39 UTC, keep 7 | ≤ 1 h to a verified fresh-PVC instance | 32 s restore/AOF transition; 2m44s workflow job including setup and teardown (2026-09-01) |
+| **paid KeyValue** | ≤ 24 h — nightly snapshot only, **no PITR** | per-id RDB slot 03:20–03:39 UTC, keep 7 | ≤ 1 h to a verified fresh-PVC instance | 65 s from an operator's machine (2026-12-31); 32 s restore/AOF transition, 2m44s workflow job including setup and teardown (2026-09-01) |
 | **Free KeyValue** | **unbounded — PVC-only, data loss on volume loss is accepted** | no off-cluster copy by design | none | — |
 | **tenant Postgres** | ≤ ~5 min of unarchived WAL (CNPG `archive_timeout`); **PITR within 30 d** | continuous WAL + daily base backup | ≤ 1 h to a verified recovery Cluster | minutes — explicit-PITR marker restore (2026-07-28), scripted PostgreSQL 16 restore (2026-07-31) |
 | **bex-db** | ≤ ~5 min of unarchived WAL; **PITR within 7 d** | continuous WAL + 04:00 UTC base backup | ≤ 1 h to a verified recovery Cluster | minutes — PITR restore with schema/row verification (2026-07-28), scripted marker restore (2026-07-31) |
@@ -491,7 +499,7 @@ Repeat this verifier on the tenant-Postgres cadence below and after changing Dat
 | --- | --- | --- | --- |
 | etcd | 2026-08-04 | Annually or after any control-plane topology/script change | Encrypted production snapshot decrypted and extracted through scripted Path A; shared CI key custody re-proven 2026-08-26 |
 | OpenBao | 2026-08-26 | Annually or after an OpenBao/image/script change | Encrypted fresh snapshot restored into isolated Raft, unsealed with original keys, verified, and torn down |
-| paid KeyValue | 2026-09-01 | Annually or after Valkey major/image, snapshot-job, or restore-script changes | Scheduled encrypted snapshot restored with AOF off, rewritten/restarted with AOF on, verified, and torn down |
+| paid KeyValue | 2026-12-31 | Annually or after Valkey major/image, snapshot-job, or restore-script changes | Scheduled encrypted snapshot restored with AOF off, rewritten/restarted with AOF on, verified, and torn down |
 | tenant Postgres | 2026-09-05 | Annually or after CNPG/plugin, recovery projection, backup RBAC, or restore-script changes | [Managed Database exact-marker recovery passed twice](drills/2026-09-05-managed-postgres-recovery.md), including provisioning and cleanup |
 | bex-db/auth DBs | 2026-08-25 | Annually or after a CNPG/plugin major, backup-transport, or restore-script change | Fresh production archives recovered through the generic driver |
 

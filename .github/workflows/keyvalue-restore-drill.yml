@@ -1,6 +1,7 @@
 name: KeyValue restore drill (manual)
 
-# AGE_BACKUP_PRIVATE_KEY intentionally exists only in GitHub Actions custody.
+# Reads with the Key Value backups' own reader and opens them with
+# AGE_BACKUP_PRIVATE_KEY, both copied from .env by scripts/gh-secrets.sh.
 # This workflow runs the production restore script against a scheduled snapshot
 # and tears the isolated target down after both AOF-state checks pass.
 on:
@@ -118,8 +119,8 @@ jobs:
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
           TF_STATE_ENDPOINT: ${{ secrets.TF_STATE_ENDPOINT }}
           TF_STATE_REGION: ${{ secrets.TF_STATE_REGION }}
-          TF_STATE_ACCESS_KEY: ${{ secrets.TF_STATE_ACCESS_KEY }}
-          TF_STATE_SECRET_KEY: ${{ secrets.TF_STATE_SECRET_KEY }}
+          BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID: ${{ secrets.BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID }}
+          BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY: ${{ secrets.BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY }}
           AGE_BACKUP_PRIVATE_KEY: ${{ secrets.AGE_BACKUP_PRIVATE_KEY }}
           AGE_BACKUP_PRIVATE_KEY_PREVIOUS: ${{ secrets.AGE_BACKUP_PRIVATE_KEY_PREVIOUS }}
           RESTORE_SKIP_DOTENV: "1"

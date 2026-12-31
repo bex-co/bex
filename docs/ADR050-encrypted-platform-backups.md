@@ -67,12 +67,12 @@ Same shape as the static-site reader/publisher split ([ADR029-static-sites.md](A
 
 | identity | permissions | installed as | used by |
 | --- | --- | --- | --- |
-| `<store>-backup-writer` | `PutObject`, `DeleteObject`, `ListBucket` (needed for each job's own retention pruning) — **no `GetObject`** | in-cluster Secret (`etcd-backup-s3`, `openbao-backup-s3`, `bex-db-backup-s3`, `auth-dbs-backup-s3`, `bex-kv-backup-s3`), replacing today's copy of the TF-state credential | the backup CronJobs/plugin themselves |
+| `<store>-backup-writer` | `PutObject`, `DeleteObject`, `ListBucket` (needed for each job's own retention pruning) — **no `GetObject`**, but for the three Postgres stores, whose Barman reads its own `backup.info` files to apply retention (corrected 2026-12-31) | in-cluster Secret (`etcd-backup-s3`, `openbao-backup-s3`, `bex-db-backup-s3`, `auth-dbs-backup-s3`, `bex-kv-backup-s3`), replacing today's copy of the TF-state credential | the backup CronJobs/plugin themselves |
 | `<store>-backup-reader` | `GetObject`, `ListBucket` | **not installed in-cluster** — sourced from `.env` by the operator, mirroring how `restore-openbao.sh` already sources `BAO_ROOT_TOKEN` | `scripts/ops/restore-*.sh` only |
 
 New `infra/wasabi/backup-writer-policy.json` / `backup-reader-policy.json` templates (parameterized by prefix, same shape as `static-s3-publish-policy.json`) plus a `scripts/backup-s3-credentials.sh` provisioning script following `static-s3-credentials.sh`'s `provision` / `verify` / `revoke-legacy` shape — `verify` proves the positive/negative access matrix (writer denied `GetObject`, reader denied `PutObject`) with a random probe object, same as the static-site script does today.
 
-**Consequence of this alone, even without §2:** a leaked backup-job Secret can overwrite or delete backups (an availability/integrity risk, addressed separately — see Follow-ups) but can no longer read their contents back. Combined with §2, Tier A backups are unreadable without the out-of-band private key even by someone holding both the writer credential _and_ full cluster access; Tier B backups are unreadable by anyone except through the Wasabi account itself.
+**Consequence of this alone, even without §2:** a leaked backup-job Secret can overwrite or delete backups (an availability/integrity risk, addressed separately — see Follow-ups) but, outside Postgres, can no longer read their contents back. Combined with §2, Tier A backups are unreadable without the out-of-band private key even by someone holding both the writer credential _and_ full cluster access; Tier B backups can be read with their store's writer or reader key, and through the Wasabi account itself.
 
 ## Diagram
 

@@ -122,8 +122,8 @@ jobs:
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
           TF_STATE_ENDPOINT: ${{ secrets.TF_STATE_ENDPOINT }}
           TF_STATE_REGION: ${{ secrets.TF_STATE_REGION }}
-          TF_STATE_ACCESS_KEY: ${{ secrets.TF_STATE_ACCESS_KEY }}
-          TF_STATE_SECRET_KEY: ${{ secrets.TF_STATE_SECRET_KEY }}
+          BEX_BACKUP_READER_OPENBAO_ACCESS_KEY_ID: ${{ secrets.BEX_BACKUP_READER_OPENBAO_ACCESS_KEY_ID }}
+          BEX_BACKUP_READER_OPENBAO_SECRET_ACCESS_KEY: ${{ secrets.BEX_BACKUP_READER_OPENBAO_SECRET_ACCESS_KEY }}
           BAO_UNSEAL_KEY_1: ${{ secrets.BAO_UNSEAL_KEY_1 }}
           BAO_UNSEAL_KEY_2: ${{ secrets.BAO_UNSEAL_KEY_2 }}
           BAO_UNSEAL_KEY_3: ${{ secrets.BAO_UNSEAL_KEY_3 }}

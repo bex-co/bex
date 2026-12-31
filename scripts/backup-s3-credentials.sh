@@ -2,13 +2,15 @@
 # Provision, verify, and retire the per-store backup S3 credentials (w5/m63,
 # docs/ADR050-encrypted-platform-backups.md §3).
 #
-# Today every off-cluster backup destination writes with the SAME shared
-# Terraform-state key (TF_STATE_ACCESS_KEY/SECRET_KEY), which can read, write,
-# and delete every backup in bex-tfstate. This script replaces that
+# Every off-cluster backup destination once wrote with the SAME shared
+# Terraform-state key (TF_STATE_ACCESS_KEY/SECRET_KEY), which could read, write,
+# and delete every backup in bex-tfstate. This script replaced that
 # with two Wasabi IAM identities PER STORE, each scoped to that store's own
 # bucket prefix:
 #
-#   <store>-backup-writer : PutObject/DeleteObject/ListBucket, NO GetObject
+#   <store>-backup-writer : PutObject/DeleteObject/ListBucket, NO GetObject,
+#                           but for the three Postgres stores: Barman reads its
+#                           own backup.info files to apply retention
 #                           -> installed in-cluster as the backup Job's Secret
 #   <store>-backup-reader : GetObject/ListBucket only
 #                           -> NOT installed in-cluster; captured to a mode-0600
@@ -16,9 +18,10 @@
 #                              restore scripts source it (ADR050 §Recovery flow)
 #
 # A leaked writer Secret can then overwrite/delete backups (an integrity concern
-# tracked separately) but can no longer READ their contents. Combined with Tier A
-# age encryption (etcd/OpenBao/KeyValue) and Tier B SSE (Barman Postgres), backup
-# confidentiality no longer rides on the shared state key staying secret.
+# tracked separately) but, outside Postgres, can no longer READ their contents.
+# Combined with Tier A age encryption (etcd/OpenBao/KeyValue) and Tier B SSE
+# (Barman Postgres), backup confidentiality no longer rides on the shared state
+# key staying secret.
 #
 # Store registry (prefix under bex-tfstate | writer Secret ns/name | secret shape):
 #   etcd            etcd-snapshots     kube-system/etcd-backup-s3     endpoint+aws
@@ -41,15 +44,19 @@
 #
 # Usage:
 #   scripts/backup-s3-credentials.sh provision      [store...]   # default: all
+#   scripts/backup-s3-credentials.sh provision-reader [store...] # a reader alone; default: all that have one
 #   scripts/backup-s3-credentials.sh provision      tenant-policy  # what a workspace's own key may do
 #   scripts/backup-s3-credentials.sh provision      tenant-minter  # the key the operator mints those with
 #   scripts/backup-s3-credentials.sh verify         [store...]
 #   scripts/backup-s3-credentials.sh verify         tenant-policy
 #   scripts/backup-s3-credentials.sh revoke-legacy               # all stores
 #
-# Tenant Postgres needs read/write for archiving, recovery, and logical exports.
-# Tenant Key Value uses a writer. Neither has a separate reader credential.
-# Other stores write reader credentials to ./.backup-reader-creds.env (mode 0600).
+# Tenant Postgres needs read/write for archiving, recovery, and logical exports,
+# so its restores use the key the cluster holds and it has no reader.
+# Every other store's reader goes to ./.backup-reader-creds.env (mode 0600).
+# `provision` mints a writer and a reader, but for Key Value the writer alone.
+# `provision-reader` mints a reader and leaves the writer and the cluster as they
+# are: for Key Value, and for a checkout whose .env lacks a store's reader.
 # `verify` proves the positive/negative access matrix per store with a random
 # probe. `verify tenant-policy` does the same for a workspace's own key, with an
 # IAM user it makes and deletes: its datastores' backups and its disks'
@@ -57,8 +64,9 @@
 # every backup Secret carries a per-store writer credential rather than the
 # shared TF_STATE_* key.
 #
-# provision and verify tenant-policy make IAM users, policies and keys with
-# Wasabi's root key (scripts/ops/lib/wasabi-root.sh), never the TF_STATE_* key.
+# provision, provision-reader and verify tenant-policy make IAM users, policies
+# and keys with Wasabi's root key (scripts/ops/lib/wasabi-root.sh), never the
+# TF_STATE_* key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/ops/lib/require-bash.sh
@@ -66,8 +74,8 @@ require_bash 4
 
 COMMAND="${1:-}"
 case "$COMMAND" in
-  provision|verify|revoke-legacy) ;;
-  *) echo "usage: $0 {provision|verify|revoke-legacy} [store...]" >&2; exit 2 ;;
+  provision|provision-reader|verify|revoke-legacy) ;;
+  *) echo "usage: $0 {provision|provision-reader|verify|revoke-legacy} [store...]" >&2; exit 2 ;;
 esac
 shift || true
 
@@ -299,6 +307,23 @@ record_reader() {
 
 tenant_store() {
   [ "$1" = tenant-postgres ] || [ "$1" = keyvalue ]
+}
+
+has_reader() { [ "$1" != tenant-postgres ]; }
+
+# Barman runs with the writer key of these stores. It reads the archive's
+# backup.info files whenever it applies retention.
+barman_store() {
+  [ "$1" = bex-db ] || [ "$1" = tenant-postgres ] || [ "$1" = auth-dbs ]
+}
+
+# ensure_writer makes the store's writer identity with the policy it needs.
+ensure_writer() {
+  if barman_store "$1"; then
+    ensure_user "bex-backup-writer-$1" BexBackupReadWrite infra/wasabi/backup-readwrite-policy.json "${STORE_PREFIX[$1]}"
+  else
+    ensure_user "bex-backup-writer-$1" BexBackupWrite infra/wasabi/backup-writer-policy.json "${STORE_PREFIX[$1]}"
+  fi
 }
 
 TENANT_POLICY=bex-tenant-backup
@@ -536,13 +561,8 @@ read_writer_secret() {
 }
 
 provision_tenant_store() {
-  local store="$1" prefix="$2" writer="$3" policy=BexBackupWrite
-  local template=infra/wasabi/backup-writer-policy.json status installed keys access secret credentials
-  if [ "$store" = tenant-postgres ]; then
-    policy=BexBackupReadWrite
-    template=infra/wasabi/backup-readwrite-policy.json
-  fi
-  ensure_user "$writer" "$policy" "$template" "$prefix"
+  local store="$1" writer="bex-backup-writer-$1" status installed keys access secret credentials
+  ensure_writer "$store"
 
   installed="$(read_writer_secret "$store" --ignore-not-found)"
   access="$(jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d' <<<"$installed")"
@@ -555,14 +575,14 @@ provision_tenant_store() {
     # The key stays, so a Secret from before the label gets it here.
     kubectl -n "${STORE_SECRET_NS[$store]}" label secret "${STORE_SECRET_NAME[$store]}" \
       --overwrite "$PROTECTED_LABEL=true" >/dev/null
-    verify_tenant_store "$store" "$access" "$secret"
+    verify_writer "$store" "$access" "$secret"
     return
   fi
 
   credentials="$(mint_access_key "$writer")"
   access="${credentials%% *}"
   secret="${credentials#* }"
-  if verify_tenant_store "$store" "$access" "$secret"; then
+  if verify_writer "$store" "$access" "$secret"; then
     install_writer_secret "${STORE_SECRET_NS[$store]}" "${STORE_SECRET_NAME[$store]}" \
       "${STORE_SHAPE[$store]}" "$access" "$secret"
     echo "installed scoped writer Secret for $store"
@@ -573,31 +593,32 @@ provision_tenant_store() {
   fi
 }
 
+provision_reader() {
+  local store="$1" reader="bex-backup-reader-$1" credentials
+  ensure_user "$reader" BexBackupRead infra/wasabi/backup-reader-policy.json "${STORE_PREFIX[$store]}"
+  credentials="$(mint_access_key "$reader")"
+  record_reader "$store" "${credentials%% *}" "${credentials#* }"
+  echo "recorded reader credential for $store -> $READER_FILE (move into .env, then delete)"
+}
+
 provision_store() {
   local store="$1"
-  local prefix="${STORE_PREFIX[$store]}"
   local ns="${STORE_SECRET_NS[$store]}" name="${STORE_SECRET_NAME[$store]}" shape="${STORE_SHAPE[$store]}"
-  local writer="bex-backup-writer-$store" reader="bex-backup-reader-$store"
-  local wcred rcred waccess wsecret raccess rsecret
+  local wcred waccess wsecret
   if tenant_store "$store"; then
-    provision_tenant_store "$store" "$prefix" "$writer"
+    provision_tenant_store "$store"
     return
   fi
 
-  ensure_user "$writer" BexBackupWrite infra/wasabi/backup-writer-policy.json "$prefix"
-  ensure_user "$reader" BexBackupRead infra/wasabi/backup-reader-policy.json "$prefix"
+  ensure_writer "$store"
 
-  wcred="$(mint_access_key "$writer")"
+  wcred="$(mint_access_key "bex-backup-writer-$store")"
   waccess="${wcred%% *}"; wsecret="${wcred#* }"
   install_writer_secret "$ns" "$name" "$shape" "$waccess" "$wsecret"
   echo "installed writer Secret: $ns/$name ($store)"
   unset wcred waccess wsecret
 
-  rcred="$(mint_access_key "$reader")"
-  raccess="${rcred%% *}"; rsecret="${rcred#* }"
-  record_reader "$store" "$raccess" "$rsecret"
-  echo "recorded reader credential for $store -> $READER_FILE (move into .env, then delete)"
-  unset rcred raccess rsecret
+  provision_reader "$store"
 }
 
 expect_allowed() {
@@ -629,7 +650,8 @@ expect_denied() {
   fi
 }
 
-verify_tenant_store() (
+# verify_writer proves what a store's writer key can and cannot do.
+verify_writer() (
   local store="$1" access="$2" secret="$3" prefix="${STORE_PREFIX[$1]}"
   local probe outside
   probe="$prefix/.bex-security-probe/$(openssl rand -hex 16)" || return
@@ -638,13 +660,15 @@ verify_tenant_store() (
     expect_allowed "$store put" credential_s3 "$access" "$secret" s3 cp - "s3://$BUCKET/$probe" || return
   expect_allowed "$store list" credential_s3 "$access" "$secret" s3api list-objects-v2 \
     --bucket "$BUCKET" --prefix "$probe" --max-keys 1 || return
-  if [ "$store" = tenant-postgres ]; then
+  if barman_store "$store"; then
     expect_allowed "$store HeadBucket" credential_s3 "$access" "$secret" s3api head-bucket \
       --bucket "$BUCKET" || return
     expect_allowed "$store get" credential_s3 "$access" "$secret" s3 cp "s3://$BUCKET/$probe" - || return
   else
     expect_denied "$store get" credential_s3 "$access" "$secret" s3api head-object \
       --bucket "$BUCKET" --key "$probe" || return
+    expect_denied "$store listing the bucket root" credential_s3 "$access" "$secret" s3api list-objects-v2 \
+      --bucket "$BUCKET" --max-keys 1 || return
   fi
   for outside in bex-db auth-dbs etcd-snapshots openbao-snapshots postgres keyvalue prometheus-blocks loki-logs; do
     [ "$prefix" != "$outside" ] || continue
@@ -659,43 +683,36 @@ verify_tenant_store() (
   trap - EXIT
 )
 
+# verify_reader proves a store's reader, on a probe the writer puts and removes.
+verify_reader() (
+  local store="$1" writer_access="$2" writer_secret="$3" access="$4" secret="$5"
+  local prefix="${STORE_PREFIX[$1]}" probe
+  probe="s3://$BUCKET/$prefix/.bex-security-probe/$(openssl rand -hex 16)" || return
+  trap 'credential_s3 "$writer_access" "$writer_secret" s3 rm "$probe" >/dev/null 2>&1 || true' EXIT
+  printf 'backup credential probe\n' |
+    credential_s3 "$writer_access" "$writer_secret" s3 cp - "$probe" >/dev/null || return
+  expect_allowed "$store reader get" credential_s3 "$access" "$secret" s3 cp "$probe" - || return
+  expect_allowed "$store reader list" credential_s3 "$access" "$secret" s3 ls "s3://$BUCKET/$prefix/" || return
+  expect_denied "$store reader put" credential_s3 "$access" "$secret" s3 cp - "$probe-reader" || return
+  expect_denied "$store reader delete" credential_s3 "$access" "$secret" s3 rm "$probe" || return
+  expect_denied "$store reader listing the bucket root" credential_s3 "$access" "$secret" s3 ls "s3://$BUCKET/" || return
+)
+
 verify_store() {
-  local store="$1"
-  local prefix="${STORE_PREFIX[$store]}"
-  local ns="${STORE_SECRET_NS[$store]}" name="${STORE_SECRET_NAME[$store]}"
-  local waccess wsecret raccess rsecret probe up
-  local installed
+  local store="$1" installed waccess wsecret raccess rsecret up
   installed="$(read_writer_secret "$store")"
   waccess="$(jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d' <<<"$installed")"
   wsecret="$(jq -r '.data.AWS_SECRET_ACCESS_KEY // "" | @base64d' <<<"$installed")"
-  [ -n "$waccess" ] && [ -n "$wsecret" ] || { echo "error: $ns/$name lacks writer credentials" >&2; exit 1; }
-  if tenant_store "$store"; then
-    verify_tenant_store "$store" "$waccess" "$wsecret"
-    return
-  fi
+  [ -n "$waccess" ] && [ -n "$wsecret" ] || {
+    echo "error: ${STORE_SECRET_NS[$store]}/${STORE_SECRET_NAME[$store]} lacks writer credentials" >&2; exit 1; }
+  verify_writer "$store" "$waccess" "$wsecret"
+  has_reader "$store" || return 0
   up="$(printf '%s' "$store" | tr '[:lower:]-' '[:upper:]_')"
   raccess="$(eval "printf '%s' \"\${BEX_BACKUP_READER_${up}_ACCESS_KEY_ID:-}\"")"
   rsecret="$(eval "printf '%s' \"\${BEX_BACKUP_READER_${up}_SECRET_ACCESS_KEY:-}\"")"
   [ -n "$raccess" ] && [ -n "$rsecret" ] || {
     echo "error: reader credential for $store not in env; load $READER_FILE (or .env) with bex_load_env (scripts/ops/lib/env-file.sh) first" >&2; exit 1; }
-
-  probe="s3://$BUCKET/$prefix/.bex-security-probe/$(date -u +%Y%m%dT%H%M%SZ)-$$"
-  printf 'backup credential matrix (%s, prefix %s)\n' "$store" "$prefix"
-  # writer: put / list / delete allowed; get DENIED.
-  printf 'w5/m63 probe\n' | expect_allowed "writer put"    credential_s3 "$waccess" "$wsecret" s3 cp - "$probe"
-  expect_allowed "writer list prefix" credential_s3 "$waccess" "$wsecret" s3 ls "s3://$BUCKET/$prefix/"
-  expect_denied  "writer get (must be denied)" credential_s3 "$waccess" "$wsecret" s3 cp "$probe" -
-  # reader: get / list allowed; put / delete DENIED.
-  expect_allowed "reader get"  credential_s3 "$raccess" "$rsecret" s3 cp "$probe" -
-  expect_allowed "reader list prefix" credential_s3 "$raccess" "$rsecret" s3 ls "s3://$BUCKET/$prefix/"
-  expect_denied  "reader put (must be denied)"    credential_s3 "$raccess" "$rsecret" s3 cp - "${probe}-reader"
-  expect_denied  "reader delete (must be denied)" credential_s3 "$raccess" "$rsecret" s3 rm "$probe"
-  # cross-prefix isolation: neither identity may list the whole bucket root.
-  expect_denied  "writer list bucket root" credential_s3 "$waccess" "$wsecret" s3 ls "s3://$BUCKET/"
-  expect_denied  "reader list bucket root" credential_s3 "$raccess" "$rsecret" s3 ls "s3://$BUCKET/"
-  # cleanup with the writer (its delete is the last allowed op above's counterpart).
-  credential_s3 "$waccess" "$wsecret" s3 rm "$probe" >/dev/null 2>&1 || true
-  unset waccess wsecret raccess rsecret
+  verify_reader "$store" "$waccess" "$wsecret" "$raccess" "$rsecret"
 }
 
 case "$COMMAND" in
@@ -725,6 +742,19 @@ case "$COMMAND" in
     if [ "$reader_file_created" = true ]; then
       echo "reader credentials written to $READER_FILE (mode 0600); merge into .env and delete the file"
     fi
+    ;;
+  provision-reader)
+    bex_prove_wasabi_root
+    umask 077
+    if [ "$#" -eq 0 ]; then
+      for store in "${ALL_STORES[@]}"; do ! has_reader "$store" || set -- "$@" "$store"; done
+    fi
+    stores="$(selected_stores "$@")"
+    while IFS= read -r store; do
+      has_reader "$store" || { echo "error: $store has no reader: its restores use the key the cluster holds" >&2; exit 1; }
+    done <<<"$stores"
+    : >"$READER_FILE"
+    while IFS= read -r store; do provision_reader "$store" </dev/null; done <<<"$stores"
     ;;
   verify)
     require_nonempty TF_STATE_ENDPOINT "$S3_ENDPOINT"

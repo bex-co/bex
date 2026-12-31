@@ -44,6 +44,8 @@ EOF_STUB
 # STUB_POLICY is the document of the installed tenant policy, version v7, and
 # STUB_VERSIONS the versions it has. The key "workspace" is the created user's
 # own: it reaches that user's objects and listings, or with STUB_WIDE everything.
+# The key "reader" is a store's reader: it gets, and lists its own prefix, or
+# with STUB_WIDE everything. The key "barman" is bex-db's writer, which reads too.
 cat >"$STUBS/bin/docker" <<'EOF_STUB'
 #!/usr/bin/env bash
 all="$*"
@@ -77,10 +79,18 @@ case "$AWS_ACCESS_KEY_ID $all" in
       *" --bucket bex-tfstate --prefix keyvalue/$user-"*) exit 0 ;;
       *) echo 'An error occurred (AccessDenied)' >&2; exit 254 ;;
     esac ;;
+  "reader "*)
+    if [ -n "${STUB_WIDE:-}" ] && [[ "$all" == *$STUB_WIDE* ]]; then exit 0; fi
+    case "$all" in
+      *" s3 cp s3://bex-tfstate/keyvalue/"*" -" | *" s3 ls s3://bex-tfstate/keyvalue/" | \
+      *" s3 cp s3://bex-tfstate/bex-db/"*" -" | *" s3 ls s3://bex-tfstate/bex-db/") exit 0 ;;
+      *) echo 'An error occurred (AccessDenied)' >&2; exit 254 ;;
+    esac ;;
+  "barman "*" s3 cp s3://bex-tfstate/bex-db/"*" -" | "barman "*" head-bucket "*) ;;
   "root "*" list-access-keys "*) echo '{"AccessKeyMetadata":[{"AccessKeyId":"active","Status":"Active"}]}' ;;
   "root "*" create-access-key "*) echo minted >>"$STUB_CALLS"; echo '{"AccessKey":{"AccessKeyId":"minted","SecretAccessKey":"stub-value"}}' ;;
   "root "*) echo '{"PolicyNames":[],"AttachedPolicies":[],"Groups":[]}' ;;
-  *" head-object "* | *" list-users "*) echo 'An error occurred (AccessDenied)' >&2; exit 254 ;;
+  *" head-object "* | *" list-users "* | *" head-bucket "* | *" s3 cp s3://"*" -" | *" --bucket bex-tfstate --max-keys "*) echo 'An error occurred (AccessDenied)' >&2; exit 254 ;;
 esac
 EOF_STUB
 chmod +x "$STUBS"/bin/*
@@ -152,6 +162,82 @@ if [ "$rc" = 0 ] && [ "$(jq -r '.metadata.namespace + "/" + .metadata.name' <<<"
   pass "the metrics and the log store are provisioned in one run, which records both readers"
 else
   fail "provision prometheus loki (exit $rc) wrote '$(jq -c '.metadata' <<<"$written")' and the readers $(cut -d= -f1 "$STUBS/readers" | paste -sd ' ' -): $out"
+fi
+
+readers() { sed -n 's/^BEX_BACKUP_READER_\([A-Z_]*\)_ACCESS_KEY_ID=minted$/\1/p' "$STUBS/readers" | paste -sd ' ' -; }
+run provision-reader keyvalue STUB_INSTALLED=active
+if [ "$rc" = 0 ] && [ "$(readers)" = KEYVALUE ] && [ "$(grep -cx minted <<<"$calls")" = 1 ] &&
+   grep -qx 'applied prefix-scoped policy: bex-backup-reader-keyvalue/BexBackupRead (keyvalue)' <<<"$out" &&
+   ! grep -q ' secret ' <<<"$calls" && [ -z "$written" ] && ! grep -q stub-value <<<"$out"; then
+  pass "provision-reader mints a Key Value reader alone, and reads and writes no Secret"
+else
+  fail "provision-reader keyvalue (exit $rc) recorded '$(readers)' and called: $calls; $out"
+fi
+run provision-reader
+if [ "$rc" = 0 ] && [ "$(readers)" = "ETCD OPENBAO KEYVALUE BEX_DB AUTH_DBS PROMETHEUS LOKI" ]; then
+  pass "provision-reader without a store mints one for every store that has a reader"
+else
+  fail "provision-reader (exit $rc) recorded '$(readers)': $out"
+fi
+run provision-reader keyvalue tenant-postgres
+if [ "$rc" != 0 ] && ! grep -qx minted <<<"$calls" && grep -q 'tenant-postgres has no reader' <<<"$out"; then
+  pass "provision-reader refuses tenant Postgres before it mints anything"
+else
+  fail "provision-reader keyvalue tenant-postgres (exit $rc) called: $calls; $out"
+fi
+# Each reader provision-reader can mint has its two names in .env.example.
+for store in $(sed -n 's/^ALL_STORES=(\(.*\))$/\1/p' scripts/backup-s3-credentials.sh); do
+  [ "$store" != tenant-postgres ] || continue
+  up="$(tr 'a-z-' 'A-Z_' <<<"$store")"
+  for name in "BEX_BACKUP_READER_${up}_ACCESS_KEY_ID" "BEX_BACKUP_READER_${up}_SECRET_ACCESS_KEY"; do
+    if grep -qx "$name=" .env.example; then pass ".env.example names $name"; else fail ".env.example lacks $name"; fi
+  done
+done
+
+reader=(BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID=reader BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY=reader-value)
+run verify keyvalue STUB_INSTALLED=active "${reader[@]}"
+if [ "$rc" = 0 ] && grep -q 'allow  keyvalue delete' <<<"$out" && [ "$(grep -c '^PASS .* keyvalue reader ' <<<"$out")" = 5 ]; then
+  pass "verify keyvalue proves the writer and the reader"
+else
+  fail "verify keyvalue (exit $rc): $out"
+fi
+run verify keyvalue STUB_INSTALLED=active
+if [ "$rc" != 0 ] && grep -q 'reader credential for keyvalue not in env' <<<"$out"; then
+  pass "verify keyvalue fails without a reader"
+else
+  fail "verify keyvalue without a reader (exit $rc): $out"
+fi
+for wide in " s3 rm |reader delete" " s3 cp - |reader put" " s3 ls s3://bex-tfstate/|reader listing the bucket root"; do
+  run verify keyvalue STUB_INSTALLED=active "${reader[@]}" STUB_WIDE="${wide%%|*}"
+  if [ "$rc" != 0 ] && grep -qF "FAIL  deny   keyvalue ${wide#*|}" <<<"$out"; then
+    pass "verify keyvalue fails on: ${wide#*|}"
+  else
+    fail "verify keyvalue with a wide reader, ${wide#*|} (exit $rc): $out"
+  fi
+done
+
+# Barman reads what it wrote to apply retention: a writer that cannot read
+# leaves the Postgres archives to grow for ever.
+for store in etcd/BexBackupWrite bex-db/BexBackupReadWrite auth-dbs/BexBackupReadWrite; do
+  run provision "${store%/*}"
+  if [ "$rc" = 0 ] && grep -q "^applied prefix-scoped policy: bex-backup-writer-$store " <<<"$out"; then
+    pass "the ${store%/*} writer gets ${store#*/}"
+  else
+    fail "provision ${store%/*} (exit $rc): $out"
+  fi
+done
+reader=(BEX_BACKUP_READER_BEX_DB_ACCESS_KEY_ID=reader BEX_BACKUP_READER_BEX_DB_SECRET_ACCESS_KEY=reader-value)
+run verify bex-db STUB_INSTALLED=barman "${reader[@]}"
+if [ "$rc" = 0 ] && grep -q '^PASS  allow  bex-db get$' <<<"$out" && [ "$(grep -c '^PASS .* bex-db reader ' <<<"$out")" = 5 ]; then
+  pass "verify bex-db proves a writer that reads its own prefix, and the reader"
+else
+  fail "verify bex-db (exit $rc): $out"
+fi
+run verify bex-db STUB_INSTALLED=active "${reader[@]}"
+if [ "$rc" != 0 ] && grep -q '^FAIL  allow  bex-db ' <<<"$out"; then
+  pass "verify bex-db fails on a writer Barman cannot work with"
+else
+  fail "verify bex-db with a writer that cannot read (exit $rc): $out"
 fi
 
 run revoke-legacy STUB_INSTALLED=active
