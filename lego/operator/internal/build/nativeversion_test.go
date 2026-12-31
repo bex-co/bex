@@ -20,6 +20,9 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"maps"
 	"os"
 	"path/filepath"
@@ -360,15 +363,16 @@ func TestNodeLTSCoversTheReviewedLines(t *testing.T) {
 }
 
 // Render's docs lines, which its build logs print after each runtime's version
-// line (w9/141; docs/render-artifacts/native-version-narration.md quotes them).
+// line (w9/141; docs/render-artifacts/native-version-narration.md quotes them),
+// each naming bex's page where Render's names Render's (w3-routine/357).
 const (
-	nodeDocs   = "\n==> Docs on specifying a Node.js version: https://render.com/docs/node-version"
-	pythonDocs = "\n==> Docs on specifying a Python version: https://render.com/docs/python-version"
-	rubyDocs   = "\n==> Docs on specifying a Ruby version: https://render.com/docs/ruby-version"
-	elixirDocs = "\n==> Docs on specifying Elixir and Erlang versions: https://render.com/docs/elixir-erlang-versions"
-	bunDocs    = "\n==> Docs on specifying a Bun version: https://render.com/docs/bun-version"
-	poetryDocs = "\n==> Docs on specifying a Poetry version: https://render.com/docs/poetry-version"
-	uvDocs     = "\n==> Docs on specifying a uv version: https://render.com/docs/uv-version"
+	nodeDocs   = "\n==> Docs on specifying a Node.js version: https://bex.co/docs/platform/native-runtimes#pin-a-version"
+	pythonDocs = "\n==> Docs on specifying a Python version: https://bex.co/docs/platform/native-runtimes#pin-a-version"
+	rubyDocs   = "\n==> Docs on specifying a Ruby version: https://bex.co/docs/platform/native-runtimes#pin-a-version"
+	elixirDocs = "\n==> Docs on specifying Elixir and Erlang versions: https://bex.co/docs/platform/native-runtimes#pin-a-version"
+	bunDocs    = "\n==> Docs on specifying a Bun version: https://bex.co/docs/platform/native-runtimes#pin-a-version"
+	poetryDocs = "\n==> Docs on specifying a Poetry version: https://bex.co/docs/platform/native-runtimes#pin-a-version"
+	uvDocs     = "\n==> Docs on specifying a uv version: https://bex.co/docs/platform/native-runtimes#pin-a-version"
 )
 
 // w9/139: each runtime's line reads as Render's build log has it for every
@@ -506,6 +510,34 @@ func TestNativeChoiceNarration(t *testing.T) {
 	c, _ = ResolveNativeVersion("node", map[string]string{"NODE_VERSION": "18"}, files(nil))
 	if got := shown(c.NarrationIn(src+"apps/web", time.Time{})); !strings.HasSuffix(got, " via environment variable NODE_VERSION"+nodeDocs) {
 		t.Errorf("root directory env narration = %q", got)
+	}
+}
+
+// TestNoBuildLineNamesRendersSite: a line copied from Render's log names bex's
+// page on its topic, never Render's (w3-routine/357), in the build, the publish
+// step and native-init, whose words all reach the service's log.
+func TestNoBuildLineNamesRendersSite(t *testing.T) {
+	fset := token.NewFileSet()
+	for _, dir := range []string{".", "../publish", "../../cmd/native-init", "../../cmd/native-resolve"} {
+		paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil || len(paths) == 0 {
+			t.Fatalf("no Go file in %s: %v", dir, err)
+		}
+		for _, path := range paths {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.BasicLit); ok && strings.Contains(lit.Value, "render.com") {
+					t.Errorf("%s: %s names Render's site", fset.Position(lit.Pos()), lit.Value)
+				}
+				return true
+			})
+		}
 	}
 }
 

@@ -377,7 +377,7 @@ func TestNativeInitLayerIsReproducible(t *testing.T) {
 // any build-time lookup note). A Node service with no Bun choice, a static
 // site, and every other native runtime write no start-lines file.
 func TestNativeNodeBunWritesStartLinesForNativeInit(t *testing.T) {
-	const bunDocs = "==> Docs on specifying a Bun version: https://render.com/docs/bun-version"
+	const bunDocs = "==> Docs on specifying a Bun version: https://bex.co/docs/platform/native-runtimes#pin-a-version"
 	at := func(s string) time.Time {
 		tm, err := time.Parse(time.RFC3339, s)
 		must(t, err)

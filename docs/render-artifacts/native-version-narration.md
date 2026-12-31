@@ -121,7 +121,7 @@ bex's resolve phase (`NativeChoice.NarrationIn`, `lego/operator/internal/build/n
 
 Since w9-routine/141 the resolve phase also prints Render's lines around the version line:
 
-- **The docs line.** Each Node, Python, Ruby, Elixir, Bun, Poetry and uv version line is followed by that runtime's line from the table above. It also follows bex's own line for a signal no Render log shows, because Render's logs show the docs line after every kind of signal. A Go or Rust line has none.
+- **The docs line.** Each Node, Python, Ruby, Elixir, Bun, Poetry and uv version line is followed by that runtime's line from the table above, in Render's words, with bex's page as its address on each: `https://bex.co/docs/platform/native-runtimes#pin-a-version` (w3-routine/357). It also follows bex's own line for a signal no Render log shows, because Render's logs show the docs line after every kind of signal. A Go or Rust line has none.
 - **The Node request.** A Node range or alias from any Node signal is echoed first, as the service wrote it. Surrounding whitespace is trimmed, and the request is cut at 120 characters. An exact version is not echoed.
 - **bex's own notes,** such as `==> No official image node:22.1.5-bookworm; using the reviewed Node 22 image`, come after the docs line.
 - **Node's end-of-life lines** (w6/220). When the Node release the build installs is on a line whose end-of-life day has come by the build's date (UTC), Render's three lines go between the version line and the docs line. The day counts as reached. This applies to a reviewed line's patch, an exact release and a released line alike, and to a Python service's Node.js companion too. The days come from nodejs.org's release schedule ([schedule.json](https://github.com/nodejs/Release/blob/main/schedule.json), read 2026-12-04): `nodeEndOfLife` in `nativeversion.go` covers 0.10 to 27. They are written in `renderlog.BuildRuntimeWarning`: the runtime form of the version line around them, with the yellow `33` the 2025 capture shows. That form is inferred, since no capture shows these lines in the runtime form.
@@ -132,7 +132,7 @@ Since w9-routine/141 the resolve phase also prints Render's lines around the ver
 ```
 ==> Requesting Node.js version ^20
 ==> Using Node.js version 20.20.2 via /opt/render/project/src/package.json
-==> Docs on specifying a Node.js version: https://render.com/docs/node-version
+==> Docs on specifying a Node.js version: https://bex.co/docs/platform/native-runtimes#pin-a-version
 ```
 
 ## Not measured

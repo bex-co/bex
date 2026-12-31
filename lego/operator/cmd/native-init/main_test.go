@@ -369,7 +369,7 @@ func TestNativeInitQuietLaunchNamesNothingAndHidesTheSignal(t *testing.T) {
 func TestNativeInitWritesStartLinesBeforeRunning(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	const bunDocs = "==> Docs on specifying a Bun version: https://render.com/docs/bun-version"
+	const bunDocs = "==> Docs on specifying a Bun version: https://bex.co/docs/platform/native-runtimes#pin-a-version"
 	bunDefault := "==> Using Bun version 1.3.4 (default)\n" + bunDocs + "\n"
 	bunEnvNoNL := "==> Using Bun 1.3.14 (from BUN_VERSION=1.3)\n" + bunDocs
 	defaultFile := filepath.Join(dir, "bun-default")

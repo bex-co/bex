@@ -36,6 +36,9 @@ import (
 const (
 	rendersOpen  = "\x1b[34;1m==>\x1b[0;22m \x1b[1m"
 	rendersClose = "\x1b[22m"
+	// nodeDocs names bex's page where Render's line names Render's (w3-routine/357).
+	nodeDocs = rendersOpen +
+		"Docs on specifying a Node.js version: https://bex.co/docs/platform/native-runtimes#pin-a-version" + rendersClose
 )
 
 // stubExact answers every tag with one digest, so no test reaches the registry.
@@ -100,11 +103,11 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const wantPython = "==> Using Python version 3.11.9 via environment variable PYTHON_VERSION\n" +
-		"==> Docs on specifying a Python version: https://render.com/docs/python-version\n" +
+		"==> Docs on specifying a Python version: https://bex.co/docs/platform/native-runtimes#pin-a-version\n" +
 		"==> Using Poetry version 2.1.3 (default)\n" +
-		"==> Docs on specifying a Poetry version: https://render.com/docs/poetry-version\n" +
+		"==> Docs on specifying a Poetry version: https://bex.co/docs/platform/native-runtimes#pin-a-version\n" +
 		rendersOpen + "Using Node.js version 24.24.0 (default)" + rendersClose + "\n" +
-		rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
+		nodeDocs
 	if got := strings.TrimSpace(out.String()); got != wantPython {
 		t.Errorf("narration = %q", got)
 	}
@@ -189,9 +192,9 @@ func TestRunNarratesAnOptedInBun(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const want = rendersOpen + "Using Node.js version 24.24.0 (default)" + rendersClose + "\n" +
-		rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose + "\n" +
+		nodeDocs + "\n" +
 		"==> Using Bun 1.3.4 (from BUN_VERSION=1.3.4)\n" +
-		"==> Docs on specifying a Bun version: https://render.com/docs/bun-version"
+		"==> Docs on specifying a Bun version: https://bex.co/docs/platform/native-runtimes#pin-a-version"
 	if got := strings.TrimSpace(out.String()); got != want {
 		t.Errorf("narration = %q", got)
 	}
@@ -218,7 +221,7 @@ func TestRunNamesAVersionFileUnderTheProjectDir(t *testing.T) {
 	}
 	const want = rendersOpen + "Using Node.js version 22.24.0 via /opt/render/project/src/apps/web/.nvmrc" +
 		rendersClose + "\n" +
-		rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
+		nodeDocs
 	if got := strings.TrimSpace(out.String()); got != want {
 		t.Errorf("narration = %q, want %q", got, want)
 	}
@@ -247,7 +250,7 @@ func TestRunEchoesANodeRangeBeforeItsVersion(t *testing.T) {
 	}
 	const want = "==> Requesting Node.js version >=22.12.0 <23\n" +
 		rendersOpen + "Using Node.js version 22.24.0 via /opt/render/project/src/package.json" + rendersClose + "\n" +
-		rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
+		nodeDocs
 	if got := strings.TrimSpace(out.String()); got != want {
 		t.Errorf("narration = %q, want %q", got, want)
 	}
@@ -259,10 +262,7 @@ func TestRunEchoesANodeRangeBeforeItsVersion(t *testing.T) {
 // maintained release has none (w6/220). The 18.18.0 log is
 // grimtear/DashboardManager#1's, 2025-12-03.
 func TestRunWarnsOfANodeReleasePastItsEndOfLife(t *testing.T) {
-	const (
-		warnOpen = "\x1b[33;1m==>\x1b[0;22m \x1b[1m"
-		docs     = rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
-	)
+	const warnOpen = "\x1b[33;1m==>\x1b[0;22m \x1b[1m"
 	using := func(version string) string {
 		return rendersOpen + "Using Node.js version " + version + " via /opt/render/project/src/.node-version" +
 			rendersClose + "\n"
@@ -272,13 +272,13 @@ func TestRunWarnsOfANodeReleasePastItsEndOfLife(t *testing.T) {
 			warnOpen + "Node.js version " + version + " has reached end-of-life." + rendersClose + "\n" +
 			warnOpen + "Upgrade to a maintained version to receive important security updates." + rendersClose + "\n" +
 			warnOpen + "Information on maintained Node.js versions: https://nodejs.org/en/about/previous-releases" +
-			rendersClose + "\n" + docs
+			rendersClose + "\n" + nodeDocs
 	}
 	built := time.Date(2026, time.December, 4, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct{ request, want string }{
 		{"18.18.0", ended("18.18.0")},
 		{"25.8.1", ended("25.8.1")}, // a release no reviewed line carries (w8/398)
-		{"22", using("22.24.0") + docs},
+		{"22", using("22.24.0") + nodeDocs},
 	} {
 		t.Run(tc.request, func(t *testing.T) {
 			dir := t.TempDir()
@@ -313,7 +313,6 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 	base := "# syntax=docker/dockerfile:1.7\n" +
 		"FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f\n" +
 		"RUN true\n"
-	const docs = rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
 
 	for _, tc := range []struct {
 		name      string
@@ -334,7 +333,7 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 			quiet: false,
 			files: map[string]string{"package.json": `{"name":"site"}`},
 			wantExact: rendersOpen + "Using Node.js version 24.24.0 (default)" + rendersClose + "\n" +
-				docs + "\n",
+				nodeDocs + "\n",
 		},
 		{
 			name:  "NODE_VERSION pin stays narrated under quiet",
@@ -343,14 +342,14 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 			files: map[string]string{"package.json": `{"name":"site"}`},
 			wantExact: rendersOpen +
 				"Using Node.js version 22.24.0 via environment variable NODE_VERSION" +
-				rendersClose + "\n" + docs + "\n",
+				rendersClose + "\n" + nodeDocs + "\n",
 		},
 		{
 			name:  ".nvmrc pin stays narrated under quiet",
 			quiet: true,
 			files: map[string]string{"package.json": `{"name":"site"}`, ".nvmrc": "22\n"},
 			wantExact: rendersOpen + "Using Node.js version 22.24.0 via /opt/render/project/src/.nvmrc" + rendersClose + "\n" +
-				docs + "\n",
+				nodeDocs + "\n",
 		},
 		{
 			name:  "package.json engines.node stays narrated under quiet",
@@ -358,7 +357,7 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 			files: map[string]string{"package.json": `{"engines":{"node":">=22.12.0 <23"}}`},
 			wantExact: "==> Requesting Node.js version >=22.12.0 <23\n" +
 				rendersOpen + "Using Node.js version 22.24.0 via /opt/render/project/src/package.json" + rendersClose + "\n" +
-				docs + "\n",
+				nodeDocs + "\n",
 		},
 		{
 			name:  "unpinned Node with bun.lock omits Node but keeps Bun narration",
@@ -366,7 +365,7 @@ func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
 			files: map[string]string{"package.json": `{"name":"site"}`, "bun.lock": "{}\n"},
 			wantHas: []string{
 				"==> Using Bun version ",
-				"==> Docs on specifying a Bun version: https://render.com/docs/bun-version",
+				"==> Docs on specifying a Bun version: https://bex.co/docs/platform/native-runtimes#pin-a-version",
 			},
 		},
 	} {

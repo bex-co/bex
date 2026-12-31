@@ -112,7 +112,7 @@ func TestOnlyNodesVersionLinesCarryRendersForm(t *testing.T) {
 	version, ok := strings.CutPrefix(shown(lines[0]), "==> Using Node.js version ")
 	if len(lines) != 2 || !ok || lines[0] != rendersRuntimeLine("Using Node.js version "+version) ||
 		!strings.HasSuffix(version, " via environment variable NODE_VERSION") ||
-		lines[1] != rendersRuntimeLine("Docs on specifying a Node.js version: https://render.com/docs/node-version") {
+		lines[1] != rendersRuntimeLine("Docs on specifying a Node.js version: https://bex.co/docs/platform/native-runtimes#pin-a-version") {
 		t.Fatalf("Node's narration = %q", lines)
 	}
 	ranged, err := ResolveNativeVersion("node", map[string]string{"NODE_VERSION": ">=20"}, files(nil))

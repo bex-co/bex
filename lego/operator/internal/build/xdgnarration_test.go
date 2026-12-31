@@ -475,7 +475,7 @@ func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *test
 		"==> Checking out commit " + head + " in branch main",
 		"==> Installing dependencies with npm...",
 		"==> Using Node.js version " + nodeVersion("22") + " via environment variable NODE_VERSION",
-		"==> Docs on specifying a Node.js version: https://render.com/docs/node-version",
+		"==> Docs on specifying a Node.js version: https://bex.co/docs/platform/native-runtimes#pin-a-version",
 		"==> Empty build command; skipping build",
 		"==> Uploading build...",
 	}
@@ -493,7 +493,7 @@ func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *test
 		"==> Checking out commit " + head + " in branch main",
 		"==> Installing dependencies with npm...",
 		"==> Using Node.js version " + nodeVersion("24") + " (default)",
-		"==> Docs on specifying a Node.js version: https://render.com/docs/node-version",
+		"==> Docs on specifying a Node.js version: https://bex.co/docs/platform/native-runtimes#pin-a-version",
 		"==> Running build command 'npm run build'...",
 		"==> Uploading build...",
 	}
@@ -551,7 +551,7 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 		return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 	}
 	narration := nodeNarration(t)
-	using, docs := "==> Using Node.js version ", "==> Docs on specifying a Node.js version: https://render.com/docs/node-version"
+	using, docs := "==> Using Node.js version ", "==> Docs on specifying a Node.js version: https://bex.co/docs/platform/native-runtimes#pin-a-version"
 	python, err := ResolveNativeVersion(nativePythonRuntime, nil, func(string) ([]byte, bool) { return nil, false })
 	if err != nil {
 		t.Fatal(err)
@@ -563,8 +563,8 @@ func TestAStaticSiteNamesItsNodeVersionAfterTheInstallLine(t *testing.T) {
 	python.pip, poetry.pip = true, true
 	_, pipNarration := NarrateNativeChoices([]NativeChoice{python, poetry}, NativeWorkdir, time.Time{}, false)
 	pyUsing := "==> Using Python version "
-	py := []string{pyUsing, "==> Docs on specifying a Python version: https://render.com/docs/python-version",
-		"==> Using Poetry version 2.1.3 (default)", "==> Docs on specifying a Poetry version: https://render.com/docs/poetry-version"}
+	py := []string{pyUsing, "==> Docs on specifying a Python version: https://bex.co/docs/platform/native-runtimes#pin-a-version",
+		"==> Using Poetry version 2.1.3 (default)", "==> Docs on specifying a Poetry version: https://bex.co/docs/platform/native-runtimes#pin-a-version"}
 	pipLine, pipRan := nativeStaticInstallOpening+nativeStaticPipInstall+"...", "pip ran"
 	checkout := []string{"==> Cloning from file://" + repo, "==> Checking out commit " + head + " in branch main"}
 	warm := []string{"==> Downloading cache...", checkout[0], checkout[1], "==> Downloaded "}

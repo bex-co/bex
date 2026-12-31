@@ -1442,14 +1442,16 @@ func runningLine(command string) string {
 // that binds within the first minute gets no scan line (w22/175). The deploy
 // itself runs on to its 15-minute budget. The wording and the timing are
 // Render's own, read from deploy logs users quoted in GitHub issues
-// (docs/ADR018/logs.md, Build logs).
+// (docs/ADR018/logs.md, Build logs). The docs line names bex's page on the
+// topic, where Render's names render.com/docs/web-services#port-binding
+// (w3-routine/357).
 const (
 	// w32/099: Render's green port-detection pair (kush252/Sentry-AI
 	// investigation_data.jsonl at 13d4e291cc; render.com/tutorials/
 	// when-deploys-go-wrong/boot-and-port-binding).
 	detectedPortLineFormat = "==> Detected service running on port %d"
 	portScanLine           = "==> No open ports detected, continuing to scan..."
-	portScanDocsLine       = "==> Docs on specifying a port: https://render.com/docs/web-services#port-binding"
+	portScanDocsLine       = "==> Docs on specifying a port: https://bex.co/docs/platform/web-services#port-rules"
 	portScanTimeoutLine    = "==> Port scan timeout reached, no open ports detected. Bind your service to at least one port. " +
 		"If you don't need to receive traffic on any port, create a background worker instead."
 	// w8/388: Render's wording when the scan finds listeners only on
@@ -1658,13 +1660,15 @@ func storyEnd(d DeployProgress, h hookRun) time.Time {
 // a pre-deploy command that exited (w32/m572). A start command that exited
 // with status 0 reads `==> Application exited early` instead, with the same
 // troubleshooting line after it (alessandroledda-del/Ebook-creator#7, with
-// timestamps; danchik1407/dan4Bot#50; aniketjumde/AgriRent#20; w6/m772).
+// timestamps; danchik1407/dan4Bot#50; aniketjumde/AgriRent#20; w6/m772). That
+// line names bex's page, where Render's names
+// render.com/docs/troubleshooting-deploys (w3-routine/357).
 const (
 	timedOutLine     = "==> Timed Out"
 	buildFailedLine  = "==> Build failed 😞"
 	exitedLineFormat = "==> Exited with status %d"
 	exitedEarlyLine  = "==> Application exited early"
-	troubleshootLine = "==> Common ways to troubleshoot your deploy: https://render.com/docs/troubleshooting-deploys"
+	troubleshootLine = "==> Common ways to troubleshoot your deploy: https://bex.co/docs/platform/troubleshoot-deploys"
 )
 
 // appExitLine is Render's verdict for a start command that exited with code:

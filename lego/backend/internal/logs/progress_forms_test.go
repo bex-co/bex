@@ -20,8 +20,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -36,7 +40,8 @@ import (
 // b0f216c985), kush252/Sentry-AI's (investigation_data.jsonl at 13d4e291cc)
 // and Ishan2036924/upmyrank-poc's (smoke_v0207_1_r2_063029.json), and
 // rendersExitedEarly from bex's own read of Render's log API (2026-12-28,
-// w6/228).
+// w6/228). The docs and troubleshooting lines name bex's page where the capture
+// names Render's (w3-routine/357).
 // rendersDeploying, rendersWebConc1, rendersRunning and rendersLive are in
 // progress_rollout_test.go.
 const (
@@ -45,12 +50,12 @@ const (
 	rendersExited1      = "\x1b[0;31m\x1b[1m==> Exited with status 1\x1b[0m"
 	rendersExitedEarly  = "\x1b[0;31m\x1b[1m==> Application exited early\x1b[0m"
 	rendersTimedOut     = "\x1b[0;31m\x1b[1m==> Timed Out\x1b[0m"
-	rendersTroubleshoot = "\x1b[0;34m\x1b[1m==> \x1b[0m\x1b[1mCommon ways to troubleshoot your deploy: https://render.com/docs/troubleshooting-deploys\x1b[0m"
+	rendersTroubleshoot = "\x1b[0;34m\x1b[1m==> \x1b[0m\x1b[1mCommon ways to troubleshoot your deploy: https://bex.co/docs/platform/troubleshoot-deploys\x1b[0m"
 	rendersPortTimeout  = "\x1b[0;31m\x1b[1m==> Port scan timeout reached, no open ports detected. Bind your service to at least one port. " +
 		"If you don't need to receive traffic on any port, create a background worker instead.\x1b[0m"
-	rendersPortDocs         = "\x1b[0;31m\x1b[1m==> Docs on specifying a port: https://render.com/docs/web-services#port-binding\x1b[0m"
+	rendersPortDocs         = "\x1b[0;31m\x1b[1m==> Docs on specifying a port: https://bex.co/docs/platform/web-services#port-rules\x1b[0m"
 	rendersDetectedPort     = "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1mDetected service running on port 8080\x1b[0m"
-	rendersDetectedPortDocs = "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1mDocs on specifying a port: https://render.com/docs/web-services#port-binding\x1b[0m"
+	rendersDetectedPortDocs = "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1mDocs on specifying a port: https://bex.co/docs/platform/web-services#port-rules\x1b[0m"
 )
 
 // rendersURLLine is the block's URL line for url, green as the live line.
@@ -290,6 +295,39 @@ func TestRendersPlatformLinesByteForByte(t *testing.T) {
 	}
 	if !slices.Contains(docs, rendersPortDocs) || !slices.Contains(docs, rendersDetectedPortDocs) || !slices.Contains(docs, portScanDocsLine) {
 		t.Errorf("the port docs lines are %q, want plain after a scan line, %q after the timeout, and %q after port detection", docs, rendersPortDocs, rendersDetectedPortDocs)
+	}
+}
+
+// TestNoLineNamesRendersSite: a line copied from Render's log names bex's page
+// on its topic, never Render's (w3-routine/357). The text the narration is
+// written from is read too, so a line no fixture narrates is held to it.
+func TestNoLineNamesRendersSite(t *testing.T) {
+	for _, e := range formStory() {
+		if strings.Contains(e.Message, "render.com") {
+			t.Errorf("%q names Render's site", displayText(e.Message))
+		}
+	}
+	fset := token.NewFileSet()
+	for _, dir := range []string{".", "../../../types/renderlog", "../../../types/v1alpha1"} {
+		paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil || len(paths) == 0 {
+			t.Fatalf("no Go file in %s: %v", dir, err)
+		}
+		for _, path := range paths {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.BasicLit); ok && strings.Contains(lit.Value, "render.com") {
+					t.Errorf("%s: %s names Render's site", fset.Position(lit.Pos()), lit.Value)
+				}
+				return true
+			})
+		}
 	}
 }
 

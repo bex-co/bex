@@ -56,7 +56,7 @@ func TestHTTPPortProgressHistoryKeepsEachDeploysListener(t *testing.T) {
 	}
 	wantOld := renderlog.PlatformSuccess.Line("Detected service running on port 15672")
 	wantNew := renderlog.PlatformSuccess.Line("Detected service running on port 80")
-	wantDocs := renderlog.PlatformSuccess.Line("Docs on specifying a port: https://render.com/docs/web-services#port-binding")
+	wantDocs := renderlog.PlatformSuccess.Line("Docs on specifying a port: https://bex.co/docs/platform/web-services#port-rules")
 	found := map[string]logs.LogEntry{}
 	docsByDeploy := map[string]logs.LogEntry{}
 	for _, entry := range entries {

@@ -179,8 +179,8 @@ func (c NativeChoice) versionLines(dir string, now time.Time) []string {
 		line = c.bexNarration(version)
 	}
 	lines := append([]string{line}, c.endOfLifeLines(version, now)...)
-	if docs := renderDocs[c.Label]; docs != "" {
-		lines = append(lines, renderFormOf(c.Label).Line("Docs on specifying "+docs))
+	if topic := versionDocsTopics[c.Label]; topic != "" {
+		lines = append(lines, renderFormOf(c.Label).Line("Docs on specifying "+topic+": "+versionDocsURL))
 	}
 	return lines
 }
@@ -221,20 +221,25 @@ var nodeEndOfLife = map[string]string{
 	"24": "2028-04-30", "25": "2026-06-01", "26": "2029-04-30", "27": "2030-04-30",
 }
 
-// renderDocs is the page Render's build log points to after each runtime's
-// version line, `==> Docs on specifying a Ruby version:
+// versionDocsURL is bex's page on choosing a version, one for every runtime.
+// The docs line names it where Render's names its own page for the runtime
+// (w3-routine/357).
+const versionDocsURL = "https://bex.co/docs/platform/native-runtimes#pin-a-version"
+
+// versionDocsTopics are the words of the docs line Render's build log writes
+// after each runtime's version line, `==> Docs on specifying a Ruby version:
 // https://render.com/docs/ruby-version` (w9/141; the logs are quoted in
 // docs/render-artifacts/native-version-narration.md). The line follows the
 // runtime's version line whatever the signal, so it follows bex's own lines
 // too. Render's Go line has none, and no Rust line is on record.
-var renderDocs = map[string]string{
-	"Node":   "a Node.js version: https://render.com/docs/node-version",
-	"Python": "a Python version: https://render.com/docs/python-version",
-	"Ruby":   "a Ruby version: https://render.com/docs/ruby-version",
-	"Elixir": "Elixir and Erlang versions: https://render.com/docs/elixir-erlang-versions",
-	"Bun":    "a Bun version: https://render.com/docs/bun-version",
-	"Poetry": "a Poetry version: https://render.com/docs/poetry-version",
-	"uv":     "a uv version: https://render.com/docs/uv-version",
+var versionDocsTopics = map[string]string{
+	"Node":   "a Node.js version",
+	"Python": "a Python version",
+	"Ruby":   "a Ruby version",
+	"Elixir": "Elixir and Erlang versions",
+	"Bun":    "a Bun version",
+	"Poetry": "a Poetry version",
+	"uv":     "a uv version",
 }
 
 // renderSignalFrom is how Render's build log says where a version came from.
