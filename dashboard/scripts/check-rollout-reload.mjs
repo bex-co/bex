@@ -32,14 +32,16 @@ import { fileURLToPath } from "node:url";
 const OUTPUT = fileURLToPath(new URL("../.output", import.meta.url));
 const ASSETS = "_assets";
 const LOADS = 12;
-/** How often a page reloads for its entry script, or for a build's chunks
- * (`RELOAD_WAITS` in preload-error-reload.ts). */
+/** How often a page reloads for its entry script or its stylesheet, or for a
+ * build's chunks (`RELOAD_WAITS` in preload-error-reload.ts). */
 const RELOADS = 6;
 /** The waits before those reloads add up to 31 seconds: here, to 1.5. */
 const HURRIED = `{ const { setTimeout } = window; window.setTimeout = (run, ms) => setTimeout(run, ms / 20); }`;
 // A public page that reads no backend, and a link to another route's chunk.
 const PAGE = "/auth/error";
 const PAGE_CHUNK = new RegExp(`^/${ASSETS}/auth\\.error-[\\w-]{8}\\.js$`);
+// The app's own stylesheet: every page's first.
+const STYLESHEET = new RegExp(`^/${ASSETS}/style-[\\w-]{8}\\.css$`);
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -272,24 +274,29 @@ const LOST = `document.querySelector('[data-testid="error-page"]') !== null`;
 // React has attached to the document: what a reload of a stale page restores.
 const HYDRATED = `[...document.querySelectorAll("body *")].some((node) => Object.keys(node).some((key) => key.startsWith("__reactFiber")))`;
 
+// The app's stylesheet applies: it names the page's colors.
+const STYLED = `getComputedStyle(document.documentElement).getPropertyValue("--background") !== ""`;
+
 /** What the load in `tab` ends on, or what it shows after 45 seconds. */
 async function endOf(tab) {
   const state = async () => {
     const { loaded, ...end } = await tab.run(
-      `({ shown: ${SHOWN}, lost: ${LOST}, hydrated: ${HYDRATED}, loaded: performance.timeOrigin })`,
+      `({ shown: ${SHOWN}, lost: ${LOST}, hydrated: ${HYDRATED}, styled: ${STYLED}, loaded: performance.timeOrigin })`,
     );
     return { loaded, end };
   };
   // A page already reloading for a missing chunk can still hydrate before the
   // next document arrives: the end is one still there a second on. One that
-  // waits for its next reload shows a spinner, and no heading or link.
+  // waits for its next reload shows a spinner, and no heading or link. One that
+  // waits to ask for its stylesheet again has no style.
   const settled = async () => {
     const seen = await state();
-    if (!seen.end.hydrated || !seen.end.shown) return undefined;
+    const { hydrated, shown, styled } = seen.end;
+    if (!hydrated || !shown || !styled) return undefined;
     await delay(1_000);
     const now = await state();
-    const { hydrated, shown } = now.end;
-    return hydrated && shown && now.loaded === seen.loaded && now;
+    const still = now.end.hydrated && now.end.shown && now.end.styled;
+    return still && now.loaded === seen.loaded && now;
   };
   // Its reloads may take 31 seconds.
   return (await until("the load ends", settled, 45_000).catch(state)).end;
@@ -484,6 +491,79 @@ test(`an entry script neither pod has reloads the page ${RELOADS} times, not for
   await tab.close();
 });
 
+test("a page whose stylesheet came from the other pod twice running asks for it again, and does not reload", async () => {
+  edge.clear();
+  const loaded = documents.length;
+  let asked = 0;
+  route = (req) => (STYLESHEET.test(req.url) && ++asked <= 2 ? 1 : 0);
+  const tab = await openTab(PAGE, HURRIED);
+  const { hydrated, styled } = await endOf(tab);
+  assert.deepEqual({ hydrated, styled }, { hydrated: true, styled: true });
+  assert.equal(asked, 3);
+  assert.deepEqual(documents.slice(loaded), [PAGE]);
+  await tab.close();
+});
+
+test("a page whose stylesheet went away with its pod reloads, and ends styled", async () => {
+  edge.clear();
+  const loaded = documents.length;
+  // The old pod's last answers are the document and its scripts.
+  route = (req) =>
+    documents.length <= loaded + 1 && !STYLESHEET.test(req.url) ? 0 : 1;
+  const tab = await openTab(PAGE, HURRIED);
+  const { hydrated, styled } = await endOf(tab);
+  assert.deepEqual({ hydrated, styled }, { hydrated: true, styled: true });
+  assert.deepEqual(documents.slice(loaded), [PAGE, PAGE]);
+  await tab.close();
+});
+
+/** The build that has this file. */
+const owner = (req) => (existsSync(join(OUTPUT, "public", req.url)) ? 0 : 1);
+
+/** Documents of both builds in turn, neither with its stylesheet. */
+const inTurnUnstyled = (req) => {
+  if (req.headers["sec-fetch-dest"] === "document") return documents.length % 2;
+  return STYLESHEET.test(req.url) ? 1 - owner(req) : owner(req);
+};
+
+test(`two builds in turn, each without the other's stylesheet, reload the page ${RELOADS} times each, not forever`, async () => {
+  edge.clear();
+  const loaded = documents.length;
+  route = inTurnUnstyled;
+  const tab = await openTab(PAGE, HURRIED);
+  const all = 2 * RELOADS + 1;
+  await until(
+    "the page reloads",
+    async () => documents.length >= loaded + all,
+    45_000,
+  );
+  // Longer than all the waits before it asks for the stylesheet again.
+  await delay(3_000);
+  assert.deepEqual(documents.slice(loaded), Array(all).fill(PAGE));
+  await until("the page hydrates", () => tab.run(HYDRATED));
+  await tab.close();
+});
+
+test("a page someone has clicked on never reloads for its stylesheet", async () => {
+  edge.clear();
+  const loaded = documents.length;
+  route = inTurnUnstyled;
+  const tab = await openTab(
+    PAGE,
+    `${HURRIED}
+    new MutationObserver((_, body) => {
+      if (!document.body) return;
+      body.disconnect();
+      document.body.click();
+    }).observe(document, { childList: true, subtree: true });`,
+  );
+  await until("the page hydrates", () => tab.run(HYDRATED));
+  // Longer than all the waits before it asks for the stylesheet again.
+  await delay(3_000);
+  assert.deepEqual(documents.slice(loaded), [PAGE]);
+  await tab.close();
+});
+
 /** How often each build has reloaded the tab for a chunk. The router's own
  * reload, one for each chunk, is not counted here. */
 const CHUNK_RELOADS = `Object.entries(sessionStorage)
@@ -521,7 +601,7 @@ test("a page whose own chunk neither pod has uses its reloads up, then stays on 
   await tab.close();
 });
 
-test(`${LOADS} loads while both builds answer: none ends on the error screen`, async () => {
+test(`${LOADS} loads while both builds answer: each ends styled, and none on the error screen`, async () => {
   const want = await (async () => {
     route = () => 0;
     const tab = await openTab(PAGE);
@@ -540,7 +620,7 @@ test(`${LOADS} loads while both builds answer: none ends on the error screen`, a
       // A load that never ends fails below, with the others' ends beside it.
       const end = await endOf(tab);
       await tab.close();
-      if (end.lost || end.shown !== want || !end.hydrated) {
+      if (end.lost || end.shown !== want || !end.hydrated || !end.styled) {
         console.log(`# load ${i}:\n${tab.history.join("\n")}`);
       }
       return end;
@@ -551,6 +631,11 @@ test(`${LOADS} loads while both builds answer: none ends on the error screen`, a
     `# ${misses - before} misses; ${ends.filter((e) => e.hydrated).length}/${LOADS} loads hydrated`,
   );
   for (const end of ends) {
-    assert.deepEqual(end, { shown: want, lost: false, hydrated: true });
+    assert.deepEqual(end, {
+      shown: want,
+      lost: false,
+      hydrated: true,
+      styled: true,
+    });
   }
 });

@@ -1,30 +1,82 @@
 (function () {
   var waits = __RELOAD_WAITS__;
+  // Not while the page is in use, nor when it reloads for its entry script.
+  var mayReloadForStyle = true;
+  function keepPage() {
+    mayReloadForStyle = false;
+  }
+  addEventListener("input", keepPage, true);
+  addEventListener("click", keepPage, true);
+
+  // The wait before this file's next reload of the tab, which is counted here;
+  // undefined when it has had them all, or nothing can count them.
+  function nextWait(url) {
+    try {
+      var key = "bex:entry-error-reload:" + url;
+      var reloads = Number(sessionStorage.getItem(key));
+      if (!(reloads < waits.length)) return undefined;
+      sessionStorage.setItem(key, String(reloads + 1));
+      return waits[reloads];
+    } catch {
+      return undefined;
+    }
+  }
+
+  function reloadForScript(script) {
+    keepPage();
+    var wait = nextWait(script.src);
+    if (wait === undefined) return;
+    setTimeout(function () {
+      location.reload();
+    }, wait);
+  }
+
+  function askAgain(link) {
+    var asked = link.asked || 0;
+    if (asked >= waits.length) return;
+    function ask() {
+      if (
+        asked > 1 &&
+        mayReloadForStyle &&
+        link === document.querySelector('link[rel="stylesheet"]') &&
+        nextWait(link.href) !== undefined
+      ) {
+        location.reload();
+        return;
+      }
+      var next = link.cloneNode();
+      next.asked = asked + 1;
+      next.setAttribute("blocking", "render");
+      link.replaceWith(next);
+    }
+    if (asked) setTimeout(ask, waits[asked]);
+    else ask();
+  }
+
+  function isOwn(url) {
+    return url.indexOf(location.origin + "/_assets/") === 0;
+  }
+
   addEventListener(
     "error",
     function (event) {
-      var script = event.target;
-      if (
-        !script ||
-        script.tagName !== "SCRIPT" ||
-        script.type !== "module" ||
-        script.src.indexOf(location.origin + "/_assets/") !== 0
-      ) {
-        return;
+      var file = event.target;
+      if (!file) return;
+      if (file.tagName === "SCRIPT") {
+        if (file.type === "module" && isOwn(file.src)) reloadForScript(file);
+      } else if (file.tagName === "LINK") {
+        if (file.rel === "stylesheet" && isOwn(file.href)) askAgain(file);
       }
-      var reloads;
-      try {
-        var key = "bex:entry-error-reload:" + script.src;
-        reloads = Number(sessionStorage.getItem(key));
-        if (!(reloads < waits.length)) return;
-        sessionStorage.setItem(key, String(reloads + 1));
-      } catch {
-        return;
-      }
-      setTimeout(function () {
-        location.reload();
-      }, waits[reloads]);
     },
     true,
   );
+
+  document.querySelectorAll('link[rel="stylesheet"]').forEach(function (link) {
+    try {
+      if (link.sheet.cssRules.length) return;
+    } catch {
+      // Chrome lets nobody read a sheet that would not load.
+    }
+    if (isOwn(link.href)) askAgain(link);
+  });
 })();

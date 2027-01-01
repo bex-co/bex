@@ -30,9 +30,9 @@
 
 /**
  * How long a page waits before each reload for a file that would not load: the
- * chunks' here, and the entry script's (entry-reload-script.tsx). They add up
- * to 31 seconds, to outlast the overlap: 16 on production while its two
- * replicas were replaced in turn.
+ * chunks' here, and the entry script's (entry-reload-script.tsx), which asks for
+ * a stylesheet again after the same waits. They add up to 31 seconds, to outlast
+ * the overlap: 16 on production while its two replicas were replaced in turn.
  */
 export const RELOAD_WAITS = [0, 1_000, 2_000, 4_000, 8_000, 16_000];
 

@@ -65,7 +65,8 @@ const KEPT: Record<string, string> = {
     "the button or field an Account Settings Save was sent from, until its answer; no value typed",
   "bex.pendingInviteToken": "Switch accounts takes the invite as another one",
   "bex:preload-error-reload:*": "how often a build has reloaded this tab",
-  "bex:entry-error-reload:*": "how often a script has reloaded this tab",
+  "bex:entry-error-reload:*":
+    "how often a script or stylesheet has reloaded this tab",
 };
 
 /**
