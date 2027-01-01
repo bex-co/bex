@@ -90,6 +90,11 @@ func CheckManifestConfigSize(m *v1.Manifest) error {
 // CapManifests bounds every manifest response from a registry at
 // MaxManifestBytes. Blobs are left alone: layers stream through a copy, and a
 // config is bounded by CheckConfigSize.
+//
+// It also drops the digest the registry names beside a manifest's bytes. For a
+// response typed as a signed schema 1 manifest, the registry client takes that
+// digest instead of hashing the bytes; without it, a manifest read by digest
+// is always the one the digest names.
 type CapManifests struct{ Next http.RoundTripper }
 
 func (t CapManifests) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -102,6 +107,9 @@ func (t CapManifests) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, ErrManifestTooLarge
 	}
 	resp.Body = &cappedBody{ReadCloser: resp.Body, left: MaxManifestBytes}
+	if r.Method == http.MethodGet {
+		resp.Header.Del("Docker-Content-Digest")
+	}
 	return resp, nil
 }
 

@@ -67,6 +67,7 @@ jobs:
             /lego/operator/internal/registry/**
             /lego/operator/internal/stagesignal/**
             /lego/types/deploybudgets/**
+            /lego/types/dockerhub/**
             /lego/types/ecr/**
             /lego/types/imageplatform/**
             /lego/types/k8sname/**
@@ -175,6 +176,7 @@ jobs:
             /lego/operator/internal/registry/**
             /lego/operator/internal/stagesignal/**
             /lego/types/deploybudgets/**
+            /lego/types/dockerhub/**
             /lego/types/ecr/**
             /lego/types/imageplatform/**
             /lego/types/k8sname/**
@@ -355,6 +357,7 @@ jobs:
             /lego/operator/internal/registry/**
             /lego/operator/internal/stagesignal/**
             /lego/types/deploybudgets/**
+            /lego/types/dockerhub/**
             /lego/types/ecr/**
             /lego/types/imageplatform/**
             /lego/types/k8sname/**

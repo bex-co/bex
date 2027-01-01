@@ -29,6 +29,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/bex-co/bex/lego/types/dockerhub"
 )
 
 // dockerHub stands in for Docker Hub, which answers a Bearer challenge at its
@@ -106,7 +108,7 @@ func (h *dockerHub) client() *http.Client {
 
 func (h *dockerHub) read(t *testing.T, reference, authorization string) (ImageConfig, error) {
 	t.Helper()
-	return ReadImageConfig(t.Context(), h.client(), DockerHubHost, "owned/clickhouse", reference, authorization)
+	return ReadImageConfig(t.Context(), h.client(), dockerhub.APIHost, "owned/clickhouse", reference, authorization)
 }
 
 // askedMirror reports whether any request went to the mirror, hubPulls how many
@@ -213,8 +215,8 @@ func TestDockerHubMirrorThatStallsLeavesTheReadItsBudget(t *testing.T) {
 		started := time.Now()
 		got, err := h.read(t, "v1", "")
 		h.wantImage(t, got, err)
-		if took := time.Since(started); took != dockerHubMirrorTimeout {
-			t.Fatalf("the read took %s, want the mirror's %s", took, dockerHubMirrorTimeout)
+		if took := time.Since(started); took != dockerhub.MirrorTimeout {
+			t.Fatalf("the read took %s, want the mirror's %s", took, dockerhub.MirrorTimeout)
 		}
 	})
 }
@@ -285,7 +287,7 @@ func TestDockerHubImageUserReadsLayersFromDockerHub(t *testing.T) {
 	}
 	h := &dockerHub{hub: maps.Clone(metadata), mirror: metadata}
 	h.hub[hubRepoPath+"blobs/"+layer] = blob
-	user, err := ReadImageUser(t.Context(), h.client(), DockerHubHost, "owned/clickhouse", digest, "", nil)
+	user, err := ReadImageUser(t.Context(), h.client(), dockerhub.APIHost, "owned/clickhouse", digest, "", nil)
 	if err != nil || user != (ImageUser{UID: 1000, GID: 1001}) {
 		t.Fatalf("user = %+v, %v (requests %q)", user, err, h.seen)
 	}

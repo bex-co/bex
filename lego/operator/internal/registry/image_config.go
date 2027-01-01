@@ -34,6 +34,7 @@ import (
 	"time"
 
 	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
+	"github.com/bex-co/bex/lego/types/dockerhub"
 	"github.com/bex-co/bex/lego/types/imageplatform"
 	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -666,7 +667,7 @@ func readImageConfigDocumentWithSession(ctx context.Context, httpClient *http.Cl
 		return "", "", imageConfigDocument{}, nil, err
 	}
 	session := newRepoSession(httpClient, base, authorization)
-	if registryHost == DockerHubHost && authorization == "" {
+	if registryHost == dockerhub.APIHost && authorization == "" {
 		digest, platformDigest, document, served, err := readDockerHubMirror(ctx, session, repo, reference, platform)
 		if served || err != nil {
 			return digest, platformDigest, document, session, err

@@ -135,7 +135,7 @@ SOURCE_PACKAGES = (
     "operator/internal/execution/githubtest",
     "operator/internal/httpclient", "operator/internal/identity", "operator/internal/listedfile",
     "operator/internal/publish", "operator/internal/registry", "operator/internal/stagesignal",
-    "types/deploybudgets", "types/ecr",
+    "types/deploybudgets", "types/dockerhub", "types/ecr",
     "types/imageplatform", "types/k8sname", "types/netutil", "types/registrylogin", "types/renderlog",
     "types/toolchains", "types/v1alpha1",
 )

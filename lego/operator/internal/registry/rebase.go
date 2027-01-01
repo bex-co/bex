@@ -37,6 +37,7 @@ import (
 	"time"
 
 	boundedhttp "github.com/bex-co/bex/lego/operator/internal/httpclient"
+	"github.com/bex-co/bex/lego/types/dockerhub"
 )
 
 // OCI image manifest annotations recording the base image an image was built from.
@@ -133,15 +134,14 @@ func ParseImageRef(image string) (host, repo, tag, digest string, ok bool) {
 			return "", "", "", "", false
 		}
 	}
-	host = DockerHubHost
+	host = dockerhub.APIHost
 	repo = ref
 	if first, rest, hasSlash := strings.Cut(ref, "/"); hasSlash && (strings.ContainsAny(first, ".:") || first == "localhost") {
 		host = strings.ToLower(first)
 		repo = rest
 	}
-	switch host {
-	case "docker.io", "index.docker.io", DockerHubHost:
-		host = DockerHubHost
+	if dockerhub.IsHost(host) {
+		host = dockerhub.APIHost
 		if !strings.Contains(repo, "/") {
 			repo = "library/" + repo
 		}

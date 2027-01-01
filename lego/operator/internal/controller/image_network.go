@@ -39,6 +39,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	"github.com/bex-co/bex/lego/operator/internal/registry"
+	"github.com/bex-co/bex/lego/types/dockerhub"
 	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -171,7 +172,7 @@ func (r *AppReconciler) externalImageAuthHeader(ctx context.Context, app *appv1a
 // dockerHubAPIHost is the registry API host parseExternalImageReference
 // resolves Docker Hub images to; dockerHubConfigKeys are the docker config
 // keys a Docker Hub credential may be stored under.
-const dockerHubAPIHost = registry.DockerHubHost
+const dockerHubAPIHost = dockerhub.APIHost
 
 var dockerHubConfigKeys = []string{dockerHubAPIHost, "docker.io", "index.docker.io", "https://index.docker.io/v1/"}
 

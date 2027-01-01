@@ -20,8 +20,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -32,7 +34,9 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 
+	"github.com/bex-co/bex/lego/types/dockerhub"
 	"github.com/bex-co/bex/lego/types/imageplatform"
 	"github.com/bex-co/bex/lego/types/netutil"
 	"github.com/bex-co/bex/lego/types/registrylogin"
@@ -115,7 +119,8 @@ type Checker struct {
 	// MaxBytes is the compressed-size limit; 0 is Render's 10 GB
 	// (appv1alpha1.MaxImageCompressedBytes), as the deploy applies it.
 	MaxBytes int64
-	// Timeout bounds the whole read; 0 is 10 s.
+	// Timeout bounds the read; 0 is 10 s. A public Docker Hub image's HEAD has
+	// as long of its own, and the mirror dockerhub.MirrorTimeout.
 	Timeout time.Duration
 	// PerWorkspace is how many checks one workspace runs at once on this
 	// replica; 0 is 3.
@@ -169,6 +174,9 @@ const malformedReference = "image reference is malformed; name one as [REGISTRY/
 // (store.ValidateImage); the caller answers invalid_input_url for one that
 // does not, without a dial.
 //
+// A public Docker Hub image is read from Docker Hub's mirror when it has the
+// image, since Docker Hub counts a read of its own as a pull (checkMirror).
+//
 // A verdict's reason states what failed and never repeats ref, its host,
 // repository or tag, or the registry client's text, which quotes its URL: a
 // reference may be a secret pasted into the wrong field (ADR006, w22/120).
@@ -181,9 +189,6 @@ func (c *Checker) Check(ctx context.Context, ref string, cred *Credential) Verdi
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
 	auth := authn.Anonymous
 	if cred != nil {
 		auth = authn.FromConfig(authn.AuthConfig{Username: cred.Username, Password: cred.Password})
@@ -192,61 +197,137 @@ func (c *Checker) Check(ctx context.Context, ref string, cred *Credential) Verdi
 	if next == nil {
 		next = GuardedTransport
 	}
-	platform := c.platform()
-	opts := []remote.Option{
-		remote.WithContext(ctx), remote.WithAuth(auth), remote.WithPlatform(platform),
+	host := parsed.Context().RegistryStr()
+	fail := func(err error) Verdict { return classify(err, host, cred != nil, timeout) }
+	registry, err := remote.NewPuller(
+		remote.WithAuth(auth), remote.WithPlatform(c.platform()),
 		remote.WithTransport(CapManifests{Next: next}),
 		// One attempt: the check answers while someone types, and the next
 		// keystroke checks again.
 		remote.WithRetryBackoff(remote.Backoff{Duration: time.Millisecond, Steps: 1}),
 		remote.WithRetryStatusCodes(),
-	}
-	fail := func(err error) Verdict { return classify(err, parsed.Context().RegistryStr(), cred != nil, timeout) }
-
-	desc, err := remote.Get(parsed, opts...)
+	)
 	if err != nil {
 		return fail(err)
 	}
-	var img v1.Image
-	if desc.MediaType.IsIndex() {
-		idx, err := desc.ImageIndex()
+
+	if cred == nil && dockerhub.IsHost(host) {
+		verdict, served, err := c.checkMirror(ctx, registry, parsed, timeout)
 		if err != nil {
 			return fail(err)
 		}
+		if served {
+			return verdict
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	image, err := registry.Get(ctx, parsed)
+	if err != nil {
+		return fail(err)
+	}
+	verdict, err := c.judge(image)
+	if err != nil {
+		return fail(err)
+	}
+	return verdict
+}
+
+// checkMirror judges a public Docker Hub image without a pull that Docker Hub
+// counts, under the rules of dockerhub.ReadMirror, which the operator's reads
+// follow too. An error is Docker Hub's own answer. served is false when the
+// mirror has no such copy; the caller then reads Docker Hub.
+func (c *Checker) checkMirror(ctx context.Context, anonymous *remote.Puller, ref name.Reference, timeout time.Duration) (verdict Verdict, served bool, err error) {
+	var named v1.Descriptor // ref's manifest, as Docker Hub describes it
+	served, err = dockerhub.ReadMirror(ctx, slog.Default(), ref.Identifier(),
+		func(ctx context.Context) (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			answer, err := anonymous.Head(ctx, ref)
+			if err == nil {
+				named = *answer
+				return named.Digest.String(), nil
+			}
+			_, refused := errors.AsType[*transport.Error](err)
+			_, failed := errors.AsType[*url.Error](err)
+			if refused || failed {
+				return "", err
+			}
+			return "", nil // it has the image, and its answer names no digest
+		},
+		func(ctx context.Context, digest string) error {
+			var err error
+			verdict, err = c.judgeCopy(ctx, anonymous, ref.Context().RepositoryStr()+"@"+digest, named.MediaType)
+			if err != nil {
+				return errors.New(FailureText(err)) // it is logged, so without the image's name
+			}
+			return nil
+		})
+	return verdict, served, err
+}
+
+// judgeCopy judges the mirror's copy of a Docker Hub image, which Docker Hub
+// serves as mediaType: a digest covers a manifest and not its type.
+func (c *Checker) judgeCopy(ctx context.Context, anonymous *remote.Puller, repoDigest string, mediaType types.MediaType) (Verdict, error) {
+	ref, err := name.NewDigest(dockerhub.MirrorHost + "/" + repoDigest)
+	if err != nil {
+		return Verdict{}, err
+	}
+	image, err := anonymous.Get(ctx, ref)
+	if err != nil {
+		return Verdict{}, err
+	}
+	if image.MediaType != mediaType {
+		return Verdict{}, errors.New("the mirror serves the manifest as another type")
+	}
+	return c.judge(image)
+}
+
+// judge reads the rest of image, an index or a manifest, from the registry it
+// came from and gives the verdict on it. An error is a read that failed.
+func (c *Checker) judge(image *remote.Descriptor) (Verdict, error) {
+	platform := c.platform()
+	var img v1.Image
+	var err error
+	if image.MediaType.IsIndex() {
+		idx, err := image.ImageIndex()
+		if err != nil {
+			return Verdict{}, err
+		}
 		manifest, err := idx.IndexManifest()
 		if err != nil {
-			return fail(err)
+			return Verdict{}, err
 		}
 		child, ok := platformChild(manifest, platform)
 		if !ok {
 			return Refused(FailureUnsupportedPlatform,
-				fmt.Sprintf("the image's index has no %s image; images must be built for %s", platformName(platform), platformName(platform)))
+				fmt.Sprintf("the image's index has no %s image; images must be built for %s", platformName(platform), platformName(platform))), nil
 		}
 		if img, err = idx.Image(child.Digest); err != nil {
-			return fail(err)
+			return Verdict{}, err
 		}
-	} else if img, err = desc.Image(); err != nil {
-		return fail(err)
+	} else if img, err = image.Image(); err != nil {
+		return Verdict{}, err
 	}
 
 	manifest, err := img.Manifest()
 	if err != nil {
-		return fail(err)
+		return Verdict{}, err
 	}
 	if err := CheckManifestConfigSize(manifest); err != nil {
-		return Refused("", "the image cannot be read: "+err.Error())
+		return Refused("", "the image cannot be read: "+err.Error()), nil
 	}
 	cfg, err := img.ConfigFile()
 	if err != nil {
-		return fail(err)
+		return Verdict{}, err
 	}
 	if cfg.OS != platform.OS || cfg.Architecture != platform.Architecture {
 		return Refused(FailureUnsupportedPlatform,
-			fmt.Sprintf("the image is a %s/%s image; images must be built for %s", cfg.OS, cfg.Architecture, platformName(platform)))
+			fmt.Sprintf("the image is a %s/%s image; images must be built for %s", cfg.OS, cfg.Architecture, platformName(platform))), nil
 	}
 	size, err := layerBytes(manifest)
 	if err != nil {
-		return Refused("", "the image has an unreadable manifest: "+err.Error())
+		return Refused("", "the image has an unreadable manifest: "+err.Error()), nil
 	}
 	limit := c.MaxBytes
 	if limit <= 0 {
@@ -254,9 +335,9 @@ func (c *Checker) Check(ctx context.Context, ref string, cred *Credential) Verdi
 	}
 	if size > limit {
 		return Refused(FailureImageTooLarge,
-			fmt.Sprintf("the image is %d bytes compressed; the limit is %d bytes", size, limit))
+			fmt.Sprintf("the image is %d bytes compressed; the limit is %d bytes", size, limit)), nil
 	}
-	return Verdict{Deployable: true}
+	return Verdict{Deployable: true}, nil
 }
 
 func platformName(p v1.Platform) string { return p.OS + "/" + p.Architecture }
