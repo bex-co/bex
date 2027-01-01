@@ -57,6 +57,6 @@ The plan's sentences are bex's own, so t006 checks that the surfaces agree. Ever
 - **Goal linkage:** a Blueprint approve binds the plan its caller reviewed ([ADR018](../../../../docs/ADR018-render-parity.md) Blueprints row); Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** the next plan-vs-sync divergence is a red test, not a QA finding.
 - **Why now:** the same divergence was fixed four times in two days, and [w6/m1170](../../../w6/done/m1170/README.md)'s property test already models the history states this needs.
-- **Collisions:** [w33/m804](../../../w33/done/m804/README.md) (blocked) owns `patchChangedStackService` and env-copy writes; [w33/m960](../../../w33/m960/README.md) (blocked) needs the `bex.co/blueprint-env` write mapped to `envVars`.
+- **Collisions:** [w33/m804](../../../w33/done/m804/README.md) (blocked) owns `patchChangedStackService` and env-copy writes; [w33/m960](../../../w33/done/m960/README.md) (blocked) needs the `bex.co/blueprint-env` write mapped to `envVars`.
 - **Risk:** the list of allowed incidental writes can hide a real difference, so each entry carries a reason a reviewer can check.
 - **Render parity:** included, narrowly: the plan's sentences are bex's own, so t006 checks that REST, GraphQL, MCP and the dashboard agree.

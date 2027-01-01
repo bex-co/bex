@@ -1,7 +1,8 @@
 # The second manifest of the pair (see render.yaml): the same service with
 # MESSAGE, EXTRA and CLICKME dropped. KEEPME and WHOAMI_PORT_NUMBER are still
-# declared, so they stay read-only in the Environment tab; the three dropped
-# ones are retained and editable.
+# declared, so the Environment tab marks them as managed by the Blueprint and
+# the next sync writes the file's values back; the three dropped ones are kept
+# as ordinary variables.
 services:
   - name: retained-env
     type: web
