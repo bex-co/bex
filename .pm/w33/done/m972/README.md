@@ -42,7 +42,7 @@ Eight tasks, 205m (3h25m).
 - **Decision state (the proposal's recommendation, under ADR008 Render parity first; not a user decision):**
   - MCP create ignores the other runtime's arguments, exactly as Render's tool does.
   - Every other write refuses, as Render's CLI and docs do.
-  - Render's REST answer to a mismatched `envSpecificDetails` is unmeasured: no Render API key is available here. t005 records it as unmeasured under the same Render-access gate as [w33/023](../023.md). If a capture shows Render's REST ignores these fields, REST should ignore them too.
+  - Render's REST answer to a mismatched `envSpecificDetails` is unmeasured: no Render API key is available here. t005 records it as unmeasured under the same Render-access gate as [w33/023](../../blocked/023.md). If a capture shows Render's REST ignores these fields, REST should ignore them too.
 - **Production (read-only, 2026-12-10):** none of production's 40 Apps stores a build command on a Docker, buildpack or image service, or Docker settings on a native service or static site. No data repair is needed.
 - **Goal linkage:** [Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); ADR006 keeps bex-api Render-compatible. AI-native: agents follow Render's tool description ("Required unless runtime is 'docker'") and pass both commands anyway.
 - **Expected outcome:** no service stores a setting nothing runs, and Blueprint export stops failing with `503 BLUEPRINT_GENERATE_FAILED` "this is a bex bug" on static sites.

@@ -128,7 +128,7 @@ Symmetric: "If you add a www subdomain (e.g., `www.example.org`), Render automat
 
 ### Delete semantics — still undocumented
 
-Render's public docs and Blueprint reference say which half is automatically added and which direction it redirects. The current delete API reference only says it deletes the named custom domain and returns `204`; none says whether deleting one member cascades the generated sibling. Rechecked 2026-08-28. Rather than invent Render's internals, bex defines its own honest, documented delete semantics (see below) — a **conscious, named divergence**, not a guess dressed as parity.
+Render's public docs and Blueprint reference say which half is automatically added and which direction it redirects. The current delete API reference only says it deletes the named custom domain and returns `204`; none says whether deleting one member cascades the generated sibling. Rechecked 2026-12-31. Rather than invent Render's internals, bex defines its own honest, documented delete semantics (see below), which still wait for a measurement or the user's sign-off ([the four rules](#the-four-rules-bex-defined-itself-w33023)).
 
 ### Bex pair-deletion rule
 
@@ -154,12 +154,32 @@ Not explicitly demonstrated in Render's docs, but implied by the general behavio
 | Add www → auto-add apex | ✅ auto-added, redirects to www | ✅ mirrored: auto-add the apex as a second entry in `spec.hosts[]` |
 | Sibling redirect (3xx) | ✅ 301 for `GET`/`HEAD`, 307 otherwise; plain HTTP to HTTPS on the same host first; path/query preserved; Go's `http.Redirect` body, no `rndr-id` | ✅ mirrored by w6/m30 and w4/m966: a dedicated TLS-bearing Ingress chains the edge plugin's `redirectHosts` redirect (a per-sibling `RedirectRegex` where `BEX_HTTPS_REDIRECT=false`) to the explicitly added canonical host |
 | Add one half when the other is already served directly | The docs describe creating the missing partner as a redirect and leave this existing-partner case unspecified | The pre-existing partner stays direct. The response lists only the host just added, and deleting it preserves the other host (w33/m918). |
-| Re-adding the already-auto-added sibling | (not documented; Render's UI shows it as already present) | makes the sibling explicit: clears its redirect so both hosts serve directly, without adding a duplicate |
-| Delete one half of a pair | undocumented as of 2026-08-28 | **bex-defined:** deleting the canonical/direct claim also removes its generated redirecting sibling; deleting the generated sibling preserves the canonical claim; two explicitly claimed direct siblings are independent |
+| Re-adding the already-auto-added sibling | not documented and not measured ([rule 2](#the-four-rules-bex-defined-itself-w33023)); Render's UI shows it as already present | makes the sibling explicit: clears its redirect so both hosts serve directly, without adding a duplicate |
+| Delete one half of a pair | undocumented as of 2026-12-31, and not measured ([rule 1](#the-four-rules-bex-defined-itself-w33023)) | **bex-defined:** deleting the canonical/direct claim also removes its generated redirecting sibling; deleting the generated sibling preserves the canonical claim; two explicitly claimed direct siblings are independent |
 | Non-www subdomain pairing (`app.example.com`) | none | none — mirrored (no sibling, no redirect) |
 | Public-suffix apex (`example.co.uk`) | (inferred) correctly paired via eTLD+1 | mirrored via `golang.org/x/net/publicsuffix` (t002) |
 | Cross-app collision guard covers the sibling | (Render's collision guard is unspecified but the pairing implies the sibling is "claimed" the moment the pair is created) | ✅ mirrored: registering `www.foo.com` on app A reserves `foo.com` against app B too (t004) — closes the blind spot documented in `docs/ADR005-custom-domain.md` § www↔apex sibling pairing and the ADR018 domains row |
 | Blueprint `domains:` & service create `hosts` | ✅ declaring apex or `www` auto-adds its redirecting sibling; declaring both explicitly serves both directly ([blueprint-spec](https://render.com/docs/blueprint-spec)) | ✅ mirrored by w22/m830 (`expandPairedDomains`, `configuredDomainSpec`, `sameDomainDeclarations`): create-time and Blueprint declarations pair identically, repeat plans/syncs stay `noop` across pending/half-verified/verified states (preserving API-added pairs), and `GenerateBlueprint` omits auto-paired redirecting siblings so exports round-trip as `noop` |
+
+## The four rules bex defined itself (w33/023)
+
+On 2026-12-30 the user decided how these rules are settled: measure each on Render, change bex where Render differs, and count as signed off only what cannot be measured. As of 2026-12-31 none has been measured. The API key set aside for it opens a workspace that also holds real services, so nothing was created there.
+
+| Rule | bex | Status |
+| --- | --- | --- |
+| 1. Deleting a domain | also deletes its auto-added partner; deleting only the partner keeps the domain | not measured, not signed off |
+| 2. Adding the auto-added partner by hand | clears its redirect, and both serve directly | not measured, not signed off |
+| 3. Counting toward the plan's included domains, which decides what a customer pays | a domain counts once verified, a `www`/apex pair once, a wildcard once | not measured, not signed off |
+| 4. An unverified claim older than 48 hours | another service's add can take it | **signed off by the user, 2026-12-30**: measuring it needs a second workspace and 48 hours |
+
+What Render publishes, read on 2026-12-31, points one way on some of this but shows none of it:
+
+- **Docs.** [custom-domains](https://render.com/docs/custom-domains), [delete-custom-domain](https://api-docs.render.com/reference/delete-custom-domain) and [create-custom-domain](https://api-docs.render.com/reference/create-custom-domain) still say nothing on the four. No REST response carries a domain count. The add documents a `402`.
+- **Rule 1, the dashboard bundle** (entry `index-Df17s-O2.js`, read signed out). "Remove domain" is not drawn on a row whose `redirectForName` is set. Removing the other half sends one `deleteCustomDomain(id)` and reads the list again, and neither the dialog nor the toast mentions the partner. Were the partner to stay, the dashboard would offer no way to remove it. That suggests Render deletes both. It says nothing about deleting only the partner through REST.
+- **Rule 1, the Terraform provider** ([render-oss/terraform-provider-render](https://github.com/render-oss/terraform-provider-render), `e98b5cf`). It deletes only the domains its configuration names, and keeps the "auto-generated redirect domains" out of that list. None of its recorded API traffic holds a pair.
+- **Rule 3, the same bundle.** The usage line shows a number the server counts (`owner.usage.customDomains.used`). On the plan-change page, "Choose custom domains" asks for `customDomainsForOwner(includeRedirects: false)` and takes one place of the new plan's limit for each domain chosen. So there a pair takes one place, and a wildcard, one row, takes one. The page does not filter on `verified`, so an unverified domain the server returns takes a place too, where bex counts none. Whether the billed count works the same way is not shown.
+
+To measure rules 1 to 3 at no cost, in a workspace with no real services and no payment method: add a made-up apex to a Free service, list, delete the apex, list; add it again, delete only the `www` half, list; add it again, add the `www` half by hand, list, delete one, list. Then add domains past the plan's two and note which add first answers `402`, with a pair, with a wildcard and with unverified domains alone.
 
 ## Sources
 
