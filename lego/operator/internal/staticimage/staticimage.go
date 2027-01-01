@@ -79,8 +79,11 @@ var errAsPublished = errors.New("staticimage: served as published")
 
 // Image is an image whose header has been read and none of whose pixels have.
 type Image struct {
-	src         io.ReaderAt
-	size, limit int64
+	src  io.ReaderAt
+	size int64
+	// limit is the memory it may take beside other images, and alone, which is
+	// no less, what it may take with no other in hand.
+	limit, alone int64
 	// header is a still's, and animation a GIF's.
 	header    header
 	animation *animation
@@ -96,9 +99,11 @@ type Forms struct {
 
 // Open reads what the PNG, the JPEG or the GIF of size bytes in src says of
 // itself. It refuses an image it could not re-encode as a browser draws it, and
-// one that takes over limit bytes of memory only to be decoded.
-func Open(src io.ReaderAt, size, limit int64) (*Image, error) {
-	m := &Image{src: src, size: size, limit: limit}
+// one that takes too much memory only to be decoded: a GIF over limit bytes, a
+// still over alone. A still that may need over limit gets alone, as it is the
+// only image in hand (Memory).
+func Open(src io.ReaderAt, size, limit, alone int64) (*Image, error) {
+	m := &Image{src: src, size: size, limit: limit, alone: alone}
 	start := make([]byte, len(gifStart))
 	if _, err := io.ReadFull(io.NewSectionReader(src, 0, size), start); err != nil {
 		return nil, err
@@ -117,7 +122,7 @@ func Open(src io.ReaderAt, size, limit int64) (*Image, error) {
 		return nil, err
 	}
 	h := &m.header
-	if h.width <= 0 || h.height <= 0 || h.width > maxWebPSide || h.height > maxWebPSide || m.decoded() > limit {
+	if h.width <= 0 || h.height <= 0 || h.width > maxWebPSide || h.height > maxWebPSide || m.decoded() > alone {
 		return nil, asPublished("%d x %d pixels", h.width, h.height)
 	}
 	// The decoder allocates by its own reading of the header, so the memory is
@@ -161,25 +166,30 @@ func (m *Image) decoded() int64 {
 	return int64(m.header.decodedBytes*float64(m.pixels())) + 3*m.size
 }
 
-// Memory is the most Encode holds for the image, in bytes: what noise of its
-// size takes, or all of Open's limit where that is less.
+// Memory is the share of Open's limit the image takes while it is encoded, in
+// bytes: what noise of its size holds, or all of it where that is less. One that
+// takes all of it may hold as much as Open's alone.
 func (m *Image) Memory() int64 { return min(m.most(), m.limit) }
 
 // Slow reports whether the image is one to take when no deploy waits for it: it
 // may need all the memory, or its frames have over quickPixels.
 func (m *Image) Slow() bool {
 	a := m.animation
-	return m.most() > m.limit || a != nil && int64(len(a.frames))*area(a.size) > quickPixels
+	return m.tight() || a != nil && int64(len(a.frames))*area(a.size) > quickPixels
 }
 
-// Encode decodes the image and returns the forms of it worth storing.
-func (m *Image) Encode() (Forms, error) {
+// tight reports whether the image would not fit its limit were it noise.
+func (m *Image) tight() bool { return m.most() > m.limit }
+
+// Encode decodes the image and returns the forms of it worth storing. With
+// ownOnly it leaves out the WebP, which takes the most memory.
+func (m *Image) Encode(ownOnly bool) (Forms, error) {
 	if m.animation != nil {
-		return m.encodeGIF()
+		return m.encodeGIF(ownOnly)
 	}
 	p, own, err := m.decode()
-	if err != nil {
-		return Forms{}, err
+	if err != nil || ownOnly {
+		return Forms{Own: own}, err
 	}
 	limit := m.size
 	if own != nil {
@@ -245,7 +255,7 @@ func (m *Image) own(pixels image.Image) []byte {
 	file := slices.Concat(out.b.Bytes()[:at], m.header.ownExtra, out.b.Bytes()[at:])
 	// Go wrote the rest: what was added has to leave a file it can be read
 	// from.
-	if _, err := Open(bytes.NewReader(file), int64(len(file)), math.MaxInt64); err != nil {
+	if _, err := Open(bytes.NewReader(file), int64(len(file)), math.MaxInt64, math.MaxInt64); err != nil {
 		return nil
 	}
 	return file
@@ -258,21 +268,21 @@ func (m *Image) webp(p *planes, limit int64) (file []byte, err error) {
 	if m.header.planar && m.pixels() > largePixels {
 		method = largeMethod
 	}
-	tight := m.most() > m.limit
+	tight := m.tight()
 	var alpha []byte
 	if tight {
-		room := m.limit - m.size // beside the image in its own format
+		// Whatever goes wrong with a WebP this large, the image in its own
+		// format stays.
+		defer func() {
+			if recover() != nil || err != nil {
+				file, err = nil, nil
+			}
+		}()
+		room := m.alone - m.size // beside the image in its own format
 		if whole, packed := p.needs(); whole > room {
 			if packed > room {
 				return nil, nil
 			}
-			// It has no WebP but for packAlpha. Whatever goes wrong with this
-			// one, the image in its own format stays.
-			defer func() {
-				if recover() != nil || err != nil {
-					file, err = nil, nil
-				}
-			}()
 			if alpha = packAlpha(p.alpha, p.Rect.Max.X, min(limit, room-packed+1)); alpha == nil {
 				return nil, nil
 			}
@@ -297,11 +307,16 @@ func (m *Image) webp(p *planes, limit int64) (file []byte, err error) {
 // transparency, beside what that writes. It is more the more there is in the
 // picture, which a JPEG of it tells, and in its transparency, by the pixels
 // that are not as the last one.
+//
+// For the picture the encoder keeps two planes, in three and a half bytes a
+// pixel, and every bit it is going to write, in two bytes each. Those take up to
+// 25 for each byte of the JPEG, or two a pixel where there is little in it, and
+// two and a quarter times that while their buffer grows.
 func (p *planes) needs() (whole, packed int64) {
 	var size counter
 	_ = jpeg.Encode(&size, &p.YCbCr, &jpeg.Options{Quality: jpegQuality})
 	pixels := area(p.Rect.Max)
-	picture := fixedBytes + 11*pixels/2 + 40*int64(size)
+	picture := fixedBytes + 7*pixels/2 + max(56*int64(size), 4*pixels)
 	if p.alpha == nil {
 		return picture, picture
 	}

@@ -170,8 +170,11 @@ func exif(o uint16) string {
 const room = 432 << 20
 
 func open(file []byte) (*Image, error) {
-	return Open(bytes.NewReader(file), int64(len(file)), room)
+	return Open(bytes.NewReader(file), int64(len(file)), room, room)
 }
+
+// give has the image be one that may hold n bytes, and noise of its size more.
+func (m *Image) give(n int64) { m.limit, m.alone = n, n }
 
 func forms(t testing.TB, file []byte) Forms {
 	t.Helper()
@@ -179,7 +182,7 @@ func forms(t testing.TB, file []byte) Forms {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := m.Encode()
+	f, err := m.Encode(false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,11 +462,11 @@ func TestALargeImageGetsWhatFitsTheMemory(t *testing.T) {
 		if m.Slow() {
 			t.Errorf("%s is slow with room for noise", name)
 		}
-		m.limit = m.pixels()*(room/tc.pixels) + m.size
+		m.give(m.pixels()*(room/tc.pixels) + m.size)
 		if !m.Slow() || m.Memory() != m.limit {
 			t.Errorf("%s is not taken alone, with %d bytes of %d", name, m.Memory(), m.limit)
 		}
-		f, err := m.Encode()
+		f, err := m.Encode(false)
 		if err != nil || (f.WebP != nil) != tc.webp || f.Own == nil {
 			t.Errorf("%s got a WebP of %d bytes and its own format in %d (%v), want a WebP: %t", name, len(f.WebP), len(f.Own), err, tc.webp)
 		}
@@ -473,6 +476,54 @@ func TestALargeImageGetsWhatFitsTheMemory(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertPicture(t, f.WebP, published)
+		}
+	}
+}
+
+// An image that may need all the memory for images in hand together is taken
+// alone, and gets what it holds then. Whatever that leaves no room for, its own
+// format stays.
+func TestAnImageTakenAloneMayHoldMore(t *testing.T) {
+	file := jpegOf(t, picture(1200, 800, opaque), 95)
+	m, err := open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := m.decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	need, _ := p.needs()
+	need += m.size
+	for _, tc := range []struct {
+		alone int64
+		webp  bool
+	}{{need - 1, false}, {need, true}} {
+		if m, err = Open(bytes.NewReader(file), m.size, m.decoded(), tc.alone); err != nil {
+			t.Fatal(err)
+		}
+		if !m.Slow() || m.Memory() != m.decoded() {
+			t.Errorf("the image takes %d of %d bytes, want all", m.Memory(), m.decoded())
+		}
+		if f, err := m.Encode(false); err != nil || (f.WebP != nil) != tc.webp || f.Own == nil {
+			t.Errorf("alone with %d bytes of %d it got a WebP of %d and its own format in %d (%v)", tc.alone, need, len(f.WebP), len(f.Own), err)
+		}
+	}
+}
+
+// The smaller file of an image's own format is the same with a WebP and without.
+func TestTheWebPCanBeLeftOut(t *testing.T) {
+	m := picture(300, 200, round(300, 200))
+	for name, file := range map[string][]byte{
+		"a PNG": pngOf(t, m), "a JPEG": jpegOf(t, m, 95), "a GIF": gifOf(t, gifs()["a sticker"]),
+	} {
+		m, err := open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := m.Encode(true)
+		if err != nil || f.WebP != nil || f.Own == nil || !bytes.Equal(f.Own, forms(t, file).Own) {
+			t.Errorf("%s got a WebP of %d bytes and its own format in %d (%v)", name, len(f.WebP), len(f.Own), err)
 		}
 	}
 }
@@ -625,7 +676,7 @@ func TestOpenLeavesAsPublished(t *testing.T) {
 			t.Errorf("%s takes %v bytes a pixel (%v), want %v", name, h.decodedBytes, err, tc.bytes)
 		}
 		need := (&Image{size: int64(len(tc.file)), header: h}).decoded()
-		if _, err := Open(bytes.NewReader(tc.file), int64(len(tc.file)), need-1); !errors.Is(err, errAsPublished) {
+		if _, err := Open(bytes.NewReader(tc.file), int64(len(tc.file)), need-1, need-1); !errors.Is(err, errAsPublished) {
 			t.Errorf("%s was opened with less memory than it is decoded in (%v)", name, err)
 		}
 	}
@@ -661,7 +712,7 @@ func TestABrokenImageHasNoForms(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if f, err := m.Encode(); err == nil || f.WebP != nil || f.Own != nil {
+		if f, err := m.Encode(false); err == nil || f.WebP != nil || f.Own != nil {
 			t.Errorf("two thirds of a %s got forms (%v)", name, err)
 		}
 	}
@@ -737,7 +788,7 @@ func TestAWrongWebPIsNotKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f, err := m.Encode(); err == nil || f.WebP != nil || f.Own != nil {
+	if f, err := m.Encode(false); err == nil || f.WebP != nil || f.Own != nil {
 		t.Errorf("a black WebP of a photo was kept: forms of %d and %d bytes (%v)", len(f.WebP), len(f.Own), err)
 	}
 }
@@ -755,7 +806,7 @@ func TestALargeJPEGIsEncodedTheQuickWay(t *testing.T) {
 		width, method int
 		jpeg          bool
 	}{{1920, webpMethod, true}, {1950, largeMethod, true}, {1950, webpMethod, false}} {
-		m := &Image{limit: room, header: header{planar: tc.jpeg, width: tc.width, height: 1080}}
+		m := &Image{limit: room, alone: room, header: header{planar: tc.jpeg, width: tc.width, height: 1080}}
 		if _, err := m.webp(&planes{}, 1); err == nil || method != tc.method {
 			t.Errorf("%d by 1080 pixels (JPEG: %t) were encoded with method %d (%v), want %d", tc.width, tc.jpeg, method, err, tc.method)
 		}
@@ -801,6 +852,24 @@ func TestMemoryCoversTheEncode(t *testing.T) {
 	if err := png.Encode(&small, plain); err != nil {
 		t.Fatal(err)
 	}
+	// Of a picture the encoder holds the most for grain, at a size that has its
+	// buffer just grown, and, for what a JPEG of it weighs, for squares of eight
+	// pixels.
+	grainy := image.NewRGBA(image.Rect(0, 0, 2400, 1580))
+	for i := range grainy.Pix {
+		if grainy.Pix[i] = uint8(96 + noise.IntN(48)); i%4 == 3 {
+			grainy.Pix[i] = 255
+		}
+	}
+	board := image.NewYCbCr(grainy.Rect, image.YCbCrSubsampleRatio420)
+	for _, plane := range []struct {
+		pix    []uint8
+		stride int
+	}{{board.Y, board.YStride}, {board.Cb, board.CStride}, {board.Cr, board.CStride}} {
+		for i := range plane.pix {
+			plane.pix[i] = uint8(255 * ((i%plane.stride/8 + i/plane.stride/8) % 2))
+		}
+	}
 	const (
 		tight  = iota + 1 // given less room than noise would take
 		packed            // and less than the encoder takes for the transparency
@@ -817,6 +886,8 @@ func TestMemoryCoversTheEncode(t *testing.T) {
 		"turned":             {with(jpegFile, segment(0xe1, exif(6))), 0},
 		"a GIF":              {gifOf(t, loudGIF), 0},
 		"a large photo":      {jpegOf(t, calm, 95), tight},
+		"a grainy picture":   {pngOf(t, grainy), tight},
+		"a large board":      {jpegOf(t, board, 95), tight},
 		"a large screenshot": {pngOf(t, opaqueRGB(calm)), tight},
 		"a large logo":       {pngOf(t, soft), tight},
 		"a larger logo":      {small.Bytes(), packed},
@@ -839,7 +910,7 @@ func TestMemoryCoversTheEncode(t *testing.T) {
 				} else {
 					need, least = beside+int64(len(packAlpha(p.alpha, p.Rect.Max.X, m.size))), whole+m.size
 				}
-				if m.limit = max(need+m.size, m.decoded()); m.limit >= least {
+				if m.give(max(need+m.size, m.decoded())); m.limit >= least {
 					t.Fatalf("it needs %d bytes, which is no less than %d", m.limit, least)
 				}
 			}
@@ -860,7 +931,7 @@ func TestMemoryCoversTheEncode(t *testing.T) {
 					}
 				}
 			}()
-			f, err := m.Encode()
+			f, err := m.Encode(false)
 			close(stop)
 			<-stopped
 			if err != nil || f.WebP == nil {
@@ -896,11 +967,11 @@ func FuzzEncode(f *testing.F) {
 		f.Add(gifOf(f, g))
 	}
 	f.Fuzz(func(t *testing.T, file []byte) {
-		m, err := Open(bytes.NewReader(file), int64(len(file)), 64<<20)
+		m, err := Open(bytes.NewReader(file), int64(len(file)), 64<<20, 64<<20)
 		if err != nil || m.Slow() {
 			return
 		}
-		forms, err := m.Encode()
+		forms, err := m.Encode(false)
 		if err != nil {
 			return
 		}

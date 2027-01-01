@@ -218,7 +218,7 @@ Render's static sites send a PNG, a JPEG or a GIF re-encoded smaller: as WebP to
   | What | Bound | Past it |
   | --- | --- | --- |
   | time | 5 s for all images, inside the step's 2 minutes; the step kills the process | the images not reached go out as published until the pass after the deploy |
-  | memory | 432 MiB of images in hand by what each may take, a limit of 960 MiB on what the process maps, and 1 GiB on the container (its request is unchanged) | the image waits its turn; an outgrown process ends alone |
+  | memory | 432 MiB of images in hand by what each may take, or one alone of up to 608 (§ A large image), a limit of 960 MiB on what the process maps, and 1 GiB on the container (its request is unchanged) | the image waits its turn; an outgrown process ends alone |
   | pixels | by that memory: 12.2 million for a JPEG, 10.7 for an opaque PNG, 4.7 for a transparent one, which is what fits were it noise | the pass after the deploy takes the image alone (§ A large image) |
   | a side | 16,383 pixels, the longest a WebP has | left as published |
   | a GIF | § Animations | left as published |
@@ -259,15 +259,38 @@ Render's static sites send a PNG, a JPEG or a GIF re-encoded smaller: as WebP to
 
 #### A large image (w8-routine/m1005)
 
-Render re-encodes images far larger than those that fit whatever is in them: a JPEG of 33 million pixels, a transparent PNG of 26. Most hold far less than noise does, so the pass after the deploy takes such an image alone, with all of the 432 MiB, and does as much as its content leaves room for. `Open` refuses one that would not fit even while it is decoded, and `planes.needs` says, once the pixels are there, what the WebP takes. Each was measured on generated noise, gradients and edges, and on 32 images of public sites.
+Render re-encodes images far larger than those that fit whatever is in them: a JPEG of 33 million pixels, a transparent PNG of 26. Most hold far less than noise does, so the pass after the deploy takes such an image alone, with up to 608 MiB (432 until w8-routine/618), and does as much as its content leaves room for. `Open` refuses one that would not fit even while it is decoded, and `planes.needs` says, once the pixels are there, what the WebP takes. Each was measured on generated noise, gradients and edges, and on 32 images of public sites.
 
-| Step | Bytes a pixel | What fits in 432 MiB |
+| Step | Bytes a pixel | What fits in 608 MiB |
 | --- | --- | --- |
-| decode a JPEG | 3 to 4.5, a progressive one 9 to 16.5 | 23 million pixels of the worst kind |
-| decode a PNG | 6.5; 10.5 with 16 bits a channel or interlaced | 37 million |
-| encode the picture | 5.5, and 40 for each byte a JPEG of it has at quality 85 | 45 million of a photo with 0.1 bytes a pixel, 12 of noise |
-| encode the transparency | 24.5 for one with soft edges, 9 for one of two levels, and 36 for each pixel unlike the last | 17 million with soft edges, 45 of a cut-out |
-| the same past that, written by bex | 1, before the picture is encoded. Reading the WebP back then takes the most, 7.5 | 59 million, whatever its edges |
+| decode a JPEG | 3 to 4.5, a progressive one 9 to 16.5 | 37 million pixels of the worst kind |
+| decode a PNG | 6.5; 10.5 with 16 bits a channel or interlaced | 60 million |
+| encode the picture | 3.5, and 56 for each byte a JPEG of it has at quality 85, or 4 more where that is less | 68 million of a photo with 0.1 bytes a pixel, 49 with 0.16, 12 of noise |
+| encode the transparency | 24.5 for one with soft edges, 9 for one of two levels, and 36 for each pixel unlike the last | 25 million with soft edges, 70 of a cut-out |
+| the same past that, written by bex | 1, before the picture is encoded. The picture then takes the most, 8.5 | 74 million, whatever its edges |
+
+**A phone's photo** (w8-routine/618). Until 2026-12-31 one of 48 million pixels went out as a JPEG alone, for two reasons:
+
+- **The estimate was loose.** Most of what the encoder holds is the list of every bit it is going to write, two bytes each, which it goes over a second time. While that list grows, the old one and the new take two and a quarter times its length. The formula counted too much for each pixel, and up to a fifth too little for the detail. Over 36 kinds of generated content, in gray and in color and by both methods, the new one is at most 3% short.
+- **The allowance was for two images at once.** An image taken alone may hold more without the process growing: the collector works to the same 432 MiB, and the Job's limits and its request are what they were.
+
+| Generated photo of 48 million pixels | As JPEG | As WebP |
+| --- | --- | --- |
+| 7.6 MB published | 6.7 MB | 1.3 MB |
+| 9.9 MB, about what an iPhone's menu names for one, 10 MB ([read 2026-12-31](https://www.popsci.com/diy/iphone-15-camera-48mp)) | 8.8 MB | 2.5 MB |
+| 12.2 MB | 10.9 MB | 4.4 MB |
+| 14.2 MB | 12.6 MB | 6.5 MB |
+| 18.9 MB | 16.5 MB | none |
+
+Measured under the Job's limits, two cores and 1 GiB, on an ARM64 workstation:
+
+| Files | Most in use before | Now | With a WebP before | Now |
+| --- | --- | --- | --- | --- |
+| 23 photos of 24, 33 and 48 million pixels | 565 MiB | 567 MiB | 14 | 21 |
+| 6 of other kinds, 36 to 95 million pixels | 129 MiB | 588 MiB | 0 | 5 |
+| 7 of noise, each as much as just fits | not run | 675 MiB | not run | 6 or 7 |
+
+Noise that just fits can still make the process map more than its 960 MiB, as it did in four of six runs, and in one of them again with that image alone. So an image that ends the process alone is taken once more without its WebP, and goes out as it would have with no memory for one. libwebp read nine of the WebPs, of 33 to 78 million pixels, at 35.6 to 47.5 dB.
 
 **The transparency of a larger image** (w8-routine/616) is written by bex itself, `packAlpha`, in the format the encoder has for it, a lossless image of one channel. An image the encoder has the memory for keeps the encoder's.
 
@@ -284,10 +307,10 @@ Render re-encodes images far larger than those that fit whatever is in them: a J
   | a cut-out with grainy edges       | 6,051,819     | 3,139,966 |
 
 - **Read back.** `faithful` compares every pixel's transparency with the published one, for the encoder's too. libwebp, which browsers use, read the same from 19 WebPs of 26 to 59 million pixels and 1,612 small ones on 2026-12-31.
-- **When it fails.** An image whose WebP is refused, or whose encode ends in an error or a panic, keeps its smaller PNG, as if there had been no memory for it.
+- **When it fails.** An image taken alone whose WebP is refused, or whose encode ends in an error or a panic, keeps the smaller file of its own format, as if there had been no memory for it.
 - **Memory.** The process took at most 507 MiB over 28 generated files of 26 to 64 million pixels, each alone, where it may map 960.
 
-**What is left** ([w8-routine/618](../.pm/w8-routine/618.md)): an image whose picture does not fit gets its own format alone, which takes no more than decoding it. That is one of over 59 million pixels if it is transparent, over about 45 of a photo, and fewer the more detail it has, down to 12 million of noise. Six of the 2,576 JPEGs read were over 48 million pixels.
+**What is left** ([w8-routine/619](../.pm/w8-routine/blocked/619.md)): an image whose picture does not fit gets its own format alone, which takes no more than decoding it. That is a photo of 24 to 48 million pixels that weighs over about 15 MB, where Render's own limit is 20 MiB, and an image of over 84 million pixels, or 74 if it is transparent. Six of the 2,576 JPEGs read were over 48 million pixels.
 
 #### Animations (w8-routine/m1005)
 
@@ -347,7 +370,7 @@ A publish stops at its five seconds, so a deploy takes no longer for its images.
 | time to encode | 15 min on two cores, and never past 22 min from the Job's creation | those took 200 s on two cores of an ARM64 workstation, and 160 of 200 such photos 18 s |
 | the whole Job | 25 min, its wait for a node included, and one more try | reading 2 GiB took 1 s and storing 1.7 GB 2 s against a store on the same machine, and the last step has at least 3 min |
 | start | within 30 min of the publish | so that a pass ends inside the server's hour |
-| memory | the publish's: 432 MiB of images in hand, 960 MiB mapped, 1 GiB for the container | 20 images at the bounds of § Images took 601 MiB, and the 1,738 photos 178 MiB |
+| memory | the publish's: 432 MiB of images in hand, 960 MiB mapped, 1 GiB for the container; and 608 MiB for an image taken alone | 20 images at the bounds of § Images took 601 MiB, the 1,738 photos 178 MiB, and those of § A large image at most 675 |
 | at once | four passes, one a site | eight of the tenant pool's 64 cores at most |
 
 An image past a bound stays as published, and the pass still ends with a late manifest of what it made.
@@ -360,7 +383,7 @@ An image past a bound stays as published, and the pass still ends with a late ma
 | A rollback to one whose pass was running, stopped or failed | the copy finds no late manifest and reports how many images are left, and the new revision gets a pass of its own |
 | The pod is evicted, or gives up its room | the Job starts another, which stores the same thing |
 | The pass fails twice, or its Job cannot be created within 30 min | the site stays live and those images as published, until its next deploy |
-| An image crashes the process | the step starts it again without that image, then over each one that was in hand alone, so the others get their forms |
+| An image crashes the process | the step starts it again without that image, then over each one that was in hand alone, so the others get their forms. One that crashes it alone is tried once more without its WebP |
 | The site is deleted | the Job and its pod are deleted, and the purge starts once the pod is gone (§ Deletion and finalizer bound) |
 | The site is suspended when the deploy lands | its pass starts if it is resumed within the 30 min |
 | The operator is older than the static server | nothing is listed as left, and nothing asked for |

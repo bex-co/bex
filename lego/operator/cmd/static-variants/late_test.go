@@ -40,12 +40,12 @@ func (d dirs) runLate(t *testing.T, extra ...string) string {
 
 // Each image gets the forms a publish would have given it, and one that gets
 // none costs no other its own: the corrupt, the oversized, and one that ends
-// the process each time it is begun.
+// the process each time it is begun. One whose WebP does gets its other form.
 func TestTheLatePassMakesTheFormsLeft(t *testing.T) {
 	photo := pngFile(t, picture(240, 180, 12))
 	files := map[string][]byte{
 		"a/photo.jpg": jpegFile(t, picture(240, 180, 12)), "b.png": photo, "c.png": photo, "d.png": photo, "e.png": photo,
-		"cut.png": photo[:len(photo)/2], "large.png": claiming(photo, 9000, 9000), "text.png": []byte("no image"),
+		"cut.png": photo[:len(photo)/2], "large.png": claiming(photo, 12000, 12000), "text.png": []byte("no image"),
 	}
 	published := newDirs(t)
 	published.writeSite(t, files)
@@ -70,21 +70,29 @@ func TestTheLatePassMakesTheFormsLeft(t *testing.T) {
 		}
 		d.assertNoPartial(t)
 	})
-	t.Run("one that ends the process", func(t *testing.T) {
-		t.Setenv(passHolds, "c.png")
-		t.Setenv(passKilled, "1")
-		d := newDirs(t)
-		d.writeSite(t, files)
-		printed := d.runLate(t, "-max-duration", "1m")
-		if !strings.Contains(printed, "image pass") || strings.Count(printed, "\n") > 3 {
-			t.Errorf("printed %q, want the crash named once", printed)
-		}
-		want := slices.DeleteFunc(slices.Clone(all), func(form string) bool { return strings.HasSuffix(form, "/c.png") })
-		if got := d.written(t); !slices.Equal(got, want) {
-			t.Errorf("forms = %q, want every other image's %q", got, want)
-		}
-		d.assertNoPartial(t)
-	})
+	for name, lost := range map[string][]string{
+		"one that ends the process": {"smaller/c.png", "webp/c.png"},
+		"one whose WebP ends it":    {"webp/c.png"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(passHolds, "c.png")
+			t.Setenv(passKilled, "1")
+			if len(lost) == 1 {
+				t.Setenv(passSpares, "1")
+			}
+			d := newDirs(t)
+			d.writeSite(t, files)
+			printed := d.runLate(t, "-max-duration", "1m")
+			if !strings.Contains(printed, "image pass") || strings.Count(printed, "\n") > 3 {
+				t.Errorf("printed %q, want the crash named once", printed)
+			}
+			want := slices.DeleteFunc(slices.Clone(all), func(form string) bool { return slices.Contains(lost, form) })
+			if got := d.written(t); !slices.Equal(got, want) {
+				t.Errorf("forms = %q, want all but %q", got, lost)
+			}
+			d.assertNoPartial(t)
+		})
+	}
 }
 
 // The pass ends at its bounds with the forms it has made: the bytes hold for

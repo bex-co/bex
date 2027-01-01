@@ -266,10 +266,10 @@ var errNotShown = errors.New("staticimage: the form written is not the GIF")
 
 // encodeGIF returns the forms of a GIF worth storing: every frame the same
 // picture for as long, and as often.
-func (m *Image) encodeGIF() (Forms, error) {
+func (m *Image) encodeGIF(ownOnly bool) (Forms, error) {
 	own, err := formOf(m.size, m.smallerGIF, m.showsGIF)
-	if err != nil {
-		return Forms{}, err
+	if err != nil || ownOnly {
+		return Forms{Own: own}, err
 	}
 	limit := m.size
 	if own != nil {

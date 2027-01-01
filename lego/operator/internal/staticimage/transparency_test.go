@@ -216,10 +216,11 @@ func TestALargeLogoKeepsItsPNG(t *testing.T) {
 		webp, own bool
 		lossless  int
 	}{
-		"with memory": {40, good, true, true, 1},
-		"without":     {17, good, true, true, 0},
-		"an error":    {17, func(io.Writer, image.Image, ...vpxwebp.EncodeOptions) error { return errors.New("no") }, false, true, 0},
-		"a panic":     {17, func(io.Writer, image.Image, ...vpxwebp.EncodeOptions) error { panic("no") }, false, true, 0},
+		"with memory":          {40, good, true, true, 1},
+		"without":              {17, good, true, true, 0},
+		"an error with memory": {40, func(io.Writer, image.Image, ...vpxwebp.EncodeOptions) error { return errors.New("no") }, false, true, 0},
+		"an error":             {17, func(io.Writer, image.Image, ...vpxwebp.EncodeOptions) error { return errors.New("no") }, false, true, 0},
+		"a panic":              {17, func(io.Writer, image.Image, ...vpxwebp.EncodeOptions) error { panic("no") }, false, true, 0},
 		"a black WebP": {17, func(w io.Writer, m image.Image, o ...vpxwebp.EncodeOptions) error {
 			return good(w, image.NewGray(m.Bounds()), o...)
 		}, false, true, 0},
@@ -231,9 +232,9 @@ func TestALargeLogoKeepsItsPNG(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.limit = m.pixels()*tc.perPixel + m.size
+		m.give(m.pixels()*tc.perPixel + m.size)
 		encodeWebP, lossless = tc.encode, 0
-		f, err := m.Encode()
+		f, err := m.Encode(false)
 		if err != nil || (f.WebP != nil) != tc.webp || (f.Own != nil) != tc.own || lossless != tc.lossless {
 			t.Errorf("%s: forms of %d and %d bytes (%v), %d of the encoder's lossless images", name, len(f.WebP), len(f.Own), err, lossless)
 		}

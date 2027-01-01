@@ -86,7 +86,8 @@ func late(args []string, stderr io.Writer) int {
 // encodeThrough runs the image pass over i until deadline, within b, and again
 // after each crash of it: over the images it had yet to begin, and then over
 // each it had in hand alone, so that an image that ends the pass costs no other
-// its forms. It returns why the pass stopped, or the last crash.
+// its forms. One that ends it alone is taken once more without its WebP. It
+// returns why the pass stopped, or the last crash.
 func (i images) encodeThrough(b *budget, deadline time.Time) error {
 	var stopped error
 	for queue := []images{i}; len(queue) > 0; {
@@ -106,7 +107,11 @@ func (i images) encodeThrough(b *budget, deadline time.Time) error {
 			return err // out of time, or no image's doing
 		}
 		if len(batch.files) == 1 {
-			continue // its doing: it stays as published
+			if !batch.ownOnly { // its doing; else it stays as published
+				batch.ownOnly = true
+				queue = append([]images{batch}, queue...)
+			}
+			continue
 		}
 		queue = append([]images{batch.only(done, stageWaiting)}, queue...)
 		for _, f := range inHand.files {

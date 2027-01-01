@@ -60,8 +60,10 @@ const (
 	passEnds = "BEX_TEST_IMAGE_PASS_ENDS"
 	// passHolds names images, separated by commas, the pass never gets past
 	// beginning, and passKilled, if set, kills it once it holds this many.
+	// With passSpares it leaves alone a pass that makes no WebP.
 	passHolds  = "BEX_TEST_IMAGE_PASS_HOLDS"
 	passKilled = "BEX_TEST_IMAGE_PASS_KILLED_HOLDING"
+	passSpares = "BEX_TEST_IMAGE_PASS_SPARES_OWN_ONLY"
 )
 
 // held is the standard output of a pass that never gets past beginning some
@@ -96,7 +98,8 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(started, nil, 0o600)
 	}
 	var code int
-	if images := os.Getenv(passHolds); images != "" {
+	spared := os.Getenv(passSpares) != "" && slices.Contains(os.Args, "-own-only=true")
+	if images := os.Getenv(passHolds); images != "" && !spared {
 		killed, _ := strconv.Atoi(os.Getenv(passKilled))
 		code = imagePass(os.Args[2:], os.Stdin, &held{images: strings.Split(images, ","), killed: killed}, os.Stderr)
 	} else {
@@ -211,7 +214,7 @@ func TestTheStepReencodesImages(t *testing.T) {
 		"broken/text.png":     []byte("not an image"),
 		"broken/empty.png":    {},
 		"broken/wide.png":     claiming(pngBody, 30000, 30000),
-		"broken/large.png":    claiming(pngBody, 9000, 9000),
+		"broken/large.png":    claiming(pngBody, 12000, 12000),
 		".git/objects/xx.png": pngBody,
 	}
 	listed := d.writeSite(t, files)
@@ -324,15 +327,17 @@ func TestAPublishedGIFGoesOutInItsForms(t *testing.T) {
 }
 
 // Nor does an image that may need all the memory hold up a deploy: it gets its
-// forms after it.
+// forms after it. So does one that only the memory of an image taken alone is
+// enough to decode, if it is an image.
 func TestALargeImageIsLeftToThePassAfterTheDeploy(t *testing.T) {
 	large := picture(4000, 3100, 1) // over 12.2 million pixels, with no grain
-	files := map[string][]byte{"large.jpg": jpegFile(t, large), "small.jpg": jpegFile(t, picture(240, 180, 12))}
+	files := map[string][]byte{"large.jpg": jpegFile(t, large), "small.jpg": jpegFile(t, picture(240, 180, 12)),
+		"larger.png": claiming(pngFile(t, picture(240, 180, 12)), 9000, 9000)}
 	d := newDirs(t)
 	d.writeSite(t, files)
 	d.runStep(t)
-	if left := d.imagesLeft(t); !slices.Equal(left, []string{"large.jpg"}) {
-		t.Errorf("images left = %q, want the large one", left)
+	if left := d.imagesLeft(t); !slices.Equal(left, []string{"large.jpg", "larger.png"}) {
+		t.Errorf("images left = %q, want the large ones", left)
 	}
 	if got, want := d.written(t), []string{"smaller/small.jpg", "webp/small.jpg"}; !slices.Equal(got, want) {
 		t.Errorf("forms = %q, want %q", got, want)
@@ -478,7 +483,7 @@ func TestAnImageWaitsForItsMemory(t *testing.T) {
 	}
 	done := make(chan error)
 	go func() {
-		done <- writeForms(site, "a.png", testPrefix, d.out, d.staging, &budget{left: 1 << 30}, memory, false)
+		done <- writeForms(site, "a.png", testPrefix, d.out, d.staging, &budget{left: 1 << 30}, memory, false, false)
 	}()
 	select {
 	case err := <-done:

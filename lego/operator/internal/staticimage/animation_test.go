@@ -452,7 +452,7 @@ func TestAGIFPastABoundIsLeftAsPublished(t *testing.T) {
 			t.Errorf("%s: %v, want it taken: %t", name, err, tc.ok)
 		}
 		if err == nil {
-			if f, err := m.Encode(); err == nil || f.Own != nil || f.WebP != nil {
+			if f, err := m.Encode(false); err == nil || f.Own != nil || f.WebP != nil {
 				t.Errorf("%s: pixels that are none got forms", name)
 			}
 		}
@@ -466,18 +466,18 @@ func TestAGIFPastABoundIsLeftAsPublished(t *testing.T) {
 	// What needs more memory than is there is refused, or gets the GIF alone.
 	photo := gifOf(t, clip(2, 400, 300))
 	need := (&animation{size: image.Pt(400, 300)}).canvases() + 2*int64(len(photo))
-	if _, err := Open(bytes.NewReader(photo), int64(len(photo)), need-1); !errors.Is(err, errAsPublished) {
+	if _, err := Open(bytes.NewReader(photo), int64(len(photo)), need-1, room); !errors.Is(err, errAsPublished) {
 		t.Errorf("a GIF was opened with less memory than its canvases take (%v)", err)
 	}
 	for _, tc := range []struct {
 		spare int64
 		webp  bool
 	}{{400*300*opaqueBytes - 1, false}, {400 * 300 * opaqueBytes, true}} {
-		m, err := Open(bytes.NewReader(photo), int64(len(photo)), need+tc.spare)
+		m, err := Open(bytes.NewReader(photo), int64(len(photo)), need+tc.spare, room)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if f, err := m.Encode(); err != nil || (f.WebP != nil) != tc.webp {
+		if f, err := m.Encode(false); err != nil || (f.WebP != nil) != tc.webp {
 			t.Errorf("with %d bytes for a frame: a WebP of %d bytes (%v)", tc.spare, len(f.WebP), err)
 		}
 	}
@@ -543,7 +543,7 @@ func TestAWrongAnimationIsNotKept(t *testing.T) {
 		if m, err = open(gifOf(t, gifs()[kind])); err != nil {
 			t.Fatal(err)
 		}
-		if f, err := m.Encode(); err == nil || f.WebP != nil || f.Own != nil {
+		if f, err := m.Encode(false); err == nil || f.WebP != nil || f.Own != nil {
 			t.Errorf("%s got forms of %d and %d bytes with a black WebP (%v)", kind, len(f.WebP), len(f.Own), err)
 		}
 	}

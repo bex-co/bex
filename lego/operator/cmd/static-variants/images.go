@@ -58,9 +58,15 @@ const (
 	// maxImageMemory bounds the images in hand at once by what each takes
 	// (staticimage.Image.Memory). Two fit whatever is in them up to 6 million
 	// pixels of a JPEG each. One of over 12.2 million, or of 10.7 of an opaque
-	// PNG and 4.7 of a transparent one, may need all of it, and is encoded if
-	// it holds less than noise does. The collector keeps the process near it.
+	// PNG and 4.7 of a transparent one, may need all of it, and is taken alone.
+	// The collector keeps the process near it.
 	maxImageMemory = 432 << 20
+	// aloneImageMemory bounds what an image taken alone may hold. It has room
+	// for a phone's photo of 48 million pixels, and asks no more of the
+	// container: 23 photos of 24 to 48 million took it to 567 MiB, and to 565 with
+	// maxImageMemory for each. Noise that just fits takes 675, and may take the
+	// process past imageDataLimit: it then gets its own format (late.go).
+	aloneImageMemory = 608 << 20
 	// imageDataLimit is the memory the kernel lets the process map, for what
 	// Memory does not foresee and what the runtime has yet to give back. It
 	// is under the container's limit (publish.variantsMemoryLimit), past which
@@ -76,6 +82,8 @@ type images struct {
 	// slow is whether the pass takes the images that are too slow for a
 	// deploy to wait for (staticimage.Image.Slow), or leaves them.
 	slow bool
+	// ownOnly is whether the pass leaves out the WebP (staticimage.Image.Encode).
+	ownOnly bool
 }
 
 // encode runs the image pass over i until deadline, within what b has left.
@@ -97,7 +105,8 @@ func (i images) encode(b *budget, deadline time.Time) (*progress, error) {
 	// The encoders of the large files have left their memory to this process.
 	debug.FreeOSMemory()
 	cmd := exec.CommandContext(ctx, self, imagesMode, "-site", i.siteDir, "-out", i.outDir, "-staging", staging,
-		"-prefix", i.prefix, "-max-bytes", strconv.FormatInt(b.remaining(), 10), "-slow="+strconv.FormatBool(i.slow))
+		"-prefix", i.prefix, "-max-bytes", strconv.FormatInt(b.remaining(), 10), "-slow="+strconv.FormatBool(i.slow),
+		"-own-only="+strconv.FormatBool(i.ownOnly))
 	var names strings.Builder
 	for _, f := range i.files {
 		names.WriteString(f.rel + "\x00")
@@ -207,6 +216,7 @@ func imagePass(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	prefix := flags.String("prefix", "", "the revision's key prefix the upload stores the site under, ending in /")
 	maxBytes := flags.Int64("max-bytes", 0, "bytes to write in all")
 	slow := flags.Bool("slow", false, "take the images no deploy should wait for too")
+	ownOnly := flags.Bool("own-only", false, "make no WebP")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -239,7 +249,7 @@ func imagePass(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			for rel := range files {
 				report(stdout, rel, stageBegun)
 				// Any other error leaves the image as published, for good.
-				err := writeForms(site, rel, variantPrefix, *out, *staging, b, memory, *slow)
+				err := writeForms(site, rel, variantPrefix, *out, *staging, b, memory, *slow, *ownOnly)
 				if !errors.Is(err, errLeft) {
 					report(stdout, rel, stageDone)
 				}
@@ -278,7 +288,7 @@ var errLeft = errors.New("the image is left")
 // writeForms writes the forms of the image rel that are worth storing, once
 // memory has room for it.
 func writeForms(site *os.Root, rel, variantPrefix, outDir, stagingDir string, b *budget,
-	memory *semaphore.Weighted, slow bool) (err error) {
+	memory *semaphore.Weighted, slow, ownOnly bool) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%s: %v", rel, r)
@@ -293,7 +303,7 @@ func writeForms(site *os.Root, rel, variantPrefix, outDir, stagingDir string, b 
 		return err
 	}
 	defer func() { _ = src.Close() }()
-	img, err := staticimage.Open(src, listed.Size(), maxImageMemory)
+	img, err := staticimage.Open(src, listed.Size(), maxImageMemory, aloneImageMemory)
 	if err != nil {
 		return err
 	}
@@ -304,7 +314,7 @@ func writeForms(site *os.Root, rel, variantPrefix, outDir, stagingDir string, b 
 		return err
 	}
 	defer memory.Release(img.Memory())
-	forms, err := img.Encode()
+	forms, err := img.Encode(ownOnly)
 	if err != nil {
 		return err
 	}
