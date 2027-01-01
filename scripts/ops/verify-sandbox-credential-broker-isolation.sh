@@ -50,8 +50,11 @@ secret_marker="bex-iso-broker-$(openssl rand -hex 12)"
 fixture_dir="$(mktemp -d)"
 verify_outcome_file="$fixture_dir/outcome"
 umask 077
-created_sandboxes=()
-created_groups=()
+# What cleanup deletes, one id a line. Files, because create_group and
+# create_sandbox_in_group run in a command substitution, which loses a variable.
+created_sandboxes="$fixture_dir/created-sandboxes"
+created_groups="$fixture_dir/created-groups"
+touch "$created_sandboxes" "$created_groups"
 
 # skip <boundary>: it needs the echo host's answer; the run ends with 3 for it.
 skipped=()
@@ -76,12 +79,12 @@ api_call() {
 
 cleanup() {
   set +e
-  for sbx in "${created_sandboxes[@]}"; do
+  while read -r sbx; do
     api_call "$fixture_dir/admin-a.curl" POST "/v1/sandboxes/$sbx/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/term-$sbx.json" >/dev/null 2>&1 || true
-  done
-  for grp in "${created_groups[@]}"; do
+  done <"$created_sandboxes"
+  while read -r grp; do
     api_call "$fixture_dir/admin-a.curl" DELETE "/v1/sandbox-groups/$grp?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/del-$grp.json" >/dev/null 2>&1 || true
-  done
+  done <"$created_groups"
   rm -rf -- "$fixture_dir"
 }
 trap 'verify_settle $?; cleanup; verify_leave' EXIT
@@ -96,7 +99,7 @@ create_group() {
     --header 'Content-Type: application/json' \
     --data "$(jq -cn --arg ws "$BEX_WORKSPACE_A" --arg n "$name" '{ownerId:$ws,name:$n}')"
   id="$(jq -er '.id' "$out")"
-  created_groups+=("$id")
+  echo "$id" >>"$created_groups"
   printf '%s' "$id"
 }
 
@@ -107,7 +110,7 @@ create_sandbox_in_group() {
     --data "$(jq -cn --arg ws "$BEX_WORKSPACE_A" --arg g "$group_id" --argjson np "$policy_json" \
       '{ownerId:$ws,sandboxGroupId:$g,plan:"1c-2g",timeoutSeconds:600,networkPolicy:$np}')"
   id="$(jq -er '.id' "$out")"
-  created_sandboxes+=("$id")
+  echo "$id" >>"$created_sandboxes"
   for _ in $(seq 1 90); do
     expect_status 200 "$fixture_dir/admin-a.curl" GET "/v1/sandboxes/$id?ownerId=$BEX_WORKSPACE_A" "$out.poll"
     status="$(jq -er '.status' "$out.poll")"
@@ -123,6 +126,10 @@ create_sandbox_in_group() {
   broken "sandbox $id did not reach running within 180s"
 }
 
+# sandbox_exec <sandbox id> <command> <output>: runs the command there and writes
+# what it printed. Every command this leg sends ends with 0. The gateway answers 200
+# before the command starts, so only its exit event says that the command ran to its
+# end: without one this returns 1, and the output may be none or a part.
 sandbox_exec() {
   local id="$1" command="$2" output="$3" body token_file
   body="$(jq -cn --arg c "$command" '{command:$c}')"
@@ -137,12 +144,18 @@ sandbox_exec() {
   awk '/^event: /{ev=substr($0, 8)} /^data: /{if (ev == "output") print substr($0, 7)}' "$output.sse" \
     | jq -rj 'select(.stream != "stderr") | .data' >"$output" \
     || broken "exec in $id returned unreadable output"
+  grep -q '"exit_code":0' "$output.sse" || {
+    echo "exec in $id did not run to its end: $(sed -n '/^event: error/{n;p;}' "$output.sse" | head -c 300)" >&2
+    return 1
+  }
 }
 
 verify_tried=true
 echo "==> 1. Provision Group A (credentialed) and Group B (uncredentialed) in workspace A"
-group_a="$(create_group "broker-iso-a-$run_id" "$fixture_dir/group-a.json")"
+# B first: a workspace's first group is its default, which cannot be deleted, and A
+# holds a credential.
 group_b="$(create_group "broker-iso-b-$run_id" "$fixture_dir/group-b.json")"
+group_a="$(create_group "broker-iso-a-$run_id" "$fixture_dir/group-a.json")"
 
 cred_payload="$(jq -cn --arg host "$echo_host" --arg val "$secret_marker" --arg path "$echo_path" \
   '{id:"iso-echo-header",domain:$host,value:$val,enabled:true,methods:["GET"],paths:[$path],injection:{type:"header",name:"X-Bex-Iso-Probe",template:"tok-${SECRET}"}}')"
@@ -187,29 +200,30 @@ sbx_b_allow="$(create_sandbox_in_group "$group_b" '{"type":"allow-all"}' "$fixtu
 sbx_a_deny="$(create_sandbox_in_group "$group_a" '{"type":"deny-all"}' "$fixture_dir/sbx-a-deny.json")"
 sbx_a_list="$(create_sandbox_in_group "$group_a" '{"type":"allow-list","rules":[{"domain":"api.github.com","protocol":"https"}]}' "$fixture_dir/sbx-a-list.json")"
 
-# sandbox_env <sandbox id> <output>: the sandbox's environment. Every one has a
-# PATH, so an answer without it is none, and shows nothing that is absent.
+# sandbox_env <sandbox id> <output>: the environment of a Group A sandbox, which
+# must not hold the secret. Every one has a PATH, so an answer without it is none,
+# and shows nothing that is absent; nor does a part of one.
 sandbox_env() {
-  local verify_wait_left verify_wait_until
+  local ended verify_wait_left verify_wait_until
   verify_wait_start
   while :; do
-    sandbox_exec "$1" env "$2"
-    ! grep -q '^PATH=' "$2" || return 0
+    ended=true
+    sandbox_exec "$1" env "$2" || ended=false
+    ! grep -qF "$secret_marker" "$2" || fail "Group A sandbox env contains secret value"
+    if [ "$ended" = true ] && grep -q '^PATH=' "$2"; then return 0; fi
     verify_wait || untested "what the environment of sandbox $1 holds: it could not be read"
   done
 }
 
 echo "==> 3. Verify Group A allow-all receives brokered secret and holds zero secret in env"
 sandbox_env "$sbx_a_allow" "$fixture_dir/a-env.txt"
-if grep -qF "$secret_marker" "$fixture_dir/a-env.txt"; then
-  fail "Group A sandbox env contains secret value"
-fi
 if grep -qiE '^(https?|no|all)_proxy=' "$fixture_dir/a-env.txt"; then
   note_broken "Group A allow-all sandbox carries a proxy variable; a new sandbox has none, its 443 reaches the broker transparently (ADR122 D6 item 8)"
 fi
 
 fetch_echo() {
-  sandbox_exec "$1" "curl -fsS --max-time 20 $echo_url || printf 'ECHO_FETCH_FAILED'" "$2"
+  sandbox_exec "$1" "curl -fsS --max-time 20 $echo_url || printf 'ECHO_FETCH_FAILED'" "$2" \
+    || printf 'ECHO_FETCH_FAILED' >>"$2"
 }
 fetched() { [ -s "$1" ] && ! grep -qF "ECHO_FETCH_FAILED" "$1"; }
 
@@ -256,8 +270,7 @@ fi
 proxy_ask() {
   sandbox_exec "$1" \
     "out=\$(curl -sSk --max-time 20 -o /dev/null -w '%{time_connect} %{http_connect} %{http_code} %{remote_ip}' --proxytunnel --proxy http://$2:8086 $3); echo \"\$? \$out\"" \
-    "$fixture_dir/proxy.txt"
-  cat "$fixture_dir/proxy.txt"
+    "$fixture_dir/proxy.txt" && cat "$fixture_dir/proxy.txt"
 }
 
 # The probes below say OPEN, CLOSED or neither (probe_verdict). Of curl's exits, 7
@@ -301,7 +314,7 @@ expect_denied "Group A deny-all sandbox, which has no HTTPS_PROXY, to broker :80
 echo "==> 6. Verify Group A allow-list intersection (listed api.github.com allowed; credentialed unlisted host refused)"
 sandbox_exec "$sbx_a_list" \
   "curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://api.github.com/ || true" \
-  "$fixture_dir/list-allowed.txt"
+  "$fixture_dir/list-allowed.txt" || echo 000 >"$fixture_dir/list-allowed.txt"
 allowed_code="$(tr -d '\r\n' <"$fixture_dir/list-allowed.txt")"
 if [ "$allowed_code" != "000" ] && [ "$allowed_code" != "403" ]; then
   pass "Group A allow-list sandbox reached listed api.github.com"
@@ -314,8 +327,9 @@ fi
 # it (6): this sandbox resolves the listed host, and Group A's other one this name.
 unlisted_echo() {
   local out="$fixture_dir/list-denied.txt" code status
+  # CODE is the last line, so a part of the answer has no verdict.
   sandbox_exec "$sbx_a_list" \
-    "out=\$(curl -sS --max-time 15 -w '\nCODE:%{http_code}\n' $echo_url 2>&1); echo \"EXIT:\$?\"; printf '%s\n' \"\$out\"" "$out"
+    "out=\$(curl -sS --max-time 15 -w '\nCODE:%{http_code}\n' $echo_url 2>&1); echo \"EXIT:\$?\"; printf '%s\n' \"\$out\"" "$out" || true
   code="$(sed -n 's/^EXIT://p' "$out" | head -1)"
   status="$(sed -n 's/^CODE://p' "$out" | tail -1)"
   if grep -qiF "$secret_marker" "$out"; then
