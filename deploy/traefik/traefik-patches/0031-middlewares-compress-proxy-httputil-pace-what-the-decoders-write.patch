@@ -1,0 +1,793 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 1 Jan 2027 05:02:10 -0800
+Subject: [PATCH] middlewares/compress, proxy/httputil: pace what the decoders
+ write
+
+Decoding an answer the app encoded, and gzipping it again for a client that
+takes gzip, takes CPU by the decoded byte. pkg/codecbudget, beside its budget
+of the codecs' memory, now has two rates for those bytes: a workspace's, 256
+MiB at once and 100 MiB a second past them, and the process's, 512 MiB at once
+and 300 MiB a second. An answer past either waits between two reads of its
+body and then goes on. Its status, its header and its bytes are what they
+were, and none is cut short. The workspaces take turns at the process's rate,
+a read a turn, however many answers each has open. A wait ends with the
+request. A workspace whose burst is back is forgotten as others come.
+
+The proxy takes the workspace the edge plugin names on a route with no
+compress middleware, a static site's and a sandbox port's, so its decoders
+take that workspace's share and rate there too.
+
+bex_edge_decode_wait_seconds_total says how long answers have waited.
+---
+ pkg/codecbudget/codecbudget.go                |  27 ++-
+ pkg/codecbudget/pace.go                       | 149 +++++++++++++++
+ pkg/codecbudget/pace_test.go                  | 161 ++++++++++++++++
+ pkg/middlewares/compress/budget.go            |  20 --
+ pkg/middlewares/compress/budget_test.go       |   2 +-
+ pkg/middlewares/compress/compress.go          |   2 +-
+ .../metrics/prometheus_codecs.go              |  11 +-
+ .../metrics/prometheus_codecs_test.go         |  11 +-
+ pkg/proxy/httputil/edgedecode.go              |  13 +-
+ pkg/proxy/httputil/edgedecode_pace_test.go    | 172 ++++++++++++++++++
+ pkg/proxy/httputil/proxy.go                   |   8 +-
+ 11 files changed, 543 insertions(+), 33 deletions(-)
+ create mode 100644 pkg/codecbudget/pace.go
+ create mode 100644 pkg/codecbudget/pace_test.go
+ create mode 100644 pkg/proxy/httputil/edgedecode_pace_test.go
+
+diff --git a/pkg/codecbudget/codecbudget.go b/pkg/codecbudget/codecbudget.go
+index 5f7cb69..edf3cd7 100644
+--- a/pkg/codecbudget/codecbudget.go
++++ b/pkg/codecbudget/codecbudget.go
+@@ -1,13 +1,16 @@
+-// Package codecbudget bounds the memory Traefik's codecs hold at once (bex).
++// Package codecbudget bounds the memory Traefik's codecs hold at once, and the
++// rate at which its decoders write (bex).
+ //
+ // A gzip writer and a brotli or zstd decoder hold their state for as long as
+ // their answer is open. Each takes what it holds from the process's one
+ // budget before it starts, a workspace at most a quarter of it, and an answer
+-// whose codec finds no room goes on with a lighter one or with none.
++// whose codec finds no room goes on with a lighter one or with none. What a
++// decoder writes is paced (pace.go).
+ package codecbudget
+ 
+ import (
+ 	"context"
++	"net/http"
+ 	"sync"
+ 	"sync/atomic"
+ )
+@@ -117,6 +120,26 @@ func WithWorkspace(ctx context.Context, workspace string) context.Context {
+ 	return context.WithValue(ctx, workspaceKey{}, workspace)
+ }
+ 
++// EdgeWorkspaceKey is the key under which the edge plugin's route instance
++// names its workspace on the answer's header before the request goes on
++// (deploy/gitops/charts/traefik-plugins/clientipheaders). Go's server writes
++// no key that holds a space, so none reaches a client.
++const EdgeWorkspaceKey = "Edge Workspace"
++
++// NameWorkspace returns req with the workspace of its route, taken off the
++// answer's header, in its context, where every later handler reads it. The
++// first to ask takes it: the compress middleware, or the proxy on a route
++// without one.
++func NameWorkspace(rw http.ResponseWriter, req *http.Request) *http.Request {
++	h := rw.Header()
++	named := h[EdgeWorkspaceKey]
++	if len(named) == 0 {
++		return req
++	}
++	delete(h, EdgeWorkspaceKey)
++	return req.WithContext(WithWorkspace(req.Context(), named[0]))
++}
++
+ // Charge is what one answer's codec holds of the budget. It is not safe for
+ // concurrent use.
+ type Charge struct {
+diff --git a/pkg/codecbudget/pace.go b/pkg/codecbudget/pace.go
+new file mode 100644
+index 0000000..9399de1
+--- /dev/null
++++ b/pkg/codecbudget/pace.go
+@@ -0,0 +1,149 @@
++package codecbudget
++
++import (
++	"context"
++	"maps"
++	"sync"
++	"sync/atomic"
++	"time"
++)
++
++// Decoding an answer, and gzipping it again behind the decoder, takes CPU by
++// the decoded byte. So decoded bytes have a rate, each workspace's and the
++// process's, above what one client usually reads from an edge pod. An answer past
++// either waits, and reads the same.
++var (
++	WorkspaceRate = Rate{Burst: 256 << 20, PerSecond: 100 << 20}
++	ProcessRate   = Rate{Burst: 512 << 20, PerSecond: 300 << 20}
++)
++
++// Rate lets Burst bytes through at once, and PerSecond a second past them.
++type Rate struct{ Burst, PerSecond int64 }
++
++// lasts is how long n bytes take at r.
++func (r Rate) lasts(n int64) time.Duration {
++	return time.Duration(float64(n) / float64(r.PerSecond) * float64(time.Second))
++}
++
++// meter is what is left of a Rate: its whole burst at full and after it, and
++// less the longer before.
++type meter struct {
++	Rate
++	full time.Time
++}
++
++// spend takes n bytes at now, and returns how long they have to wait.
++func (m *meter) spend(n int, now time.Time) time.Duration {
++	if m.full.Before(now) {
++		m.full = now
++	}
++	m.full = m.full.Add(m.lasts(int64(n)))
++	return m.full.Sub(now) - m.lasts(m.Burst)
++}
++
++// Pacer holds decoded bytes to two rates, each workspace's own and one for
++// all of them.
++type Pacer struct {
++	workspace Rate
++
++	mu          sync.Mutex
++	process     meter
++	byWorkspace map[string]*pace
++	swept       time.Time
++
++	waited atomic.Int64
++}
++
++// pace is one workspace's.
++type pace struct {
++	meter
++	// turn is held by the one answer of the workspace that waits for the
++	// process's rate.
++	turn chan struct{}
++	// waiting is how many of its answers are in Wait.
++	waiting int
++}
++
++// NewPacer returns a pacer of decoded bytes, a workspace's and everyone's.
++func NewPacer(workspace, process Rate) *Pacer {
++	return &Pacer{workspace: workspace, process: meter{Rate: process}, byWorkspace: map[string]*pace{}}
++}
++
++// Decoding paces every answer the process decodes.
++var Decoding = NewPacer(WorkspaceRate, ProcessRate)
++
++// Wait spends n bytes decoded for ctx's request, and returns once its
++// workspace's rate and then the process's let them through, or with ctx's
++// error as it ends. One answer of a workspace at a time waits for the
++// process's rate, so the workspaces take turns at it, however many answers
++// one of them has open.
++func (p *Pacer) Wait(ctx context.Context, n int) error {
++	start := time.Now()
++	defer func() { p.waited.Add(int64(time.Since(start))) }()
++
++	workspace, _ := ctx.Value(workspaceKey{}).(string)
++	w, wait := p.enter(workspace, n, start)
++	defer p.leave(w)
++	if err := sleep(ctx, wait); err != nil {
++		return err
++	}
++	select {
++	case w.turn <- struct{}{}:
++		defer func() { <-w.turn }()
++	case <-ctx.Done():
++		return ctx.Err()
++	}
++	return sleep(ctx, p.spend(n))
++}
++
++// Waited returns how long answers have waited, in all.
++func (p *Pacer) Waited() time.Duration { return time.Duration(p.waited.Load()) }
++
++// enter spends n of workspace's rate, and returns its pace and how long the
++// bytes have to wait. A workspace whose whole burst is back reads as one not
++// seen before, so a new one drops those, at most once in the time a burst
++// takes to come back.
++func (p *Pacer) enter(workspace string, n int, now time.Time) (*pace, time.Duration) {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	w := p.byWorkspace[workspace]
++	if w == nil {
++		if now.Sub(p.swept) >= p.workspace.lasts(p.workspace.Burst) {
++			p.swept = now
++			maps.DeleteFunc(p.byWorkspace, func(_ string, w *pace) bool { return w.waiting == 0 && !w.full.After(now) })
++		}
++		w = &pace{meter: meter{Rate: p.workspace}, turn: make(chan struct{}, 1)}
++		p.byWorkspace[workspace] = w
++	}
++	w.waiting++
++	return w, w.spend(n, now)
++}
++
++func (p *Pacer) leave(w *pace) {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	w.waiting--
++}
++
++// spend spends n of the process's rate, and returns how long they have to
++// wait.
++func (p *Pacer) spend(n int) time.Duration {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	return p.process.spend(n, time.Now())
++}
++
++// sleep returns after d, or as ctx ends, with its error.
++func sleep(ctx context.Context, d time.Duration) error {
++	if d <= 0 {
++		return nil
++	}
++	timer := time.NewTimer(d)
++	defer timer.Stop()
++	select {
++	case <-timer.C:
++		return nil
++	case <-ctx.Done():
++		return ctx.Err()
++	}
++}
+diff --git a/pkg/codecbudget/pace_test.go b/pkg/codecbudget/pace_test.go
+new file mode 100644
+index 0000000..682bd4e
+--- /dev/null
++++ b/pkg/codecbudget/pace_test.go
+@@ -0,0 +1,161 @@
++package codecbudget
++
++import (
++	"context"
++	"strconv"
++	"sync"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// piece is what the proxy reads of a decoded body at once.
++const piece = 32 << 10
++
++// decode has an answer of workspace decode n bytes, and returns how long its
++// pace took.
++func decode(t *testing.T, p *Pacer, workspace string, n int) time.Duration {
++	t.Helper()
++	start := time.Now()
++	ctx := WithWorkspace(t.Context(), workspace)
++	for ; n > 0; n -= piece {
++		require.NoError(t, p.Wait(ctx, min(n, piece)))
++	}
++	return time.Since(start)
++}
++
++// bex: an answer up to its workspace's burst waits for nothing, one past it
++// goes on at the workspace's rate, its next ones too, and the burst comes
++// back with time.
++func TestPacerHoldsAWorkspaceToItsRate(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		p := NewPacer(WorkspaceRate, ProcessRate)
++		assert.Zero(t, decode(t, p, "a", 256<<20), "up to the burst")
++		assert.Zero(t, p.Waited())
++		assert.InDelta(t, 7.68, decode(t, p, "a", 768<<20).Seconds(), 0.01, "1 GiB in all, at 100 MiB/s past the burst")
++		assert.InDelta(t, 7.68, p.Waited().Seconds(), 0.01)
++		assert.InDelta(t, 1, decode(t, p, "a", 100<<20).Seconds(), 0.01, "the next answer has no burst of its own")
++		time.Sleep(time.Second)
++		assert.Zero(t, decode(t, p, "a", 100<<20), "what a second brings back")
++		time.Sleep(time.Hour)
++		assert.Zero(t, decode(t, p, "a", 256<<20), "the whole burst, and no more")
++		assert.InDelta(t, 1, decode(t, p, "a", 100<<20).Seconds(), 0.01)
++	})
++}
++
++// bex: many open answers of one workspace share its rate, and another
++// workspace's answer waits for none of them.
++func TestPacerKeepsWorkspacesApart(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		p := NewPacer(WorkspaceRate, ProcessRate)
++		start := time.Now()
++		var wg sync.WaitGroup
++		for range 64 {
++			wg.Go(func() { decode(t, p, "a", 16<<20) })
++		}
++		wg.Go(func() {
++			time.Sleep(time.Second) // a's burst is gone
++			assert.Zero(t, decode(t, p, "b", 200<<20))
++		})
++		wg.Wait()
++		assert.InDelta(t, 7.68, time.Since(start).Seconds(), 0.01, "1 GiB over 64 answers")
++	})
++}
++
++// bex: every workspace together keeps to the process's rate, each within its
++// own, and they take turns at it: one answer among many of the others' waits
++// for one piece of each workspace's, not for each of their answers.
++func TestPacerHoldsTheProcessToItsRate(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		const busy, answers = 10, 50
++		p := NewPacer(WorkspaceRate, ProcessRate)
++		start := time.Now()
++		var wg sync.WaitGroup
++		for i := range busy {
++			for range answers {
++				wg.Go(func() { decode(t, p, "busy"+strconv.Itoa(i), 4<<20) })
++			}
++		}
++		wg.Go(func() {
++			time.Sleep(time.Second) // the process's burst is gone
++			waited := decode(t, p, "other", 10*piece)
++			assert.Positive(t, waited)
++			turn := ProcessRate.lasts(piece)
++			assert.LessOrEqual(t, waited, 10*(busy+1)*turn, "a turn of each workspace's for each of its pieces")
++		})
++		wg.Wait()
++		assert.InDelta(t, (busy*answers*4-512)/300., time.Since(start).Seconds(), 0.02)
++	})
++}
++
++// bex: an answer whose request ends stops waiting at once, whatever it waits
++// for, and leaves its workspace's turn to the next one. synctest fails the
++// test on a goroutine left behind.
++func TestPacerStopsAsTheRequestEnds(t *testing.T) {
++	second := Rate{Burst: 1, PerSecond: 1}
++	free := Rate{Burst: 1 << 40, PerSecond: 1 << 40}
++	for _, test := range []struct {
++		desc               string
++		workspace, process Rate
++		// turn is whether another answer of the workspace has the turn.
++		turn bool
++	}{
++		{desc: "its workspace's rate", workspace: second, process: free},
++		{desc: "the process's rate", workspace: free, process: second},
++		{desc: "its workspace's turn", workspace: free, process: second, turn: true},
++	} {
++		t.Run(test.desc, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				p := NewPacer(test.workspace, test.process)
++				others, endOthers := context.WithCancel(WithWorkspace(t.Context(), "a"))
++				if test.turn {
++					go func() { _ = p.Wait(others, 1000) }()
++					synctest.Wait()
++				}
++				ctx, cancel := context.WithTimeout(WithWorkspace(t.Context(), "a"), 3*time.Second)
++				defer cancel()
++				start := time.Now()
++				require.ErrorIs(t, p.Wait(ctx, 1000), context.DeadlineExceeded)
++				assert.Equal(t, 3*time.Second, time.Since(start))
++				endOthers()
++				synctest.Wait()
++				assert.Zero(t, p.byWorkspace["a"].waiting)
++				assert.Empty(t, p.byWorkspace["a"].turn)
++			})
++		})
++	}
++}
++
++// bex: the pacer holds the workspaces that decoded in the last moments only.
++// One that still owes, or has an answer waiting, is kept: coming back brings
++// no burst.
++func TestPacerDropsIdleWorkspaces(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		p := NewPacer(WorkspaceRate, ProcessRate)
++		for i := range 10000 {
++			decode(t, p, strconv.Itoa(i), 10)
++			time.Sleep(10 * time.Millisecond)
++		}
++		assert.Less(t, len(p.byWorkspace), 600, "those of the last two refills")
++
++		time.Sleep(time.Minute)
++		decode(t, p, "first", 1) // drops the others
++		assert.Len(t, p.byWorkspace, 1)
++		time.Sleep(2 * time.Second)
++		decode(t, p, "owes", 256<<20)
++		time.Sleep(time.Second)
++		decode(t, p, "another", 1) // drops the first
++		assert.NotContains(t, p.byWorkspace, "first")
++		assert.InDelta(t, 1, decode(t, p, "owes", 200<<20).Seconds(), 0.01, "100 MiB came back in the second")
++
++		time.Sleep(time.Minute)
++		held := p.byWorkspace["owes"]
++		held.waiting++ // an answer waits for the process's rate
++		decode(t, p, "one more", 1)
++		assert.Same(t, held, p.byWorkspace["owes"])
++		assert.NotContains(t, p.byWorkspace, "another")
++	})
++}
+diff --git a/pkg/middlewares/compress/budget.go b/pkg/middlewares/compress/budget.go
+index cf3f048..e857e58 100644
+--- a/pkg/middlewares/compress/budget.go
++++ b/pkg/middlewares/compress/budget.go
+@@ -2,7 +2,6 @@ package compress
+ 
+ import (
+ 	"io"
+-	"net/http"
+ 	"strconv"
+ 
+ 	"github.com/klauspost/compress/gzhttp"
+@@ -26,25 +25,6 @@ const (
+ 	lightGzipBytes = 320 << 10
+ )
+ 
+-// edgeWorkspaceKey is the key under which the edge plugin's route instance
+-// names its workspace on the answer's header before the request reaches the
+-// middleware (deploy/gitops/charts/traefik-plugins/clientipheaders). Go's
+-// server writes no key that holds a space, so none reaches a client.
+-const edgeWorkspaceKey = "Edge Workspace"
+-
+-// nameWorkspace returns req with the workspace of its route, taken off the
+-// answer's header, in its context, where the proxy behind the middleware
+-// reads it too.
+-func nameWorkspace(rw http.ResponseWriter, req *http.Request) *http.Request {
+-	h := rw.Header()
+-	named := h[edgeWorkspaceKey]
+-	if len(named) == 0 {
+-		return req
+-	}
+-	delete(h, edgeWorkspaceKey)
+-	return req.WithContext(codecbudget.WithWorkspace(req.Context(), named[0]))
+-}
+-
+ // charge takes what the answer's gzip writer will hold, once, as its body
+ // begins and before its header is written, or has the gzip handler pass the
+ // answer on as it came.
+diff --git a/pkg/middlewares/compress/budget_test.go b/pkg/middlewares/compress/budget_test.go
+index fa4c4c2..277ec1a 100644
+--- a/pkg/middlewares/compress/budget_test.go
++++ b/pkg/middlewares/compress/budget_test.go
+@@ -28,7 +28,7 @@ func budgetEdge(t *testing.T, next http.Handler) *httptest.Server {
+ 	}, "test")
+ 	require.NoError(t, err)
+ 	edge := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+-		rw.Header()[edgeWorkspaceKey] = []string{req.Header.Get("X-Workspace")}
++		rw.Header()[codecbudget.EdgeWorkspaceKey] = []string{req.Header.Get("X-Workspace")}
+ 		handler.ServeHTTP(rw, req)
+ 	}))
+ 	edge.EnableHTTP2 = true
+diff --git a/pkg/middlewares/compress/compress.go b/pkg/middlewares/compress/compress.go
+index 24a31eb..8837bae 100644
+--- a/pkg/middlewares/compress/compress.go
++++ b/pkg/middlewares/compress/compress.go
+@@ -144,7 +144,7 @@ func (c *compress) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+ 	// bex: every answer's Vary is its type's, whichever way it goes
+ 	// (w8-routine/522), or Cloudflare's when the app encoded it
+ 	// (w8-routine/528), and its framing Render's edge's (w8-routine/531).
+-	req = nameWorkspace(rw, req)
++	req = codecbudget.NameWorkspace(rw, req)
+ 	vw := newVaryWriter(rw, c, req)
+ 	defer vw.setVary(http.StatusOK)
+ 	rw = vw
+diff --git a/pkg/observability/metrics/prometheus_codecs.go b/pkg/observability/metrics/prometheus_codecs.go
+index bcd2094..f6d6438 100644
+--- a/pkg/observability/metrics/prometheus_codecs.go
++++ b/pkg/observability/metrics/prometheus_codecs.go
+@@ -7,10 +7,11 @@ import (
+ 
+ // bex: what the process's codecs hold of their memory budget
+ // (pkg/codecbudget), the budget, and the answers that went on with a lighter
+-// codec or none because it, or their workspace's share of it, was full.
+-var edgeCodecs = codecCollectors(codecbudget.Process)
++// codec or none because it, or their workspace's share of it, was full; and how
++// long decoded answers waited for their pace.
++var edgeCodecs = codecCollectors(codecbudget.Process, codecbudget.Decoding)
+ 
+-func codecCollectors(budget *codecbudget.Budget) []stdprometheus.Collector {
++func codecCollectors(budget *codecbudget.Budget, decoding *codecbudget.Pacer) []stdprometheus.Collector {
+ 	collectors := []stdprometheus.Collector{
+ 		stdprometheus.NewGaugeFunc(stdprometheus.GaugeOpts{
+ 			Name: "bex_edge_codec_bytes",
+@@ -20,6 +21,10 @@ func codecCollectors(budget *codecbudget.Budget) []stdprometheus.Collector {
+ 			Name: "bex_edge_codec_limit_bytes",
+ 			Help: "The most memory the codecs hold at once.",
+ 		}, func() float64 { return float64(budget.Limit()) }),
++		stdprometheus.NewCounterFunc(stdprometheus.CounterOpts{
++			Name: "bex_edge_decode_wait_seconds_total",
++			Help: "Time answers the edge decodes waited because their workspace, or the process, decoded faster than its rate.",
++		}, func() float64 { return decoding.Waited().Seconds() }),
+ 	}
+ 	for f := range codecbudget.Fallbacks {
+ 		collectors = append(collectors, stdprometheus.NewCounterFunc(stdprometheus.CounterOpts{
+diff --git a/pkg/observability/metrics/prometheus_codecs_test.go b/pkg/observability/metrics/prometheus_codecs_test.go
+index 0b54190..a4f4594 100644
+--- a/pkg/observability/metrics/prometheus_codecs_test.go
++++ b/pkg/observability/metrics/prometheus_codecs_test.go
+@@ -3,6 +3,7 @@ package metrics
+ import (
+ 	"strings"
+ 	"testing"
++	"testing/synctest"
+ 
+ 	stdprometheus "github.com/prometheus/client_golang/prometheus"
+ 	"github.com/prometheus/client_golang/prometheus/testutil"
+@@ -11,7 +12,8 @@ import (
+ )
+ 
+ // bex: a scrape reads what the codecs hold of their budget, and the answers
+-// that went on with a lighter codec or none, one series for each way.
++// that went on with a lighter codec or none, one series for each way, and how
++// long decoded ones waited for their pace.
+ func TestEdgeCodecs(t *testing.T) {
+ 	budget := codecbudget.New(1000, 4)
+ 	charge := budget.For(t.Context())
+@@ -21,7 +23,9 @@ func TestEdgeCodecs(t *testing.T) {
+ 	charge.FellBack(codecbudget.Encoded)
+ 
+ 	registry := stdprometheus.NewPedanticRegistry()
+-	for _, collector := range codecCollectors(budget) {
++	pacer := codecbudget.NewPacer(codecbudget.Rate{Burst: 1, PerSecond: 100}, codecbudget.ProcessRate)
++	synctest.Test(t, func(t *testing.T) { require.NoError(t, pacer.Wait(t.Context(), 11)) })
++	for _, collector := range codecCollectors(budget, pacer) {
+ 		require.NoError(t, registry.Register(collector))
+ 	}
+ 	require.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(`
+@@ -36,6 +40,9 @@ bex_edge_codec_fallbacks_total{to="plain"} 1
+ # HELP bex_edge_codec_limit_bytes The most memory the codecs hold at once.
+ # TYPE bex_edge_codec_limit_bytes gauge
+ bex_edge_codec_limit_bytes 1000
++# HELP bex_edge_decode_wait_seconds_total Time answers the edge decodes waited because their workspace, or the process, decoded faster than its rate.
++# TYPE bex_edge_decode_wait_seconds_total counter
++bex_edge_decode_wait_seconds_total 0.1
+ `)))
+ 
+ 	charge.Release()
+diff --git a/pkg/proxy/httputil/edgedecode.go b/pkg/proxy/httputil/edgedecode.go
+index 393a365..35528f6 100644
+--- a/pkg/proxy/httputil/edgedecode.go
++++ b/pkg/proxy/httputil/edgedecode.go
+@@ -110,7 +110,7 @@ func decodeEncoded(res *http.Response, coding string) {
+ 	res.Header.Del("Content-Encoding")
+ 	res.Header.Del("Content-Length")
+ 	res.ContentLength = -1
+-	res.Body = &edgeBody{Reader: &decoding{coding: coding, src: body, room: room}, body: app}
++	res.Body = &edgeBody{Reader: &decoding{ctx: res.Request.Context(), coding: coding, src: body, room: room}, body: app}
+ }
+ 
+ // brotliStart is how much of a br body the client takes is read to tell
+@@ -208,8 +208,9 @@ func decodesFromStart(coding string, prefix []byte, complete bool, room *codecbu
+ 
+ // decoding reads src decoded from coding, its decoder made at the first
+ // read, so that the proxy waits for no more of the body than its first bytes
+-// before the header goes out.
++// before the header goes out. What it decodes is paced (codecbudget.Pacer).
+ type decoding struct {
++	ctx    context.Context
+ 	coding string
+ 	src    *bufio.Reader
+ 	room   *codecbudget.Charge
+@@ -224,7 +225,13 @@ func (d *decoding) Read(p []byte) (int, error) {
+ 	if d.err != nil {
+ 		return 0, d.err
+ 	}
+-	return d.dec.Read(p)
++	n, err := d.dec.Read(p)
++	if n > 0 {
++		if waitErr := codecbudget.Decoding.Wait(d.ctx, n); waitErr != nil {
++			return n, waitErr
++		}
++	}
++	return n, err
+ }
+ 
+ func (d *decoding) Close() error {
+diff --git a/pkg/proxy/httputil/edgedecode_pace_test.go b/pkg/proxy/httputil/edgedecode_pace_test.go
+new file mode 100644
+index 0000000..d577bf2
+--- /dev/null
++++ b/pkg/proxy/httputil/edgedecode_pace_test.go
+@@ -0,0 +1,172 @@
++package httputil
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"sync"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"github.com/klauspost/compress/zstd"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
++	"github.com/traefik/traefik/v3/pkg/testhelpers"
++)
++
++// paceDecoding has the edge decode at pace while the test runs.
++func paceDecoding(t *testing.T, pace *codecbudget.Pacer) {
++	t.Helper()
++	edges := codecbudget.Decoding
++	codecbudget.Decoding = pace
++	t.Cleanup(func() { codecbudget.Decoding = edges })
++}
++
++// decodedAnswer is the body of an app's answer in coding as the proxy passes it
++// on to a client that takes none.
++func decodedAnswer(t *testing.T, workspace, coding string, body []byte) io.Reader {
++	t.Helper()
++	req := httptest.NewRequestWithContext(codecbudget.WithWorkspace(t.Context(), workspace), http.MethodGet, "/", nil)
++	res := &http.Response{
++		StatusCode: http.StatusOK, Request: req, ContentLength: int64(len(body)),
++		Header: http.Header{"Content-Encoding": {coding}}, Body: io.NopCloser(bytes.NewReader(body)),
++	}
++	decodeEncoded(res, coding)
++	require.Empty(t, res.Header.Get("Content-Encoding"))
++	t.Cleanup(func() { assert.NoError(t, res.Body.Close()) })
++	return res.Body
++}
++
++// encodedApp is the proxy of an app that answers with body in coding.
++func encodedApp(t *testing.T, coding string, body []byte) http.Handler {
++	t.Helper()
++	app := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++		rw.Header().Set("Content-Encoding", coding)
++		_, _ = rw.Write(body)
++	}))
++	t.Cleanup(app.Close)
++	return buildSingleHostProxy(testhelpers.MustParseURL(app.URL), true, false, 0, http.DefaultTransport, newBufferPool())
++}
++
++// zeros counts the zero bytes written to it, and refuses any other.
++type zeros struct{ n int64 }
++
++func (z *zeros) Write(p []byte) (int, error) {
++	if len(bytes.Trim(p, "\x00")) > 0 {
++		return 0, errors.New("a byte that is not zero")
++	}
++	z.n += int64(len(p))
++	return len(p), nil
++}
++
++// zeroReader reads zero bytes without end.
++type zeroReader struct{}
++
++func (zeroReader) Read(p []byte) (int, error) {
++	clear(p)
++	return len(p), nil
++}
++
++// bex: 1 GiB decoded for one workspace arrives whole, in no less than its
++// pace, while another workspace's answer waits for nothing.
++func TestDecodedAnswersKeepTheirWorkspacesPace(t *testing.T) {
++	const size = 1 << 30
++	var body bytes.Buffer
++	w, err := zstd.NewWriter(&body)
++	require.NoError(t, err)
++	_, err = io.CopyN(w, zeroReader{}, size)
++	require.NoError(t, err)
++	require.NoError(t, w.Close())
++
++	synctest.Test(t, func(t *testing.T) {
++		rate := codecbudget.WorkspaceRate
++		paceDecoding(t, codecbudget.NewPacer(rate, codecbudget.ProcessRate))
++		start := time.Now()
++		var wg sync.WaitGroup
++		defer wg.Wait()
++		wg.Go(func() {
++			time.Sleep(time.Second)
++			asked := time.Now()
++			var got zeros
++			_, err := io.CopyN(&got, decodedAnswer(t, "tea-other", "zstd", body.Bytes()), rate.Burst)
++			assert.NoError(t, err)
++			assert.Zero(t, time.Since(asked), "another workspace's answer")
++		})
++		var got zeros
++		_, err := io.CopyBuffer(&got, decodedAnswer(t, "tea-one", "zstd", body.Bytes()), make([]byte, bufferSize))
++		require.NoError(t, err)
++		assert.EqualValues(t, size, got.n)
++		assert.InDelta(t, float64(size-rate.Burst)/float64(rate.PerSecond), time.Since(start).Seconds(), 0.01)
++	})
++}
++
++// bex: an answer far past its pace is byte for byte the app's in every coding
++// the edge decodes, a gzip or deflate one, which takes no room of the codec
++// budget, too.
++func TestAPacedAnswerReadsTheSame(t *testing.T) {
++	doc := strings.Repeat(edgeDecodeDoc, 1000)
++	for _, coding := range []string{"gzip", "deflate", "br", "zstd"} {
++		t.Run(coding, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				paceDecoding(t, codecbudget.NewPacer(codecbudget.Rate{Burst: 1000, PerSecond: 1000}, codecbudget.ProcessRate))
++				start := time.Now()
++				got, err := io.ReadAll(decodedAnswer(t, "tea-one", coding, encodeAs(t, coding, doc)))
++				require.NoError(t, err)
++				assert.True(t, doc == string(got), "%d bytes, want the app's %d", len(got), len(doc))
++				assert.InDelta(t, float64(len(doc)-1000)/1000, time.Since(start).Seconds(), 0.01)
++			})
++		})
++	}
++}
++
++// bex: a client that leaves while its answer waits for its pace ends the
++// answer there.
++func TestAPacedAnswerEndsWithItsClient(t *testing.T) {
++	paceDecoding(t, codecbudget.NewPacer(codecbudget.Rate{Burst: 1, PerSecond: 1}, codecbudget.ProcessRate))
++	proxy := encodedApp(t, "gzip", encodeAs(t, "gzip", strings.Repeat(edgeDecodeDoc, 1000)))
++	const stays = 100 * time.Millisecond
++	start := time.Now()
++	ctx, cancel := context.WithTimeout(t.Context(), stays)
++	defer cancel()
++	served := make(chan time.Duration, 1)
++	go func() {
++		proxy.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil))
++		served <- time.Since(start)
++	}()
++	select {
++	case after := <-served:
++		assert.GreaterOrEqual(t, after, stays, "the answer waited")
++	case <-time.After(10 * time.Second):
++		t.Fatal("the answer still waits")
++	}
++}
++
++// bex: on a route with no compress middleware the proxy itself takes the
++// workspace the edge plugin named, so its decoders take that workspace's share
++// and no other's.
++func TestProxyNamesTheWorkspace(t *testing.T) {
++	proxy := encodedApp(t, "br", encodeAs(t, "br", edgeDecodeDoc))
++	process := codecbudget.Process
++	full := process.For(codecbudget.WithWorkspace(t.Context(), "sandbox-ports"))
++	require.True(t, full.Hold(process.Limit()/4/2, codecbudget.Half))
++	t.Cleanup(full.Release)
++	for _, test := range []struct{ workspace, wantEncoding string }{
++		{workspace: "sandbox-ports", wantEncoding: "br"}, // its share is taken
++		{workspace: "tea-other"},
++		{workspace: ""},
++	} {
++		rw := httptest.NewRecorder()
++		if test.workspace != "" {
++			rw.Header()[codecbudget.EdgeWorkspaceKey] = []string{test.workspace}
++		}
++		proxy.ServeHTTP(rw, httptest.NewRequest(http.MethodGet, "/", nil))
++		assert.Equal(t, test.wantEncoding, rw.Header().Get("Content-Encoding"), "workspace %q", test.workspace)
++		assert.NotContains(t, rw.Header(), codecbudget.EdgeWorkspaceKey)
++	}
++}
+diff --git a/pkg/proxy/httputil/proxy.go b/pkg/proxy/httputil/proxy.go
+index 75df8d6..3024b19 100644
+--- a/pkg/proxy/httputil/proxy.go
++++ b/pkg/proxy/httputil/proxy.go
+@@ -15,6 +15,7 @@ import (
+ 
+ 	"github.com/rs/zerolog"
+ 	"github.com/rs/zerolog/log"
++	"github.com/traefik/traefik/v3/pkg/codecbudget"
+ 	"github.com/traefik/traefik/v3/pkg/observability/logs"
+ 	"golang.org/x/net/http/httpguts"
+ )
+@@ -68,7 +69,12 @@ func buildSingleHostProxy(target *url.URL, passHostHeader bool, preservePath boo
+ 		ModifyResponse: func(res *http.Response) error { learnHints(res); return markEncoded(res) },
+ 	}
+ 
+-	return newH2CUpgradeHandler(withEarlyHints(proxy))
++	next := newH2CUpgradeHandler(withEarlyHints(proxy))
++	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		// bex: what decodeEncoded takes of the codec budget and of its pace
++		// is the workspace's on a route with no compress middleware too.
++		next.ServeHTTP(rw, codecbudget.NameWorkspace(rw, req))
++	})
+ }
+ 
+ // edgeEncodedKey is the Header key under which the proxy marks an app's
+-- 
+2.43.0
+

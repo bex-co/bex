@@ -660,6 +660,13 @@
 # the app may have given one visitor alone it does not remember, where that edge
 # sends it to all. It holds 64 KiB a service and 32 MiB in all (w8-routine/m1006).
 #
+# traefik-patches/0031-middlewares-compress-proxy-httputil-pace-what-the-decoders-write.patch
+# has an answer the proxy decodes wait once its workspace, or the process, has
+# decoded more than its rate lets through: 256 MiB at once and 100 MiB a second
+# past them for a workspace, 512 MiB and 300 MiB a second in all. What the
+# client reads is the same. The proxy takes the workspace the edge plugin names
+# on a route with no compress middleware too.
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
