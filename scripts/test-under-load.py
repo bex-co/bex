@@ -449,9 +449,10 @@ class Tally:
         return path
 
 
-def read_go_events(stream, tally: Tally, pass_number: int, log, cut: threading.Event) -> None:
+def read_go_events(stream, tally: Tally, pass_number: int, log, cut: threading.Event, subtests: bool = True) -> None:
     """Count go test -json events: each top-level test's pass, fail or skip, with its output.
 
+    Go names a subtest PARENT/NAME. Without subtests a / is part of a top-level test's own name.
     Once the budget has cut the pass, a failure is the cut's doing and gets no verdict."""
     buffers: dict[tuple[str, str], collections.deque] = {}
     package_output: dict[str, collections.deque] = {}
@@ -480,7 +481,7 @@ def read_go_events(stream, tally: Tally, pass_number: int, log, cut: threading.E
                 text = (list(lines(build)) if build and build != package else []) + list(lines(package))
                 tally.count(f"{package} (package)", "fail", text, pass_number)
             continue
-        top = test.split("/", 1)[0]
+        top = test.split("/", 1)[0] if subtests else test
         key = (package, top)
         if action == "run" and test == top:
             buffers[key] = collections.deque(maxlen=OUTPUT_LINES)
@@ -559,7 +560,7 @@ def run_node(command: list[str], file: str, tally: Tally, number: int, deadline:
             yield json.dumps({"Action": "fail", "Package": file})
 
     with bounded(command, deadline, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=tally.env()) as (proc, cut):
-        read_go_events(events(proc), tally, number, sys.stderr, cut)
+        read_go_events(events(proc), tally, number, sys.stderr, cut, subtests=False)
     return not cut.is_set()
 
 

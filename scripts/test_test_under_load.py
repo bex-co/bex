@@ -336,6 +336,7 @@ class NodeRunTest(unittest.TestCase):
     FILES = {
         "a.test.mjs": """
             test("passes: a name with spaces", () => {});
+            test("session/load passes", () => {});
             test("needs a service", { skip: "none here" }, () => {});
             test("needs a fast machine", { timeout: 50 }, () => new Promise((done) => setTimeout(done, 300)));
             test("a parent", (t) => t.test("a child", () => { throw new Error("the child's reason"); }));
@@ -369,6 +370,7 @@ class NodeRunTest(unittest.TestCase):
         passed, failed, skipped = ({"runs": r, "fails": f, "skips": s} for r, f, s in ((2, 0, 0), (2, 2, 0), (0, 0, 2)))
         self.assertEqual(result["tests"], {
             "test/a.test.mjs passes: a name with spaces": passed,
+            "test/a.test.mjs session/load passes": passed,
             "test/a.test.mjs needs a service": skipped,
             "test/a.test.mjs needs a fast machine": failed,
             "test/a.test.mjs a parent": failed,
