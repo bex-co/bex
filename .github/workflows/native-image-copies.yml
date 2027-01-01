@@ -55,6 +55,8 @@ jobs:
     # Takes no file from a cache another job wrote (github-actions-validate.sh
     # check 18).
     cache-mode: none
+    outputs:
+      erlangs: ${{ steps.erlangs.outputs.rows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,23 +73,8 @@ jobs:
         env:
           IMAGE: ${{ inputs.image }}
         run: python3 scripts/lib/toolchain-freshness.py copies --publish ${IMAGE:+"$IMAGE"}
-
-  missing-erlangs:
-    needs: copy
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    outputs:
-      rows: ${{ steps.rows.outputs.rows }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: |
-            scripts
-            lego/operator/internal/build
-          persist-credentials: false
       - name: Name the Erlang releases bex has yet to compile
-        id: rows
+        id: erlangs
         env:
           IMAGE: ${{ inputs.image }}
         run: |
@@ -96,8 +83,8 @@ jobs:
           echo "rows=$rows" >> "$GITHUB_OUTPUT"
 
   erlang:
-    needs: missing-erlangs
-    if: github.ref == 'refs/heads/main' && needs.missing-erlangs.outputs.rows != '[]'
+    needs: copy
+    if: github.ref == 'refs/heads/main' && needs.copy.outputs.erlangs != '[]'
     name: erlang ${{ matrix.erlang.release }}
     permissions:
       contents: read
@@ -112,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        erlang: ${{ fromJSON(needs.missing-erlangs.outputs.rows) }}
+        erlang: ${{ fromJSON(needs.copy.outputs.erlangs) }}
     steps:
       # The base and the official image are several gigabytes unpacked.
       - name: free preinstalled toolchains
