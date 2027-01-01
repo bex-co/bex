@@ -77,15 +77,15 @@ func TestTheBytesOutOfARequestAreCountedExactly(t *testing.T) {
 	}
 	step("a miss, filled into the cache", e.do(http.MethodGet, "/small"), 3000, 0)
 	step("a cache hit", e.do(http.MethodGet, "/small"), 3000, 3000)
-	step("a ranged cache hit", e.do(http.MethodGet, "/small", "Range", "bytes=0-99"), 3000, 3100)
-	step("a streamed object", e.do(http.MethodGet, "/big"), 3000+len(big), 3100)
-	step("a ranged stream", e.do(http.MethodGet, "/big", "Range", "bytes=10-19"), 3010+len(big), 3100)
+	step("a ranged read of a cached object goes to the store", e.do(http.MethodGet, "/small", "Range", "bytes=0-99"), 3100, 3000)
+	step("a streamed object", e.do(http.MethodGet, "/big"), 3100+len(big), 3000)
+	step("a ranged stream", e.do(http.MethodGet, "/big", "Range", "bytes=10-19"), 3110+len(big), 3000)
 	etag := e.do(http.MethodGet, "/small").Header().Get("ETag") // another hit: +3000 cache
-	step("a 304", e.do(http.MethodGet, "/small", "If-None-Match", etag), 3000+len(big)+10, 6100)
-	step("a HEAD", e.do(http.MethodHead, "/big"), 3000+len(big)+10, 6100)
-	step("a 404", e.do(http.MethodGet, "/nope"), 3000+len(big)+10, 6100)
-	step("a 405", e.do(http.MethodPost, "/small"), 3000+len(big)+10, 6100)
-	step("a refused 416", e.do(http.MethodGet, "/big", "Range", "bytes=999999999-"), 3000+len(big)+10, 6100)
+	step("a 304", e.do(http.MethodGet, "/small", "If-None-Match", etag), 3100+len(big)+10, 6000)
+	step("a HEAD", e.do(http.MethodHead, "/big"), 3100+len(big)+10, 6000)
+	step("a 404", e.do(http.MethodGet, "/nope"), 3100+len(big)+10, 6000)
+	step("a 405", e.do(http.MethodPost, "/small"), 3100+len(big)+10, 6000)
+	step("a refused 416", e.do(http.MethodGet, "/big", "Range", "bytes=999999999-"), 3100+len(big)+10, 6000)
 
 	for result, want := range map[requestResult]float64{resultOK: 6, resultNotModified: 1, resultNotFound: 1, resultMethodNotAllowed: 1, resultRangeNotSatisfiable: 1} {
 		if e.requests(result) < want {

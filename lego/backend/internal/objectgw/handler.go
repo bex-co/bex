@@ -288,9 +288,23 @@ func preflight(w *countingWriter, r *http.Request, b Bucket, st *reqState) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// conditionalOrRanged reports whether the request asks for a validator or a
+// range to be judged. Such a request is never answered from the cache:
+// http.ServeContent judges weak and overlong tags, multi-ranges and If-Range
+// by its own rules, so a hit would answer differently from the miss that
+// forwards them to the store (ADR112 D4: the store's answers are relayed).
+func conditionalOrRanged(r *http.Request) bool {
+	for _, name := range []string{"Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range"} {
+		if r.Header.Get(name) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Handler) serveObject(w *countingWriter, r *http.Request, b Bucket, key, wasabiKey string, st *reqState) {
 	cacheKey := b.ID + "/" + key
-	if obj, ok := h.cache.get(cacheKey); ok {
+	if obj, ok := h.cache.get(cacheKey); ok && !conditionalOrRanged(r) {
 		st.origin = originCache
 		h.serveCached(w, r, b, obj)
 		return
@@ -355,10 +369,12 @@ func (h *Handler) serveObject(w *countingWriter, r *http.Request, b Bucket, key,
 }
 
 // cacheable reports whether the answer is a whole small object the cache may
-// hold: a plain GET (no Range, no condition) answered 200 and not over the
-// per-object bound.
+// hold: a plain GET (no Range, no condition, If-Range included) answered 200
+// and not over the per-object bound. A request the origin answered whole only
+// because a header was dropped (If-Range, an overlong tag list) is not plain,
+// and relaying the origin's answer is what it gets.
 func cacheable(r *http.Request, forwarded http.Header, resp *http.Response) bool {
-	return r.Method == http.MethodGet && len(forwarded) == 0 && resp.StatusCode == http.StatusOK &&
+	return r.Method == http.MethodGet && !conditionalOrRanged(r) && len(forwarded) == 0 && resp.StatusCode == http.StatusOK &&
 		resp.ContentLength >= 0 && resp.ContentLength <= CacheMaxObjectBytes
 }
 
@@ -392,9 +408,9 @@ func entityHeadersOf(in http.Header) http.Header {
 	return out
 }
 
-// serveCached answers from a whole object in memory. http.ServeContent
-// evaluates Range, If-Range and the four conditional headers and answers HEAD,
-// so a hit and a miss differ only in where the bytes came from.
+// serveCached answers a plain read from a whole object in memory (a
+// conditional or ranged request never reaches it: see conditionalOrRanged).
+// http.ServeContent answers HEAD as GET without a body.
 func (h *Handler) serveCached(w *countingWriter, r *http.Request, b Bucket, obj *cachedObject) {
 	hdr := w.Header()
 	for name, values := range obj.header {

@@ -143,7 +143,12 @@ func (rq *request) getObject() *Error {
 		return e
 	}
 	opts := conditionsFrom(rq.r.Header, "")
-	opts.Range = rq.r.Header.Get("Range")
+	// If-Range is not a condition the store takes, and a ranged answer for an
+	// object that changed would corrupt a resumed download, so a Range
+	// carrying If-Range serves the whole object, as the public gateway does.
+	if rq.r.Header.Get("If-Range") == "" {
+		opts.Range = rq.r.Header.Get("Range")
+	}
 	rd, open, err := rq.g.cfg.Service.OpenObjectWith(rq.ctx, rq.workspaceID, b, rq.objectKey, opts)
 	switch {
 	case errors.Is(err, objectstorage.ErrNotModified):

@@ -252,6 +252,28 @@ func TestARangeIsServedPartialAndOnePastTheEndIs416EvenWhereWasabiAnswers200(t *
 	}
 }
 
+// TestARangeWithIfRangeServesTheWholeObject: the store does not take
+// If-Range, and a ranged answer for an object that changed would corrupt a
+// resumed download, so a Range carrying If-Range serves the whole object, as
+// the public gateway does (objectgw.TestIfRangeServesTheWholeObject).
+func TestARangeWithIfRangeServesTheWholeObject(t *testing.T) {
+	p := newPGRig(t)
+	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)
+	p.bucket("bkt", objectstorage.Oregon)
+	data := payload(1000)
+	put, _ := p.do(p.signed(k, "PUT", "/bkt/o", bytes.NewReader(data), func(r *http.Request) { r.ContentLength = 1000 }))
+	etag := put.Header().Get("ETag")
+	for name, ifRange := range map[string]string{"any validator": `"anything"`, "the object's own": etag} {
+		rec, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, func(r *http.Request) {
+			r.Header.Set("Range", "bytes=0-9")
+			r.Header.Set("If-Range", ifRange)
+		}))
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), data) {
+			t.Errorf("%s: Range with If-Range = %d with %d bytes, want 200 with the whole object", name, rec.Code, rec.Body.Len())
+		}
+	}
+}
+
 func TestConditionalReadsAnswer304And412AsS3Does(t *testing.T) {
 	p := newPGRig(t)
 	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)

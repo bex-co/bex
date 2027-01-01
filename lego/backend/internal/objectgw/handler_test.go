@@ -139,9 +139,9 @@ func TestIfRangeServesTheWholeObject(t *testing.T) {
 	}
 }
 
-// TestConditionalRequests: a validator the visitor holds is checked, by Wasabi
-// for what is not cached and by the gateway for what is, and answers 304 or 412
-// with no body either way.
+// TestConditionalRequests: a validator the visitor holds is checked by Wasabi
+// either way (a conditional request is never answered from the cache) and
+// answers 304 or 412 with no body either way.
 func TestConditionalRequests(t *testing.T) {
 	for name, size := range map[string]int{"cached": 2000, "streamed": CacheMaxObjectBytes + 2000} {
 		t.Run(name, func(t *testing.T) {
@@ -177,6 +177,44 @@ func TestConditionalRequests(t *testing.T) {
 				}
 				if c.want == 304 && (rec.Body.Len() != 0 || rec.Header().Get("ETag") != etag) {
 					t.Errorf("%s: a 304 carries no body and keeps the ETag: %q %v", c.name, rec.Body, rec.Header())
+				}
+			}
+		})
+	}
+}
+
+// TestConditionalAnswersDoNotDependOnTheCache: a conditional or ranged read
+// answers as the store answers it, cached or not. The cache holds a whole
+// object for plain reads; judging a conditional request on a hit (as
+// http.ServeContent does) answers weak tags, multi-ranges and a matching
+// If-Range differently from the miss that forwards them to the store.
+func TestConditionalAnswersDoNotDependOnTheCache(t *testing.T) {
+	for name, size := range map[string]int{"cached": 2000, "streamed": CacheMaxObjectBytes + 2000} {
+		t.Run(name, func(t *testing.T) {
+			e := newGW(t)
+			e.put("o", randomBytes(t, size), objectstorage.ObjectHeaders{})
+			etag := e.do(http.MethodGet, "/o").Header().Get("ETag")
+			if etag == "" {
+				t.Fatal("no ETag on the first read")
+			}
+			if name == "cached" {
+				e.do(http.MethodGet, "/o") // make the next ones hits
+			}
+			longList := strings.Repeat(`"pad",`, 90) + etag // past the forwarded-header bound, etag last
+			for _, c := range []struct {
+				name    string
+				headers []string
+				want    int
+			}{
+				{"weak If-None-Match", []string{"If-None-Match", "W/" + etag}, http.StatusOK},
+				{"Range with matching If-Range", []string{"Range", "bytes=0-9", "If-Range", etag}, http.StatusOK},
+				{"multi-range", []string{"Range", "bytes=0-9,20-29"}, http.StatusOK},
+				{"overlong If-None-Match list", []string{"If-None-Match", longList}, http.StatusOK},
+				{"If-Match matches and If-Unmodified-Since fails", []string{"If-Match", etag, "If-Unmodified-Since", "Mon, 02 Jan 2006 15:04:05 GMT"}, http.StatusOK},
+			} {
+				rec := e.do(http.MethodGet, "/o", c.headers...)
+				if rec.Code != c.want || rec.Body.Len() != size {
+					t.Errorf("%s: %d with %d bytes, want %d with the whole object", c.name, rec.Code, rec.Body.Len(), c.want)
 				}
 			}
 		})
