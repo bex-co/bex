@@ -342,7 +342,7 @@ export const InlineMentionEditor = forwardRef<
           const lines = text
             .split(/\r\n?|\n/)
             .map((line) =>
-              schema.node("paragraph", null, line ? schema.text(line) : null),
+              schema.node("paragraph", null, line ? schema.text(line) : []),
             );
           const slice = new Slice(Fragment.from(lines), 1, 1);
           view.dispatch(tr.replaceSelection(slice).scrollIntoView());
