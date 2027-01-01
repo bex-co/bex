@@ -509,7 +509,7 @@ func TestRequestDuringAWakeOnAnotherReplicaJoinsIt(t *testing.T) {
 			}
 
 			// Replica B has no memory of that wake; it reads the App afresh.
-			cacheB := newHostCache(base, logr.Discard(), "")
+			cacheB := newHostCache(base, logr.Discard(), "onbex.co")
 			cacheB.refreshOnce(context.Background())
 			b := replica(cacheB)
 
@@ -606,6 +606,47 @@ func TestReadyAppBehindALaggingRouteIsServedAtOnce(t *testing.T) {
 	}
 	if n := cl.patches.Load(); n != 0 {
 		t.Errorf("serving a ready App patched %d objects, want none", n)
+	}
+}
+
+// w33/048: "After you disable your onrender.com subdomain, all requests to it
+// receive a 404 response. These requests do not reach your service"
+// (render.com/docs/custom-domains). Status still names the host here, as it
+// does until the rollout that the change starts has ended.
+func TestATurnedOffSubdomainNeverReachesTheService(t *testing.T) {
+	for _, phase := range []appv1alpha1.AppPhase{
+		appv1alpha1.PhaseRunning, appv1alpha1.PhaseDeploying, appv1alpha1.PhaseHibernated,
+	} {
+		t.Run(string(phase), func(t *testing.T) {
+			app, dep := sleepingApp()
+			app.Status.Phase = phase
+			app.Spec.SubdomainPolicy = appv1alpha1.SubdomainPolicyDisabled
+			cache, base := primedHostCache(t, app, dep)
+			cl := &countingClient{Client: base}
+			h := newHolder(cl)
+			h.bound, h.pollInterval = 200*time.Millisecond, 10*time.Millisecond
+			h.ready = func(context.Context, *appv1alpha1.App) bool { return true }
+			h.target = func(context.Context, *appv1alpha1.App) *url.URL {
+				t.Error("the request was sent on to the service")
+				return nil
+			}
+			handler := newHoldingHandler(cl, cache, logr.Discard(), h)
+
+			for _, accept := range []string{"application/json", "text/html"} {
+				req := httptest.NewRequest(http.MethodGet, "https://sleeping.onbex.co/", nil)
+				req.Header.Set("Accept", accept)
+				rr := httptest.NewRecorder()
+				handler.ServeHTTP(rr, req)
+				if tag := rr.Header().Get(routingHeader); rr.Code != http.StatusNotFound ||
+					tag != routingNoServer || rr.Body.String() != unknownHostText {
+					t.Errorf("Accept %s: response = %d tagged %q %q, want the %s 404",
+						accept, rr.Code, tag, rr.Body.String(), routingNoServer)
+				}
+			}
+			if n := cl.patches.Load(); n != 0 {
+				t.Errorf("requests to a turned-off subdomain patched %d objects, want none", n)
+			}
+		})
 	}
 }
 

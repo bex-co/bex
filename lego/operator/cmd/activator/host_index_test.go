@@ -79,15 +79,32 @@ func TestHostIndexSpecClaimBeatsStaleStatus(t *testing.T) {
 	}
 }
 
-// Status still routes a host nobody's spec claims (the platform host of an App
-// whose first status write is pending, a host just dropped from a Running App):
-// the preference is only for spec claims.
-func TestHostIndexKeepsStatusOnlyHost(t *testing.T) {
-	app := indexApp("only", time.Hour,
-		appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService},
-		appv1alpha1.AppStatus{URL: "https://status-only.example.com"})
-	if got := hostIndex([]appv1alpha1.App{app}, "onbex.co")["status-only.example.com"]; got == nil || got.Name != "only" {
-		t.Fatalf("status-only host resolves to %s, want only", appName(got))
+// w33/048: status can name an App's hosts as of its last finished rollout. A
+// host the spec has since dropped, the platform's or a custom one, resolves to
+// no App, and every host the spec keeps still resolves to the App.
+func TestHostIndexDropsAHostWithItsSpecClaim(t *testing.T) {
+	app := indexApp("web", time.Hour,
+		appv1alpha1.AppSpec{
+			Type: appv1alpha1.TypeWebService, Expose: true, SubdomainPolicy: appv1alpha1.SubdomainPolicyDisabled,
+			Hosts: []string{"kept.example.com", "*.wild.example.com"},
+		},
+		appv1alpha1.AppStatus{
+			URL:  "https://web.onbex.co",
+			URLs: []string{"https://web.onbex.co", "https://kept.example.com", "https://dropped.example.com"},
+		})
+	for host, want := range map[string]string{
+		"web.onbex.co":        "no App",
+		"dropped.example.com": "no App",
+		"kept.example.com":    "web",
+		"*.wild.example.com":  "web",
+	} {
+		if got := appName(hostIndex([]appv1alpha1.App{app}, "onbex.co")[host]); got != want {
+			t.Errorf("%s resolves to %s, want %s", host, got, want)
+		}
+	}
+	app.Spec.SubdomainPolicy = appv1alpha1.SubdomainPolicyEnabled
+	if got := appName(hostIndex([]appv1alpha1.App{app}, "onbex.co")["web.onbex.co"]); got != "web" {
+		t.Errorf("web.onbex.co resolves to %s once its subdomain is on again, want web", got)
 	}
 }
 

@@ -27,7 +27,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -757,10 +756,14 @@ func validateCustomPageURL(rawURI string, app *appv1alpha1.App, platformHost fun
 	return u, nil
 }
 
-// appHosts is every host the App names, in its spec or its status.
+// appHosts is every host the App names, in its spec or in its status, which may
+// still hold one that the spec has since dropped.
 func appHosts(app *appv1alpha1.App) map[string]struct{} {
 	hosts := specHosts(app, "")
-	maps.Copy(hosts, statusHosts(app))
+	addHost(hosts, app.Status.URL)
+	for _, value := range app.Status.URLs {
+		addHost(hosts, value)
+	}
 	return hosts
 }
 
@@ -776,17 +779,6 @@ func specHosts(app *appv1alpha1.App, baseDomain string) map[string]struct{} {
 		for _, host := range app.Spec.EffectiveHosts(app.Name, baseDomain) {
 			hosts[requestHost(host)] = struct{}{}
 		}
-	}
-	return hosts
-}
-
-// statusHosts are the hosts the operator last recorded for the App: what it
-// served at its last Running pass, which a spec edit may have since dropped.
-func statusHosts(app *appv1alpha1.App) map[string]struct{} {
-	hosts := make(map[string]struct{})
-	addHost(hosts, app.Status.URL)
-	for _, value := range app.Status.URLs {
-		addHost(hosts, value)
 	}
 	return hosts
 }
@@ -843,13 +835,13 @@ func (h *hostCache) refreshOnce(ctx context.Context) {
 	h.mu.Unlock()
 }
 
-// hostIndex maps each host to the App that serves it. A host an App's spec
-// claims beats one only its status records: a spec edit made while the App is
-// parked changes the spec at once and status only at its next Running pass, so
-// a stale status host must never take a host from the App that now claims it
-// (w21/m394 t011, R25-01). Within a tier the oldest App wins, then the lowest
-// namespace/name, so a host two Apps claim resolves the same way on every
-// rebuild whatever order the informer cache lists them in.
+// hostIndex maps each host to the App whose spec claims it, by the rule the
+// operator writes routes with (EffectiveHosts). Status routes nothing: it may
+// follow the spec only once a rollout ends, so a host only status names is one
+// its owner has turned off, which Render answers 404 and never sends to the
+// service (w33/048). The oldest App wins, then the lowest namespace/name, so a
+// host two Apps claim resolves the same way on every rebuild whatever order the
+// informer cache lists them in.
 func hostIndex(items []appv1alpha1.App, baseDomain string) map[string]*appv1alpha1.App {
 	apps := make([]*appv1alpha1.App, 0, len(items))
 	for i := range items {
@@ -868,18 +860,12 @@ func hostIndex(items []appv1alpha1.App, baseDomain string) map[string]*appv1alph
 		)
 	})
 	next := make(map[string]*appv1alpha1.App, len(apps))
-	claim := func(hosts map[string]struct{}, app *appv1alpha1.App) {
-		for host := range hosts {
+	for _, app := range apps {
+		for host := range specHosts(app, baseDomain) {
 			if _, taken := next[host]; !taken {
 				next[host] = app
 			}
 		}
-	}
-	for _, app := range apps {
-		claim(specHosts(app, baseDomain), app)
-	}
-	for _, app := range apps {
-		claim(statusHosts(app), app)
 	}
 	return next
 }

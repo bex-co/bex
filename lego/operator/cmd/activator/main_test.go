@@ -54,6 +54,7 @@ func maintenanceApp(uri string) *appv1alpha1.App {
 	return &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "bex-system"},
 		Spec: appv1alpha1.AppSpec{
+			Expose:          true,
 			MaintenanceMode: &appv1alpha1.MaintenanceModeSpec{Enabled: true, URI: uri},
 			Hosts:           []string{"custom.example.com"},
 		},
@@ -143,6 +144,7 @@ func TestWakeHandlerNegotiatesContentAndAlwaysWakes(t *testing.T) {
 			zero := int32(0)
 			app := &appv1alpha1.App{
 				ObjectMeta: metav1.ObjectMeta{Name: "sleeping", Namespace: "bex-system"},
+				Spec:       appv1alpha1.AppSpec{Expose: true},
 				Status: appv1alpha1.AppStatus{
 					URL:            "https://sleeping.onbex.co",
 					Phase:          appv1alpha1.PhaseHibernated,
@@ -511,7 +513,7 @@ func TestMaintenanceURLRejectsOtherAppHosts(t *testing.T) {
 	appA := maintenanceApp("")
 	appB := &appv1alpha1.App{ // another workspace's namespace
 		ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: "tenant-b"},
-		Spec:       appv1alpha1.AppSpec{Hosts: []string{"b.example.com"}},
+		Spec:       appv1alpha1.AppSpec{Expose: true, Hosts: []string{"b.example.com"}},
 		Status:     appv1alpha1.AppStatus{URL: "https://other.onbex.co", ActiveRevision: "rev-1"},
 	}
 	cache, _ := primedHostCache(t, appA, appB)
@@ -543,7 +545,7 @@ func TestMaintenanceURLRejectsOtherAppHosts(t *testing.T) {
 	}
 }
 
-func TestHostCacheCoversSpecAndStatusHosts(t *testing.T) {
+func TestHostCacheCoversEverySpecHost(t *testing.T) {
 	app := maintenanceApp("")
 	app.Spec.Host = "legacy.example.com"
 	cache, _ := primedHostCache(t, app)
@@ -566,7 +568,7 @@ func sleepingApp() (*appv1alpha1.App, *appsv1.Deployment) {
 	zero := int32(0)
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "sleeping", Namespace: "bex-system"},
-		Spec:       appv1alpha1.AppSpec{Hosts: []string{"a.onbex.co", "b.onbex.co"}},
+		Spec:       appv1alpha1.AppSpec{Expose: true, Hosts: []string{"a.onbex.co", "b.onbex.co"}},
 		Status: appv1alpha1.AppStatus{
 			URL:            "https://sleeping.onbex.co",
 			URLs:           []string{"https://sleeping.onbex.co", "https://a.onbex.co", "https://b.onbex.co"},
@@ -699,7 +701,7 @@ func TestWakeCoalescesConcurrentRequestsIntoOnePatch(t *testing.T) {
 func primedHostCache(t *testing.T, objs ...client.Object) (*hostCache, client.Client) {
 	t.Helper()
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
-	cache := newHostCache(cl, logr.Discard(), "")
+	cache := newHostCache(cl, logr.Discard(), "onbex.co")
 	cache.refreshOnce(context.Background())
 	return cache, cl
 }
@@ -894,7 +896,7 @@ func suspendedApp() (*appv1alpha1.App, *appsv1.Deployment) {
 	zero := int32(0)
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "suspended", Namespace: "bex-system"},
-		Spec:       appv1alpha1.AppSpec{Suspended: true},
+		Spec:       appv1alpha1.AppSpec{Expose: true, Suspended: true},
 		Status:     appv1alpha1.AppStatus{URL: "https://suspended.onbex.co"},
 	}
 	dep := &appsv1.Deployment{
@@ -1014,7 +1016,7 @@ func TestSuspendedHandlerServesRendersHTMLAndNeverWakes(t *testing.T) {
 func TestSuspendedStaticSiteGetsTheSuspendedResponse(t *testing.T) {
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "site", Namespace: "bex-system"},
-		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Suspended: true},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Expose: true, Suspended: true},
 		Status:     appv1alpha1.AppStatus{URL: "https://site.onbex.co"},
 	}
 	cache, base := primedHostCache(t, app)
@@ -1104,7 +1106,7 @@ var healthPaths = []string{"/healthz", "/healthz?qa=r52", "/health%7a", "/health
 func TestHealthPathsFollowTheSuspendedContract(t *testing.T) {
 	static := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "site", Namespace: "bex-system"},
-		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Suspended: true},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Expose: true, Suspended: true},
 		Status:     appv1alpha1.AppStatus{URL: "https://site.onbex.co"},
 	}
 	web, dep := suspendedApp()
@@ -1271,6 +1273,7 @@ func TestAwakeUnreadyServiceAnswersNoDeploy(t *testing.T) {
 	one := int32(1)
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "sleeping", Namespace: "bex-system"},
+		Spec:       appv1alpha1.AppSpec{Expose: true},
 		Status: appv1alpha1.AppStatus{
 			URL: "https://sleeping.onbex.co", Phase: appv1alpha1.PhaseDeploying, ActiveRevision: "rev-1",
 		},
@@ -1330,6 +1333,7 @@ func TestFailedFirstReleaseIsNeverWoken(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			app := &appv1alpha1.App{
 				ObjectMeta: metav1.ObjectMeta{Name: "failed", Namespace: "bex-system"},
+				Spec:       appv1alpha1.AppSpec{Expose: true},
 				Status: appv1alpha1.AppStatus{
 					URL: "https://failed.onbex.co", Phase: tc.phase, ActiveRevision: tc.active,
 				},
