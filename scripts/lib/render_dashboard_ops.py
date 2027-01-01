@@ -1208,8 +1208,10 @@ class UrlInventory:
 
     def report(self, source: str, module: Module, start: int, reason: str) -> None:
         end = min(_expression_end(module.src, start), start + 80)
+        # One line, as the notice that prints it is.
+        expression = " ".join(module.src[start:end].split())
         self.unresolved.append(
-            {"source": source, "family": family(module.name), "expression": module.src[start:end], "missing": reason}
+            {"source": source, "family": family(module.name), "expression": expression, "missing": reason}
         )
 
     def builders(self) -> None:

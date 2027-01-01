@@ -379,6 +379,11 @@ unread() { python3 -I -c 'import json,sys; print([(u["source"], u["expression"],
 check "a local route path is reported by name, never dropped" 0 "[('route', 't', 'the local variable t')]" unread
 check "an unread route path is a notice that does not fail the check" 0 \
   "::notice title=Render dashboard URL not read::route in index: t (the local variable t)" run "$page" "$ledger"
+check "an unread route path that spans lines is one notice line" 0 \
+  "::notice title=Render dashboard URL not read::route in index: t( 1, 2) (t); \`list\` prints every one" \
+  run "$(bundle_with unread-lines assets/index-Ent1y-_A.js 's#{path:t,element:null}#{path:t(\
+1,\
+  2),element:null}#')" "$ledger"
 
 # The URL drift the job exists for.
 check "a new URL fails and is named" 1 "no row: URL /brand-new-page (from builder in urls)" \

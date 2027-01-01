@@ -585,6 +585,76 @@ class ChangedTemplateValuesRunTest(unittest.TestCase):
             self.assertRegex(committed.stem, weekly.REPO_NAME_RE)
 
 
+class PlainTextTest(unittest.TestCase):
+    """Text a template's repository chose stays one line of plain text in the log and in an issue."""
+
+    def assert_code_spans(self, body: str, labels: tuple[str, ...]) -> None:
+        """Each labelled line of `body` is the label and one code span, and nothing after it."""
+        for label in labels:
+            lines = [line for line in body.splitlines() if line.startswith(label)]
+            self.assertEqual(len(lines), 1, f"{label!r} in {body!r}")
+            self.assertRegex(lines[0], "^" + re.escape(label) + r"`[^`]+`( \(exit `\d+`\))?$")
+
+    def test_plain_text_is_one_short_line_with_no_markup(self) -> None:
+        self.assertEqual(weekly.plain_text("api:SECRET_KEY"), "api:SECRET_KEY")
+        self.assertEqual(weekly.plain_text(" a\r\n\tb\u2028c `d` ##[e] #\n#[f] "), "a b c 'd' ## [e] # #[f]")
+        self.assertEqual(weekly.plain_text("x" * 120), "x" * 120)
+        self.assertEqual(weekly.plain_text("x" * 121), "x" * 119 + "…")
+
+    def test_manifest_names_and_reasons_give_one_line_each(self) -> None:
+        manifest = json.dumps(
+            {
+                "services": [
+                    {
+                        "type": "web",
+                        "name": "web`\n\nb",
+                        "envVars": [{"key": "A`\nB", "sync": False}, {"key": "K" * 500, "sync": False}],
+                    }
+                ]
+            }
+        )
+        ok, _, missing = weekly.is_eligible_changed_manifest(manifest)
+        self.assertFalse(ok)
+        self.assertEqual(missing[0], "web' b:A' B")
+        self.assertEqual(len(missing), 2)
+        self.assertEqual(len(missing[1]), 120)
+
+        gh = FakeGH()
+        for _ in range(2):  # the issue, then the comment
+            weekly.reconcile_values_issue("t", missing, "2b53f15d5bfa", "", "bex-co/bex", gh, retry_delay=0)
+        for body in (gh.issues[0]["body"], gh.comments[1][0]):
+            entries = [line for line in body.splitlines() if line.startswith("- `")]
+            self.assertEqual(entries, [f"- `{entry}`" for entry in missing])
+
+        # PyYAML's message spans lines and quotes the file.
+        ok, reason, missing = weekly.is_eligible_changed_manifest("a: `b\n")
+        self.assertEqual((ok, missing), (False, []))
+        self.assertRegex(reason, r"^unparseable YAML \([^\n`]+$")
+        self.assertLessEqual(len(reason), 120)
+
+    def test_result_stage_and_cleanup_lines_stay_in_their_code_spans(self) -> None:
+        gh = FakeGH()
+        failed = weekly.parse_run_output(
+            "t", "fixed", 1, "t failed check` web: answered `x` ##[y]\ncleanup: ok, `z`\n"
+        )
+        for _ in range(2):  # the issue, then the comment
+            weekly.reconcile_issue(failed, "fail", "2b53f15d5bfa", "", "bex-co/bex", gh, retry_delay=0)
+        passed = weekly.parse_run_output("t", "fixed", 0, "t live - `x` up\ncleanup: ok\n")
+        weekly.reconcile_issue(passed, "pass", "2b53f15d5bfa", "", "bex-co/bex", gh, retry_delay=0)
+
+        opened, (commented, closed) = gh.issues[0]["body"], gh.comments[1]
+        for body in (opened, commented):
+            self.assert_code_spans(body, ("- **Result:** ", "- **Stage:** ", "- **Cleanup:** "))
+            self.assertNotIn("##[", body)
+        self.assert_code_spans(closed, ("- **Result:** ",))
+
+    def test_cleanup_line_keeps_every_id_to_delete_by_hand(self) -> None:
+        ids = [f"srv-{i:020d}" for i in range(40)]
+        line = f"cleanup: LEFT {' '.join(ids)} — delete by hand"
+        res = weekly.parse_run_output("t", "fixed", 3, f"t failed deploy timed out\n{line}\n")
+        self.assertEqual(res.cleanup_line, line)
+
+
 class EndToEndWeeklyRunnerTest(unittest.TestCase):
     def test_skip_does_not_fail_job_and_pin_is_resolved(self) -> None:
         gh = FakeGH()

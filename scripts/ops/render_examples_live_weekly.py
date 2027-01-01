@@ -70,6 +70,10 @@ REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 VALUE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 VALUE_SKIP_LINE_RE = re.compile(r"^[ \t\n\r\f\v]*(#|$)")
 MAX_CREATES_PER_RUN = 11
+# The longest name or reason from a template's manifest, and the longest line of a live run, that
+# is printed or put in an issue. A clean-up line lists every id left to delete by hand.
+NAME_LIMIT = 120
+LINE_LIMIT = 2000
 
 # Skip patterns against the redacted result detail from scripts/ops/render-examples-live.sh.
 FREE_POSTGRES_SKIP_PATTERNS = (
@@ -108,6 +112,12 @@ class RunResult:
     detail: str
     result_line: str
     cleanup_line: str
+
+
+def plain_text(text: str, limit: int = NAME_LIMIT) -> str:
+    """`text` as one line that holds inside a Markdown code span and is no workflow command."""
+    line = " ".join(text.split()).replace("`", "'").replace("##[", "## [")
+    return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
 def issue_title(template: str) -> str:
@@ -229,12 +239,13 @@ def is_eligible_changed_manifest(
     a `<service>:<KEY>=` line in the template's values file. `missing` names
     each `<service>:<KEY>` with no line, and each malformed line of the file,
     which scripts/ops/render-examples-live.sh would refuse; it is empty when the
-    template is admitted or excluded for another reason.
+    template is admitted or excluded for another reason. The reason and each entry
+    are plain_text.
     """
     try:
         doc = yaml.safe_load(yaml_text)
     except yaml.YAMLError as exc:
-        return False, f"unparseable YAML ({exc})", []
+        return False, plain_text(f"unparseable YAML ({exc})"), []
     if not isinstance(doc, dict):
         return False, "manifest root is not a mapping", []
     if _previews_enabled_in_obj(doc):
@@ -251,7 +262,7 @@ def is_eligible_changed_manifest(
                 if pair not in asked:
                     asked.append(pair)
     given, malformed = read_value_keys(values) if values is not None else (set(), [])
-    missing = [f"{service}:{key}" for service, key in asked if (service, key) not in given]
+    missing = [plain_text(f"{service}:{key}") for service, key in asked if (service, key) not in given]
     missing.extend(f"line {n} (not <service>:<KEY>=<value>)" for n in malformed)
     if missing:
         return False, "asks for values (sync: false) its values file has no line for", missing
@@ -344,7 +355,7 @@ def discover_changed_templates(
 
 
 def parse_run_output(template: str, source: str, returncode: int, stdout: str) -> RunResult:
-    """Parse `<repo> <outcome> <stage> <detail>` and `cleanup:` from render-examples-live.sh."""
+    """Parse `<repo> <outcome> <stage> <detail>` and `cleanup:` from render-examples-live.sh, as plain_text."""
     result_line = ""
     cleanup_line = ""
     outcome = "error"
@@ -353,7 +364,7 @@ def parse_run_output(template: str, source: str, returncode: int, stdout: str) -
 
     prefix = f"{template} "
     for raw in stdout.splitlines():
-        line = raw.strip()
+        line = plain_text(raw, LINE_LIMIT)
         if not line:
             continue
         if not result_line and line.startswith(prefix):
