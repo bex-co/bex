@@ -36,7 +36,7 @@ Total: **8 tasks, about 4h40m**.
   - The `image_pull_failed` fact drops the condition's message (`lego/backend/internal/store/reconciler.go:1740-1748`, `:1884-1891`), and every surface answers the constant `imagePullFailedMessage` "The image could not be pulled" (`lego/backend/internal/events/rest.go:273-275`, `:451`). The email has no detail line for it (`lego/backend/internal/notifications/alert_email_worker.go:270-271`, `:462-464`).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and AI-native operation: an agent reading the event or the webhook can act on the cause (fix the tag, rotate the credential, wait) without reading pod state.
 - **Expected outcome:** the event, the webhook and the email say what went wrong and what to do, in Render's terms, instead of one sentence for every failure.
-- **Why now:** Docker Hub throttling of bex's shared egress is real (w4/blocked/429), and today it reads exactly like a wrong tag in the event. w4/m671 reuses these causes for its availability check, so this goes first.
+- **Why now:** Docker Hub throttling of bex's shared egress is real (w4/429), and today it reads exactly like a wrong tag in the event. w4/m671 reuses these causes for its availability check, so this goes first.
 - **Render parity:** included: REST, GraphQL, MCP, webhooks, the email and the dashboard Events feed all change.
 
 ## Record — 2026-11-26

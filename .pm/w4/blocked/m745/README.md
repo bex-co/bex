@@ -84,3 +84,6 @@ Walked on production pin `8bb04210715b`, as the QA user, from `origin/main`. Eac
 
 **Next:** a worker runs t006 steps 2 and 4 with that login (or records the user's report), then closes t011. `/unblock w4`.
 
+## 决定 2026-12-31（用户，`/unblock w4` D8）
+
+用户选择暂时不提供 Cursor 登录，t006 和 t011 继续停放，原 gate 不变。客户仍可按文档手动安装。用户主动提起之前，不用再问。
