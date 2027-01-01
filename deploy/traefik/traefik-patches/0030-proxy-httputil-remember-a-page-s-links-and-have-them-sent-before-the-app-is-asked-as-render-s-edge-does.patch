@@ -1,0 +1,879 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Thu, 31 Dec 2026 23:51:14 -0800
+Subject: [PATCH] proxy/httputil: remember a page's links and have them sent
+ before the app is asked, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Render's edge, Cloudflare, sends a page's preload, preconnect and prefetch
+links in a 103 Early Hints over HTTP/2, from what the page's last answer
+named, so a browser fetches them while the app still works (bex
+w8-routine/m1006, docs/render-artifacts/edge-headers.md § Early Hints).
+
+On a route whose service bex's edge plugin names under "Edge Hints", the
+proxy now hands the links it holds for the request's host and path to the
+function patches/0057 gives an HTTP/2 GET and HEAD, and then asks the app.
+It learns them from the app's answer before any middleware reads it, and
+writes each as Render's edge does.
+
+That edge remembers any answer's links for every visitor, one to a request
+with a Cookie or an Authorization and one marked private among them, so a
+URL that is one visitor's own reaches the next. This proxy remembers a link
+only once the app has given it to a visitor it could not tell from others:
+one whose request held nothing but what browsers and the edge send of
+themselves, and, where the answer says it is for its one visitor, visitors
+of two networks. An answer to any other request keeps what the page, or the
+host's root, already sends, and adds nothing.
+
+Each service's pages are kept apart, 64 KiB of them at most, and 32 MiB in
+all; the page asked for longest ago goes first.
+---
+ pkg/proxy/httputil/earlyhints.go      | 404 ++++++++++++++++++++++++++
+ pkg/proxy/httputil/earlyhints_test.go | 404 ++++++++++++++++++++++++++
+ pkg/proxy/httputil/proxy.go           |   7 +-
+ 3 files changed, 812 insertions(+), 3 deletions(-)
+ create mode 100644 pkg/proxy/httputil/earlyhints.go
+ create mode 100644 pkg/proxy/httputil/earlyhints_test.go
+
+diff --git a/pkg/proxy/httputil/earlyhints.go b/pkg/proxy/httputil/earlyhints.go
+new file mode 100644
+index 00000000..b00046c0
+--- /dev/null
++++ b/pkg/proxy/httputil/earlyhints.go
+@@ -0,0 +1,404 @@
++package httputil
++
++import (
++	"container/list"
++	"context"
++	"hash/maphash"
++	"maps"
++	"net/http"
++	"net/netip"
++	"path"
++	"regexp"
++	"slices"
++	"strings"
++	"sync"
++)
++
++// bex: Render's edge, Cloudflare, remembers the links a page's last answer named
++// in its Link header and sends them in a 103 Early Hints before it asks the app
++// again, over HTTP/2 (bex w8-routine/m1006, docs/render-artifacts/edge-headers.md
++// § Early Hints). It remembers them from any visitor's answer. This proxy sends
++// a visitor only links the app gave someone it could not tell from others, so no
++// visitor reads a URL that was another's alone (hintMemory.learn).
++
++const (
++	// edgeHintsKey is the Header key under which bex's edge plugin names, on a
++	// route that leads to a tenant's service, the service whose pages have
++	// hints, before the proxy runs. As with edgeEncodedKey, no client or app can
++	// send the key, and Go's writers drop it.
++	edgeHintsKey = "Edge Hints"
++	// earlyHintsKey is the context key of the function Go's HTTP/2 server gives
++	// a GET or a HEAD to write a 103 Early Hints with (patches/0057,
++	// httpcommon.EdgeEarlyHintsKey).
++	earlyHintsKey = "Edge Early Hints"
++)
++
++// A hintVisit is a request for a page that may have hints.
++type hintVisit struct {
++	service string
++	page    hintPage
++	req     *http.Request
++}
++
++type hintVisitKey struct{}
++
++// A hintPage is what Cloudflare keys a page's hints by: its host and its path,
++// with no query.
++type hintPage struct{ host, path string }
++
++// hintExtensions are the extensions of a path Cloudflare keeps hints for.
++var hintExtensions = []string{"", ".html", ".htm", ".php"}
++
++// withEarlyHints has next, the proxy, send a page's hints before it asks the
++// app, and learn from the app's answer (learnHints).
++func withEarlyHints(next http.Handler) http.Handler {
++	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		service := rw.Header()[edgeHintsKey]
++		send, ok := req.Context().Value(earlyHintsKey).(func(string))
++		if !ok || len(service) == 0 || !slices.Contains(hintExtensions, path.Ext(req.URL.Path)) {
++			next.ServeHTTP(rw, req)
++			return
++		}
++		visit := &hintVisit{service[0], hintPage{strings.ToLower(req.Host), req.URL.EscapedPath()}, req}
++		if links := edgeHints.links(visit); len(links) > 0 {
++			send(strings.Join(links, ", "))
++		}
++		next.ServeHTTP(rw, req.WithContext(context.WithValue(req.Context(), hintVisitKey{}, visit)))
++	})
++}
++
++// learnHints has the edge remember the links of res, an app's answer.
++func learnHints(res *http.Response) {
++	if visit, ok := res.Request.Context().Value(hintVisitKey{}).(*hintVisit); ok {
++		edgeHints.learn(visit, res)
++	}
++}
++
++// How much the hints may take. A page's share is a fraction of its service's,
++// and a service's of the whole, so a visitor who asks for many paths drops only
++// that service's oldest pages.
++const (
++	maxHintField   = 16 << 10
++	maxHintLinks   = 256
++	maxPageHints   = 24 << 10
++	maxServiceHint = 64 << 10
++	maxHints       = 32 << 20
++	// hintOverhead stands for what a page takes beside its text.
++	hintOverhead = 512
++)
++
++// edgeHints is the process's: Traefik builds its proxies again on every change of
++// the routes.
++var edgeHints = newHintMemory()
++
++// A hintMemory holds the hints of every service's pages, each service's apart.
++type hintMemory struct {
++	seed maphash.Seed
++
++	mu       sync.Mutex
++	services map[string]*list.Element // of *serviceHints
++	recent   list.List                // the service asked for last first
++	size     int
++}
++
++type serviceHints struct {
++	name   string
++	pages  map[hintPage]*list.Element // of *pageHints
++	recent list.List                  // the page asked for last first
++	size   int
++}
++
++type pageHints struct {
++	page hintPage
++	// links are sent to anyone who asks for the page.
++	links []string
++	// unproven are hashes of the links that only an answer marked as one
++	// visitor's has named, and client is that visitor's network.
++	unproven []uint64
++	client   netip.Prefix
++}
++
++func (p *pageHints) size() int {
++	n := hintOverhead + len(p.page.host) + len(p.page.path) + 8*len(p.unproven)
++	for _, link := range p.links {
++		n += 16 + len(link)
++	}
++	return n
++}
++
++func newHintMemory() *hintMemory {
++	return &hintMemory{seed: maphash.MakeSeed(), services: map[string]*list.Element{}}
++}
++
++// links returns the links to send to the visitor of v.
++func (m *hintMemory) links(v *hintVisit) []string {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	if p := m.get(v.service, v.page); p != nil {
++		return p.links
++	}
++	return nil
++}
++
++// learn has m remember, in place of what it held for v's page, the links res, its
++// answer, names. Like Cloudflare it forgets them when a 200 names none. It forgets
++// them on a redirect or a refusal to a GET too, so a page that now asks for a
++// sign-in, or is gone, sends none.
++//
++// Cloudflare remembers every answer's links for everyone. Here one is remembered
++// when the app gave it to a visitor it could not tell from others:
++//
++//   - to a request that says nothing of its visitor (saysWhoAsks), unless the
++//     answer is marked as one visitor's own (isOneVisitors);
++//   - with that mark, which Rails puts on every page, once visitors of two
++//     networks have been given it so;
++//   - to any request, where the page, or the host's root, already sends it.
++//
++// The path is no exception: whoever asks for it with nothing else gets the same.
++func (m *hintMemory) learn(v *hintVisit, res *http.Response) {
++	var links []string
++	switch code := res.StatusCode; {
++	case code == http.StatusOK:
++		links = hintLinks(res.Header["Link"])
++	case v.req.Method != http.MethodGet, code < 300, code == http.StatusNotModified, code >= 500:
++		return
++	}
++	var known, marked bool
++	var client netip.Prefix
++	if len(links) > 0 {
++		client, marked = clientNetwork(v.req), isOneVisitors(res.Header)
++		// With no address nothing tells two visitors apart.
++		known = saysWhoAsks(v.req) || marked && !client.IsValid()
++	}
++
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	old := m.get(v.service, v.page)
++	if old == nil {
++		old = &pageHints{}
++	}
++	root := m.get(v.service, hintPage{v.page.host, "/"})
++	next := &pageHints{page: v.page}
++	for _, link := range links {
++		sum := maphash.String(m.seed, link)
++		switch {
++		case !known && !marked,
++			slices.Contains(old.links, link),
++			root != nil && slices.Contains(root.links, link),
++			!known && old.client != client && slices.Contains(old.unproven, sum):
++			next.links = append(next.links, link)
++		case !known:
++			next.unproven, next.client = append(next.unproven, sum), client
++		}
++	}
++	if known {
++		next.unproven, next.client = old.unproven, old.client
++	}
++	if next.client == old.client && slices.Equal(next.links, old.links) && slices.Equal(next.unproven, old.unproven) {
++		return
++	}
++	m.put(v.service, next)
++}
++
++// get returns what m holds of a page, as asked for just now, or nil.
++func (m *hintMemory) get(service string, page hintPage) *pageHints {
++	se, ok := m.services[service]
++	if !ok {
++		return nil
++	}
++	s := se.Value.(*serviceHints)
++	pe, ok := s.pages[page]
++	if !ok {
++		return nil
++	}
++	m.recent.MoveToFront(se)
++	s.recent.MoveToFront(pe)
++	return pe.Value.(*pageHints)
++}
++
++// put has m hold p for its page, or nothing when p holds nothing or too much, and
++// drops the pages asked for longest ago until all fits.
++func (m *hintMemory) put(service string, p *pageHints) {
++	se, ok := m.services[service]
++	if ok {
++		if pe, ok := se.Value.(*serviceHints).pages[p.page]; ok {
++			m.drop(se, pe)
++		}
++	}
++	size := p.size()
++	if len(p.links)+len(p.unproven) == 0 || size > maxPageHints {
++		return
++	}
++	if se, ok = m.services[service]; !ok {
++		se = m.recent.PushFront(&serviceHints{name: service, pages: map[hintPage]*list.Element{}})
++		m.services[service] = se
++	}
++	s := se.Value.(*serviceHints)
++	s.pages[p.page] = s.recent.PushFront(p)
++	s.size += size
++	m.size += size
++	for s.size > maxServiceHint {
++		m.drop(se, s.recent.Back())
++	}
++	for m.size > maxHints {
++		oldest := m.recent.Back()
++		m.drop(oldest, oldest.Value.(*serviceHints).recent.Back())
++	}
++}
++
++// drop forgets a page, and its service with its last one.
++func (m *hintMemory) drop(se, pe *list.Element) {
++	s := se.Value.(*serviceHints)
++	p := s.recent.Remove(pe).(*pageHints)
++	delete(s.pages, p.page)
++	size := p.size()
++	s.size -= size
++	m.size -= size
++	if len(s.pages) == 0 {
++		m.recent.Remove(se)
++		delete(m.services, s.name)
++	}
++}
++
++// plainFields are the fields a request may carry and still say nothing of who
++// asks: those a browser sends of itself, and those the edge sets on every one.
++// Any other may name its visitor, a Cookie and an Authorization first, an API's
++// key or an access proxy's user too.
++var plainFields = map[string]bool{
++	"Accept": true, "Accept-Encoding": true, "Accept-Language": true, "Cache-Control": true, "Dnt": true,
++	"Pragma": true, "Priority": true, "Range": true, "Save-Data": true, "Sec-Gpc": true, "Sec-Purpose": true,
++	"Upgrade-Insecure-Requests": true, "User-Agent": true,
++	// The edge's own.
++	"Cdn-Loop": true, "Cf-Connecting-Ip": true, "Cf-Ipcountry": true, "Cf-Ray": true, "Cf-Visitor": true,
++	"Rndr-Id": true, "True-Client-Ip": true, "X-Bex-Edge-Http2": true, "X-Bex-No-Accept-Encoding": true,
++	"X-Forwarded-For": true, "X-Forwarded-Host": true, "X-Forwarded-Port": true, "X-Forwarded-Proto": true,
++	"X-Forwarded-Server": true, "X-Real-Ip": true, "X-Request-Start": true,
++}
++
++// saysWhoAsks reports whether a request carries anything that may tell its
++// visitor from another: a query, a Referer that names a page, or a field that is
++// not one of plainFields.
++func saysWhoAsks(req *http.Request) bool {
++	if req.URL.RawQuery != "" {
++		return true
++	}
++	for name, values := range req.Header {
++		switch {
++		case plainFields[name], strings.HasPrefix(name, "Sec-Fetch-"), strings.HasPrefix(name, "Sec-Ch-"):
++		case name == "Referer" && len(values) == 1 && isSite(values[0]):
++		default:
++			return true
++		}
++	}
++	return false
++}
++
++// isSite reports whether a Referer names a site alone ("https://a.example/"), as
++// a browser writes another site's.
++func isSite(referer string) bool {
++	_, site, ok := strings.Cut(referer, "://")
++	return ok && strings.IndexAny(site, "/?#@") == len(site)-1
++}
++
++// isOneVisitors reports whether an answer says it is for its one visitor: it sets
++// a cookie, or keeps shared caches from storing it.
++func isOneVisitors(h http.Header) bool {
++	control := strings.ToLower(strings.Join(h["Cache-Control"], ","))
++	return len(h["Set-Cookie"]) > 0 || strings.Contains(control, "private") || strings.Contains(control, "no-store") ||
++		slices.Contains(h["Vary"], "*")
++}
++
++// clientNetwork is the network a request came from: the address the edge plugin
++// names, or the /64 of an IPv6 one, which a visitor moves about in.
++func clientNetwork(req *http.Request) netip.Prefix {
++	addr, err := netip.ParseAddr(req.Header.Get("True-Client-Ip"))
++	if err != nil {
++		return netip.Prefix{}
++	}
++	bits := 64
++	if addr = addr.Unmap(); addr.Is4() {
++		bits = 32
++	}
++	network, _ := addr.Prefix(bits)
++	return network
++}
++
++// hintLinks returns the links of an answer's Link fields that Render's edge puts
++// in a 103, each as it writes it (httpbin-1.onrender.com and
++// go-httpbin.onrender.com, 52 spellings, 2027-01-01): its target with no
++// fragment, then its parameters, the last of each name, by name and with no
++// quotes. It leaves out a link whose rel is not one of hintRels as written, and
++// one whose parameters hold a byte other than those of hintParams.
++func hintLinks(fields []string) (links []string) {
++	rest := strings.Join(fields, ", ")
++	if len(rest) > maxHintField {
++		return nil
++	}
++	for len(links) < maxHintLinks {
++		_, after, ok := strings.Cut(rest, "<")
++		if !ok {
++			break
++		}
++		target, after, ok := strings.Cut(after, ">")
++		if !ok {
++			break
++		}
++		// The next link starts at a comma a "<" follows.
++		params := after
++		rest = ""
++		for i := range len(after) {
++			if after[i] == ',' && strings.HasPrefix(strings.TrimLeft(after[i+1:], " "), "<") {
++				params, rest = after[:i], after[i+1:]
++				break
++			}
++		}
++		if link := hintLink(target, params); link != "" {
++			links = append(links, link)
++		}
++	}
++	return links
++}
++
++// hintRels are the relations of the links Render's edge puts in a 103.
++var hintRels = []string{"preconnect", "prefetch", "preload"}
++
++// hintTarget and hintParams match the targets and the parameters of the links
++// Render's edge passed on.
++var (
++	hintTarget = regexp.MustCompile(`^[ -~]+$`)
++	hintParams = regexp.MustCompile(`^[\w "&()+,./:;=-]*$`)
++)
++
++func hintLink(target, params string) string {
++	target, _, _ = strings.Cut(target, "#")
++	if !hintTarget.MatchString(target) || !hintParams.MatchString(params) {
++		return ""
++	}
++	before, params, _ := strings.Cut(params, ";")
++	if strings.TrimSpace(before) != "" {
++		return ""
++	}
++	byName := map[string]string{} // what follows the name, its "=" too
++	for param := range strings.SplitSeq(params, ";") {
++		name, value, valued := strings.Cut(param, "=")
++		if name = strings.TrimSpace(name); name == "" {
++			continue
++		}
++		byName[name] = ""
++		if valued {
++			value = strings.TrimSpace(value)
++			if len(value) > 1 && value[0] == '"' && value[len(value)-1] == '"' {
++				value = value[1 : len(value)-1]
++			}
++			byName[name] = "=" + value
++		}
++	}
++	if !slices.Contains(hintRels, strings.TrimPrefix(byName["rel"], "=")) {
++		return ""
++	}
++	link := "<" + target + ">"
++	for _, name := range slices.Sorted(maps.Keys(byName)) {
++		link += "; " + name + byName[name]
++	}
++	return link
++}
+diff --git a/pkg/proxy/httputil/earlyhints_test.go b/pkg/proxy/httputil/earlyhints_test.go
+new file mode 100644
+index 00000000..9b09357a
+--- /dev/null
++++ b/pkg/proxy/httputil/earlyhints_test.go
+@@ -0,0 +1,404 @@
++package httputil
++
++import (
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/http/httptrace"
++	"net/textproto"
++	"net/url"
++	"strconv"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// hintsEdge is a proxy to an app that answers with the status and the header
++// fields its request names, behind a handler that stands for bex's edge plugin:
++// it names the service and the visitor's address, which the request gives.
++type hintsEdge struct{ server *httptest.Server }
++
++func newHintsEdge(t *testing.T) hintsEdge {
++	t.Helper()
++	edgeHints = newHintMemory()
++	app := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		// In the one field the edge reads nothing from.
++		answer, err := url.ParseQuery(req.UserAgent())
++		if err != nil {
++			t.Errorf("user agent %q: %v", req.UserAgent(), err)
++		}
++		code := http.StatusOK
++		for name, values := range answer {
++			if name == "status" {
++				code, _ = strconv.Atoi(values[0])
++				continue
++			}
++			rw.Header()[name] = values
++		}
++		rw.WriteHeader(code)
++	}))
++	t.Cleanup(app.Close)
++	appURL, err := url.Parse(app.URL)
++	require.NoError(t, err)
++	proxy := buildSingleHostProxy(appURL, true, false, 0, http.DefaultTransport, newBufferPool())
++	server := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		if service := req.Header.Get("X-Service"); service != "none" {
++			rw.Header()[edgeHintsKey] = []string{service}
++		}
++		if req.Header.Get("True-Client-Ip") == "" {
++			req.Header.Set("True-Client-Ip", "203.0.113.1")
++		}
++		req.Header.Del("X-Service")
++		proxy.ServeHTTP(rw, req)
++	}))
++	server.EnableHTTP2 = true
++	server.StartTLS()
++	t.Cleanup(server.Close)
++	return hintsEdge{server}
++}
++
++// ask sends the edge a request for target ("GET /path", or a path alone, on
++// "a.test") whose answer carries the fields of answer, and returns the Link of
++// the 103 it read first, "" with none.
++func (e hintsEdge) ask(t *testing.T, target string, answer url.Values, header ...string) (hint string, res *http.Response) {
++	t.Helper()
++	method, path, ok := strings.Cut(target, " ")
++	if !ok {
++		method, path = http.MethodGet, target
++	}
++	req, err := http.NewRequest(method, e.server.URL+path, nil)
++	require.NoError(t, err)
++	req.Host = "a.test"
++	req.Header.Set("User-Agent", answer.Encode())
++	for i := 0; i < len(header); i += 2 {
++		if header[i] == "Host" {
++			req.Host = header[i+1]
++			continue
++		}
++		req.Header.Set(header[i], header[i+1])
++	}
++	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
++		Got1xxResponse: func(code int, h textproto.MIMEHeader) error {
++			assert.Equal(t, http.StatusEarlyHints, code)
++			assert.Len(t, h, 1, "the 103 carries other fields: %v", h)
++			assert.Len(t, h["Link"], 1)
++			hint = h.Get("Link")
++			return nil
++		},
++	}))
++	res, err = e.server.Client().Do(req)
++	require.NoError(t, err)
++	_, _ = io.Copy(io.Discard, res.Body)
++	require.NoError(t, res.Body.Close())
++	assert.Equal(t, hint != "", strings.HasSuffix(res.Header.Get("Server-Timing"), "earlyhints"), "the answer's Server-Timing reads %q after the hint %q", res.Header.Get("Server-Timing"), hint)
++	return hint, res
++}
++
++func linked(links ...string) url.Values { return url.Values{"Link": links} }
++
++const (
++	cssLink = "</a.css>; rel=preload; as=style"
++	cssHint = "</a.css>; as=style; rel=preload"
++	jsLink  = `</b.js>; rel="preload"; as="script"`
++	jsHint  = "</b.js>; as=script; rel=preload"
++)
++
++// A page's hints are those of its last answer, whatever the query it is asked
++// for with, as Render's edge sends them (docs/render-artifacts/edge-headers.md
++// § Early Hints).
++func TestEarlyHintsOfTheLastAnswer(t *testing.T) {
++	e := newHintsEdge(t)
++	for i, step := range []struct {
++		target string
++		answer url.Values
++		header []string
++		want   string
++	}{
++		{"/", linked(cssLink), nil, ""},
++		{"/", linked(cssLink), nil, cssHint},
++		{"/?a=1", linked(cssLink), nil, cssHint},
++		{"HEAD /", linked(cssLink), nil, cssHint},
++		{"/", linked(cssLink, "</next>; rel=next", jsLink), []string{"Cookie", "a=b"}, cssHint},
++		{"/", linked(cssLink, "</next>; rel=next", jsLink), nil, cssHint},
++		{"/", linked(cssLink + ", " + jsLink), []string{"Cookie", "a=b", "Authorization", "Basic YTpi"}, cssHint + ", " + jsHint},
++		// A POST reads none, and neither its answer nor a 304 or a 500 changes them.
++		{"POST /", nil, nil, ""},
++		{"/", url.Values{"status": {"304"}}, nil, cssHint + ", " + jsHint},
++		{"/", url.Values{"status": {"500"}}, nil, cssHint + ", " + jsHint},
++		{"HEAD /", url.Values{"status": {"405"}}, nil, cssHint + ", " + jsHint},
++		// An answer with no Link forgets them, as does a redirect or a refusal.
++		{"/", nil, nil, cssHint + ", " + jsHint},
++		{"/", linked(cssLink), nil, ""},
++		{"/", url.Values{"status": {"302"}}, nil, cssHint},
++		{"HEAD /", linked(cssLink), nil, ""},
++		{"/", url.Values{"status": {"401"}}, nil, cssHint},
++		{"/", url.Values{"status": {"404"}, "Link": {cssLink}}, nil, ""},
++		{"POST /", linked(cssLink), nil, ""},
++		{"/", nil, nil, ""},
++		// Only a path with no extension, or a page's.
++		{"/p.html", linked(cssLink), nil, ""},
++		{"/p.html", nil, nil, cssHint},
++		{"/p.json", linked(cssLink), nil, ""},
++		{"/p.json", linked(cssLink), nil, ""},
++	} {
++		got, _ := e.ask(t, step.target, step.answer, step.header...)
++		assert.Equal(t, step.want, got, "step %d, %s", i, step.target)
++	}
++}
++
++// Over HTTP/1.1 no page has hints, and none is learned.
++func TestEarlyHintsNotOverHTTP1(t *testing.T) {
++	e := newHintsEdge(t)
++	h2 := e.server.Client().Transport
++	h1 := h2.(*http.Transport).Clone()
++	h1.ForceAttemptHTTP2 = false
++	h1.TLSClientConfig.NextProtos = []string{"http/1.1"}
++	h1.Protocols = new(http.Protocols)
++	h1.Protocols.SetHTTP1(true)
++	t.Cleanup(h1.CloseIdleConnections)
++	for _, step := range []struct {
++		rt   http.RoundTripper
++		want string
++	}{{h1, ""}, {h1, ""}, {h2, ""}, {h1, ""}, {h2, cssHint}} {
++		e.server.Client().Transport = step.rt
++		got, res := e.ask(t, "/", linked(cssLink))
++		assert.Equal(t, step.want, got)
++		assert.Equal(t, step.rt == h2, res.ProtoMajor == 2)
++	}
++}
++
++// Nothing a service's pages name reaches another service, another host of the
++// same one, or a route the edge plugin does not mark.
++func TestEarlyHintsStayWithTheirHost(t *testing.T) {
++	e := newHintsEdge(t)
++	e.ask(t, "/", linked(cssLink), "X-Service", "one")
++	for _, other := range [][]string{
++		{"X-Service", "two"},
++		{"X-Service", "one", "Host", "b.test"},
++		{"X-Service", "none"},
++	} {
++		got, _ := e.ask(t, "/", nil, other...)
++		assert.Empty(t, got, "%v", other)
++	}
++	got, _ := e.ask(t, "/", linked(cssLink), "X-Service", "one", "Host", "A.test")
++	assert.Equal(t, cssHint, got)
++}
++
++// A link the app may have given one visitor alone reaches no other, where
++// Render's edge sends it to all: one named only in answers to a request that
++// says who asks, or in an answer that says it is one visitor's.
++func TestEarlyHintsShareNoVisitorsOwnLink(t *testing.T) {
++	const mine = "</mine-1.css>; rel=preload"
++	for _, who := range [][]string{
++		{"Cookie", "session=1"},
++		{"Authorization", "Bearer 1"},
++		{"X-Api-Key", "1"},
++		{"Cf-Access-Jwt-Assertion", "1"},
++		{"If-None-Match", `"1"`},
++		{"Referer", "https://a.test/share/1"},
++		{"Referer", "https://a.test/?share=1"},
++		{"Referer", "https://1@a.test/"},
++	} {
++		t.Run(who[0]+" "+who[1], func(t *testing.T) {
++			e := newHintsEdge(t)
++			for _, client := range []string{"203.0.113.1", "198.51.100.1"} {
++				e.ask(t, "/", linked(mine), append([]string{"True-Client-Ip", client}, who...)...)
++			}
++			got, _ := e.ask(t, "/", linked(cssLink))
++			assert.Empty(t, got)
++			// What anyone is given stays, and what only this visitor is does
++			// not join it.
++			got, _ = e.ask(t, "/", linked(mine, cssLink), who...)
++			assert.Equal(t, cssHint, got)
++			got, _ = e.ask(t, "/", nil)
++			assert.Equal(t, cssHint, got)
++		})
++	}
++	t.Run("a query", func(t *testing.T) {
++		e := newHintsEdge(t)
++		for range 2 {
++			got, _ := e.ask(t, "/?token=1", linked(mine))
++			assert.Empty(t, got)
++		}
++	})
++	for _, mark := range []url.Values{
++		{"Cache-Control": {"max-age=0, Private, must-revalidate"}},
++		{"Cache-Control": {"no-store"}},
++		{"Set-Cookie": {"session=1"}},
++		{"Vary": {"*"}},
++	} {
++		t.Run(mark.Encode(), func(t *testing.T) {
++			answer := func(links ...string) url.Values {
++				v := linked(links...)
++				for name := range mark {
++					v[name] = mark[name]
++				}
++				return v
++			}
++			e := newHintsEdge(t)
++			for i, step := range []struct {
++				client string
++				links  []string
++				want   string
++			}{
++				{"203.0.113.1", []string{mine, cssLink}, ""},
++				{"203.0.113.1", []string{mine, cssLink}, ""}, // the same visitor again
++				{"198.51.100.1", []string{"</mine-2.css>; rel=preload", cssLink}, ""},
++				{"203.0.113.1", []string{mine, cssLink}, cssHint},
++				{"2001:db8:1:2::1", []string{"</six.css>; rel=preload"}, cssHint},
++				{"2001:db8:1:2::2", []string{"</six.css>; rel=preload"}, ""}, // a /64 is one visitor
++				{"2001:db8:1:3::2", []string{"</six.css>; rel=preload"}, ""},
++				{"203.0.113.9", nil, "</six.css>; rel=preload"}, // two visitors were given it
++			} {
++				got, _ := e.ask(t, "/", answer(step.links...), "True-Client-Ip", step.client)
++				assert.Equal(t, step.want, got, "step %d", i)
++			}
++			// An answer to a visitor who says who asks, or whose address is
++			// unknown, proves nothing, and leaves what is to be proven.
++			e.ask(t, "/other", answer(mine), "True-Client-Ip", "203.0.113.1")
++			e.ask(t, "/other", answer(mine), "True-Client-Ip", "198.51.100.1", "Cookie", "session=1")
++			e.ask(t, "/other", answer(mine), "True-Client-Ip", "unknown")
++			got, _ := e.ask(t, "/other", answer(mine), "True-Client-Ip", "192.0.2.1")
++			assert.Empty(t, got)
++			got, _ = e.ask(t, "/other", nil)
++			assert.Equal(t, mine, got)
++		})
++	}
++}
++
++// A page only signed-in visitors are given still has the hints of the links the
++// host's root gives anyone.
++func TestEarlyHintsOfTheRootsLinks(t *testing.T) {
++	e := newHintsEdge(t)
++	cookie := []string{"Cookie", "session=1"}
++	e.ask(t, "/", linked(cssLink))
++	e.ask(t, "/inbox", linked(cssLink, "</mine.css>; rel=preload"), cookie...)
++	got, _ := e.ask(t, "/inbox", url.Values{"status": {"302"}})
++	assert.Equal(t, cssHint, got)
++	got, _ = e.ask(t, "/inbox", nil, cookie...)
++	assert.Empty(t, got)
++	e.ask(t, "/inbox", linked(cssLink), append(cookie, "Host", "b.test")...)
++	got, _ = e.ask(t, "/inbox", nil, "Host", "b.test")
++	assert.Empty(t, got, "another host's root")
++}
++
++// What a browser sends of itself says nothing of who asks.
++func TestEarlyHintsOfABrowsersFirstVisit(t *testing.T) {
++	e := newHintsEdge(t)
++	browser := []string{
++		"Accept", "text/html", "Accept-Encoding", "gzip, deflate, br, zstd", "Accept-Language", "de-DE,de;q=0.9",
++		"Cache-Control", "no-cache", "Dnt", "1", "Pragma", "no-cache", "Priority", "u=0, i", "Referer", "https://search.example/",
++		"Sec-Ch-Ua", `"Chromium";v="142"`, "Sec-Ch-Ua-Mobile", "?0", "Sec-Ch-Ua-Platform", `"macOS"`, "Sec-Fetch-Dest", "document",
++		"Sec-Fetch-Mode", "navigate", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-User", "?1", "Sec-Gpc", "1", "Upgrade-Insecure-Requests", "1",
++	}
++	e.ask(t, "/", linked(cssLink), browser...)
++	got, _ := e.ask(t, "/", nil, browser...)
++	assert.Equal(t, cssHint, got)
++}
++
++// A service that is asked for many pages drops its own oldest and no other's, and
++// all of them hold what they may and no more.
++func TestEarlyHintsAreBounded(t *testing.T) {
++	e := newHintsEdge(t)
++	m := edgeHints
++	ask := func(service, path string, links ...string) string {
++		t.Helper()
++		got, _ := e.ask(t, path, linked(links...), "X-Service", service)
++		return got
++	}
++	ask("quiet", "/", cssLink)
++	ask("noisy", "/first", cssLink)
++	ask("noisy", "/kept", cssLink)
++	for i := range maxServiceHint/hintOverhead + 1 {
++		ask("noisy", fmt.Sprintf("/%d", i), cssLink)
++		if i%16 == 0 {
++			assert.Equal(t, cssHint, ask("noisy", "/kept", cssLink))
++		}
++		require.LessOrEqual(t, m.size, 2*maxServiceHint)
++	}
++	assert.Empty(t, ask("noisy", "/first"), "the page asked for longest ago")
++	assert.Equal(t, cssHint, ask("noisy", "/kept"))
++	assert.Equal(t, cssHint, ask("quiet", "/"))
++
++	// A field past the bound, and a page whose path is, are not kept.
++	long := "</" + strings.Repeat("a", maxHintField) + ">; rel=preload"
++	for range 2 {
++		assert.Empty(t, ask("quiet", "/long", long))
++		assert.Empty(t, ask("quiet", "/"+strings.Repeat("a", maxPageHints), cssLink))
++	}
++
++	// Past the whole's bound the service asked for longest ago loses its pages.
++	wide := "</" + strings.Repeat("a", maxHintField-100) + ">; rel=preload"
++	visit := func(service, path string) *hintVisit {
++		return &hintVisit{service, hintPage{"a.test", path}, httptest.NewRequest(http.MethodGet, path, nil)}
++	}
++	res := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Link": {wide}}}
++	services := maxHints / maxServiceHint * 2
++	for i := range services {
++		for j := range 3 {
++			m.learn(visit(strconv.Itoa(i), "/"+strconv.Itoa(j)), res)
++		}
++		require.LessOrEqual(t, m.size, maxHints)
++	}
++	assert.Nil(t, m.links(visit("0", "/0")))
++	assert.NotNil(t, m.links(visit(strconv.Itoa(services-1), "/0")))
++
++	// What is forgotten is given back.
++	res.Header = http.Header{}
++	for i := range services {
++		for j := range 3 {
++			m.learn(visit(strconv.Itoa(i), "/"+strconv.Itoa(j)), res)
++		}
++	}
++	assert.Zero(t, m.size)
++	assert.Empty(t, m.services)
++	assert.Zero(t, m.recent.Len())
++}
++
++// The links Render's edge puts in a 103, as it writes them (httpbin-1.onrender.com
++// and go-httpbin.onrender.com, 2027-01-01).
++func TestHintLinks(t *testing.T) {
++	const style = "; rel=preload; as=style"
++	for _, tc := range []struct{ sent, want string }{
++		{"</a.css>" + style, cssHint},
++		{"</a.css>;rel=preload;as=style", cssHint},
++		{"</a.css> ; rel = preload ; as = style;", cssHint},
++		{`</b.woff2>; rel="preload"; as="font"; crossorigin`, "</b.woff2>; as=font; crossorigin; rel=preload"},
++		{`</b.woff2>; rel=preload; as=font; crossorigin=""; type="font/woff2"`, "</b.woff2>; as=font; crossorigin=; rel=preload; type=font/woff2"},
++		{"</a.css>; nopush; rel=preload; nopush", "</a.css>; nopush; rel=preload"},
++		{"</a.css>" + style + ", </next>; rel=next, " + jsLink, cssHint + ", " + jsHint},
++		{"<https://cdn.example.com/x.css?a=1,2&b=3>" + style, "<https://cdn.example.com/x.css?a=1,2&b=3>; as=style; rel=preload"},
++		{"</a~!@'()+.css?v=1;2#x>" + style, "</a~!@'()+.css?v=1;2>; as=style; rel=preload"},
++		{"</a%20b.css>" + style, "</a%20b.css>; as=style; rel=preload"},
++		{"<a b.css>" + style, "<a b.css>; as=style; rel=preload"},
++		{"<https://cdn.example.com>; rel=preconnect", "<https://cdn.example.com>; rel=preconnect"},
++		{"</a>; rel=prefetch", "</a>; rel=prefetch"},
++		{`</a.css>` + style + `; title="x, y; z"`, `</a.css>; as=style; rel=preload; title="x, y; z"`},
++		{`</i.png>; rel=preload; as=image; imagesrcset="i1.png 1x, i2.png 2x"; imagesizes="50vw"`, "</i.png>; as=image; imagesizes=50vw; imagesrcset=i1.png 1x, i2.png 2x; rel=preload"},
++		{`</a.css>` + style + `; media="(min-width: 600px) and (max-width: 900px)"`, "</a.css>; as=style; media=(min-width: 600px) and (max-width: 900px); rel=preload"},
++		{`</a.js>; rel=preload; as=script; integrity="sha384-a+b/c=="`, "</a.js>; as=script; integrity=sha384-a+b/c==; rel=preload"},
++		{"</a.css>; rel=preload; as=style; rel=preconnect", "</a.css>; as=style; rel=preconnect"},
++		{"</a.css>; rel=preload; AS=Style", "</a.css>; AS=Style; rel=preload"},
++		{"</a.css; rel=preload; as=style, </b.css>" + style, "</a.css; rel=preload; as=style, </b.css>; as=style; rel=preload"},
++		{"</a.css>;rel=preload;as=style,,</a.css>;rel=preload;as=style", "</a.css>; as=style,; rel=preload, " + cssHint},
++		{"https://x/<a.css>" + style, "<a.css>; as=style; rel=preload"},
++		{"</a.css>; rel=preload; as=style; title=a%20b, " + jsLink, jsHint},
++		{"</a.css>; rel=preload; as=style; title=a=b; x", "</a.css>; as=style; rel=preload; title=a=b; x"},
++		{"</a.css>; rel=preload; as=style; title=", "</a.css>; as=style; rel=preload; title="},
++	} {
++		assert.Equal(t, tc.want, strings.Join(hintLinks([]string{tc.sent}), ", "), "%s", tc.sent)
++	}
++	for _, sent := range []string{
++		"", "a.css" + style, "<>" + style, "<#x>" + style, "</a.css" + style, "</a.css> rel=preload", "</a.css>", "</a.css>; as=style",
++		"</a.css>; REL=preload", "</a.css>; rel=PRELOAD", "</a.css>; rel=next", "</a.js>; rel=modulepreload", "<//a.example>; rel=dns-prefetch",
++		"</a.css>; rel=canonical", `</a.css>; rel="preload stylesheet"`, `</a.css>; rel=" preload "`, "</a.css>; rel='preload'",
++		"</a.css>; rel=preload; title*=UTF-8''x%20y", "</a.css>; rel=preload; title=a*b", "</é.css>; rel=preload", "</a\x01.css>; rel=preload",
++	} {
++		assert.Empty(t, hintLinks([]string{sent}), "%s", sent)
++	}
++	many := strings.Repeat("</a>; rel=preload, ", maxHintLinks+1)
++	assert.Len(t, hintLinks([]string{many}), maxHintLinks)
++}
+diff --git a/pkg/proxy/httputil/proxy.go b/pkg/proxy/httputil/proxy.go
+index a5ae1646..75df8d6f 100644
+--- a/pkg/proxy/httputil/proxy.go
++++ b/pkg/proxy/httputil/proxy.go
+@@ -63,11 +63,12 @@ func buildSingleHostProxy(target *url.URL, passHostHeader bool, preservePath boo
+ 		ErrorLog:      stdlog.New(logs.NoLevel(log.Logger, zerolog.DebugLevel), "", 0),
+ 		ErrorHandler:  ErrorHandler,
+ 		// bex: the edge reads an answer the app encoded as Render's does
+-		// (w8-routine/528).
+-		ModifyResponse: markEncoded,
++		// (w8-routine/528), and remembers the links it names
++		// (w8-routine/m1006).
++		ModifyResponse: func(res *http.Response) error { learnHints(res); return markEncoded(res) },
+ 	}
+ 
+-	return newH2CUpgradeHandler(proxy)
++	return newH2CUpgradeHandler(withEarlyHints(proxy))
+ }
+ 
+ // edgeEncodedKey is the Header key under which the proxy marks an app's

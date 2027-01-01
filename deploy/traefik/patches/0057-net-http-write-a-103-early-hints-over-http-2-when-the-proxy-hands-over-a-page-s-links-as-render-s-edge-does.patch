@@ -1,0 +1,298 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Thu, 31 Dec 2026 23:51:14 -0800
+Subject: [PATCH] net/http: write a 103 Early Hints over HTTP/2 when the proxy
+ hands over a page's links, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Render's edge, Cloudflare, remembers the links a page's last answer named
+and sends them in a 103 Early Hints before it asks the app again, over
+HTTP/2 alone: one link field and no other. The answer that follows names
+"earlyhints" in its Server-Timing, in a field of its own that ends the
+header, or after the last value of the app's ("db;dur=5, earlyhints").
+Read on httpbin-1.onrender.com, go-httpbin.onrender.com and a static site
+on a custom domain (2027-01-01, bex w8-routine/m1006,
+docs/render-artifacts/edge-headers.md § Early Hints). Patch 0008 keeps an
+app's own 103 from the client, as that edge does, and nothing wrote one.
+
+The HTTP/2 server now gives a GET and a HEAD, under "Edge Early Hints" in
+the request's context, a function that writes that 103 at once. Written
+with ResponseWriter.WriteHeader it would have carried every field the
+handlers had set by then, and passed each middleware's writer as an answer.
+Which links a page has is Traefik's to know (traefik-patches/0030).
+---
+ src/net/http/internal/http2/edgehints.go      |  27 ++++
+ src/net/http/internal/http2/edgehints_test.go | 119 ++++++++++++++++++
+ src/net/http/internal/http2/edgeorder.go      |  14 ++-
+ src/net/http/internal/http2/server.go         |   7 ++
+ src/net/http/internal/http2/write.go          |   3 +
+ .../http/internal/httpcommon/edgeanswer.go    |  10 ++
+ 6 files changed, 179 insertions(+), 1 deletion(-)
+ create mode 100644 src/net/http/internal/http2/edgehints.go
+ create mode 100644 src/net/http/internal/http2/edgehints_test.go
+
+diff --git a/src/net/http/internal/http2/edgehints.go b/src/net/http/internal/http2/edgehints.go
+new file mode 100644
+index 00000000..8af82cc3
+--- /dev/null
++++ b/src/net/http/internal/http2/edgehints.go
+@@ -0,0 +1,27 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2
++
++import "golang.org/x/net/http/httpguts"
++
++// edgeHintsTiming is the metric Cloudflare adds to the Server-Timing of an
++// answer a 103 Early Hints came before (httpbin-1.onrender.com and
++// go-httpbin.onrender.com, 2027-01-01, bex w8-routine/m1006).
++const edgeHintsTiming = "earlyhints"
++
++// edgeEarlyHints writes a 103 Early Hints whose one field is a Link of link
++// (httpcommon.EdgeEarlyHintsKey). It writes one for a request at most, and none
++// once the answer has begun.
++func (w *responseWriter) edgeEarlyHints(link string) {
++	rws := w.rws
++	if rws == nil || rws.wroteHeader || rws.edgeHinted || !httpguts.ValidHeaderFieldValue(link) {
++		return
++	}
++	rws.edgeHinted = rws.conn.writeHeaders(rws.stream, &writeResHeaders{
++		streamID:    rws.stream.id,
++		httpResCode: 103,
++		h:           Header{"Link": {link}},
++	}) == nil
++}
+diff --git a/src/net/http/internal/http2/edgehints_test.go b/src/net/http/internal/http2/edgehints_test.go
+new file mode 100644
+index 00000000..f5bd4774
+--- /dev/null
++++ b/src/net/http/internal/http2/edgehints_test.go
+@@ -0,0 +1,119 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package http2_test
++
++import (
++	"net/http"
++	"slices"
++	"strings"
++	"testing"
++	"testing/synctest"
++
++	. "net/http/internal/http2"
++
++	"golang.org/x/net/http2/hpack"
++)
++
++// A Handler that calls the function the server gives a GET and a HEAD under
++// "Edge Early Hints" in its context has a 103 written at once, whose one field
++// is that Link, and "earlyhints" in the Server-Timing of the answer that
++// follows: in a field of its own that ends the header, whoever lists the order
++// of the rest, or after the last value of the app's (httpbin-1.onrender.com and
++// go-httpbin.onrender.com, captured with curl --http2 2027-01-01, bex
++// w8-routine/m1006).
++func TestServerWritesEarlyHints(t *testing.T) { synctest.Test(t, testServerWritesEarlyHints) }
++func testServerWritesEarlyHints(t *testing.T) {
++	const link = "</a.css>; as=style; rel=preload"
++	release := make(chan struct{})
++	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
++		hint, ok := r.Context().Value("Edge Early Hints").(func(string))
++		if want := r.Method == "GET" || r.Method == "HEAD"; ok != want {
++			t.Errorf("%s: the function given: %v, want %v", r.Method, ok, want)
++		}
++		h := w.Header()
++		h.Set("Rndr-Id", "0123abcd-4567-89ab")
++		h.Set("X-Zeta", "1")
++		h.Set("Cf-Ray", "0123456789abcdef-FRA")
++		switch r.URL.Path {
++		case "/timed":
++			h["Server-Timing"] = []string{"a;dur=1", "b;dur=2"}
++		case "/own":
++			h.Del("Rndr-Id")
++			h["Edge Order"] = []string{"CF-RAY", "Date"}
++		case "/late":
++			w.WriteHeader(http.StatusNoContent)
++		case "/none":
++			return
++		case "/bad":
++			hint("</a.css>\r\nx-injected: 1")
++			return
++		}
++		if ok {
++			hint(link)
++			hint("</second.css>; rel=preload")
++		}
++		<-release
++		w.WriteHeader(http.StatusNoContent)
++	})
++	st.greet()
++	hinted := []string{":status 103", "link " + link}
++	answer := func(fields ...string) []string { return append([]string{":status 204", "date"}, fields...) }
++	for i, row := range []struct {
++		method, path string
++		interim      []string
++		want         []string
++	}{
++		{"GET", "/", hinted, answer("rndr-id", "x-zeta", "cf-ray", "server-timing earlyhints")},
++		{"HEAD", "/", hinted, answer("rndr-id", "x-zeta", "cf-ray", "server-timing earlyhints")},
++		{"POST", "/", nil, answer("rndr-id", "x-zeta", "cf-ray")},
++		{"GET", "/timed", hinted, answer("rndr-id", "server-timing a;dur=1", "server-timing b;dur=2, earlyhints", "x-zeta", "cf-ray")},
++		{"GET", "/own", hinted, []string{":status 204", "cf-ray", "date", "x-zeta", "server-timing earlyhints"}},
++		{"GET", "/late", nil, answer("rndr-id", "x-zeta", "cf-ray")},
++		{"GET", "/none", nil, []string{":status 200", "date", "content-length", "rndr-id", "x-zeta", "cf-ray"}},
++		{"GET", "/bad", nil, []string{":status 200", "date", "content-length", "rndr-id", "x-zeta", "cf-ray"}},
++	} {
++		id := uint32(2*i + 1)
++		st.writeHeaders(HeadersFrameParam{
++			StreamID:      id,
++			BlockFragment: st.encodeHeader(":method", row.method, ":path", row.path),
++			EndStream:     true,
++			EndHeaders:    true,
++		})
++		read := func() []string {
++			t.Helper()
++			hf, ok := st.readFrame().(*HeadersFrame)
++			if !ok || hf.StreamID != id {
++				t.Fatalf("%s %s: no HEADERS frame", row.method, row.path)
++			}
++			var got []string
++			st.dec.SetEmitFunc(func(f hpack.HeaderField) {
++				if f.Name == ":status" || f.Name == "link" || f.Name == "server-timing" {
++					f.Name += " " + f.Value
++				}
++				got = append(got, f.Name)
++			})
++			defer st.dec.SetEmitFunc(nil)
++			if _, err := st.dec.Write(hf.HeaderBlockFragment()); err != nil {
++				t.Fatal(err)
++			}
++			if ended := !strings.HasPrefix(got[0], ":status 103"); hf.StreamEnded() != ended {
++				t.Errorf("%s %s: %q ends the stream: %v, want %v", row.method, row.path, got[0], hf.StreamEnded(), ended)
++			}
++			return got
++		}
++		if row.interim != nil { // while the Handler waits
++			if got := read(); !slices.Equal(got, row.interim) {
++				t.Errorf("%s %s: the interim answer reads %q, want %q", row.method, row.path, got, row.interim)
++			}
++			st.wantIdle()
++		}
++		if row.path != "/none" && row.path != "/bad" {
++			release <- struct{}{}
++		}
++		if got := read(); !slices.Equal(got, row.want) {
++			t.Errorf("%s %s:\n got %q\nwant %q", row.method, row.path, got, row.want)
++		}
++	}
++}
+diff --git a/src/net/http/internal/http2/edgeorder.go b/src/net/http/internal/http2/edgeorder.go
+index 6f4ef863..83037046 100644
+--- a/src/net/http/internal/http2/edgeorder.go
++++ b/src/net/http/internal/http2/edgeorder.go
+@@ -22,6 +22,10 @@ import (
+ // root (httpcommon.EdgeAsk.HTTP2, bex w8-routine/599). An answer whose origin lists its order
+ // (httpcommon.EdgeOriginOrder) gets it, as over HTTP/1.1, less the field
+ // that lists it (bex w8-routine/537).
++//
++// An answer a 103 Early Hints came before names "earlyhints" in its
++// Server-Timing: after the last value of the app's own, or in a field of its
++// own that ends the header (edgeEarlyHints).
+ func encodeEdgeHeaders(enc *hpack.Encoder, w *writeResHeaders) {
+ 	origin, originKey := httpcommon.EdgeOriginOrder(w.h)
+ 	fields := make([]httpcommon.EdgeField, 0, len(w.h)+3)
+@@ -38,13 +42,21 @@ func encodeEdgeHeaders(enc *hpack.Encoder, w *writeResHeaders) {
+ 	add("Date", w.date)
+ 	add("Content-Type", w.contentType)
+ 	add("Content-Length", w.contentLength)
++	hinted := w.edgeHinted
+ 	for _, f := range httpcommon.EdgeOrder(fields, w.h[httpcommon.EdgeOrderKey], origin, httpcommon.EdgeAsk{HTTP2: true}, w.edgeTranscoded, w.edgePlaces) {
+ 		k, _ := httpcommon.LowerHeader(f.Key)
+ 		isTE := k == "transfer-encoding"
+-		for _, v := range f.Values {
++		for i, v := range f.Values {
++			if hinted && k == "server-timing" && i == len(f.Values)-1 {
++				v += ", " + edgeHintsTiming
++				hinted = false
++			}
+ 			if httpguts.ValidHeaderFieldValue(v) && (!isTE || v == "trailers") {
+ 				encKV(enc, k, v)
+ 			}
+ 		}
+ 	}
++	if hinted {
++		encKV(enc, "server-timing", edgeHintsTiming)
++	}
+ }
+diff --git a/src/net/http/internal/http2/server.go b/src/net/http/internal/http2/server.go
+index 9e5ceaba..4184db6a 100644
+--- a/src/net/http/internal/http2/server.go
++++ b/src/net/http/internal/http2/server.go
+@@ -2282,6 +2282,11 @@ func (sc *serverConn) newWriterAndRequestNoBody(st *stream, rp httpcommon.Server
+ 		ctx = context.WithValue(ctx, httpcommon.EdgeNoContinueKey, func() { st.reqBody.needsContinue = false })
+ 	}
+ 	rw := sc.newResponseWriter(st)
++	if rp.Method == "GET" || rp.Method == "HEAD" {
++		// bex: Traefik's proxy sends the page's remembered links with it
++		// (w8-routine/m1006).
++		ctx = context.WithValue(ctx, httpcommon.EdgeEarlyHintsKey, rw.edgeEarlyHints)
++	}
+ 	rw.rws.req = ServerRequest{
+ 		Context:    ctx,
+ 		Method:     rp.Method,
+@@ -2582,6 +2587,7 @@ type responseWriterState struct {
+ 	wroteHeader   bool     // WriteHeader called (explicitly or implicitly). Not necessarily sent to user yet.
+ 	sentHeader    bool     // have we sent the header frame?
+ 	handlerDone   bool     // handler has finished
++	edgeHinted    bool     // bex: edgeEarlyHints wrote a 103
+ 
+ 	sentContentLen int64 // non-zero if handler set a Content-Length header
+ 	wroteBytes     int64
+@@ -2707,6 +2713,7 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
+ 			edgeOrder:      true,
+ 			edgeTranscoded: edgeTranscoded,
+ 			edgePlaces:     edgePlaces,
++			edgeHinted:     rws.edgeHinted,
+ 		})
+ 		if err != nil {
+ 			return 0, err
+diff --git a/src/net/http/internal/http2/write.go b/src/net/http/internal/http2/write.go
+index 044e81ba..90b73428 100644
+--- a/src/net/http/internal/http2/write.go
++++ b/src/net/http/internal/http2/write.go
+@@ -203,6 +203,9 @@ type writeResHeaders struct {
+ 	// (httpcommon.EdgeCoding; bex, w8-routine/536, w8-routine/554).
+ 	edgeOrder, edgeTranscoded bool
+ 	edgePlaces                httpcommon.EdgePlaces
++	// edgeHinted is whether a 103 Early Hints came before the answer (bex,
++	// w8-routine/m1006).
++	edgeHinted bool
+ }
+ 
+ func encKV(enc *hpack.Encoder, k, v string) {
+diff --git a/src/net/http/internal/httpcommon/edgeanswer.go b/src/net/http/internal/httpcommon/edgeanswer.go
+index 8aa18c7c..248988f9 100644
+--- a/src/net/http/internal/httpcommon/edgeanswer.go
++++ b/src/net/http/internal/httpcommon/edgeanswer.go
+@@ -37,6 +37,16 @@ type EdgeAnswer struct {
+ // name it.
+ const EdgeNoContinueKey = "Edge No Continue"
+ 
++// EdgeEarlyHintsKey is the context key of the func(link string) the HTTP/2
++// server gives a GET or a HEAD. A Handler that calls it before it answers has
++// a 103 Early Hints written at once whose one field is link's, and the answer
++// that follows names "earlyhints" in its Server-Timing, as Render's edge,
++// Cloudflare, writes both; it writes none over HTTP/1 (bex w8-routine/m1006,
++// docs/render-artifacts/edge-headers.md § Early Hints). Like
++// EdgeNoContinueKey the key is a plain string: Traefik's proxy names it
++// (traefik-patches/0030).
++const EdgeEarlyHintsKey = "Edge Early Hints"
++
+ // EdgeOriginErrorCode and EdgeOriginErrorBody are Cloudflare's error 520:
+ // the answer it gives when it cannot read what Render's proxy sent.
+ const (

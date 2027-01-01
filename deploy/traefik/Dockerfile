@@ -443,6 +443,11 @@
 # content-length, ahead of the origin's other fields, as Render's edge does: the
 # last that does not start with a slash (w8-routine/599).
 #
+# patches/0057-net-http-write-a-103-early-hints-over-http-2-when-the-proxy-hands-over-a-page-s-links-as-render-s-edge-does.patch
+# gives an HTTP/2 GET and HEAD a function that writes a 103 Early Hints at once,
+# one Link field and no other, and names "earlyhints" in the Server-Timing of the
+# answer that follows, as Render's edge does (w8-routine/m1006).
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -647,6 +652,13 @@
 # has an entrypoint's server ask its routers whether one takes a request for "/"
 # of a host, for patches/0050. Their rules alone read the request, no middleware
 # or service (w8-routine/584).
+#
+# traefik-patches/0030-proxy-httputil-remember-a-page-s-links-and-have-them-sent-before-the-app-is-asked-as-render-s-edge-does.patch
+# has the proxy remember the preload, preconnect and prefetch links a page's last
+# answer named, on a route whose service the edge plugin names, and hand them to
+# patches/0057's function before it asks the app, as Render's edge does. A link
+# the app may have given one visitor alone it does not remember, where that edge
+# sends it to all. It holds 64 KiB a service and 32 MiB in all (w8-routine/m1006).
 #
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
