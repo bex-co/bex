@@ -76,7 +76,7 @@ COMPONENT_NAMESPACES = frozenset({
 })
 # Platform namespaces that hold tenant work (builds, sandboxes, hand-applied
 # Apps): the namespace name is the platform's, the pod names inside are not.
-WORKLOAD_NAMESPACES = frozenset({"bex-build", "bex-sandbox", "default", "local", "opensandbox-snapshot"})
+WORKLOAD_NAMESPACES = frozenset({"bex-build", "bex-build-kpack", "bex-sandbox", "default", "local", "opensandbox-snapshot"})
 
 # Cluster API node names: <cluster>-control-plane-<5> and
 # <cluster>-<pool>-<machineset 5>-<5>, a tenant pool's name in any number of

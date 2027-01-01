@@ -180,8 +180,8 @@ patches:
                 - op: add
                   path: /spec/jobTemplate/spec/template/spec/initContainers/2/env/-
                   value: { name: AGE_REQUIRED, value: "true" }
-  # Production refuses what bex-tenant-pods (base) refuses in bex-build and the
-  # legacy apps namespace, and in workspace namespaces only records it until its
+  # Production refuses what bex-tenant-pods (base) refuses in the build and
+  # legacy apps namespaces, and in workspace namespaces only records it until its
   # rules have met every Pod production creates there. By 2027-01-15, after at
   # least seven days in which no API server counted a failed check of this binding
   # (apiserver_validating_admission_policy_check_total, which each server keeps

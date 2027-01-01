@@ -44,14 +44,34 @@ const (
 	kpackBuildPodsPolicy = "bex-kpack-build-pods"
 	kpackControllerUser  = "system:serviceaccount:kpack:controller"
 	kpackChart           = "../../../../deploy/gitops/charts/kpack/"
+	kpackBuildNamespace  = "bex-build-kpack"
 )
+
+// setPodSecurity makes namespace enforce level ("" for none), so that a test can
+// ask an admission policy alone about a Pod that Pod Security would refuse too.
+func setPodSecurity(admin client.Client, namespace, level string) {
+	GinkgoHelper()
+	labels, err := json.Marshal(map[string]any{"pod-security.kubernetes.io/enforce": level})
+	Expect(err).NotTo(HaveOccurred())
+	if level == "" {
+		labels = []byte(`{"pod-security.kubernetes.io/enforce":null}`)
+	}
+	Expect(admin.Patch(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}},
+		client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"metadata":{"labels":%s}}`, labels)))).To(Succeed())
+	bare := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{GenerateName: "bare-", Namespace: namespace},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "busybox"}}}}
+	Eventually(func() bool {
+		err := admin.Create(ctx, bare.DeepCopy(), client.DryRunAll)
+		return err != nil && strings.Contains(err.Error(), "violates PodSecurity")
+	}, 20*time.Second, 100*time.Millisecond).Should(Equal(level == "restricted"), "the API server must see the namespace's level")
+}
 
 // kpackAdmissionImage is the Image the operator writes for a signed buildpack
 // release of one App.
 func kpackAdmissionImage() *unstructured.Unstructured {
 	return build.KpackImage(build.Options{
 		Name: "web", AppUID: "0b5f3a52-6a4c-4c43-9d2a-3a1f6c1f9f10", Revision: "gen-3", Builder: build.BuilderBuildpack,
-		Namespace: "bex-build", Workspace: "tea-00000000000000000000", AppNamespace: "tea-00000000000000000000",
+		Namespace: kpackBuildNamespace, Workspace: "tea-00000000000000000000", AppNamespace: "tea-00000000000000000000",
 		Registry: "zot.bex-registry.svc:5000", KpackRegistry: "zot.local:5000",
 		PushSecret: "reg-push-web", SignKeySecret: "sign-web",
 		BuildEnv: []corev1.EnvVar{{Name: "BP_NODE_VERSION", Value: "22"}},
@@ -240,7 +260,7 @@ var _ = Describe("kpack build Pod admission", func() {
 		buildPod := func() *corev1.Pod { return kpackBuildPod(image, false) }
 		account := buildPod().Spec.ServiceAccountName
 		Expect(account).To(HavePrefix("bex-kpack-"))
-		for _, sa := range []string{"bex-build/" + account, "bex-build/default", "kube-system/" + account, "kube-system/default",
+		for _, sa := range []string{kpackBuildNamespace + "/" + account, kpackBuildNamespace + "/default", "bex-build/" + account, "kube-system/" + account, "kube-system/default",
 			"argocd/argocd-application-controller"} {
 			namespace, name, _ := strings.Cut(sa, "/")
 			Expect(admin.Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
@@ -249,7 +269,7 @@ var _ = Describe("kpack build Pod admission", func() {
 
 		// The policy's rules, by message.
 		const (
-			place      = "kpack's controller writes only its own build Pods, in bex-build"
+			place      = "kpack's controller writes only its own build Pods, in bex-build-kpack or bex-build"
 			identity   = "a kpack build Pod runs as an operator-made bex-kpack- ServiceAccount, with no token"
 			scheduling = "a kpack build Pod is scheduled onto the tenant pool like any build, with no node, priority class or toleration of its own"
 			host       = "a kpack build Pod shares no host namespace and mounts only emptyDir and Secret volumes"
@@ -276,12 +296,21 @@ var _ = Describe("kpack build Pod admission", func() {
 		Eventually(func() string { return kpackRefusal(anyRight.Create(ctx, nodeAgent("kube-system"), client.DryRunAll)) },
 			20*time.Second, 100*time.Millisecond).Should(Equal(place), "the binding must become active")
 
+		// The namespace enforces Pod Security's restricted level, which the Pods
+		// kpack makes meet.
+		bare := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: kpackBuildNamespace},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "busybox"}}}}
+		Expect(admin.Create(ctx, bare, client.DryRunAll)).To(MatchError(ContainSubstring(`violates PodSecurity "restricted:latest"`)))
+
 		// kpack's own writes, with its own rights: the build Pod, and once
 		// the scheduler has bound it, the two patches the controller makes
 		// (pkg/reconciler/build/build.go: setBuildReady, cleanupIfNeeded).
 		Expect(kpack.Create(ctx, kpackBuildPod(image, true), client.DryRunAll)).To(Succeed(), "the rebase Pod")
 		running := buildPod()
 		Expect(kpack.Create(ctx, running)).To(Succeed(), "the build Pod")
+		beside := buildPod()
+		beside.Namespace = "bex-build"
+		Expect(kpack.Create(ctx, beside, client.DryRunAll)).To(Succeed(), "the build Pod of an Image in bex-build")
 		Expect(admin.SubResource("binding").Create(ctx, running, &corev1.Binding{
 			ObjectMeta: metav1.ObjectMeta{Name: running.Name, Namespace: running.Namespace},
 			Target:     corev1.ObjectReference{Kind: "Node", Name: "bex-tenant-0-gk6gs-57sxk"},
@@ -299,30 +328,30 @@ var _ = Describe("kpack build Pod admission", func() {
 		// any other namespace.
 		type access struct{ verb, resource, namespace, name string }
 		for ask, allowed := range map[access]bool{
-			{"get", "secrets", "bex-build", "bld-web-kpack-registry"}:     true,
-			{"get", "secrets", "bex-build", "sign-web"}:                   true,
-			{"get", "secrets", "bex-system", "bex-registry-push-kpack"}:   true,
-			{"get", "pods/log", "bex-build", running.Name}:                true,
-			{"get", "pods", "bex-build", running.Name}:                    true,
-			{"get", "serviceaccounts", "bex-build", account}:              true,
-			{"list", "serviceaccounts", "bex-build", ""}:                  true,
-			{"get", "serviceaccounts", "bex-system", "bex-kpack-builder"}: true,
-			{"list", "pods", "", ""}:                                      true,
-			{"watch", "pods", "", ""}:                                     true,
-			{"list", "persistentvolumeclaims", "", ""}:                    true,
-			{"watch", "persistentvolumeclaims", "", ""}:                   true,
+			{"get", "secrets", kpackBuildNamespace, "bld-web-kpack-registry"}: true,
+			{"get", "secrets", kpackBuildNamespace, "sign-web"}:               true,
+			{"get", "secrets", "bex-system", "bex-registry-push-kpack"}:       true,
+			{"get", "pods/log", kpackBuildNamespace, running.Name}:            true,
+			{"get", "pods", kpackBuildNamespace, running.Name}:                true,
+			{"get", "serviceaccounts", kpackBuildNamespace, account}:          true,
+			{"list", "serviceaccounts", kpackBuildNamespace, ""}:              true,
+			{"get", "serviceaccounts", "bex-system", "bex-kpack-builder"}:     true,
+			{"list", "pods", "", ""}:                                          true,
+			{"watch", "pods", "", ""}:                                         true,
+			{"list", "persistentvolumeclaims", "", ""}:                        true,
+			{"watch", "persistentvolumeclaims", "", ""}:                       true,
 
-			{"list", "secrets", "bex-build", ""}:                   false,
-			{"get", "secrets", "bex-system", "another"}:            false,
-			{"get", "secrets", "argocd", "another"}:                false,
-			{"get", "pods/log", "argocd", "another"}:               false,
-			{"create", "pods", "argocd", ""}:                       false,
-			{"patch", "pods", "argocd", "another"}:                 false,
-			{"delete", "pods", "argocd", "another"}:                false,
-			{"delete", "pods", "bex-build", running.Name}:          false,
-			{"create", "pods/exec", "bex-build", running.Name}:     false,
-			{"create", "persistentvolumeclaims", "bex-build", ""}:  false,
-			{"delete", "persistentvolumeclaims", "argocd", "data"}: false,
+			{"list", "secrets", kpackBuildNamespace, ""}:                  false,
+			{"get", "secrets", "bex-system", "another"}:                   false,
+			{"get", "secrets", "argocd", "another"}:                       false,
+			{"get", "pods/log", "argocd", "another"}:                      false,
+			{"create", "pods", "argocd", ""}:                              false,
+			{"patch", "pods", "argocd", "another"}:                        false,
+			{"delete", "pods", "argocd", "another"}:                       false,
+			{"delete", "pods", kpackBuildNamespace, running.Name}:         false,
+			{"create", "pods/exec", kpackBuildNamespace, running.Name}:    false,
+			{"create", "persistentvolumeclaims", kpackBuildNamespace, ""}: false,
+			{"delete", "persistentvolumeclaims", "argocd", "data"}:        false,
 		} {
 			resource, subresource, _ := strings.Cut(ask.resource, "/")
 			review := &authorizationv1.SelfSubjectAccessReview{Spec: authorizationv1.SelfSubjectAccessReviewSpec{
@@ -342,6 +371,9 @@ var _ = Describe("kpack build Pod admission", func() {
 		}
 		Expect(admin.Create(ctx, buildkit)).To(Succeed())
 
+		// Pod Security refuses many of the writes below as well: without it, each
+		// refusal is the policy's.
+		setPodSecurity(admin, kpackBuildNamespace, "")
 		patch := func(pod client.Object, patch string) error {
 			return anyRight.Patch(ctx, pod.DeepCopyObject().(client.Object), client.RawPatch(types.StrategicMergePatchType, []byte(patch)), client.DryRunAll)
 		}
@@ -368,10 +400,10 @@ var _ = Describe("kpack build Pod admission", func() {
 			err  error
 			rule string
 		}{
-			"a node agent in kube-system": {anyRight.Create(ctx, nodeAgent("kube-system"), client.DryRunAll), place},
-			"a node agent in bex-build":   {anyRight.Create(ctx, nodeAgent("bex-build"), client.DryRunAll), place},
-			"a node agent in bex-build, as a build": {func() error {
-				p := nodeAgent("bex-build")
+			"a node agent in kube-system":        {anyRight.Create(ctx, nodeAgent("kube-system"), client.DryRunAll), place},
+			"a node agent beside kpack's builds": {anyRight.Create(ctx, nodeAgent(kpackBuildNamespace), client.DryRunAll), place},
+			"a node agent as a build": {func() error {
+				p := nodeAgent(kpackBuildNamespace)
 				p.Labels = map[string]string{"kpack.io/build": "x"}
 				return anyRight.Create(ctx, p, client.DryRunAll)
 			}(), identity},

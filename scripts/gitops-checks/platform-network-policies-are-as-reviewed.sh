@@ -161,6 +161,7 @@ reviewed NetworkPolicy bex-registry deny-tenant-ingress <<'SPEC'
   {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bex-system"}}}]},
   {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kpack"}}}]},
   {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bex-build"}}}]},
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bex-build-kpack"}}}]},
   {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "opensandbox-snapshot"}}}]}]}
 SPEC
 
@@ -552,18 +553,18 @@ reviewed CiliumNetworkPolicy bex-system image-pull-proxy-egress <<'SPEC'
    "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}]}]}
 SPEC
 
-# A build Pod gets nothing but what another policy allows, and no node or
-# metadata address whatever one allows.
-reviewed NetworkPolicy bex-build default-deny <<'SPEC'
+# A build Pod, kpack's included, gets nothing but what another policy allows, and
+# no node or metadata address whatever one allows. It reaches DNS, the registry,
+# and public Git, HTTP and HTTPS.
+for build_namespace in bex-build bex-build-kpack; do
+  reviewed NetworkPolicy $build_namespace default-deny <<'SPEC'
 {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}
 SPEC
-reviewed CiliumNetworkPolicy bex-build deny-build-node-and-metadata-egress <<'SPEC'
+  reviewed CiliumNetworkPolicy $build_namespace deny-build-node-and-metadata-egress <<'SPEC'
 {"endpointSelector": {},
  "egressDeny": [{"toEntities": ["host", "remote-node"]}, {"toCIDR": ["169.254.0.0/16"]}]}
 SPEC
-
-# A build Pod reaches DNS, the registry, and public Git, HTTP and HTTPS.
-reviewed NetworkPolicy bex-build allow-required-egress <<'SPEC'
+  reviewed NetworkPolicy $build_namespace allow-required-egress <<'SPEC'
 {"podSelector": {},
  "policyTypes": ["Egress"],
  "egress": [
@@ -576,6 +577,7 @@ reviewed NetworkPolicy bex-build allow-required-egress <<'SPEC'
                        "except": ["10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"]}}],
    "ports": [{"port": 22, "protocol": "TCP"}, {"port": 80, "protocol": "TCP"}, {"port": 443, "protocol": "TCP"}]}]}
 SPEC
+done
 
 # bex-db's instance manager sits behind bex-system's default-deny ingress.
 # Without this peer the CNPG operator cannot read its status, create a standby

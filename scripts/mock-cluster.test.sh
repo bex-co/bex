@@ -192,7 +192,7 @@ applied="$tmp/applied.yaml"
 kubectl() { cat >"$applied"; }
 apply_build_boundary
 check "no Cilium object reaches the Calico mock" "$(grep -c '^kind: Cilium' "$applied" || true)" "0"
-check "both bex-build RoleBindings are applied" "$(grep -c '^kind: RoleBinding' "$applied")" "2"
+check "both RoleBindings of both build namespaces are applied" "$(grep -c '^kind: RoleBinding' "$applied")" "4"
 unset -f kubectl
 
 echo "no global kube context (w2/m289 t003):"

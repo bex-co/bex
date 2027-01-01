@@ -12,7 +12,7 @@
 # which no NetworkPolicy selects.
 #
 # Tenant-controlled build/publish execution runs only in the dedicated
-# bex-build namespace; pre-deploy Jobs run co-located with their App (ADR043 D8).
+# bex-build and bex-build-kpack namespaces; pre-deploy Jobs run co-located with their App (ADR043 D8).
 
 ---
 # auth: Hydra, Kratos, OpenFGA, and their CNPG databases. The admin APIs have no
@@ -587,8 +587,8 @@ spec:
 
 ---
 # bex-registry: zot OCI registry on :5000
-# Allowed: bex-system (operator registry administration), bex-build (scoped
-#   build/publish registry access),
+# Allowed: bex-system (operator registry administration), bex-build and
+#   bex-build-kpack (scoped build/publish registry access),
 #   and the NODES themselves via the CiliumNetworkPolicy below.
 # Blocked: tenant app pods in the apps namespace (they must not push/pull directly).
 # Auth complements this: anonymous catalog/pull/push are denied; the bootstrap
@@ -611,7 +611,7 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: bex-system
     # kpack's controller imports buildpacks and composes the ClusterBuilder in
-    # Zot; per-App build pods run in bex-build.
+    # Zot; per-App build pods run in bex-build, and kpack's in bex-build-kpack.
     - from:
         - namespaceSelector:
             matchLabels:
@@ -620,6 +620,10 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: bex-build
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-build-kpack
     # Sandbox snapshot commit Jobs (w3/m42, ADR042 D5) push rootfs snapshot
     # images from the dedicated privileged namespace; tenant sandbox pods
     # themselves stay blocked (they live in `<ws>-sandbox`, not here).

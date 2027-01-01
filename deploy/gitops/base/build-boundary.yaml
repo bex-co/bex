@@ -1,6 +1,7 @@
 # Dedicated boundary for every short-lived workload that executes tenant source
-# or images: BuildKit/kpack builds and static publish. (Pre-deploy commands run
-# in the App's own namespace — ADR043 D8 co-location — not here.)
+# or images: BuildKit builds and static publish in bex-build, kpack's buildpack
+# builds in bex-build-kpack (the second half of this file). (Pre-deploy commands
+# run in the App's own namespace — ADR043 D8 co-location — not here.)
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -162,6 +163,147 @@ kind: CiliumNetworkPolicy
 metadata:
   name: deny-build-node-and-metadata-egress
   namespace: bex-build
+spec:
+  endpointSelector: {}
+  egressDeny:
+    - toEntities: [host, remote-node]
+    - toCIDR:
+        - 169.254.0.0/16
+---
+# Where kpack builds: its Images and Builds, the Pods it makes of them, and the
+# ServiceAccount and Secrets each of those builds uses. Nothing else belongs
+# here. A buildpack build's source Job runs in bex-build, like every build Job.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bex-build-kpack
+  labels:
+    app.bex.co/execution-boundary: untrusted
+    # kpack's build Pods are restricted as kpack makes them, and nothing else
+    # runs here (kpack_build_pod_admission_test.go).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# The same rights as in bex-build: each build's ServiceAccount and Secrets, and
+# the finalizer's inventory of Pods.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bex-build-credentials
+  namespace: bex-build-kpack
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "serviceaccounts"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bex-build-credentials
+  namespace: bex-build-kpack
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bex-build-credentials
+subjects:
+  - kind: ServiceAccount
+    name: bex-controller-manager
+    namespace: bex-system
+---
+# bex-api cancels a buildpack build, reads its log and meters it. No Job runs
+# here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bex-api-execution-observer
+  namespace: bex-build-kpack
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: ["kpack.io"]
+    resources: ["images"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: ["kpack.io"]
+    resources: ["builds"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bex-api-execution-observer
+  namespace: bex-build-kpack
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bex-api-execution-observer
+subjects:
+  - kind: ServiceAccount
+    name: bex-api
+    namespace: bex-system
+---
+# The network a build in bex-build has, rule for rule. No per-App exception is
+# ever added: a buildpack build gets no build reach.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: bex-build-kpack
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-required-egress
+  namespace: bex-build-kpack
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-registry
+      ports:
+        - { protocol: TCP, port: 5000 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - { protocol: TCP, port: 22 }
+        - { protocol: TCP, port: 80 }
+        - { protocol: TCP, port: 443 }
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: deny-build-node-and-metadata-egress
+  namespace: bex-build-kpack
 spec:
   endpointSelector: {}
   egressDeny:

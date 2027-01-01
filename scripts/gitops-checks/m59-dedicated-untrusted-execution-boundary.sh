@@ -7,21 +7,26 @@
 # they fail if an environment value, selector, or deny rule silently drifts.
 echo "==> m59 dedicated untrusted-execution boundary"
 BUILD_BOUNDARY="deploy/gitops/base/build-boundary.yaml"
-build_ns_shape="$(yq -N 'select(.kind == "Namespace" and .metadata.name == "bex-build") | [.metadata.labels."app.bex.co/execution-boundary", .metadata.labels."pod-security.kubernetes.io/enforce", .metadata.labels."pod-security.kubernetes.io/audit", .metadata.labels."pod-security.kubernetes.io/warn"] | join(":")' "$BUILD_BOUNDARY")"
-if [ "$build_ns_shape" != "untrusted:privileged:restricted:restricted" ]; then
-  echo "FAIL: bex-build namespace boundary/PSS labels drifted: '$build_ns_shape'" >&2
-  fail=1
-fi
+# bex-build enforces privileged, for BuildKit; kpack's Pods need no more than
+# restricted (bex-build-kpack).
+for boundary in bex-build:privileged bex-build-kpack:restricted; do
+  build_ns="${boundary%:*}"
+  build_ns_shape="$(yq -N "select(.kind == \"Namespace\" and .metadata.name == \"$build_ns\") | [.metadata.labels.\"app.bex.co/execution-boundary\", .metadata.labels.\"pod-security.kubernetes.io/enforce\", .metadata.labels.\"pod-security.kubernetes.io/audit\", .metadata.labels.\"pod-security.kubernetes.io/warn\"] | join(\":\")" "$BUILD_BOUNDARY" | sed '/^$/d')"
+  if [ "$build_ns_shape" != "untrusted:${boundary#*:}:restricted:restricted" ]; then
+    echo "FAIL: $build_ns namespace boundary/PSS labels drifted: '$build_ns_shape'" >&2
+    fail=1
+  fi
 
-# Cross-namespace finalization inventories every operator-owned build artifact
-# before releasing the App finalizer. Keep the extra list/delete authority
-# namespaced to bex-build and pin the exact resource/verb set so it cannot drift
-# into a broader Secret, ServiceAccount, or Pod grant.
-build_credential_rbac="$(yq -N 'select(.kind == "Role" and .metadata.name == "bex-build-credentials" and .metadata.namespace == "bex-build") | .rules[] | [(.resources | sort | join(",")), (.verbs | sort | join(","))] | join(":")' "$BUILD_BOUNDARY" | sed '/^[[:space:]]*$/d' | sort)"
-if [ "$build_credential_rbac" != $'pods:delete,get,list\nsecrets,serviceaccounts:create,delete,get,list,patch,update' ]; then
-  echo "FAIL: bex-build-credentials must remain exactly scoped to Pod inventory/delete and Secret/ServiceAccount lifecycle; got '$build_credential_rbac'" >&2
-  fail=1
-fi
+  # Cross-namespace finalization inventories every operator-owned build artifact
+  # before releasing the App finalizer. Keep the extra list/delete authority
+  # namespaced to the build namespaces and pin the exact resource/verb set so it
+  # cannot drift into a broader Secret, ServiceAccount, or Pod grant.
+  build_credential_rbac="$(yq -N "select(.kind == \"Role\" and .metadata.name == \"bex-build-credentials\" and .metadata.namespace == \"$build_ns\") | .rules[] | [(.resources | sort | join(\",\")), (.verbs | sort | join(\",\"))] | join(\":\")" "$BUILD_BOUNDARY" | sed '/^[[:space:]]*$/d' | sort)"
+  if [ "$build_credential_rbac" != $'pods:delete,get,list\nsecrets,serviceaccounts:create,delete,get,list,patch,update' ]; then
+    echo "FAIL: $build_ns/bex-build-credentials must remain exactly scoped to Pod inventory/delete and Secret/ServiceAccount lifecycle; got '$build_credential_rbac'" >&2
+    fail=1
+  fi
+done
 
 for manifest in lego/operator/config/manager/manager.yaml lego/operator/config/api/deployment.yaml; do
   build_ns_env="$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[].env[]? | select(.name == "BEX_BUILD_NAMESPACE") | .value' "$manifest")"

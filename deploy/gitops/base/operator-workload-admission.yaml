@@ -6,9 +6,10 @@
 # no Kubernetes credential, host namespace, hostPath, privileged container, or
 # direct mount of known CAPI crown-jewel Secrets.
 #
-# The build namespace is bex-build, by name: no label makes another namespace
-# one. Of the kinds matched here, the operator writes only Jobs, kpack objects
-# and NetworkPolicies there. Volume kinds and toleration keys are allowlists, so
+# The build namespaces are bex-build and bex-build-kpack, by name: no label makes
+# another namespace one. Of the kinds matched here, the operator writes only
+# Jobs, kpack objects and NetworkPolicies in the first, and only kpack objects in
+# the second. Volume kinds and toleration keys are allowlists, so
 # a generator that needs a new one adds it here in the same commit. The objects
 # CloudNativePG and kpack build Pods from (Clusters, Poolers, Images) are held to
 # the same limits, and an EndpointSlice to PgBouncer Pods of its own namespace.
@@ -514,7 +515,8 @@ spec:
 # Several of those controllers can materialize workloads on its behalf, so the
 # namespace boundary must cover the declarative objects as well as direct Pod
 # templates and Services, and the ones that shape a Pod are held to the limits
-# above. In bex-build only kpack's objects and NetworkPolicies are written.
+# above. In bex-build only kpack's objects and NetworkPolicies are written, in
+# bex-build-kpack only kpack's objects.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -606,13 +608,14 @@ spec:
         (namespaceObject != null &&
          ((namespaceObject.metadata.name == 'bex-build' &&
            (request.resource.group == 'kpack.io' || request.resource.resource == 'networkpolicies')) ||
+          (namespaceObject.metadata.name == 'bex-build-kpack' && request.resource.group == 'kpack.io') ||
           (namespaceObject.metadata.?labels['app.kubernetes.io/managed-by'].orValue('') == 'bex-controlplane' &&
            namespaceObject.metadata.?labels['app.kubernetes.io/part-of'].orValue('') == 'bex' &&
            namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'hosting' &&
            variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
            namespaceObject.metadata.name == variables.workspace)))
       reason: Forbidden
-      message: the bex operator may mutate managed objects only in canonical tenant hosting or legacy bootstrap namespaces, and only kpack objects and NetworkPolicies in bex-build
+      message: the bex operator may mutate managed objects only in canonical tenant hosting or legacy bootstrap namespaces, and only kpack objects and NetworkPolicies in bex-build and kpack objects in bex-build-kpack
     # GitOps owns every backup store outside the tenant namespaces, the source
     # copy in the bootstrap namespace included (reconcileTenantBackupStore).
     - expression: >-

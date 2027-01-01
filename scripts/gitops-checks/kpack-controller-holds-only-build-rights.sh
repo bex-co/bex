@@ -13,6 +13,9 @@ echo "==> kpack's controller reads Secrets and writes Pods only for its builds"
 want="bex-build /pods/log: get
 bex-build /pods: create,patch
 bex-build /secrets: get
+bex-build-kpack /pods/log: get
+bex-build-kpack /pods: create,patch
+bex-build-kpack /secrets: get
 bex-system /secrets[bex-registry-push-kpack]: get
 cluster-wide /namespaces: get
 cluster-wide /nodes: list
@@ -27,7 +30,7 @@ if [ "$got" != "$want" ]; then
   fail=1
 fi
 
-# The Pods it may create in bex-build are held to the build-Pod shape
+# The Pods it may create there are held to the build-Pod shape
 # (deploy/gitops/base/kpack-build-pod-admission.yaml), and production refuses
 # any other rather than only recording it.
 binding='select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kpack-build-pods")'

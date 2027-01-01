@@ -44,7 +44,7 @@ import (
 // The rules of operator-workload-admission.yaml this file holds, by message.
 const (
 	serviceNamespaceRule = "the bex operator may mutate Services only in canonical tenant hosting or legacy bootstrap namespaces"
-	objectNamespaceRule  = "the bex operator may mutate managed objects only in canonical tenant hosting or legacy bootstrap namespaces, and only kpack objects and NetworkPolicies in bex-build"
+	objectNamespaceRule  = "the bex operator may mutate managed objects only in canonical tenant hosting or legacy bootstrap namespaces, and only kpack objects and NetworkPolicies in bex-build and kpack objects in bex-build-kpack"
 	pooledSliceRule      = "a PgBouncer EndpointSlice may list only Pods of its own namespace on port 5432"
 	poolerTemplateRule   = "a Pooler may choose no ServiceAccount, and its Pod template may set only the PgBouncer container's command and resources and the priority class bex-datastore"
 	clusterPodRule       = "a Cluster may not patch its Pods, place them on chosen nodes, change their security context, identity or volumes, or name a priority class but bex-datastore"
@@ -111,34 +111,41 @@ var _ = Describe("Operator datastore and build object admission", func() {
 				Should(HavePrefix("the bex operator may mutate"), "%T", probe)
 		}
 
-		By("writing in bex-build only kpack's objects and NetworkPolicies")
-		refused["a Service in bex-build"] = refusal{create(service("bex-build", clusterIP)), serviceNamespaceRule}
-		refused["an ExternalName Service in bex-build"] = refusal{
-			create(service("bex-build", corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "db.example.test"})), serviceNamespaceRule}
+		By("writing in bex-build only kpack's objects and NetworkPolicies, and in bex-build-kpack only kpack's objects")
 		slice := func(namespace string, pods ...corev1.Pod) *discoveryv1.EndpointSlice {
 			return pooledEndpointSlice(&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: namespace, UID: "svc-uid"}}, pods)
 		}
-		meta := metav1.ObjectMeta{Name: "extra", Namespace: "bex-build"}
-		for kind, o := range map[string]client.Object{
-			"an Ingress":            &networkingv1.Ingress{ObjectMeta: meta, Spec: networkingv1.IngressSpec{DefaultBackend: ingressBackend("svc")}},
-			"a PodDisruptionBudget": &policyv1.PodDisruptionBudget{ObjectMeta: meta},
-			"a PersistentVolumeClaim": &corev1.PersistentVolumeClaim{ObjectMeta: meta, Spec: corev1.PersistentVolumeClaimSpec{
-				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-				Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}}}},
-			"an EndpointSlice": slice("bex-build"),
-			"a Cluster":        object(cnpgClusterGVK, "bex-build", "db", map[string]any{}),
-			"a Pooler":         object(cnpgPoolerGVK, "bex-build", "db", map[string]any{}),
-		} {
-			refused[kind+" in bex-build"] = refusal{create(o), objectNamespaceRule}
+		egressPolicy := func(namespace string) *networkingv1.NetworkPolicy {
+			return &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: buildEgressPolicyName("web"), Namespace: namespace}}
 		}
-		image, egress := kpackAdmissionImage(), &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: buildEgressPolicyName("web"), Namespace: "bex-build"}}
-		Expect(operator.Create(ctx, image)).To(Succeed())
+		for _, namespace := range []string{"bex-build", kpackBuildNamespace} {
+			refused["a Service in "+namespace] = refusal{create(service(namespace, clusterIP)), serviceNamespaceRule}
+			refused["an ExternalName Service in "+namespace] = refusal{
+				create(service(namespace, corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "db.example.test"})), serviceNamespaceRule}
+			meta := metav1.ObjectMeta{Name: "extra", Namespace: namespace}
+			for kind, o := range map[string]client.Object{
+				"an Ingress":            &networkingv1.Ingress{ObjectMeta: meta, Spec: networkingv1.IngressSpec{DefaultBackend: ingressBackend("svc")}},
+				"a PodDisruptionBudget": &policyv1.PodDisruptionBudget{ObjectMeta: meta},
+				"a PersistentVolumeClaim": &corev1.PersistentVolumeClaim{ObjectMeta: meta, Spec: corev1.PersistentVolumeClaimSpec{
+					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+					Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}}}},
+				"an EndpointSlice": slice(namespace),
+				"a Cluster":        object(cnpgClusterGVK, namespace, "db", map[string]any{}),
+				"a Pooler":         object(cnpgPoolerGVK, namespace, "db", map[string]any{}),
+			} {
+				refused[kind+" in "+namespace] = refusal{create(o), objectNamespaceRule}
+			}
+			image := kpackAdmissionImage()
+			image.SetNamespace(namespace)
+			Expect(operator.Create(ctx, image)).To(Succeed(), namespace)
+			Expect(operator.Delete(ctx, image)).To(Succeed(), namespace)
+		}
+		refused["a NetworkPolicy in bex-build-kpack"] = refusal{create(egressPolicy(kpackBuildNamespace)), objectNamespaceRule}
+		egress := egressPolicy("bex-build")
 		Expect(operator.Create(ctx, egress)).To(Succeed())
 		egress.Labels = map[string]string{"admission-test": "update"}
 		Expect(operator.Update(ctx, egress)).To(Succeed())
-		for _, o := range []client.Object{image, egress} {
-			Expect(operator.Delete(ctx, o)).To(Succeed(), "%T", o)
-		}
+		Expect(operator.Delete(ctx, egress)).To(Succeed())
 
 		By("placing kpack's builds only where the operator's Image does")
 		buildOnly := map[string]any{"key": "bex.co/build-only", "operator": "Exists"}

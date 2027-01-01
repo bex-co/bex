@@ -45,7 +45,7 @@ resources:
   - loki-backup.yaml # Loki's chunks and index -> object storage every 2h (local overlay excludes)
   - cx-return.yaml # moves a pool off its cpx fallback once Hetzner creates its cx type, w22/m1235 (local overlay excludes)
   - network-policies.yaml # platform-side tenant isolation: deny tenant pods from bex-system/registry/secrets/monitoring (docs/ADR022-tenant-isolation.md)
-  - build-boundary.yaml # isolated namespace/RBAC/network boundary for tenant-controlled build/publish execution (pre-deploy is co-located with the App, ADR043 D8)
+  - build-boundary.yaml # isolated namespaces/RBAC/network boundary for tenant-controlled build/publish execution: bex-build, and kpack's bex-build-kpack (pre-deploy is co-located with the App, ADR043 D8)
   - tenant-node-egress.yaml # Cilium egressDeny: tenant pods -> node (host/remote-node) + link-local metadata (docs/ADR022-tenant-isolation.md); local overlay drops it (Calico CNI)
   - sandbox-credential-broker.yaml # Cilium Envoy listener + allow-all redirect: a group sandbox's TCP 443 reaches the credential broker whatever its client does with HTTPS_PROXY (ADR122 D6 item 8, w4/m1208); local overlay drops it (Calico CNI)
   - datastore-control-egress.yaml # Cilium allow: CNPG instance managers -> kube-apiserver from any tenant namespace (ADR043 D8.3); local overlay drops it (Calico CNI)
@@ -78,8 +78,8 @@ resources:
   - node-fence-admission.yaml # API-server CEL guard: the node fence may only mark an unreachable node out of service, lift that from a Ready one, and label a Machine joined (w10/m779)
   - node-fence-egress.yaml # Cilium allow-only egress: the node fence's pods reach api.hetzner.cloud:443, the API server and DNS for that one name (ADR127 F8, w10/m779); local overlay drops it (Calico CNI)
   - activator-admission.yaml # API-server CEL guard: the activator may only set its two wake annotations on an App and raise a Deployment from zero to one replica (w21/m409)
-  - kpack-build-pod-admission.yaml # API-server CEL guard: kpack's controller creates only the build Pods bex asks for, in bex-build, restricted, on the tenant pool
-  - tenant-pod-admission.yaml # API-server CEL guard: every Pod of a workspace, of bex-build and of the legacy namespace stays off the host and on the tenant pools, as mutation left it
+  - kpack-build-pod-admission.yaml # API-server CEL guard: kpack's controller creates only the build Pods bex asks for, in a build namespace, restricted, on the tenant pool
+  - tenant-pod-admission.yaml # API-server CEL guard: every Pod of a workspace, of the build namespaces and of the legacy namespace stays off the host and on the tenant pools, as mutation left it
   - build-pod-admission.yaml # API-server CEL guard: every Pod of bex-build keeps the limits of a build's Job, as mutation left it
   - sandbox-pod-admission.yaml # API-server guard: every sandbox Pod must retain gVisor/placement/token invariants (w3/m35)
   - sandbox-claim-admission.yaml # API-server CEL guard: a sandbox namespace's only claim is shared-filesystems on bex-sfs, and bex-sfs serves no other namespace (w6/m888)

@@ -1,5 +1,5 @@
-# Every Pod of a workspace, of bex-build and of the legacy apps namespace stays
-# off the host and on the tenant pools, whoever creates it.
+# Every Pod of a workspace, of the two build namespaces and of the legacy apps
+# namespace stays off the host and on the tenant pools, whoever creates it.
 #
 # operator-workload-admission.yaml judges the templates bex writes and
 # kpack-build-pod-admission.yaml the Pods of one author. A Pod is changed once
@@ -117,4 +117,4 @@ spec:
       matchExpressions:
         - key: kubernetes.io/metadata.name
           operator: In
-          values: [default, bex-build]
+          values: [default, bex-build, bex-build-kpack]

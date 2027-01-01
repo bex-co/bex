@@ -3,9 +3,41 @@
 # before that ClusterRole, so the controller never lacks a right its builds
 # need: kpack fails a build for good when a read of its Secrets is refused.
 #
-# bex-build, where every build runs: the build Pod, its log for the reason a
+# bex-build-kpack, where its builds run: the build Pod, its log for the reason a
 # step failed, and the Secrets the build's ServiceAccount lists (the App's
 # registry credential and the signing key).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kpack-controller-builds
+  namespace: bex-build-kpack
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "patch"]
+  - apiGroups: [""]
+    resources: ["pods/log", "secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kpack-controller-builds
+  namespace: bex-build-kpack
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kpack-controller-builds
+subjects:
+  - kind: ServiceAccount
+    name: controller
+    namespace: kpack
+---
+# The same in bex-build, where the operator asks for builds today.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

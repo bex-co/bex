@@ -80,7 +80,9 @@ var _ = Describe("Build Pod admission", func() {
 		readyCopy := slices.IndexFunc(shapes, func(s admissionBuildJobShape) bool { return s.opts.NativeReadyImage != "" })
 		native := admissionPod(admissionBuildJob(shapes[readyCopy].opts))
 		site := admissionPod(admissionPublishJobShapes("bex-build", workspace)[0].job)
+		// As an Image in bex-build makes it.
 		kpack := kpackBuildPod(kpackAdmissionImage(), false)
+		kpack.Namespace = "bex-build"
 
 		step := func(name string, change func(*corev1.Container)) podChange {
 			return func(p *corev1.Pod) { change(podStep(p, name)) }

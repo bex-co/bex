@@ -349,6 +349,7 @@ verify_substrate() {
   check "cert-manager Available" wl kubectl -n cert-manager wait deploy --all --for=condition=Available --timeout=15s
   check "metrics API serving (metrics.k8s.io)" wl kubectl get --raw /apis/metrics.k8s.io/v1beta1
   check "build boundary (bex-build RBAC for the operator)" wl kubectl -n bex-build get rolebinding bex-build-credentials
+  check "build boundary (bex-build-kpack RBAC for the operator)" wl kubectl -n bex-build-kpack get rolebinding bex-build-credentials
   check "Traefik CRDs established (traefik.io)" traefik_crds_established
   check "Traefik edge Available (traefik)" traefik_available
   check "CNPG operator installed (postgresql.cnpg.io)" cnpg_installed
@@ -439,8 +440,8 @@ install_metrics_server() {
 
 # Definitions end here. scripts/mock-cluster.test.sh sources this file to
 # exercise the lock and publication contracts without provisioning anything.
-# apply_build_boundary applies deploy/gitops/base/build-boundary.yaml (the
-# bex-build namespace and RBAC) idempotently, minus its Cilium policies: this
+# apply_build_boundary applies deploy/gitops/base/build-boundary.yaml (the build
+# namespaces and their RBAC) idempotently, minus its Cilium policies: this
 # cluster runs Calico and has no cilium.io CRDs (the local GitOps overlay deletes
 # every Cilium object for the same reason), so applying them failed every fresh
 # bring-up; a cluster already carrying dev-env's inert CRD shim only hid that.

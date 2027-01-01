@@ -194,9 +194,9 @@ func servedPods(namespace string) []*corev1.Pod {
 	return pods
 }
 
-// buildPods is every Pod created in bex-build: a build's, from BuildKit or
-// kpack, a static site's publish, image pass and purge, and a build cache's
-// purge.
+// buildPods is every Pod created in the build namespaces: a build's, from
+// BuildKit in bex-build and from kpack in bex-build-kpack, a static site's
+// publish, image pass and purge, and a build cache's purge.
 func buildPods(workspace string) []*corev1.Pod {
 	GinkgoHelper()
 	const namespace = "bex-build"
@@ -339,7 +339,8 @@ var _ = Describe("Tenant Pod admission", func() {
 				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "busybox"}}},
 			}
 		}
-		for _, namespace := range []string{workspace, "default", "bex-build"} {
+		setPodSecurity(admin, kpackBuildNamespace, "")
+		for _, namespace := range []string{workspace, "default", "bex-build", kpackBuildNamespace} {
 			By("refusing a Pod in " + namespace + " its node and another pool, whoever asks")
 			pod := plain(namespace)
 			Eventually(func() string {
@@ -370,6 +371,7 @@ var _ = Describe("Tenant Pod admission", func() {
 		}
 
 		By("admitting every Pod that is created there")
+		setPodSecurity(admin, kpackBuildNamespace, "restricted")
 		tolerated, classes, mutated := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		for _, pod := range slices.Concat(servedPods(workspace), servedPods(metav1.NamespaceDefault), buildPods(workspace)) {
 			name := pod.Namespace + "/" + cmp.Or(pod.Name, pod.GenerateName)
