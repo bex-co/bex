@@ -103,9 +103,10 @@ type Mode int
 const (
 	// InjectAuth authenticates each upstream connection as the default user
 	// before forwarding the client's bytes, so internal clients need no
-	// password (w8/204), and answers a client's opening AUTH (and strips AUTH
-	// from an opening HELLO) so any password connects until internal
-	// authentication is required, as on Render (w6/m809).
+	// password (w8/204). Until internal authentication is required the client
+	// is, as on Render, a user that any password fits: its AUTH and HELLO …
+	// AUTH succeed (w6/m809) and its RESET leaves it logged in
+	// (w8-routine/623). inject.go reads its commands for those three.
 	InjectAuth Mode = iota
 	// PlainPassthrough forwards a plain client's bytes unchanged, so the
 	// client's own AUTH decides its access: the internal listener of a store
@@ -140,10 +141,7 @@ const (
 	maxRefusedArgBytes = 16 << 10
 )
 
-var (
-	errRefusedCommand = errors.New("kv-internal-proxy: malformed or oversized command")
-	errNotOpening     = errors.New("kv-internal-proxy: non-opening command")
-)
+var errRefusedCommand = errors.New("kv-internal-proxy: malformed or oversized command")
 
 // Config identifies a single store and transport.
 type Config struct {
@@ -530,7 +528,7 @@ func refuse(ctx context.Context, conn net.Conn, config Config) {
 func answerAllowListRefusals(conn net.Conn) {
 	reader := bufio.NewReaderSize(conn, maxRefusedArgBytes+2)
 	for range maxRefusedCommands {
-		_, empty, err := readRESPCommand(reader, nil)
+		empty, err := skipRESPCommand(reader)
 		if err != nil {
 			return
 		}
@@ -544,92 +542,52 @@ func answerAllowListRefusals(conn net.Conn) {
 	}
 }
 
-// readRESPCommand reads one RESP multibulk or inline command within Valkey's
-// unauthenticated bounds (maxRefusedArgs, maxRefusedArgBytes).
-//
-// When raw is nil (the allow-list refusal path), bulk bodies are discarded
-// without allocating and args is nil.
-//
-// When raw is non-nil (InjectAuth's opening handshake), every byte consumed
-// from reader is appended to raw, including on bufio.ErrBufferFull, so the
-// caller can forward the unmodified stream on non-opening, malformed, or
-// oversized input. For multibulk commands whose first argument is neither AUTH
-// nor HELLO, reading stops right after that argument so large first commands
-// (such as SET with a multi-MiB value) are never buffered or bounded here.
-func readRESPCommand(reader *bufio.Reader, raw *bytes.Buffer) (args [][]byte, empty bool, err error) {
-	line, err := readCommandLine(reader, raw)
+// skipRESPCommand reads past one RESP multibulk or inline command within
+// Valkey's unauthenticated bounds (maxRefusedArgs, maxRefusedArgBytes),
+// holding none of its arguments, and reports whether it was empty.
+func skipRESPCommand(reader *bufio.Reader) (empty bool, err error) {
+	line, err := readCommandLine(reader)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 	if len(line) == 0 || line[0] != '*' {
-		if raw == nil {
-			return nil, len(bytes.TrimSpace(line)) == 0, nil
-		}
-		args, err := splitInlineArgs(line)
-		return args, len(args) == 0, err
+		return len(bytes.TrimSpace(line)) == 0, nil
 	}
 	argc, err := strconv.Atoi(string(line[1:]))
 	if err != nil || argc > maxRefusedArgs {
-		return nil, false, errRefusedCommand
+		return false, errRefusedCommand
 	}
 	if argc <= 0 {
-		return nil, true, nil
+		return true, nil
 	}
-	if raw != nil {
-		args = make([][]byte, 0, argc)
-	}
-	for i := range argc {
-		head, err := readCommandLine(reader, raw)
+	for range argc {
+		head, err := readCommandLine(reader)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		length, bulk := bytes.CutPrefix(head, []byte("$"))
 		size, err := strconv.Atoi(string(length))
 		if !bulk || err != nil || size < 0 || size > maxRefusedArgBytes {
-			return nil, false, errRefusedCommand
+			return false, errRefusedCommand
 		}
-		if raw == nil {
-			if _, err := reader.Discard(size); err != nil {
-				return nil, false, err
-			}
-			var end [2]byte
-			if _, err := io.ReadFull(reader, end[:]); err != nil {
-				return nil, false, err
-			}
-			if string(end[:]) != "\r\n" {
-				return nil, false, errRefusedCommand
-			}
-			continue
+		if _, err := reader.Discard(size); err != nil {
+			return false, err
 		}
-		if i == 0 && size > len("HELLO") {
-			return nil, false, errNotOpening
+		var end [2]byte
+		if _, err := io.ReadFull(reader, end[:]); err != nil {
+			return false, err
 		}
-		buf := make([]byte, size+2)
-		n, err := io.ReadFull(reader, buf)
-		raw.Write(buf[:n])
-		if err != nil {
-			return nil, false, err
+		if string(end[:]) != "\r\n" {
+			return false, errRefusedCommand
 		}
-		if string(buf[size:]) != "\r\n" {
-			return nil, false, errRefusedCommand
-		}
-		arg := buf[:size]
-		if i == 0 && !isOpeningCommand(arg) {
-			return nil, false, errNotOpening
-		}
-		args = append(args, arg)
 	}
-	return args, false, nil
+	return false, nil
 }
 
 // readCommandLine reads one line of at most maxRefusedArgBytes and returns it
-// without its line ending. When raw is non-nil, every consumed byte is copied
-// into raw before any error check.
-func readCommandLine(reader *bufio.Reader, raw *bytes.Buffer) ([]byte, error) {
+// without its line ending.
+func readCommandLine(reader *bufio.Reader) ([]byte, error) {
 	line, err := reader.ReadSlice('\n')
-	if raw != nil {
-		raw.Write(line)
-	}
 	if errors.Is(err, bufio.ErrBufferFull) {
 		return nil, errRefusedCommand
 	}
@@ -637,10 +595,6 @@ func readCommandLine(reader *bufio.Reader, raw *bytes.Buffer) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(line[:len(line)-1], []byte("\r")), nil
-}
-
-func isOpeningCommand(name []byte) bool {
-	return bytes.EqualFold(name, []byte("AUTH")) || bytes.EqualFold(name, []byte("HELLO"))
 }
 
 func isInlineSpace(b byte) bool {
@@ -806,87 +760,13 @@ func encodeRESPCommand(args [][]byte) []byte {
 	return buf.Bytes()
 }
 
-func drainBuffered(dst io.Writer, reader *bufio.Reader) error {
-	n := reader.Buffered()
-	if n == 0 {
-		return nil
-	}
-	buf, err := reader.Peek(n)
-	if err != nil {
-		return err
-	}
-	if _, err := dst.Write(buf); err != nil {
-		return err
-	}
-	_, err = reader.Discard(n)
-	return err
-}
-
-// forwardOpening handles a client's opening AUTH and HELLO commands on an
-// InjectAuth connection (w6/m809), then drains any bytes buffered in the
-// reader to upstream so the caller can hand off to raw io.Copy.
-//
-// While only leading AUTH commands have been seen, nothing has been written to
-// upstream, so upstream sends no replies and writing "+OK\r\n" directly to
-// client keeps replies strictly ordered. As soon as any command is forwarded
-// to upstream (including a rewritten HELLO), forwardOpening returns so
-// upstream's reply reaches client without deadlocking interactive handshakes
-// or reordering pipelined replies, and any later mid-session AUTH reaches
-// Valkey unchanged.
-func forwardOpening(client, upstream net.Conn) error {
-	reader := bufio.NewReaderSize(client, maxRefusedArgBytes+2)
-	var raw bytes.Buffer
-	flush := func(data []byte) error {
-		if len(data) > 0 {
-			if _, err := upstream.Write(data); err != nil {
-				return err
-			}
-		}
-		return drainBuffered(upstream, reader)
-	}
-	for range maxRefusedCommands {
-		raw.Reset()
-		args, empty, err := readRESPCommand(reader, &raw)
-		if err != nil {
-			if errors.Is(err, errNotOpening) || errors.Is(err, errRefusedCommand) {
-				return flush(raw.Bytes())
-			}
-			if raw.Len() > 0 {
-				if _, werr := upstream.Write(raw.Bytes()); werr != nil {
-					return werr
-				}
-			}
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				return nil
-			}
-			return err
-		}
-		if empty {
-			continue
-		}
-		if bytes.EqualFold(args[0], []byte("AUTH")) && (len(args) == 2 || len(args) == 3) {
-			if _, err := io.WriteString(client, "+OK\r\n"); err != nil {
-				return err
-			}
-			continue
-		}
-		if bytes.EqualFold(args[0], []byte("HELLO")) {
-			if rewritten, ok := stripHelloAuth(args); ok {
-				return flush(encodeRESPCommand(rewritten))
-			}
-		}
-		return flush(raw.Bytes())
-	}
-	return drainBuffered(upstream, reader)
-}
-
 func proxy(ctx context.Context, client net.Conn, config Config) {
-	upstream, err := connect(ctx, config)
-	if errors.Is(err, errUpstreamFull) {
-		_ = client.SetWriteDeadline(time.Now().Add(config.HandshakeTimeout))
-		_, _ = io.WriteString(client, maxClientsReply)
+	upstream := connectFor(ctx, client, config)
+	if upstream == nil {
+		return
 	}
-	if err != nil {
+	if config.Mode == InjectAuth {
+		relayInjected(ctx, client, upstream, config)
 		return
 	}
 	defer func() { _ = upstream.Close() }()
@@ -895,26 +775,36 @@ func proxy(ctx context.Context, client net.Conn, config Config) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		var err error
-		if config.Mode == InjectAuth {
-			err = forwardOpening(client, upstream)
-		}
-		if err == nil {
-			_, err = io.Copy(upstream, client)
-		}
-		if err != nil {
-			_ = upstream.Close()
-			return
-		}
-		// A client may half-close after a pipeline and still read its replies.
-		if tcp, ok := upstream.(*net.TCPConn); ok {
-			_ = tcp.CloseWrite()
-		} else {
-			_ = upstream.Close()
-		}
+		_, err := io.Copy(upstream, client)
+		endCommands(upstream, err)
 	}()
 	_, _ = io.Copy(client, upstream)
 	_ = client.Close()
 	_ = upstream.Close()
 	<-done
+}
+
+// connectFor connects client's upstream, or answers the client with Valkey's
+// own refusal when the upstream is at its maxclients and returns nil.
+func connectFor(ctx context.Context, client net.Conn, config Config) net.Conn {
+	upstream, err := connect(ctx, config)
+	if errors.Is(err, errUpstreamFull) {
+		_ = client.SetWriteDeadline(time.Now().Add(config.HandshakeTimeout))
+		_, _ = io.WriteString(client, maxClientsReply)
+	}
+	if err != nil {
+		return nil
+	}
+	return upstream
+}
+
+// endCommands ends the commands sent to upstream once the client's have ended,
+// with err unless the client closed its side: it may half-close after a
+// pipeline and still read its replies.
+func endCommands(upstream net.Conn, err error) {
+	if tcp, ok := upstream.(*net.TCPConn); ok && (err == nil || errors.Is(err, io.EOF)) {
+		_ = tcp.CloseWrite()
+		return
+	}
+	_ = upstream.Close()
 }

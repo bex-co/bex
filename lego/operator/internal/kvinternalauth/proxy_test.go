@@ -1115,11 +1115,11 @@ func respCmd(args ...string) string {
 	return b.String()
 }
 
-// w6/m809: in InjectAuth mode, opening AUTH (1 or 2 args, inline or RESP) is
-// answered +OK locally and opening HELLO … AUTH has its AUTH option stripped
-// before forwarding, preserving pipelined commands and leaving mid-session
-// AUTH untouched.
-func TestInjectAuthAcceptsOpeningAuthAndStripsHelloAuth(t *testing.T) {
+// In InjectAuth mode, opening AUTH (1 or 2 args, inline or RESP) is answered
+// +OK locally (w6/m809), a later one by Valkey in its turn (w8-routine/623),
+// and HELLO … AUTH has its AUTH option stripped before forwarding, preserving
+// pipelined commands.
+func TestInjectAuthAcceptsAnyAuthAndStripsHelloAuth(t *testing.T) {
 	ping := respCmd("PING")
 	for _, c := range []struct {
 		name           string
@@ -1206,11 +1206,25 @@ func TestInjectAuthAcceptsOpeningAuthAndStripsHelloAuth(t *testing.T) {
 			wantClientRead: "-ERR Syntax error in HELLO option 'AUTH'\r\n",
 		},
 		{
-			name:           "mid-session AUTH reaches upstream unchanged",
-			clientSend:     ping + respCmd("AUTH", "default", "wrong"),
-			wantUpstream:   ping + respCmd("AUTH", "default", "wrong"),
-			upstreamReply:  "+PONG\r\n-WRONGPASS invalid username-password pair\r\n",
-			wantClientRead: "+PONG\r\n-WRONGPASS invalid username-password pair\r\n",
+			name:           "later AUTH is a command Valkey answers +OK",
+			clientSend:     ping + respCmd("AUTH", "default", "wrong") + "auth wrong\r\n" + ping,
+			wantUpstream:   ping + laterAuthCommand + laterAuthCommand + ping,
+			upstreamReply:  "+PONG\r\n+OK\r\n+OK\r\n+PONG\r\n",
+			wantClientRead: "+PONG\r\n+OK\r\n+OK\r\n+PONG\r\n",
+		},
+		{
+			name:           "later HELLO AUTH loses its AUTH option",
+			clientSend:     ping + respCmd("HELLO", "3", "AUTH", "default", "wrong", "SETNAME", "n") + ping,
+			wantUpstream:   ping + respCmd("HELLO", "3", "SETNAME", "n") + ping,
+			upstreamReply:  "+PONG\r\n%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+			wantClientRead: "+PONG\r\n%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+		},
+		{
+			name:           "later wrong-arity AUTH reaches upstream",
+			clientSend:     ping + respCmd("AUTH") + respCmd("AUTH", "a", "b", "c"),
+			wantUpstream:   ping + respCmd("AUTH") + respCmd("AUTH", "a", "b", "c"),
+			upstreamReply:  "+PONG\r\n-ERR arity\r\n-ERR arity\r\n",
+			wantClientRead: "+PONG\r\n-ERR arity\r\n-ERR arity\r\n",
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1283,37 +1297,6 @@ func TestInjectAuthForwardsLargeFirstCommandsIntact(t *testing.T) {
 			finish()
 		})
 	}
-}
-
-// Opening command inspection is bounded by maxRefusedCommands: after that many
-// leading AUTH commands, the proxy hands off to raw forwarding so an endless
-// opening cannot hold it in the opening loop.
-func TestInjectAuthBoundsOpeningCommands(t *testing.T) {
-	extra := respCmd("AUTH", "default", "over-limit")
-	upstream, finish := scriptedUpstream(t, func(conn net.Conn) error {
-		if err := readExact(conn, authFrame()); err != nil {
-			return err
-		}
-		if _, err := io.WriteString(conn, "+OK\r\n"); err != nil {
-			return err
-		}
-		if err := readExact(conn, extra); err != nil {
-			return err
-		}
-		_, err := io.WriteString(conn, "-WRONGPASS over limit\r\n")
-		return err
-	})
-	addr, _ := startProxy(t, Config{Upstream: upstream, Password: testPassword})
-	conn := dialProxy(t, addr)
-	payload := strings.Repeat(respCmd("AUTH", "x"), maxRefusedCommands) + extra
-	if _, err := io.WriteString(conn, payload); err != nil {
-		t.Fatal(err)
-	}
-	want := strings.Repeat("+OK\r\n", maxRefusedCommands) + "-WRONGPASS over limit\r\n"
-	if err := readExact(conn, want); err != nil {
-		t.Fatal(err)
-	}
-	finish()
 }
 
 // A client that half-closes right after an opening AUTH still receives +OK and

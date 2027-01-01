@@ -19,6 +19,7 @@ package controller
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -152,9 +153,11 @@ func dialAuthPingAs(t *testing.T, addr, user string) (net.Conn, string) {
 // Valkey images behind InjectAuth and PlainPassthrough proxies to prove:
 //   - in InjectAuth mode, opening AUTH (1-arg, default, store id) and
 //     HELLO 3 AUTH with any password connect and answer subsequent and
-//     pipelined commands in order, while mid-session AUTH still hits Valkey;
-//   - in PlainPassthrough mode (internal auth required), the same wrong
-//     passwords fail with WRONGPASS.
+//     pipelined commands in order, and so do a later AUTH and HELLO 3 AUTH and
+//     a RESET wherever it comes (w8-routine/623), as from the same server
+//     while its default user has no password;
+//   - in PlainPassthrough mode (internal auth required) and on the external TLS
+//     path, the same wrong passwords fail with WRONGPASS, and RESET logs out.
 func TestValkeyOpeningAuthParity(t *testing.T) {
 	if os.Getenv("BEX_TEST_VALKEY") != "1" {
 		t.Skip("set BEX_TEST_VALKEY=1 to run pinned Valkey Docker internal-auth proxy tests")
@@ -277,30 +280,182 @@ func TestValkeyOpeningAuthParity(t *testing.T) {
 				}
 			})
 
-			// 3. Mid-session AUTH after an ordinary command still hits Valkey.
-			t.Run("InjectAuth/mid-session AUTH", func(t *testing.T) {
-				conn, err := net.DialTimeout("tcp", injectAddr, 5*time.Second)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = conn.Close() })
-				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-				r := bufio.NewReader(conn)
-				if _, err := conn.Write([]byte("*1\r\n$4\r\nPING\r\n")); err != nil {
-					t.Fatal(err)
-				}
-				if got := readRESPValue(t, r); got != "+PONG" {
-					t.Fatalf("PING reply = %q, want +PONG", got)
-				}
-				if _, err := conn.Write([]byte("*3\r\n$4\r\nAUTH\r\n$7\r\ndefault\r\n$5\r\nwrong\r\n")); err != nil {
-					t.Fatal(err)
-				}
-				if got := readRESPValue(t, r); !strings.HasPrefix(got, "-WRONGPASS") {
-					t.Fatalf("mid-session AUTH reply = %q, want -WRONGPASS", got)
-				}
-			})
+			// The tenant may read the slow log, which then has every login.
+			if err := e.platform.ConfigSet(ctx, "slowlog-log-slower-than", "0").Err(); err != nil {
+				t.Fatal(err)
+			}
+			e.expectPasswordlessUser(t, injectAddr)
+			e.expectResetLogsOut(t, plainAddr)
+			slow, err := e.tenant.Do(ctx, "SLOWLOG", "GET", "-1").Result()
+			if err != nil || !strings.Contains(fmt.Sprint(slow), "AUTH") || strings.Contains(fmt.Sprint(slow), fixturePassword) {
+				t.Fatalf("the slow log must show the logins without their password (%v): %.2000v", err, slow)
+			}
 		})
 	}
+}
+
+// expectPasswordlessUser asserts that a client of the InjectAuth proxy at addr
+// reads what e's server answers directly while its default user has no password.
+func (e *tlsSwitchEngine) expectPasswordlessUser(t *testing.T, addr string) {
+	t.Helper()
+	setDefaultUser := func(rules ...any) {
+		t.Helper()
+		if err := e.platform.Do(e.ctx, append([]any{"ACL", "SETUSER", kvDefaultUser}, rules...)...).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setDefaultUser("nopass")
+	for _, c := range passwordlessExchanges() {
+		if got := exchange(t, dialTCP(t, e.hostPort("6379")), c.send, len(c.want)); got != c.want {
+			t.Errorf("%s: a default user without a password reads %.200q, not %.200q", c.name, got, c.want)
+		}
+	}
+	setDefaultUser("resetpass", ">"+fixturePassword)
+	for _, c := range append(passwordlessExchanges(), struct{ name, send, want string }{
+		// Valkey refuses this form to a user without a password; Render
+		// takes it.
+		"AUTH with a password alone", respCommand("PING") + respCommand("AUTH", "wrong") + respCommand("PING"), "+PONG\r\n+OK\r\n+PONG\r\n",
+	}) {
+		t.Run("InjectAuth/"+c.name, func(t *testing.T) {
+			if got := exchange(t, dialTCP(t, addr), c.send, len(c.want)); got != c.want {
+				t.Fatalf("read %.200q, want %.200q", got, c.want)
+			}
+		})
+	}
+
+	t.Run("InjectAuth/HELLO 3 AUTH after other commands and after RESET", func(t *testing.T) {
+		conn := dialTCP(t, addr)
+		hello := respCommand("HELLO", "3", "AUTH", "default", "wrong", "SETNAME", "late")
+		if _, err := io.WriteString(conn, respCommand("PING")+hello+respCommand("RESET")+hello+respCommand("CLIENT", "GETNAME")); err != nil {
+			t.Fatal(err)
+		}
+		r := bufio.NewReader(conn)
+		for _, want := range []string{"+PONG", "%", "+RESET", "%", "$late"} {
+			if got := readRESPValue(t, r); !strings.HasPrefix(got, want) {
+				t.Fatalf("read %q, want %s", got, want)
+			}
+		}
+	})
+
+	t.Run("InjectAuth/RESET behind a blocked command", func(t *testing.T) {
+		conn := dialTCP(t, addr)
+		want := "+PONG\r\n"
+		if got := exchange(t, conn, respCommand("PING")+respCommand("BLPOP", "queue", "0")+respCommand("RESET")+respCommand("PING"), len(want)); got != want {
+			t.Fatalf("ahead of the blocked command read %q", got)
+		}
+		if err := e.tenant.RPush(e.ctx, "queue", "job").Err(); err != nil {
+			t.Fatal(err)
+		}
+		want = "*2\r\n$5\r\nqueue\r\n$3\r\njob\r\n+RESET\r\n+PONG\r\n"
+		if got := exchange(t, conn, "", len(want)); got != want {
+			t.Fatalf("read %q, want %q", got, want)
+		}
+	})
+}
+
+// expectResetLogsOut asserts that where the client must log in, RESET logs it
+// out and nothing but the password logs it in again, in plain text through the
+// PlainPassthrough proxy at addr and over TLS.
+func (e *tlsSwitchEngine) expectResetLogsOut(t *testing.T, addr string) {
+	t.Helper()
+	e.projectCertificate()
+	e.switchTo("enable", true, true, false)
+	external, _ := serveEngineProxy(t, kvinternalauth.Config{Upstream: e.tlsAddr, Password: fixturePassword, Mode: kvinternalauth.TLSPassthrough})
+	for name, conn := range map[string]net.Conn{
+		"PlainPassthrough": dialTCP(t, addr),
+		"TLSPassthrough":   tls.Client(dialTCP(t, external), &tls.Config{RootCAs: e.roots, ServerName: "tls-engine.kv.example.test", MinVersion: tls.VersionTLS12}),
+	} {
+		t.Run(name+"/RESET logs out", func(t *testing.T) {
+			const noAuth, wrongPass = "-NOAUTH Authentication required.\r\n", "-WRONGPASS invalid username-password pair or user is disabled.\r\n"
+			// One at a time: Valkey 7 leaves out WRONGPASS behind a reply
+			// it has not written yet.
+			for _, step := range [][2]string{
+				{respCommand("AUTH", "default", fixturePassword), "+OK\r\n"},
+				{respCommand("PING") + respCommand("RESET") + respCommand("PING"), "+PONG\r\n+RESET\r\n" + noAuth},
+				{respCommand("AUTH", "default", "wrong"), wrongPass},
+				{respCommand("RESET"), "+RESET\r\n"},
+				{respCommand("AUTH", "wrong"), wrongPass},
+				{respCommand("PING"), noAuth},
+			} {
+				if got := exchange(t, conn, step[0], len(step[1])); got != step[1] {
+					t.Fatalf("%q read %q, want %q", step[0], got, step[1])
+				}
+			}
+		})
+	}
+}
+
+// passwordlessExchanges are commands a client sends at once to a default user
+// without a password, and the replies it reads.
+func passwordlessExchanges() []struct{ name, send, want string } {
+	ping, reset := respCommand("PING"), respCommand("RESET")
+	big := strings.Repeat("v", 8<<20)
+	var sets, gets, setReplies, getReplies strings.Builder
+	for i := range 2000 {
+		key := fmt.Sprintf("key:%04d", i)
+		sets.WriteString(respCommand("SET", key, key))
+		gets.WriteString(respCommand("GET", key))
+		setReplies.WriteString("+OK\r\n")
+		getReplies.WriteString("$8\r\n" + key + "\r\n")
+	}
+	return []struct{ name, send, want string }{
+		{"RESET", ping + reset + ping, "+PONG\r\n+RESET\r\n+PONG\r\n"},
+		{"RESET inline and twice", "PING\r\nreset\r\nRESET\r\nPING\r\n", "+PONG\r\n+RESET\r\n+RESET\r\n+PONG\r\n"},
+		{"RESET with an argument", respCommand("RESET", "x") + ping, "-ERR wrong number of arguments for 'reset' command\r\n+PONG\r\n"},
+		{"RESET inside a pipeline", sets.String() + reset + gets.String(), setReplies.String() + "+RESET\r\n" + getReplies.String()},
+		{"RESET behind a large reply", respCommand("SET", "big", big) + respCommand("GET", "big") + reset + ping,
+			"+OK\r\n$8388608\r\n" + big + "\r\n+RESET\r\n+PONG\r\n"},
+		{"RESET inside MULTI", respCommand("DEL", "multi") + respCommand("MULTI") + respCommand("SET", "multi", "1") + reset + respCommand("GET", "multi") + respCommand("EXEC"),
+			":0\r\n+OK\r\n+QUEUED\r\n+RESET\r\n$-1\r\n-ERR EXEC without MULTI\r\n"},
+		{"RESET ends WATCH", respCommand("WATCH", "watched") + respCommand("SET", "watched", "1") + reset + respCommand("MULTI") + ping + respCommand("EXEC"),
+			"+OK\r\n+OK\r\n+RESET\r\n+OK\r\n+QUEUED\r\n*1\r\n+PONG\r\n"},
+		{"RESET ends subscriptions", respCommand("SUBSCRIBE", "c") + respCommand("PSUBSCRIBE", "p*") + reset + respCommand("PUBLISH", "c", "m") + ping,
+			"*3\r\n$9\r\nsubscribe\r\n$1\r\nc\r\n:1\r\n*3\r\n$10\r\npsubscribe\r\n$2\r\np*\r\n:2\r\n+RESET\r\n:0\r\n+PONG\r\n"},
+		{"RESET undoes SELECT, the name and CLIENT REPLY", respCommand("SELECT", "1") + respCommand("SET", "in-1", "x") + respCommand("CLIENT", "SETNAME", "n") +
+			respCommand("CLIENT", "REPLY", "OFF") + ping + reset + respCommand("GET", "in-1") + respCommand("CLIENT", "GETNAME"),
+			"+OK\r\n+OK\r\n+OK\r\n+RESET\r\n$-1\r\n$-1\r\n"},
+		{"AUTH after other commands", ping + respCommand("AUTH", "default", "wrong") + ping, "+PONG\r\n+OK\r\n+PONG\r\n"},
+		{"AUTH after RESET", ping + reset + respCommand("AUTH", "default", "wrong") + ping, "+PONG\r\n+RESET\r\n+OK\r\n+PONG\r\n"},
+		{"AUTH inside MULTI", respCommand("MULTI") + respCommand("AUTH", "default", "wrong") + ping + respCommand("EXEC"),
+			"+OK\r\n+QUEUED\r\n+QUEUED\r\n*2\r\n+OK\r\n+PONG\r\n"},
+	}
+}
+
+func respCommand(args ...string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "*%d\r\n", len(args))
+	for _, arg := range args {
+		fmt.Fprintf(&b, "$%d\r\n%s\r\n", len(arg), arg)
+	}
+	return b.String()
+}
+
+func dialTCP(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	return conn
+}
+
+// exchange sends send and returns the next n bytes the client reads, or as
+// many as come before the connection ends.
+func exchange(t *testing.T, conn net.Conn, send string, n int) string {
+	t.Helper()
+	sent := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(conn, send)
+		sent <- err
+	}()
+	got := make([]byte, n)
+	read, _ := io.ReadFull(conn, got)
+	if err := <-sent; err != nil {
+		t.Logf("send: %v", err)
+	}
+	return string(got[:read])
 }
 
 func sendAndReadLines(t *testing.T, addr, payload string, wantLines int) []string {
