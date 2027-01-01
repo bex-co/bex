@@ -96,7 +96,7 @@ command -v "$HTPASSWD_BIN" >/dev/null || {
 # `user:$2y$…` record to stdout (no file written).
 htpasswd_line() {
 	local user="$1" pass="$2"
-	printf '%s\n' "$pass" | "$HTPASSWD_BIN" -nB -i "$user" 2>/dev/null
+	printf '%s\n' "$pass" | "$HTPASSWD_BIN" -nB -i "$user"
 }
 
 # Docker config with both names of the same Zot endpoint. BuildKit uses the
@@ -141,11 +141,14 @@ kubectl get namespace "$KPACK_NS" >/dev/null 2>&1 || kubectl create namespace "$
 # identity the operator minted. Re-running this rotation script must not
 # invalidate a live App, or a sandbox's save or resume, until the operator's
 # next pass. Unknown and deprecated users (including bex-puller) are
-# deliberately not carried forward.
-EXISTING_HTPASSWD="$(kubectl get secret zot-htpasswd -n "$REGISTRY_NS" -o json 2>/dev/null \
-  | jq -r '.data.htpasswd | @base64d' 2>/dev/null || true)"
+# deliberately not carried forward. Without the existing users or the builder's
+# new hash there is no complete file to write, so either failure stops here.
+EXISTING_HTPASSWD="$(read_secret_key "$REGISTRY_NS" zot-htpasswd htpasswd)"
+BUILDER_LINE="$(htpasswd_line bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")" || BUILDER_LINE=""
+[[ "$BUILDER_LINE" == bex-builder:?* ]] \
+  || { echo "error: $HTPASSWD_BIN made no entry for bex-builder; no credential was changed" >&2; exit 1; }
 HTPASSWD="$({
-  printf '%s\n' "$(htpasswd_line bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")"
+  printf '%s\n' "$BUILDER_LINE"
   printf '%s\n' "$EXISTING_HTPASSWD" | awk -F: '$1 ~ /^(app|snap|bex-sandbox)-/ && NF == 2 { print }'
 } | awk -F: 'NF == 2 && !seen[$1]++ { print }')"
 apply_secret "$REGISTRY_NS" zot-htpasswd Opaque htpasswd "$HTPASSWD"

@@ -38,8 +38,7 @@ secret_value="${BEX_SHELL_TICKET_SECRET:-}"
 
 if [[ -z "$secret_value" && "${ROTATE:-0}" != "1" ]]; then
   # Reuse the existing key so re-runs are idempotent and don't break sessions.
-  secret_value="$(kubectl -n "$namespace" get secret "$secret_name" \
-    -o jsonpath='{.data.secret}' 2>/dev/null | base64 --decode 2>/dev/null || true)"
+  secret_value="$(read_secret_key "$namespace" "$secret_name" secret)"
 fi
 
 if [[ -z "$secret_value" ]]; then

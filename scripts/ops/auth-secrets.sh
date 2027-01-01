@@ -42,19 +42,24 @@
 # config.yaml: the bitbucket-cloud connector and Kratos's static client),
 # scales deploy/dex to one replica (restarting it when the config changed) and
 # waits for it before Kratos gets the `bitbucket` button. Kratos's Dex client
-# secret is minted once and kept in auth/dex (key kratosClientSecret; ROTATE=1
-# mints a new one). With the pair unset, deploy/dex is scaled to zero and
-# auth/dex deleted, so nothing of Bitbucket runs. DEX_ISSUER_URL (default
-# https://auth.bex.co/dex, the path the dex Ingress routes) and KRATOS_PUBLIC_URL
-# (default https://auth.bex.co) override where Dex and Kratos answer.
+# secret is minted once and kept in auth/dex (key kratosClientSecret). With the
+# pair unset, deploy/dex is scaled to zero and auth/dex deleted, so nothing of
+# Bitbucket runs. DEX_ISSUER_URL (default https://auth.bex.co/dex, the path the
+# dex Ingress routes) and KRATOS_PUBLIC_URL (default https://auth.bex.co)
+# override where Dex and Kratos answer.
 #
 # The workspace Google-login settings guard (w7/m465, docs/ADR012-auth.md §9b):
 # the fragment also wires Kratos's settings flow to bex-api's internal settings
 # guard. Its bearer is minted here once and kept in bex-system/
 # bex-kratos-settings-guard (BEX_KRATOS_SETTINGS_GUARD_TOKEN, read back on every
-# run; ROTATE=1 mints a new one), which bex-api's Deployment reads. Nothing to
-# set in .env. KRATOS_SETTINGS_GUARD_URL overrides where Kratos calls bex-api
-# (default: the in-cluster bex-api internal listener).
+# run), which bex-api's Deployment reads. Nothing to set in .env.
+# KRATOS_SETTINGS_GUARD_URL overrides where Kratos calls bex-api (default: the
+# in-cluster bex-api internal listener).
+#
+# ROTATE=1 BEX_SECRET_CHANGE=1 mints a new bearer and a new Dex client secret.
+# It takes both: auth/kratos holds these two as well, and without
+# BEX_SECRET_CHANGE=1 a run that would change a credential there is refused
+# before it writes any Secret.
 #
 # The DSNs are composed from the CNPG-generated DB credentials (Secrets
 # kratos-db-app / hydra-db-app / openfga-db-app, created by the Clusters in
@@ -173,11 +178,11 @@ if [ "${DRY_RUN:-}" = "1" ]; then
 fi
 
 # dsn CLUSTER DB — postgres:// DSN for a CNPG cluster's app user, from the
-# credentials Secret CNPG generated (<cluster>-app). Passwords stay in the pipe.
+# credentials Secret CNPG generated (<cluster>-app). Fails without one.
 dsn() {
   local cluster="$1" db="$2" user pass
-  { read -r user; read -r pass; } < <(kubectl -n "$NS" get secret "$cluster-app" \
-    -o go-template='{{.data.username | base64decode}}{{"\n"}}{{.data.password | base64decode}}')
+  user="$(read_secret_key "$NS" "$cluster-app" username)" || return
+  pass="$(read_secret_key "$NS" "$cluster-app" password)" || return
   [ -n "$user" ] && [ -n "$pass" ] || { echo "error: Secret $NS/$cluster-app has no username/password — is the CNPG Cluster $cluster up?" >&2; return 1; }
   printf 'postgres://%s:%s@%s-rw.%s.svc.cluster.local:5432/%s?sslmode=require' \
     "$user" "$pass" "$cluster" "$NS" "$db"
@@ -185,22 +190,62 @@ dsn() {
 
 kubectl get namespace "$NS" >/dev/null 2>&1 || kubectl create namespace "$NS" >/dev/null
 
+# Every value the Secrets below need is read or minted first, and compared with
+# what auth/kratos holds, before any of them is written: a run that stops on the
+# way leaves Kratos, Dex and bex-api agreeing on the credentials they share.
+# Each DSN is an assignment of its own, since a failure inside an argument list
+# would not stop the script.
+kratos_dsn="$(dsn kratos-db kratos)"
+hydra_dsn="$(dsn hydra-db hydra)"
+openfga_dsn="$(dsn openfga-db openfga)"
+
 # The settings guard's bearer: kept once minted, so Kratos and bex-api agree
 # across runs. Never printed.
 KRATOS_SETTINGS_GUARD_TOKEN=""
 if [ "${ROTATE:-0}" != "1" ]; then
-  KRATOS_SETTINGS_GUARD_TOKEN="$(kubectl -n bex-system get secret bex-kratos-settings-guard \
-    -o jsonpath='{.data.BEX_KRATOS_SETTINGS_GUARD_TOKEN}' 2>/dev/null | base64 --decode 2>/dev/null || true)"
+  KRATOS_SETTINGS_GUARD_TOKEN="$(read_secret_key bex-system bex-kratos-settings-guard BEX_KRATOS_SETTINGS_GUARD_TOKEN)"
 fi
 if [ -z "$KRATOS_SETTINGS_GUARD_TOKEN" ]; then
   command -v openssl >/dev/null || { echo "error: openssl is required to mint the settings guard bearer" >&2; exit 1; }
   KRATOS_SETTINGS_GUARD_TOKEN="$(openssl rand -hex 32)"
   echo "minted a new Kratos settings guard bearer"
 fi
-kubectl get namespace bex-system >/dev/null 2>&1 || kubectl create namespace bex-system >/dev/null
-apply_secret bex-system bex-kratos-settings-guard Opaque \
-  BEX_KRATOS_SETTINGS_GUARD_TOKEN "$KRATOS_SETTINGS_GUARD_TOKEN"
 export KRATOS_SETTINGS_GUARD_URL KRATOS_SETTINGS_GUARD_TOKEN
+
+# Kratos's client secret at Dex, Bitbucket's bridge, kept the same way, and the
+# config Dex runs. Without the pair the fragment must not see a stale one.
+unset DEX_KRATOS_CLIENT_SECRET
+if kratos_oidc_pair BITBUCKET; then
+  DEX_KRATOS_CLIENT_SECRET=""
+  if [ "${ROTATE:-0}" != "1" ]; then
+    DEX_KRATOS_CLIENT_SECRET="$(read_secret_key "$NS" dex kratosClientSecret)"
+  fi
+  dex_old="$(read_secret_key "$NS" dex config.yaml)"
+  if [ -z "$DEX_KRATOS_CLIENT_SECRET" ]; then
+    command -v openssl >/dev/null || { echo "error: openssl is required to mint Kratos's Dex client secret" >&2; exit 1; }
+    DEX_KRATOS_CLIENT_SECRET="$(openssl rand -hex 32)"
+    echo "minted a new Dex client secret for Kratos"
+  fi
+  export DEX_KRATOS_CLIENT_SECRET
+fi
+
+# The kratos Secret's credentials are kept as the cluster holds them
+# (apply_secret_unchanged's rule), oidc.yaml's included: the client ids and
+# secrets and the guard's bearer inside it. The rest of oidc.yaml is config
+# main renders, so a provider, hook or provider type changed on main applies.
+kratos_keys=(dsn "$kratos_dsn" secretsDefault "$(ory_list "$KRATOS_SECRETS_DEFAULT")"
+  secretsCookie "$(ory_list "$KRATOS_SECRETS_COOKIE")" secretsCipher "$(ory_list "$KRATOS_SECRETS_CIPHER")"
+  smtpConnectionURI "$KRATOS_COURIER_SMTP_URI")
+oidc_yaml="$(kratos_oidc_fragment)"
+secret_values_unchanged "$NS" kratos "${kratos_keys[@]}"
+held_oidc_yaml="$(read_secret_key "$NS" kratos oidc.yaml)"
+# shellcheck disable=SC2178 # a string here; a sourced function has a local array so named
+changed="$(kratos_oidc_changed_credentials "$held_oidc_yaml" "$oidc_yaml" | paste -sd, -)"
+# shellcheck disable=SC2128 # as above
+if [ -n "$changed" ] && [ "${BEX_SECRET_CHANGE:-0}" != "1" ]; then
+  echo "auth-secrets: $NS/kratos oidc.yaml already holds a different $changed; refusing to replace it (BEX_SECRET_CHANGE=1 rotates on purpose)" >&2
+  exit 3
+fi
 
 # Bitbucket's bridge (docs/ADR012-auth.md §10): Dex comes up before Kratos
 # offers the button, and goes away after it. Argo ignores deploy/dex's replica
@@ -209,15 +254,6 @@ dex_scale() { # REPLICAS
   kubectl -n "$NS" scale deploy/dex --replicas="$1" >/dev/null
 }
 if kratos_oidc_pair BITBUCKET; then
-  # Kratos's client secret (kept unless ROTATE=1) and the config Dex runs.
-  { read -r DEX_KRATOS_CLIENT_SECRET || true; read -r dex_old || true; } < <(kubectl -n "$NS" get secret dex --ignore-not-found \
-    -o go-template='{{with .data.kratosClientSecret}}{{. | base64decode}}{{end}}{{"\n"}}{{index .data "config.yaml"}}{{"\n"}}' 2>/dev/null || true)
-  if [ "${ROTATE:-0}" = "1" ] || [ -z "${DEX_KRATOS_CLIENT_SECRET:-}" ]; then
-    command -v openssl >/dev/null || { echo "error: openssl is required to mint Kratos's Dex client secret" >&2; exit 1; }
-    DEX_KRATOS_CLIENT_SECRET="$(openssl rand -hex 32)"
-    echo "minted a new Dex client secret for Kratos"
-  fi
-  export DEX_KRATOS_CLIENT_SECRET
   dex_config="$(dex_bitbucket_config)"
   apply_secret "$NS" dex Opaque \
     config.yaml "$dex_config" \
@@ -233,33 +269,18 @@ if kratos_oidc_pair BITBUCKET; then
     || { echo "error: deploy/dex never appeared in $NS — is the dex Argo Application synced? (kubectl -n argocd get application dex)" >&2; exit 1; }
   if [ "$dex_replicas" = 0 ]; then
     dex_scale 1
-  elif [ "${dex_old:-}" != "$(secret_b64 "$dex_config")" ]; then
+  elif [ "$dex_old" != "$dex_config" ]; then
     kubectl -n "$NS" rollout restart deploy/dex >/dev/null # Dex reads its config only at start
   fi
   kubectl -n "$NS" rollout status deploy/dex --timeout=180s >/dev/null \
     || { echo "error: deploy/dex did not become ready — kubectl -n $NS logs deploy/dex" >&2; exit 1; }
   echo "Bitbucket's bridge is up: Dex at $(dex_issuer_url)"
-else
-  unset DEX_KRATOS_CLIENT_SECRET
 fi
 
-# The kratos Secret's credentials are kept as the cluster holds them
-# (apply_secret_unchanged's rule), oidc.yaml's included: the client ids and
-# secrets and the guard's bearer inside it. The rest of oidc.yaml is config
-# main renders, so a provider, hook or provider type changed on main applies.
-kratos_keys=(dsn "$(dsn kratos-db kratos)" secretsDefault "$(ory_list "$KRATOS_SECRETS_DEFAULT")"
-  secretsCookie "$(ory_list "$KRATOS_SECRETS_COOKIE")" secretsCipher "$(ory_list "$KRATOS_SECRETS_CIPHER")"
-  smtpConnectionURI "$KRATOS_COURIER_SMTP_URI")
-oidc_yaml="$(kratos_oidc_fragment)"
-secret_values_unchanged "$NS" kratos "${kratos_keys[@]}"
-held_oidc_yaml="$(kubectl -n "$NS" get secret kratos --ignore-not-found -o jsonpath='{.data.oidc\.yaml}' | base64 --decode)"
-# shellcheck disable=SC2178 # a string here; a sourced function has a local array so named
-changed="$(kratos_oidc_changed_credentials "$held_oidc_yaml" "$oidc_yaml" | paste -sd, -)"
-# shellcheck disable=SC2128 # as above
-if [ -n "$changed" ] && [ "${BEX_SECRET_CHANGE:-0}" != "1" ]; then
-  echo "auth-secrets: $NS/kratos oidc.yaml already holds a different $changed; refusing to replace it (BEX_SECRET_CHANGE=1 rotates on purpose)" >&2
-  exit 3
-fi
+# bex-api's copy of the bearer, then Kratos's, one right after the other.
+kubectl get namespace bex-system >/dev/null 2>&1 || kubectl create namespace bex-system >/dev/null
+apply_secret bex-system bex-kratos-settings-guard Opaque \
+  BEX_KRATOS_SETTINGS_GUARD_TOKEN "$KRATOS_SETTINGS_GUARD_TOKEN"
 apply_secret "$NS" kratos Opaque "${kratos_keys[@]}" oidc.yaml "$oidc_yaml"
 
 # Without the pair, Dex goes away once Kratos no longer offers the button.
@@ -272,7 +293,7 @@ if ! kratos_oidc_pair BITBUCKET; then
 fi
 
 apply_secret_unchanged "$NS" hydra Opaque \
-  dsn "$(dsn hydra-db hydra)" \
+  dsn "$hydra_dsn" \
   secretsSystem "$(ory_list "$HYDRA_SECRETS_SYSTEM")" \
   secretsCookie "$(ory_list "$HYDRA_SECRETS_COOKIE")" \
   oidcPairwiseSalt "$HYDRA_OIDC_PAIRWISE_SALT"
@@ -280,7 +301,7 @@ apply_secret_unchanged "$NS" hydra Opaque \
 # Key names `uri`/`keys` are what the openfga chart's templates hardcode
 # (datastore.uriSecret / authn.preshared.keysSecret).
 apply_secret_unchanged "$NS" openfga Opaque \
-  uri "$(dsn openfga-db openfga)" \
+  uri "$openfga_dsn" \
   keys "$OPENFGA_PRESHARED_KEY"
 
 # bex-api (ns bex-system) presents the same preshared key to OpenFGA — it can't

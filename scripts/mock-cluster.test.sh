@@ -629,18 +629,39 @@ printf '#!/bin/sh\ncat >/dev/null; echo "bex-builder:new-hash"\n' >"$fakebin/htp
 cat >"$fakebin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
-"get secret zot-htpasswd "*) jq -cn --arg h "$OLD_HTPASSWD" '{data: {htpasswd: ($h | @base64)}}' ;;
+"-n bex-registry get secret zot-htpasswd --ignore-not-found -o jsonpath={.data['htpasswd']}")
+  [ -z "${FAIL_READ:-}" ] || { echo "Unable to connect to the server: net/http: TLS handshake timeout" >&2; exit 1; }
+  printf '%s' "${OLD_HTPASSWD:-}" | base64 | tr -d '\n' ;;
 "apply -f -") cat >>"$APPLIED" ;;
 esac
 FAKE
 chmod +x "$fakebin/kubectl"
 old_htpasswd="$(printf '%s\n' bex-builder:old bex-puller:x app-tea-x-web:a snap-tea-x-sandbox:b \
   bex-sandbox-meter:c bex-sandbox-reaper:d bex-sandbox-importer:e bex-sandbox-committer:f)"
-APPLIED="$tmp/rs-applied" OLD_HTPASSWD="$old_htpasswd" PATH="$fakebin:$PATH" BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 \
-  BEX_REGISTRY_BUILDER_PASSWORD="$dev_pw" bash "$rs/scripts/registry-secrets.sh" >/dev/null
+registry_run() { # ENV=VALUE...: registry-secrets.sh; sets $rc, its stderr in $tmp/rs-err, what it applied in $tmp/rs-applied
+  : >"$tmp/rs-applied"
+  if env APPLIED="$tmp/rs-applied" PATH="$fakebin:$PATH" BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 \
+    BEX_REGISTRY_BUILDER_PASSWORD="$dev_pw" "$@" bash "$rs/scripts/registry-secrets.sh" >/dev/null 2>"$tmp/rs-err"; then rc=0; else rc=$?; fi
+}
+registry_run OLD_HTPASSWD="$old_htpasswd"
 check "a rotation renews bex-builder, keeps the operator's users and drops the rest" \
   "$(sed -n 's/^  htpasswd: //p' "$tmp/rs-applied" | base64 -d | tr '\n' ' ')" \
   "bex-builder:new-hash app-tea-x-web:a snap-tea-x-sandbox:b bex-sandbox-meter:c bex-sandbox-reaper:d bex-sandbox-importer:e bex-sandbox-committer:f"
+registry_run OLD_HTPASSWD=
+check "a first install, with no zot-htpasswd yet, writes bex-builder alone" \
+  "$rc:$(sed -n 's/^  htpasswd: //p' "$tmp/rs-applied" | base64 -d | tr '\n' ' ')" "0:bex-builder:new-hash"
+registry_run OLD_HTPASSWD="$old_htpasswd" FAIL_READ=1
+check "users that cannot be read stop it before any Secret is written" \
+  "$([ "$rc" != 0 ] && echo failed) $(wc -c <"$tmp/rs-applied" | tr -d ' ')" "failed 0"
+check "and it shows kubectl's error" "$(grep -c "TLS handshake timeout" "$tmp/rs-err")" "1"
+for broken in 'echo "htpasswd: no bcrypt here" >&2; exit 3' 'exit 0'; do
+  printf '#!/bin/sh\ncat >/dev/null; %s\n' "$broken" >"$fakebin/htpasswd"
+  registry_run OLD_HTPASSWD="$old_htpasswd"
+  check "no entry from htpasswd (${broken##*; }) stops it before any Secret is written" \
+    "$([ "$rc" != 0 ] && echo failed) $(wc -c <"$tmp/rs-applied" | tr -d ' ')" "failed 0"
+  check "and it says so" "$(grep -c "made no entry for bex-builder" "$tmp/rs-err")" "1"
+done
+unset -f registry_run
 rm -f "$fakebin/htpasswd" "$fakebin/kubectl"
 # 27. Every node must answer 401 anonymously and 200 for bex-builder on
 #     127.0.0.1:30500; the credential reaches curl on stdin, never argv.

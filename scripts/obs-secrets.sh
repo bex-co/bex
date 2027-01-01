@@ -60,10 +60,6 @@ fi
 
 command -v kubectl >/dev/null || { echo "error: kubectl is required" >&2; exit 1; }
 
-read_existing() {
-  kubectl -n "$1" get secret "$2" -o jsonpath="{.data['$3']}" 2>/dev/null | base64 --decode 2>/dev/null || true
-}
-
 mint() {
   command -v openssl >/dev/null || { echo "error: openssl is required (needed to generate $1)" >&2; exit 1; }
   openssl rand -hex 32
@@ -71,7 +67,7 @@ mint() {
 
 ops_token="${BEX_OPS_ROLE_TOKEN:-}"
 if [ -z "$ops_token" ] && [ "${ROTATE:-0}" != "1" ]; then
-  ops_token="$(read_existing "$system_ns" bex-ops BEX_OPS_ROLE_TOKEN)"
+  ops_token="$(read_secret_key "$system_ns" bex-ops BEX_OPS_ROLE_TOKEN)"
 fi
 if [ -z "$ops_token" ]; then
   ops_token="$(mint BEX_OPS_ROLE_TOKEN)"
@@ -80,7 +76,7 @@ fi
 
 admin_pw="${GRAFANA_ADMIN_PASSWORD:-}"
 if [ -z "$admin_pw" ] && [ "${ROTATE:-0}" != "1" ]; then
-  admin_pw="$(read_existing "$monitoring_ns" grafana-admin admin-password)"
+  admin_pw="$(read_secret_key "$monitoring_ns" grafana-admin admin-password)"
 fi
 if [ -z "$admin_pw" ]; then
   admin_pw="$(mint GRAFANA_ADMIN_PASSWORD)"

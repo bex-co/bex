@@ -28,6 +28,17 @@ secret_manifest() {
   done
 }
 
+# read_secret_key NAMESPACE NAME KEY — KEY's value on stdout: nothing when the
+# Secret, its namespace or the key does not exist. A read that fails shows
+# kubectl's error and returns its status, so a caller that would mint a missing
+# value stops instead of replacing the one in use.
+read_secret_key() {
+  local encoded
+  # jsonpath takes an unescaped dot in a key for a path, and prints nothing.
+  encoded="$(kubectl -n "$1" get secret "$2" --ignore-not-found -o "jsonpath={.data['${3//./\\.}']}")" || return
+  base64 --decode <<<"$encoded"
+}
+
 # apply_secret NAMESPACE NAME TYPE KEY VALUE [KEY VALUE ...]
 apply_secret() {
   local manifest

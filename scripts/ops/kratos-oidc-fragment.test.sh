@@ -245,25 +245,40 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/repo/scripts/ops/lib" "$work/bin" "$work/out"
 cp scripts/ops/auth-secrets.sh "$work/repo/scripts/ops/"
 cp scripts/ops/lib/secret-install.sh scripts/ops/lib/kratos-oidc-fragment.sh "$work/repo/scripts/ops/lib/"
+# The stub's cluster is $HELD, one <name>.json a Secret, kept from run to run;
+# $OUT gets a file for each write of this run. FAIL_READ names a Secret whose
+# read the API server does not answer.
 cat >"$work/bin/kubectl" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$*" in
+  "-n "*" get secret ${FAIL_READ:-none} "*) echo "Unable to connect to the server: net/http: TLS handshake timeout" >&2; exit 1 ;;
   "get namespace auth" | "get namespace bex-system") ;;
-  "-n auth get secret "*"-app -o go-template="*) printf 'user\npass\n' ;;
-  "-n bex-system get secret bex-kratos-settings-guard -o jsonpath="*) printf '%s' guard-token | base64 ;;
+  "-n "*" get secret "*" --ignore-not-found -o json") [ ! -f "$HELD/$5.json" ] || cat "$HELD/$5.json" ;;
+  "-n "*" get secret "*" --ignore-not-found -o jsonpath={.data['"*"']}")
+    key="${8#"jsonpath={.data['"}" key="${key%"']}"}"
+    [ ! -f "$HELD/$5.json" ] || jq -j --arg k "${key//\\./.}" '.data[$k] // empty' "$HELD/$5.json" ;;
   "-n auth get deploy/dex secret/dex --ignore-not-found -o jsonpath="*) ;;
-  "-n auth get secret kratos --ignore-not-found -o json") [ ! -f "$HELD/kratos.json" ] || cat "$HELD/kratos.json" ;;
-  "-n auth get secret kratos --ignore-not-found -o jsonpath={.data.oidc\.yaml}")
-    [ ! -f "$HELD/kratos.json" ] || jq -r '.data["oidc.yaml"] // empty' "$HELD/kratos.json" ;;
-  "-n "*" get secret "*" --ignore-not-found -o json") ;;
-  "apply -f -") m="$(cat)"; printf '%s\n' "$m" >"$OUT/$(sed -n 's/^  name: //p' <<<"$m" | head -1).yaml" ;;
+  "-n auth get deploy dex -o jsonpath={.spec.replicas}") printf 1 ;;
+  "-n auth rollout restart deploy/dex") : >"$OUT/dex-restarted" ;;
+  "-n auth rollout status deploy/dex --timeout="*) ;;
+  "apply -f -")
+    m="$(cat)" name="$(yq -r .metadata.name <<<"$m")"
+    printf '%s\n' "$m" >"$OUT/$name.yaml"
+    yq -o=json . <<<"$m" >"$HELD/$name.json" ;;
   *) echo "unexpected kubectl call: $*" >&2; exit 1 ;;
 esac
 MOCK
 chmod +x "$work/bin/kubectl"
 held_dir="$work/held"
-mkdir -p "$held_dir"
+empty_cluster() { # the databases' credentials, as CNPG leaves them, and no Secret of auth-secrets.sh's own
+  rm -rf -- "$held_dir" && mkdir -p "$held_dir"
+  local db
+  for db in kratos-db hydra-db openfga-db; do
+    jq -n '{data: {username: ("user" | @base64), password: ("pass" | @base64)}}' >"$held_dir/$db-app.json"
+  done
+}
+empty_cluster
 apply_run() { # env assignments... → auth-secrets.sh's exit status; its stderr in $work/err
   rm -f "$work/out"/*
   env -i PATH="$work/bin:$PATH" HOME="$HOME" HELD="$held_dir" OUT="$work/out" "$@" "${GOOGLE[@]}" \
@@ -274,13 +289,12 @@ apply_run() { # env assignments... → auth-secrets.sh's exit status; its stderr
 }
 run_status() { if apply_run "$@"; then echo 0; else echo $?; fi; }
 applied_oidc() { sed -n 's/^  oidc.yaml: //p' "$work/out/kratos.yaml" | base64 --decode; }
-hold() { # SED-EXPR [KEY] — the cluster holds the last applied kratos Secret, KEY (default oidc.yaml) edited by SED-EXPR
-  local key="${2:-oidc.yaml}"
-  awk '/^data:/ { d = 1; next } d && /^  / { sub(/^  /, ""); k = $1; sub(/:$/, "", k); printf "%s\t%s\n", k, $2 }' "$work/out/kratos.yaml" |
-    while IFS=$'\t' read -r k v; do
-      if [ "$k" = "$key" ]; then v="$(base64 --decode <<<"$v" | sed "$1" | base64 | tr -d '\n')"; fi
-      printf '%s\t%s\n' "$k" "$v"
-    done | jq -Rn '{data: [inputs | split("\t") | {(.[0]): .[1]}] | add}' >"$held_dir/kratos.json"
+held() { jq -r --arg k "$2" '.data[$k] // empty' "$held_dir/$1.json" | base64 --decode; } # SECRET KEY → its value
+hold() { # SED-EXPR [KEY] — KEY (default oidc.yaml) of the kratos Secret the cluster holds, edited by SED-EXPR
+  local key="${2:-oidc.yaml}" value
+  value="$(held kratos "$key" | sed "$1" | base64 | tr -d '\n')"
+  jq --arg k "$key" --arg v "$value" '.data[$k] = $v' "$held_dir/kratos.json" >"$work/edited.json"
+  mv "$work/edited.json" "$held_dir/kratos.json"
 }
 check "a first run writes the kratos Secret" test "$(run_status)" = 0
 check "  its oidc.yaml is the library's fragment" grep -q 'provider: generic' <(applied_oidc)
@@ -300,5 +314,58 @@ check "  with CI's client secret" grep -q '"google-secret"' <(applied_oidc)
 hold 's|^.*$|rotated-cookie-secret-xxxxxxxx|' secretsCookie
 check "a held Kratos secret CI's copy would replace still stops the run (exit 3)" \
   bash -c '[ "$1" = 3 ] && grep -q "already holds a different secretsCookie" "$2"' _ "$(run_status)" "$work/err"
+
+# The credentials two sides share: the settings guard's bearer (Kratos and
+# bex-api) and Kratos's Dex client secret (Kratos and Dex). A run writes both
+# sides or neither.
+PAIR=(BEX_BITBUCKET_OIDC_CLIENT_ID=bb-id BEX_BITBUCKET_OIDC_CLIENT_SECRET=bb-secret)
+shared() { printf '%s %s' "$(held bex-kratos-settings-guard BEX_KRATOS_SETTINGS_GUARD_TOKEN)" "$(held dex kratosClientSecret)"; }
+both_sides_agree() {
+  local bearer client_secret kratos
+  read -r bearer client_secret <<<"$(shared)"
+  kratos="$(held kratos oidc.yaml)"
+  [[ "$bearer" =~ ^[0-9a-f]{64}$ && "$client_secret" =~ ^[0-9a-f]{64}$ ]] \
+    && [ "$(yq -r '.selfservice.flows.settings.after.profile.hooks[0].config.auth.config.value' <<<"$kratos")" = "Bearer $bearer" ] \
+    && [ "$(provider "$kratos" bitbucket | yq -r .client_secret)" = "$client_secret" ] \
+    && [ "$(held dex config.yaml | yq -r '.staticClients[0].secret')" = "$client_secret" ]
+}
+writes() { find "$work/out" -type f | wc -l | tr -d ' '; }
+
+empty_cluster
+check "a first install with Bitbucket's pair succeeds" test "$(run_status "${PAIR[@]}")" = 0
+check "  Kratos, bex-api and Dex hold the same minted credentials" both_sides_agree
+first="$(shared)"
+check "the next run succeeds" test "$(run_status "${PAIR[@]}")" = 0
+check "  keeps them" test "$(shared)" = "$first"
+check "  and leaves Dex running, its config unchanged" test ! -e "$work/out/dex-restarted"
+for secret in bex-kratos-settings-guard dex kratos kratos-db-app hydra-db-app openfga-db-app; do
+  check "a run that cannot read $secret fails" test "$(run_status "${PAIR[@]}" FAIL_READ="$secret")" != 0
+  check "  shows kubectl's error" grep -q "TLS handshake timeout" "$work/err"
+  check "  writes nothing" test "$(writes)" = 0
+  check "  and the next run succeeds" test "$(run_status "${PAIR[@]}")" = 0
+  check "  with the credentials it had" test "$(shared)" = "$first"
+done
+check "ROTATE=1 alone is refused (exit 3)" test "$(run_status "${PAIR[@]}" ROTATE=1)" = 3
+check "  names both credentials it would change" \
+  grep -q "already holds a different bitbucket client_secret,settings-guard bearer" "$work/err"
+check "  writes nothing" test "$(writes)" = 0
+check "  and the next run succeeds" test "$(run_status "${PAIR[@]}")" = 0
+check "ROTATE=1 BEX_SECRET_CHANGE=1 rotates them" test "$(run_status "${PAIR[@]}" ROTATE=1 BEX_SECRET_CHANGE=1)" = 0
+check "  on every side" both_sides_agree
+check "  to new values" bash -c '[ "${1% *}" != "${2% *}" ] && [ "${1#* }" != "${2#* }" ]' _ "$(shared)" "$first"
+check "  and restarts Dex onto its new config" test -e "$work/out/dex-restarted"
+check "  and the next run succeeds" test "$(run_status "${PAIR[@]}")" = 0
+
+# No database address is saved without its credentials, even where no held
+# value would refuse an empty one.
+for db in kratos-db hydra-db openfga-db; do
+  empty_cluster
+  check "a first install that cannot read $db's credentials fails" test "$(run_status FAIL_READ="$db-app")" != 0
+  check "  writes nothing" test "$(writes)" = 0
+  rm -f "$held_dir/$db-app.json"
+  check "one before $db has credentials fails" test "$(run_status BEX_SECRET_CHANGE=1)" != 0
+  check "  says which Cluster to look at" grep -q "is the CNPG Cluster $db up?" "$work/err"
+  check "  writes nothing" test "$(writes)" = 0
+done
 
 exit "$fail"

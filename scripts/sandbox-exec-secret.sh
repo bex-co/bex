@@ -33,8 +33,7 @@ done
 secret_value="${BEX_SANDBOX_EXEC_SECRET:-}"
 
 if [[ -z "$secret_value" && "${ROTATE:-0}" != "1" ]]; then
-  secret_value="$(kubectl -n "$namespace" get secret "$secret_name" \
-    -o jsonpath='{.data.secret}' 2>/dev/null | base64 --decode 2>/dev/null || true)"
+  secret_value="$(read_secret_key "$namespace" "$secret_name" secret)"
 fi
 
 if [[ -z "$secret_value" ]]; then
