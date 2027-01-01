@@ -233,7 +233,7 @@ func TestPlanFeesNotLive(t *testing.T) {
 			if months+cursors != 0 {
 				t.Errorf("recorded %d service months and %d cursors, want none", months, cursors)
 			}
-			accrued, planFee, err := f.svc.planFeeUsage(f.ctx, id, nil, feeClose)
+			accrued, planFee, _, err := f.svc.planFeeUsage(f.ctx, id, nil, feeClose)
 			if err != nil || len(accrued) != 0 || planFee != nil {
 				t.Errorf("a usage read shows %v, %v (%v), want no fee", accrued, planFee, err)
 			}
@@ -384,4 +384,37 @@ func TestSettlePlanFeeThenClose(t *testing.T) {
 	f.reopen()
 	f.svc.chargePlanFees(f.ctx, feeClose)
 	f.want(append(settled, fee(id, store.PlanPro, lastHour(feeMonth), 875), fee(other, store.PlanPro, lastHour(feeMonth), 1750))...)
+}
+
+// A settle in a month that is idle so far writes the waiver with the fee so
+// far (the settler's step 2). If the workspace then becomes active before
+// the month ends — a card removal's settle leaves it in place to do exactly
+// that — the month is not idle, so its close must charge the whole fee: the
+// waiver the settle wrote comes back in the fee gross, or the month nets
+// only what accrued before the settle.
+func TestSettlePlanFeeWhileIdleThenActivityChargesFullFeeAtClose(t *testing.T) {
+	now := feeMonth.AddDate(0, 0, 15).Add(12*time.Hour + 10*time.Minute)
+	f := newPlanFeeFixture(t, now)
+	id := f.workspace("pro", store.PlanPro, feeMonth.AddDate(0, -2, 0))
+	if err := (PlanFeeSettlement{f.svc}).SettlePlanFee(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	february := lastHour(feeMonth.AddDate(0, -1, 0))
+	settledWindow := now.Truncate(time.Hour).Add(-time.Hour)
+	settled := []string{
+		fee(id, store.PlanPro, february, 1750),
+		fee(id, store.PlanPro, february, -1750),
+		fee(id, store.PlanPro, settledWindow, 875),
+		fee(id, store.PlanPro, settledWindow, -875),
+	}
+	f.want(settled...)
+	// Activity after the settle, still inside feeMonth.
+	f.exec(`INSERT INTO audit_events (id, workspace_id, caller, caller_method, verb, resource, outcome, at)
+		VALUES ($1, $2, 'user-1', $3, $4, 'service', $5, $6)`,
+		fmt.Sprintf("aud-%s-after-settle", id), id, core.MethodSession, "deploys.Create", string(core.AuditAllowed), feeMonth.AddDate(0, 0, 19))
+	f.reopen()
+	f.svc.chargePlanFees(f.ctx, feeClose)
+	// The close writes the month's whole fee again in gross (1750 at the
+	// last hour, beside the settle's 875 and its -875 waiver): net 1750.
+	f.want(append(settled, fee(id, store.PlanPro, lastHour(feeMonth), 1750))...)
 }

@@ -210,10 +210,17 @@ func (s *Service) writePlanFees(ctx context.Context, workspaceID string, month, 
 				return err
 			}
 		}
-		add(key, amount)
+		waivedKey := store.PlanFeeKey{WorkspaceID: key.WorkspaceID, Kind: store.UsageKindPlanFeeWaivedMicroUSD, Plan: key.Plan}
+		feeAmount := amount
+		if !idle[key.WorkspaceID] {
+			// A settle may have waived this still-open month's fee so far;
+			// the month turned out not idle, so that waiver comes back in
+			// the fee gross or the month nets short by what was waived.
+			feeAmount += recorded[waivedKey]
+		}
+		add(key, feeAmount)
 		if idle[key.WorkspaceID] {
-			key.Kind = store.UsageKindPlanFeeWaivedMicroUSD
-			add(key, amount)
+			add(waivedKey, amount)
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(byWorkspace)) {
@@ -225,41 +232,62 @@ func (s *Service) writePlanFees(ctx context.Context, workspaceID string, month, 
 }
 
 // planFeeUsage is the plan fee's part of a usage read of until's month up to
-// until: as rows, what it owes that rows charge not yet, and the fee of the plan
-// the workspace is on at until. A past month says nothing about a fee that
-// starts after it. Both are empty where no fee applies.
-func (s *Service) planFeeUsage(ctx context.Context, workspaceID string, rows []store.UsageSummaryRow, until time.Time) ([]store.UsageSummaryRow, *PlanFee, error) {
+// until: as rows, what it owes that rows charge not yet, the fee of the plan
+// the workspace is on at until, and the waiver among rows where it stands.
+// A past month says nothing about a fee that starts after it. All are empty
+// where no fee applies. A waiver a settle wrote for a month that is not idle
+// does not stand: the read adds it back to what is still owed, as the
+// month's close charges it, and says no waiver.
+func (s *Service) planFeeUsage(ctx context.Context, workspaceID string, rows []store.UsageSummaryRow, until time.Time) ([]store.UsageSummaryRow, *PlanFee, *PlanFeeWaived, error) {
 	if !s.planFeesLive(s.Now()) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	month := store.MonthStartUTC(until)
 	periods, err := s.PlanFees.PlanFeePeriods(ctx, workspaceID, month, until)
 	if err != nil || len(periods) == 0 {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	owed := planFeesOwed(periods, month, until)
+	waivedByPlan := map[string]int64{}
 	for _, r := range rows {
-		if r.Kind == store.UsageKindPlanFeeMicroUSD {
+		switch r.Kind {
+		case store.UsageKindPlanFeeMicroUSD:
 			owed[store.PlanFeeKey{WorkspaceID: workspaceID, Kind: r.Kind, Plan: r.Tier}] -= r.Total
+		case store.UsageKindPlanFeeWaivedMicroUSD:
+			waivedByPlan[r.Tier] += r.Total
+		}
+	}
+	idle := true
+	if len(waivedByPlan) > 0 {
+		if idle, err = s.PlanFees.WorkspaceIdleInMonth(ctx, workspaceID, month); err != nil {
+			return nil, nil, nil, err
 		}
 	}
 	var accrued []store.UsageSummaryRow
 	for _, plan := range pricing.Default.PlansWithFee() {
-		if rest := owed[store.PlanFeeKey{WorkspaceID: workspaceID, Kind: store.UsageKindPlanFeeMicroUSD, Plan: plan}]; rest > 0 {
+		rest := owed[store.PlanFeeKey{WorkspaceID: workspaceID, Kind: store.UsageKindPlanFeeMicroUSD, Plan: plan}]
+		if !idle {
+			rest += waivedByPlan[plan]
+		}
+		if rest > 0 {
 			accrued = append(accrued, store.UsageSummaryRow{
 				ServiceID: workspaceID, Kind: store.UsageKindPlanFeeMicroUSD, Tier: plan,
 				ResourceKind: store.ResourceKindWorkspacePlan, Total: rest,
 			})
 		}
 	}
+	var waived *PlanFeeWaived
+	if idle {
+		waived = planFeeWaived(rows, month.Format(periodLayout))
+	}
 	last := periods[len(periods)-1]
 	onPlan := last.EndedAt.IsZero() || !last.EndedAt.Before(until)
 	cents := pricing.Default.WorkspaceFeeCents(last.Plan)
 	past := month.Before(store.MonthStartUTC(s.Now()))
 	if cents == 0 || !onPlan || past && !last.ChargedFrom.Before(until) {
-		return accrued, nil, nil
+		return accrued, nil, waived, nil
 	}
-	return accrued, &PlanFee{Plan: last.Plan, USDPerMonth: pricing.FormatUSD(float64(cents) / 100), ChargedFrom: last.ChargedFrom.Format(time.RFC3339)}, nil
+	return accrued, &PlanFee{Plan: last.Plan, USDPerMonth: pricing.FormatUSD(float64(cents) / 100), ChargedFrom: last.ChargedFrom.Format(time.RFC3339)}, waived, nil
 }
 
 // planFeeWaived is the waiver among rows, the period's; nil when it has none.
