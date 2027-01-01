@@ -117,10 +117,15 @@ parameters:
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 # hard: a store restart stalls I/O for its 10 s grace period instead of
-# failing it.
+# failing it. nosuid, nodev: a node gives no effect to a setuid bit or a device
+# file on a share. A volume keeps the options it was provisioned with, so a
+# change here reaches an existing one only by a patch of its PersistentVolume's
+# spec.mountOptions, and a sandbox by its next mount.
 mountOptions:
   - nfsvers=4.2
   - hard
+  - nosuid
+  - nodev
 ---
 apiVersion: apps/v1
 kind: Deployment

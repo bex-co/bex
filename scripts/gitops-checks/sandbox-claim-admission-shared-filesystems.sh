@@ -47,13 +47,14 @@ for required_guard in \
     || { echo "FAIL: sandbox claim admission guard lost: $required_guard" >&2; fail=1; }
 done
 # The bex-sfs class provisions a claim as its own namespace's directory and
-# never deletes or chmods one; only sandbox nodes run the node plugin.
+# never deletes or chmods one, and a node honours no setuid bit or device file
+# on it (nosuid, nodev); only sandbox nodes run the node plugin.
 sfs_render="$(kubectl kustomize deploy/gitops/base)"
 sfs_class="$(yq -N 'select(.kind == "StorageClass" and .metadata.name == "bex-sfs") |
   [.provisioner, .parameters.server, .parameters.share, .parameters.subDir, .parameters.onDelete,
    .parameters.mountPermissions, ((.parameters | keys) | length), .reclaimPolicy, .volumeBindingMode,
    (.mountOptions | join(","))] | join("|")' - <<<"$sfs_render" | tr -d '\n')"
-[ "$sfs_class" = 'nfs.csi.k8s.io|sfs-store.bex-sfs.svc.cluster.local|/|${pvc.metadata.namespace}|retain|0|5|Delete|Immediate|nfsvers=4.2,hard' ] \
+[ "$sfs_class" = 'nfs.csi.k8s.io|sfs-store.bex-sfs.svc.cluster.local|/|${pvc.metadata.namespace}|retain|0|5|Delete|Immediate|nfsvers=4.2,hard,nosuid,nodev' ] \
   || { echo "FAIL: the bex-sfs StorageClass is '$sfs_class'" >&2; fail=1; }
 sfs_csi="$(yq -N '
   (select(.kind == "Deployment" and .metadata.name == "bex-sfs-csi-controller") |
@@ -65,15 +66,16 @@ sfs_csi="$(yq -N '
 ' - <<<"$sfs_render" | sed '/^$/d' | tr '\n' '|')"
 [ "$sfs_csi" = 'true,platform,true|true,sandbox|false,None|' ] \
   || { echo "FAIL: the shared-filesystems CSI driver is '$sfs_csi' (want hostNetwork controller on platform with --extra-create-metadata, hostNetwork node plugin on sandbox only, no attach, no fsGroup changes)" >&2; fail=1; }
-# The store's volume: LUKS like the disk classes, XFS with project quotas,
-# kept if its claim goes. Its passphrase Secret is the claim's name plus
-# -luks: volumeClaimTemplate "data" of StatefulSet sfs-store, replica 0.
+# The store's volume: LUKS like the disk classes, XFS with project quotas and
+# without setuid or device files, kept if its claim goes. Its passphrase Secret
+# is the claim's name plus -luks: volumeClaimTemplate "data" of StatefulSet
+# sfs-store, replica 0.
 sfs_store_class="$(yq -N 'select(.kind == "StorageClass" and .metadata.name == "bex-sfs-store") |
   [.provisioner, .parameters."csi.storage.k8s.io/fstype", (.mountOptions | join(",")), .reclaimPolicy,
    .allowVolumeExpansion, .volumeBindingMode,
    .parameters."csi.storage.k8s.io/node-publish-secret-name", .parameters."csi.storage.k8s.io/node-publish-secret-namespace"] | join("|")' \
   - <<<"$sfs_render" | tr -d '\n')"
-[ "$sfs_store_class" = 'csi.hetzner.cloud|xfs|prjquota|Retain|true|WaitForFirstConsumer|${pvc.name}-luks|${pvc.namespace}' ] \
+[ "$sfs_store_class" = 'csi.hetzner.cloud|xfs|prjquota,nosuid,nodev|Retain|true|WaitForFirstConsumer|${pvc.name}-luks|${pvc.namespace}' ] \
   || { echo "FAIL: the bex-sfs-store StorageClass is '$sfs_store_class'" >&2; fail=1; }
 sfs_store_render="$(kubectl kustomize lego/operator/config/sfs-store)"
 sfs_store_claim="$(yq -N 'select(.kind == "StatefulSet" and .metadata.name == "sfs-store") |

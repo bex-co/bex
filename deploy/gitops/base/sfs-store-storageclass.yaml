@@ -15,7 +15,9 @@
 # (XFSDefaultConfigPath, internal/volumes/mount.go). The bounded ext4 patch
 # (deploy/hcloud-csi/bounded-ext4.patch) changes only boundedFilesystem
 # volumes. XFS takes quota options only at mount time, which is the one place
-# the driver passes them.
+# the driver passes them. nosuid, nodev: the store's node gives no effect to a
+# setuid bit or a device file on the volume, as the nodes that mount a share
+# give none (sfs-csi-nfs.yaml).
 #
 # Retain, unlike the disk classes: tenant data must outlive a claim deleted by
 # mistake. Grow the volume as the store fills (allowVolumeExpansion).
@@ -32,6 +34,8 @@ volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
 mountOptions:
   - prjquota
+  - nosuid
+  - nodev
 parameters:
   csi.storage.k8s.io/fstype: xfs
   csi.storage.k8s.io/node-publish-secret-name: ${pvc.name}-luks

@@ -891,4 +891,28 @@ save_limits "sandbox-pool.yaml evicts Pods below '20'%" infra/clusterapi/overlay
 save_limits "sandbox-pool.yaml evicts Pods below ''%" infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml \
   's/,imagefs\.available<[0-9]*%//'
 save_limits "a sandbox may hold '400'" lego/backend/internal/store/namespaces.go 's/^const SandboxEphemeralMax = "[0-9]*Gi"/const SandboxEphemeralMax = "400Gi"/'
-echo "PASS: every independent GitOps check refuses what it guards against, and the sourced ones that grep yq's output see a violation every time, and a Docker save's limits follow their sources"
+# sfs_check BASE: the sourced check of the shared filesystems, with the file BASE
+# as the render of deploy/gitops/base and its output in BASE.out.
+sfs_check() (
+  base="$1" fail=0
+  kubectl() { if [ "$*" = "kustomize deploy/gitops/base" ]; then cat "$base"; else command kubectl "$@"; fi; }
+  # shellcheck disable=SC2034 # read by the check, which an earlier one sets it for
+  opensandbox_controller_render="$(cat "$tmp/good/argo-sources.yaml")"
+  . scripts/gitops-checks/sandbox-claim-admission-shared-filesystems.sh >"$base.out" 2>&1
+  exit "$fail"
+)
+# It passes this tree, and names a StorageClass of theirs that mounts without
+# nosuid or without nodev.
+kubectl kustomize deploy/gitops/base >"$tmp/sfs-base"
+sfs_check "$tmp/sfs-base" || fail "the shared filesystems' check refuses this tree: $(cat "$tmp/sfs-base.out")"
+for class in bex-sfs bex-sfs-store; do
+  for option in nosuid nodev; do
+    edited="$tmp/sfs-$class-$option"
+    yq "del(select(.kind == \"StorageClass\" and .metadata.name == \"$class\") | .mountOptions[] | select(. == \"$option\"))" \
+      "$tmp/sfs-base" >"$edited"
+    ! cmp -s <(yq . "$tmp/sfs-base") "$edited" || fail "StorageClass $class has no mount option $option to remove"
+    ! sfs_check "$edited" || fail "the shared filesystems' check passes StorageClass $class without $option"
+    grep -qF "FAIL: the $class StorageClass is " "$edited.out" || fail "the shared filesystems' check did not name $class without $option: $(cat "$edited.out")"
+  done
+done
+echo "PASS: every independent GitOps check refuses what it guards against, and the sourced ones that grep yq's output see a violation every time, a Docker save's limits follow their sources, and the shared filesystems mount without setuid or device files"

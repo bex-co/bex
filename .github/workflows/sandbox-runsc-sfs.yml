@@ -9,10 +9,10 @@ name: sandbox runsc (shared filesystems)
 # pinned digest from sandbox-pool.yaml) over the production path (an XFS store
 # with project quotas, exported by the kernel's NFS server with the options
 # deploy/sfs-store/entrypoint.sh serves, NFS-mounted on the host, bind-mounted
-# into each sandbox), so a gVisor bump, a runsc_config change or an export
-# option that loses any of it turns red before production rolls onto it. A
-# manual run can try a candidate archive before it is pinned. The pool's runsc
-# is x86_64 only, hence ubuntu-latest.
+# into each sandbox, each mount with the options of its StorageClass), so a
+# gVisor bump, a runsc_config change, an export option or a mount option that
+# loses any of it turns red. A manual run can try a candidate archive before it
+# is pinned. The pool's runsc is x86_64 only, hence ubuntu-latest.
 # Run locally on Linux x86_64 with: bash scripts/sandbox-runsc-sfs-check.sh
 on:
   pull_request:
@@ -20,6 +20,8 @@ on:
       - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
       - "scripts/lib/sandbox-pool-runsc.sh"
       - "scripts/sandbox-runsc-sfs-check.sh"
+      - "deploy/gitops/base/sfs-csi-nfs.yaml"
+      - "deploy/gitops/base/sfs-store-storageclass.yaml"
       - "deploy/sfs-store/entrypoint.sh"
       - ".github/workflows/sandbox-runsc-sfs.yml"
   push:
@@ -28,6 +30,8 @@ on:
       - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
       - "scripts/lib/sandbox-pool-runsc.sh"
       - "scripts/sandbox-runsc-sfs-check.sh"
+      - "deploy/gitops/base/sfs-csi-nfs.yaml"
+      - "deploy/gitops/base/sfs-store-storageclass.yaml"
       - "deploy/sfs-store/entrypoint.sh"
       - ".github/workflows/sandbox-runsc-sfs.yml"
   workflow_dispatch:
@@ -59,6 +63,7 @@ jobs:
         with:
           filter: blob:none
           sparse-checkout: |
+            deploy/gitops/base
             deploy/sfs-store
             infra/clusterapi/overlays/hetzner-caph
             scripts
