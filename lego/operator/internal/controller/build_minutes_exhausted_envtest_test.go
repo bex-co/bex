@@ -74,10 +74,12 @@ var _ = Describe("Build minutes exhausted (w6/m308)", func() {
 		a := envtestApp(nn(name))
 		return k8sClient.Get(ctx, client.ObjectKey{Namespace: buildNS, Name: build.JobName(name, releaseBuildRevision(a))}, &batchv1.Job{}) == nil
 	}
-	thisMonth := time.Now().UTC().Format("2006-01")
+	// Read as each spec runs: this body runs minutes before they do, and a month
+	// can end between.
+	thisMonth := func() string { return appv1alpha1.BuildMinutesMonth(time.Now()) }
 
 	It("fails a new build with Build Minutes Exhausted and dispatches nothing", func() {
-		create("out-of-minutes", thisMonth)
+		create("out-of-minutes", thisMonth())
 		reconcileN(r(), "out-of-minutes", 3)
 		Expect(jobExists("out-of-minutes")).To(BeFalse(), "no build may start")
 		a := envtestApp(nn("out-of-minutes"))
@@ -186,7 +188,7 @@ var _ = Describe("Build minutes exhausted (w6/m308)", func() {
 		rec := &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes}
 		pass := func(key types.NamespacedName) { _, _ = rec.Reconcile(ctx, reconcile.Request{NamespacedName: key}) }
 
-		refused := deploy("predeploy-out", thisMonth)
+		refused := deploy("predeploy-out", thisMonth())
 		pass(refused)
 		pass(refused)
 		pd := envtestApp(refused).Status.PreDeploy
@@ -206,7 +208,7 @@ var _ = Describe("Build minutes exhausted (w6/m308)", func() {
 		a.Status.PreDeploy = nil
 		Expect(k8sClient.Status().Update(ctx, a)).To(Succeed())
 		a = envtestApp(running)
-		a.Annotations = map[string]string{appv1alpha1.AnnotationBuildMinutesExhausted: thisMonth}
+		a.Annotations = map[string]string{appv1alpha1.AnnotationBuildMinutesExhausted: thisMonth()}
 		Expect(k8sClient.Update(ctx, a)).To(Succeed())
 		pass(running)
 		Expect(envtestApp(running).Status.PreDeploy.Status).NotTo(Equal(appv1alpha1.PreDeployFailed),
@@ -219,7 +221,7 @@ var _ = Describe("Build minutes exhausted (w6/m308)", func() {
 		reconcileN(rec, "running", 3)
 		Expect(jobExists("running")).To(BeTrue())
 		a := envtestApp(nn("running"))
-		a.Annotations = map[string]string{appv1alpha1.AnnotationBuildMinutesExhausted: thisMonth}
+		a.Annotations = map[string]string{appv1alpha1.AnnotationBuildMinutesExhausted: thisMonth()}
 		Expect(k8sClient.Update(ctx, a)).To(Succeed())
 		reconcileN(rec, "running", 2)
 		Expect(jobExists("running")).To(BeTrue(), "the running build is not stopped")
