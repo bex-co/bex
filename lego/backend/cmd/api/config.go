@@ -259,7 +259,8 @@ type Config struct {
 	CPPrunePaused                    bool   // BEX_CP_PRUNE_PAUSED: both prunes delete nothing (w10/m778)
 	SandboxPodSecurity               string // BEX_SANDBOX_POD_SECURITY: "", baseline or privileged (w9/m1116)
 	BuildNamespace                   string
-	UsageRetention                   int // BEX_USAGE_RETENTION_MONTHS; valid only when UsageRetentionSet
+	KpackNamespace                   string // BEX_KPACK_BUILD_NAMESPACE, "" being BuildNamespace
+	UsageRetention                   int    // BEX_USAGE_RETENTION_MONTHS; valid only when UsageRetentionSet
 	UsageRetentionSet                bool
 	AuditRetention                   int // BEX_AUDIT_RETENTION_DAYS; valid only when AuditRetentionSet
 	AuditRetentionSet                bool
@@ -538,6 +539,7 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	// ops-role verb.
 	cfg.CPAddr = p.str("BEX_CP_ADDR", ":8091")
 	cfg.BuildNamespace = getenv("BEX_BUILD_NAMESPACE")
+	cfg.KpackNamespace = getenv("BEX_KPACK_BUILD_NAMESPACE")
 
 	// Git webhook secrets (codex round-8 #9: each delivery's replay claim is
 	// durable in the control-plane store).

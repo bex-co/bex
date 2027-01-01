@@ -2995,22 +2995,42 @@ func (b *Base) PreDeployPods(ctx context.Context, app, namespace string) ([]core
 	return pods.Items, nil
 }
 
-// BuildPods lists an App's build pods in the operator's build namespace (w7/m28).
+// BuildNamespaces lists where the operator keeps an App's build objects:
+// BEX_BUILD_NAMESPACE, or jobsDefault where an install configures none, and
+// after it BEX_KPACK_BUILD_NAMESPACE, where kpack builds. configured holds the
+// two in that order, each "" when unset.
+func BuildNamespaces(jobsDefault string, configured ...string) []string {
+	namespaces := []string{jobsDefault}
+	for i, namespace := range configured {
+		switch {
+		case namespace == "":
+		case i == 0:
+			namespaces[0] = namespace
+		case !slices.Contains(namespaces, namespace):
+			namespaces = append(namespaces, namespace)
+		}
+	}
+	return namespaces
+}
+
+// BuildPods lists an App's build pods in the operator's build namespaces
+// (w7/m28), named as BuildNamespaces takes them.
 // Both the ephemeral BuildKit Job and kpack stamp appv1alpha1.LabelBuild=<app>,
 // so the logs feature can follow either implementation without importing the
 // operator. Their containers are discovered from the Pod status rather than
 // named here: BuildKit, signed BuildKit, and kpack name them differently.
-func (b *Base) BuildPods(ctx context.Context, app, namespace string) ([]corev1.Pod, error) {
-	if namespace == "" {
-		namespace = b.Namespace
+func (b *Base) BuildPods(ctx context.Context, app string, namespaces ...string) ([]corev1.Pod, error) {
+	var found []corev1.Pod
+	for _, namespace := range BuildNamespaces(b.Namespace, namespaces...) {
+		var pods corev1.PodList
+		if err := b.Client.List(ctx, &pods,
+			client.InNamespace(namespace),
+			client.MatchingLabels{appv1alpha1.LabelBuild: app}); err != nil {
+			return nil, err
+		}
+		found = append(found, pods.Items...)
 	}
-	var pods corev1.PodList
-	if err := b.Client.List(ctx, &pods,
-		client.InNamespace(namespace),
-		client.MatchingLabels{appv1alpha1.LabelBuild: app}); err != nil {
-		return nil, err
-	}
-	return pods.Items, nil
+	return found, nil
 }
 
 // DatabasePods lists the CNPG pods of a managed Postgres — selected by the

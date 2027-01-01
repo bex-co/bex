@@ -58,6 +58,33 @@ var (
 	ClusterBuilderGVK = schema.GroupVersionKind{Group: "kpack.io", Version: "v1alpha2", Kind: "ClusterBuilder"}
 )
 
+// Namespaces are where builds run: their Jobs in Jobs, and the kpack Images of
+// buildpack builds in Kpack, "" being beside the Jobs.
+type Namespaces struct {
+	Jobs  string
+	Kpack string
+}
+
+// kpack lists where a kpack Image can be, the namespace this operator writes it
+// to first. The Jobs' namespace is always one: an operator without a namespace
+// for kpack wrote there.
+func (n Namespaces) kpack() []string {
+	if n.Kpack == "" || n.Kpack == n.Jobs {
+		return []string{n.Jobs}
+	}
+	return []string{n.Kpack, n.Jobs}
+}
+
+// namespaces are the build's own.
+func (o Options) namespaces() Namespaces {
+	return Namespaces{Jobs: o.Namespace, Kpack: o.KpackNamespace}
+}
+
+// kpackNamespace is where the build's kpack objects are written.
+func (o Options) kpackNamespace() string {
+	return o.namespaces().kpack()[0]
+}
+
 // KpackImage constructs the kpack Image resource for one App generation, built
 // from the source image its source Job pushed (kpackSourceJob), named by
 // sourceDigest. It is unstructured on purpose: the operator needs only this
@@ -87,7 +114,7 @@ func KpackImage(o Options, sourceDigest string) *unstructured.Unstructured {
 		}},
 		// Ephemeral-storage matches the Dockerfile/native build bound (round-13
 		// #4): buildpack steps executing tenant-controlled Git source can fill
-		// node-local disk, and bex-build carries no namespace LimitRange/Quota —
+		// node-local disk, and bex-build-kpack carries no namespace LimitRange/Quota —
 		// the per-workload spec is the only bound. Same 10Gi/16G the build Job's
 		// workspace containers carry.
 		"resources": map[string]any{
@@ -130,7 +157,7 @@ func KpackImage(o Options, sourceDigest string) *unstructured.Unstructured {
 		"kind":       "Image",
 		"metadata": map[string]any{
 			"name":      kpackImageName(o),
-			"namespace": o.Namespace,
+			"namespace": o.kpackNamespace(),
 		},
 		"spec": spec,
 	}}
@@ -166,16 +193,14 @@ func ensureBuildpack(ctx context.Context, o Options) (Observation, error) {
 	// Once the release's Image exists it is the build: a source Job its TTL
 	// reaped since is not run again. Its service account is kept as this
 	// operator writes it, without the clone token an older one gave kpack.
-	cur := newKpackImage()
-	key := client.ObjectKey{Namespace: o.Namespace, Name: kpackImageName(o)}
-	switch err := o.Client.Get(ctx, key, cur); {
-	case err == nil:
-		if err := ensureKpackCredentials(ctx, o); err != nil {
+	switch started, err := startedKpackImage(ctx, o); {
+	case err != nil:
+		return Observation{}, err
+	case started != nil:
+		if err := ensureKpackCredentials(ctx, o, started.GetNamespace()); err != nil {
 			return Observation{}, fmt.Errorf("build: prepare kpack credentials: %w", err)
 		}
-		return observeKpackImage(ctx, o, cur)
-	case !apierrors.IsNotFound(err):
-		return Observation{}, fmt.Errorf("build: get kpack image %s: %w", key.Name, err)
+		return observeKpackImage(ctx, o, started)
 	}
 
 	owned := execution.ArtifactIdentity{Name: o.Name, UID: o.AppUID, Workspace: o.Workspace, Namespace: o.AppNamespace}
@@ -208,17 +233,33 @@ func ensureBuildpack(ctx context.Context, o Options) (Observation, error) {
 		return dispatched(Observation{Phase: PhaseBuilding}), nil
 	}
 
-	if err := ensureKpackCredentials(ctx, o); err != nil {
+	image := KpackImage(o, digest)
+	if err := ensureKpackCredentials(ctx, o, image.GetNamespace()); err != nil {
 		return Observation{}, fmt.Errorf("build: prepare kpack credentials: %w", err)
 	}
-	if err := o.Client.Create(ctx, KpackImage(o, digest)); err != nil && !apierrors.IsAlreadyExists(err) {
-		return Observation{}, fmt.Errorf("build: create kpack image %s: %w", key.Name, err)
+	if err := o.Client.Create(ctx, image); err != nil && !apierrors.IsAlreadyExists(err) {
+		return Observation{}, fmt.Errorf("build: create kpack image %s: %w", image.GetName(), err)
 	}
-	if err := o.Client.Get(ctx, key, cur); err != nil {
-		return Observation{}, fmt.Errorf("build: get kpack image %s: %w", key.Name, err)
+	if err := o.Client.Get(ctx, client.ObjectKeyFromObject(image), image); err != nil {
+		return Observation{}, fmt.Errorf("build: get kpack image %s: %w", image.GetName(), err)
 	}
-	obs, err := observeKpackImage(ctx, o, cur)
+	obs, err := observeKpackImage(ctx, o, image)
 	return dispatched(obs), err
+}
+
+// startedKpackImage is the release's kpack Image, nil before it has one. A build
+// that an operator without KpackNamespace started is finished where it runs.
+func startedKpackImage(ctx context.Context, o Options) (*unstructured.Unstructured, error) {
+	for _, namespace := range o.namespaces().kpack() {
+		image := newKpackImage()
+		key := client.ObjectKey{Namespace: namespace, Name: kpackImageName(o)}
+		if err := o.Client.Get(ctx, key, image); err == nil {
+			return image, nil
+		} else if !apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("build: get kpack image %s: %w", key, err)
+		}
+	}
+	return nil, nil
 }
 
 // observeKpackImage is the build's Observation once its kpack Image exists.
@@ -348,6 +389,7 @@ const (
 	kpackImagePurpose          = "image"
 	kpackServiceAccountPurpose = "service-account"
 	kpackRegistrySecretPurpose = "registry-credential"
+	kpackSigningKeyPurpose     = "signing-key"
 )
 
 func kpackRevision(o Options) string {
@@ -371,6 +413,7 @@ func kpackServiceAccountName(o Options) string {
 }
 
 func kpackArtifactLabels(o Options, purpose string) map[string]string {
+	o.Namespace = o.kpackNamespace() // the log-shipper compares it with the App's
 	labels := buildLabels(o)
 	labels[kpackPurposeLabel] = purpose
 	labels[appv1alpha1.LabelBuildRevision] = kpackRevision(o)
@@ -402,11 +445,13 @@ func claimKpackArtifact(obj metav1.Object, o Options, purpose string) error {
 	return nil
 }
 
-func ensureKpackCredentials(ctx context.Context, o Options) error {
+// ensureKpackCredentials writes the service account kpack builds the release
+// with, and the Secrets it lists, to namespace.
+func ensureKpackCredentials(ctx context.Context, o Options, namespace string) error {
 	var secretRefs []corev1.ObjectReference
 	var imagePullSecrets []corev1.LocalObjectReference
 	if o.PushSecret != "" {
-		name, err := ensureKpackRegistrySecret(ctx, o)
+		name, err := ensureKpackRegistrySecret(ctx, o, namespace)
 		if err != nil {
 			return err
 		}
@@ -414,10 +459,14 @@ func ensureKpackCredentials(ctx context.Context, o Options) error {
 		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: name})
 	}
 	if o.SignKeySecret != "" {
-		secretRefs = append(secretRefs, corev1.ObjectReference{Name: o.SignKeySecret})
+		name, err := ensureKpackSigningKey(ctx, o, namespace)
+		if err != nil {
+			return err
+		}
+		secretRefs = append(secretRefs, corev1.ObjectReference{Name: name})
 	}
 
-	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: kpackServiceAccountName(o), Namespace: o.Namespace}}
+	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: kpackServiceAccountName(o), Namespace: namespace}}
 	_, err := controllerutil.CreateOrUpdate(ctx, o.Client, sa, func() error {
 		if err := claimKpackArtifact(sa, o, kpackServiceAccountPurpose); err != nil {
 			return err
@@ -430,7 +479,7 @@ func ensureKpackCredentials(ctx context.Context, o Options) error {
 	return err
 }
 
-func ensureKpackRegistrySecret(ctx context.Context, o Options) (string, error) {
+func ensureKpackRegistrySecret(ctx context.Context, o Options, namespace string) (string, error) {
 	var source corev1.Secret
 	if err := o.Client.Get(ctx, client.ObjectKey{Namespace: o.Namespace, Name: o.PushSecret}, &source); err != nil {
 		return "", fmt.Errorf("get registry push secret %s: %w", o.PushSecret, err)
@@ -462,16 +511,35 @@ func ensureKpackRegistrySecret(ctx context.Context, o Options) (string, error) {
 		return "", err
 	}
 	name := kpackArtifactName(o, "bld-"+o.Name+"-kpack-registry", kpackRegistrySecretPurpose)
-	dst := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: o.Namespace}}
-	_, err = controllerutil.CreateOrUpdate(ctx, o.Client, dst, func() error {
-		if err := claimKpackArtifact(dst, o, kpackRegistrySecretPurpose); err != nil {
+	return name, writeKpackSecret(ctx, o, client.ObjectKey{Namespace: namespace, Name: name}, kpackRegistrySecretPurpose,
+		corev1.SecretTypeDockerConfigJson, map[string][]byte{corev1.DockerConfigJsonKey: data})
+}
+
+// ensureKpackSigningKey names the signing key in namespace. kpack reads only the
+// Secrets beside its Image, so elsewhere than in the Jobs' namespace, where the
+// install keeps the key, the build gets a copy of its own.
+func ensureKpackSigningKey(ctx context.Context, o Options, namespace string) (string, error) {
+	if namespace == o.Namespace {
+		return o.SignKeySecret, nil
+	}
+	var key corev1.Secret
+	if err := o.Client.Get(ctx, client.ObjectKey{Namespace: o.Namespace, Name: o.SignKeySecret}, &key); err != nil {
+		return "", fmt.Errorf("get signing key secret %s: %w", o.SignKeySecret, err)
+	}
+	name := kpackArtifactName(o, "bld-"+o.Name+"-kpack-signing", kpackSigningKeyPurpose)
+	return name, writeKpackSecret(ctx, o, client.ObjectKey{Namespace: namespace, Name: name}, kpackSigningKeyPurpose, key.Type, key.Data)
+}
+
+func writeKpackSecret(ctx context.Context, o Options, key client.ObjectKey, purpose string, kind corev1.SecretType, data map[string][]byte) error {
+	dst := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
+	_, err := controllerutil.CreateOrUpdate(ctx, o.Client, dst, func() error {
+		if err := claimKpackArtifact(dst, o, purpose); err != nil {
 			return err
 		}
-		dst.Type = corev1.SecretTypeDockerConfigJson
-		dst.Data = map[string][]byte{corev1.DockerConfigJsonKey: data}
+		dst.Type, dst.Data = kind, data
 		return nil
 	})
-	return name, err
+	return err
 }
 
 func buildLabels(o Options) map[string]string {
@@ -495,10 +563,10 @@ func buildJobLabels(o Options) map[string]string {
 
 // activeKpackImages counts the non-terminal kpack Images matching sel — the
 // kpack half of every active-build counter (one workspace's or the whole build
-// namespace's; the caller supplies the selector) — in total and per workspace
+// plane's; the caller supplies the selector) — in total and per workspace
 // label.
-func activeKpackImages(ctx context.Context, cl client.Client, namespace string, sel client.MatchingLabels) (int, map[string]int, error) {
-	images, err := listKpackImages(ctx, cl, namespace, sel)
+func activeKpackImages(ctx context.Context, cl client.Client, in Namespaces, sel client.MatchingLabels) (int, map[string]int, error) {
+	images, err := listKpackImages(ctx, cl, in, sel)
 	active, byWorkspace := 0, map[string]int{}
 	for i := range images {
 		if !kpackImageTerminal(&images[i]) {
@@ -513,15 +581,19 @@ func activeKpackImages(ctx context.Context, cl client.Client, namespace string, 
 // CRDs installed has none, and that is not an error: kpack is one of two
 // builders, and an operator that only ever runs Dockerfile builds must not have
 // its admission gate fail closed on a missing API group.
-func listKpackImages(ctx context.Context, cl client.Client, namespace string, sel client.MatchingLabels) ([]unstructured.Unstructured, error) {
-	images := newKpackImageList()
-	if err := cl.List(ctx, images, client.InNamespace(namespace), sel); err != nil {
-		if missingKpack(err) {
-			return nil, nil
+func listKpackImages(ctx context.Context, cl client.Client, in Namespaces, sel client.MatchingLabels) ([]unstructured.Unstructured, error) {
+	var found []unstructured.Unstructured
+	for _, namespace := range in.kpack() {
+		images := newKpackImageList()
+		if err := cl.List(ctx, images, client.InNamespace(namespace), sel); err != nil {
+			if missingKpack(err) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("list kpack Images in %s: %w", namespace, err)
 		}
-		return nil, fmt.Errorf("list kpack Images in %s: %w", namespace, err)
+		found = append(found, images.Items...)
 	}
-	return images.Items, nil
+	return found, nil
 }
 
 func kpackImageTerminal(image *unstructured.Unstructured) bool {

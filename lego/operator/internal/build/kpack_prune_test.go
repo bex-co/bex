@@ -68,7 +68,7 @@ func TestPruneKpackRevisions(t *testing.T) {
 
 	identity := execution.ArtifactIdentity{Name: opts().Name, UID: uid}
 	// keep matches gen-4 as the labels spell it (lower-case), not as passed.
-	if err := PruneKpackRevisions(ctx, cl, opts().Namespace, identity, "GEN-4"); err != nil {
+	if err := PruneKpackRevisions(ctx, cl, opts().namespaces(), identity, "GEN-4"); err != nil {
 		t.Fatalf("prune: %v", err)
 	}
 	present := func(obj client.Object) bool {
@@ -125,7 +125,7 @@ func TestStopRevision(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			canceled, later, namesakes := KpackImage(at(uid, "gen-3"), testSourceDigest), KpackImage(at(uid, "gen-4"), testSourceDigest), KpackImage(at("uid-namesake", "gen-3"), testSourceDigest)
 			cl := fakeClient(tc.job, canceled, later, namesakes)
-			if err := StopRevision(ctx, cl, opts().Namespace, execution.ArtifactIdentity{Name: opts().Name, UID: uid}, "gen-3"); err != nil {
+			if err := StopRevision(ctx, cl, opts().namespaces(), execution.ArtifactIdentity{Name: opts().Name, UID: uid}, "gen-3"); err != nil {
 				t.Fatalf("stop: %v", err)
 			}
 			present := func(obj client.Object) bool {

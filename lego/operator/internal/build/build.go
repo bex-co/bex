@@ -1113,6 +1113,9 @@ type Options struct {
 	// Render's creation-date defaults from it (w8/174). Zero = unknown.
 	ServiceCreatedAt time.Time
 	Namespace        string // namespace the build Job runs in
+	// KpackNamespace is where a buildpack build's kpack Image, and the service
+	// account and Secrets kpack builds it with, live. Empty = Namespace.
+	KpackNamespace string
 	// Workspace is the owning tenant id (app.bex.co/workspace label value) stamped
 	// on the build Job so per-workspace concurrent-build counting works (w7/m9).
 	// Empty = label omitted (legacy/hand-applied Apps without a workspace label).
@@ -3206,16 +3209,16 @@ func JobName(name, revision string) string {
 
 // ActiveBuildsByWorkspace is the one definition of "how many builds are in
 // flight": unfinished Jobs plus non-terminal kpack Images, across the whole
-// build namespace — the count the cluster-wide ceiling BEX_MAX_ACTIVE_BUILDS
+// build plane — the count the cluster-wide ceiling BEX_MAX_ACTIVE_BUILDS
 // enforces (docs/ADR060 D6) — and the same builds per workspace label, which
 // the per-workspace cap and the ceiling's fair order read.
-func ActiveBuildsByWorkspace(ctx context.Context, cl client.Client, namespace string) (int, map[string]int, error) {
+func ActiveBuildsByWorkspace(ctx context.Context, cl client.Client, in Namespaces) (int, map[string]int, error) {
 	sel := workspaceSelector("")
-	jobs, err := listBuildJobs(ctx, cl, namespace, sel)
+	jobs, err := listBuildJobs(ctx, cl, in.Jobs, sel)
 	if err != nil {
 		return 0, nil, err
 	}
-	active, byWorkspace, err := activeKpackImages(ctx, cl, namespace, sel)
+	active, byWorkspace, err := activeKpackImages(ctx, cl, in, sel)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -3236,8 +3239,8 @@ func ActiveBuildsByWorkspace(ctx context.Context, cl client.Client, namespace st
 // only a NEW dispatch: never stall observation of a running build, and never
 // hold a finished one for a slot it no longer needs (w5/108, w5/119 for kpack,
 // whose Image is per revision too, matched as ensureBuildpack takes it over).
-func ObservingAppBuild(ctx context.Context, cl client.Client, namespace, name, appUID, revision string) (bool, error) {
-	return findAppBuild(ctx, cl, namespace, name, appUID, revision, true)
+func ObservingAppBuild(ctx context.Context, cl client.Client, in Namespaces, name, appUID, revision string) (bool, error) {
+	return findAppBuild(ctx, cl, in, name, appUID, revision, true)
 }
 
 // ReleaseBuildStarted reports whether the release built for revision already
@@ -3245,15 +3248,15 @@ func ObservingAppBuild(ctx context.Context, cl client.Client, namespace, name, a
 // it ignores the App's other builds: a gate that must stop a NEW build of this
 // release (docs/ADR030 §13, out of build minutes) must not let one start just
 // because an older revision's build is still running.
-func ReleaseBuildStarted(ctx context.Context, cl client.Client, namespace, name, appUID, revision string) (bool, error) {
-	return findAppBuild(ctx, cl, namespace, name, appUID, revision, false)
+func ReleaseBuildStarted(ctx context.Context, cl client.Client, in Namespaces, name, appUID, revision string) (bool, error) {
+	return findAppBuild(ctx, cl, in, name, appUID, revision, false)
 }
 
 // findAppBuild is ObservingAppBuild, or with anyActive false
 // ReleaseBuildStarted.
-func findAppBuild(ctx context.Context, cl client.Client, namespace, name, appUID, revision string, anyActive bool) (bool, error) {
+func findAppBuild(ctx context.Context, cl client.Client, in Namespaces, name, appUID, revision string, anyActive bool) (bool, error) {
 	sel := AppBuildSelector(name, appUID)
-	jobs, err := listBuildJobs(ctx, cl, namespace, sel)
+	jobs, err := listBuildJobs(ctx, cl, in.Jobs, sel)
 	if err != nil {
 		return false, err
 	}
@@ -3264,7 +3267,7 @@ func findAppBuild(ctx context.Context, cl client.Client, namespace, name, appUID
 			return true, nil
 		}
 	}
-	images, err := listKpackImages(ctx, cl, namespace, sel)
+	images, err := listKpackImages(ctx, cl, in, sel)
 	if err != nil {
 		return false, err
 	}

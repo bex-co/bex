@@ -51,10 +51,10 @@ type Census struct {
 	OldestQueued time.Duration
 }
 
-// CountBuilds takes the census of namespace at time now.
-func CountBuilds(ctx context.Context, cl client.Client, namespace string, now time.Time) (Census, error) {
+// CountBuilds takes the census of the build plane at time now.
+func CountBuilds(ctx context.Context, cl client.Client, in Namespaces, now time.Time) (Census, error) {
 	sel := workspaceSelector("")
-	jobs, err := listBuildJobs(ctx, cl, namespace, sel)
+	jobs, err := listBuildJobs(ctx, cl, in.Jobs, sel)
 	if err != nil {
 		return Census{}, err
 	}
@@ -71,8 +71,8 @@ func CountBuilds(ctx context.Context, cl client.Client, namespace string, now ti
 	// so an idle build plane — the steady state — pays for it never.
 	if len(inFlight) > 0 {
 		var pods corev1.PodList
-		if err := cl.List(ctx, &pods, client.InNamespace(namespace), sel); err != nil {
-			return Census{}, fmt.Errorf("list build pods in %s: %w", namespace, err)
+		if err := cl.List(ctx, &pods, client.InNamespace(in.Jobs), sel); err != nil {
+			return Census{}, fmt.Errorf("list build pods in %s: %w", in.Jobs, err)
 		}
 		byJob := map[string][]corev1.Pod{}
 		for i := range pods.Items {
@@ -94,7 +94,7 @@ func CountBuilds(ctx context.Context, cl client.Client, namespace string, now ti
 	// the same capacity) but never toward Queued — their pods carry kpack's own
 	// labels, and inventing a queue state for them would report a wait bex cannot
 	// see.
-	kpackActive, _, err := activeKpackImages(ctx, cl, namespace, sel)
+	kpackActive, _, err := activeKpackImages(ctx, cl, in, sel)
 	if err != nil {
 		return Census{}, err
 	}
@@ -116,12 +116,12 @@ func CountBuilds(ctx context.Context, cl client.Client, namespace string, now ti
 // Only Jobs are trimmed. A kpack Image counts toward the limit (it holds the
 // same capacity) but is never deleted here: kpack owns its own build objects,
 // and its dispatch is still bounded by the pre-create gate.
-func TrimOvershoot(ctx context.Context, cl client.Client, namespace, workspace string, limit int) ([]string, error) {
+func TrimOvershoot(ctx context.Context, cl client.Client, in Namespaces, workspace string, limit int) ([]string, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	sel := workspaceSelector(workspace)
-	jobs, err := listBuildJobs(ctx, cl, namespace, sel)
+	jobs, err := listBuildJobs(ctx, cl, in.Jobs, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func TrimOvershoot(ctx context.Context, cl client.Client, namespace, workspace s
 	}
 	// kpack Images hold the same capacity and so count toward the limit, even
 	// though only Jobs can be shed below.
-	kpackActive, _, err := activeKpackImages(ctx, cl, namespace, sel)
+	kpackActive, _, err := activeKpackImages(ctx, cl, in, sel)
 	if err != nil {
 		return nil, err
 	}

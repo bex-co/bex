@@ -29,11 +29,13 @@ for boundary in bex-build:privileged bex-build-kpack:restricted; do
 done
 
 for manifest in lego/operator/config/manager/manager.yaml lego/operator/config/api/deployment.yaml; do
-  build_ns_env="$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[].env[]? | select(.name == "BEX_BUILD_NAMESPACE") | .value' "$manifest")"
-  if [ "$build_ns_env" != "bex-build" ]; then
-    echo "FAIL: $manifest has BEX_BUILD_NAMESPACE='$build_ns_env', want bex-build" >&2
-    fail=1
-  fi
+  for build_setting in BEX_BUILD_NAMESPACE=bex-build BEX_KPACK_BUILD_NAMESPACE=bex-build-kpack; do
+    build_ns_env="$(yq -N "select(.kind == \"Deployment\") | .spec.template.spec.containers[].env[]? | select(.name == \"${build_setting%=*}\") | .value" "$manifest")"
+    if [ "$build_ns_env" != "${build_setting#*=}" ]; then
+      echo "FAIL: $manifest has ${build_setting%=*}='$build_ns_env', want ${build_setting#*=}" >&2
+      fail=1
+    fi
+  done
 done
 
 # w1/m68 F3: bex-api is deployed behind Traefik, so it MUST know which peers may

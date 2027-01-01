@@ -17,7 +17,6 @@ limitations under the License.
 package store
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -67,8 +66,11 @@ var kpackImageGVK = appv1alpha1.KpackGroupVersion.WithKind("Image")
 // instead of settling the cancel below both, and the saved commit goes back to
 // the one survivor's row records — the commit its build checks out if it has
 // not started (w5/138).
-func CancelRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, survivor *Deploy, buildNamespace string) error {
-	return cancelRelease(ctx, c, a, generation, buildNamespace, cancelStamp{survivor: survivor})
+//
+// buildNamespaces are BEX_BUILD_NAMESPACE and BEX_KPACK_BUILD_NAMESPACE, as
+// core.BuildNamespaces takes them.
+func CancelRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, survivor *Deploy, buildNamespaces ...string) error {
+	return cancelRelease(ctx, c, a, generation, buildNamespaces, cancelStamp{survivor: survivor})
 }
 
 // ErrReleaseServes is a user's cancel of a release the App already serves
@@ -82,8 +84,8 @@ var ErrReleaseServes = errors.New("the release already serves")
 // release (w8/265). The decision is made on the same re-read, under the same
 // optimistic lock, as the stamp, so an operator status write racing it makes
 // the patch retry and decide again.
-func CancelUnservedRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, survivor *Deploy, buildNamespace string) error {
-	return cancelRelease(ctx, c, a, generation, buildNamespace, cancelStamp{survivor: survivor, unservedOnly: true})
+func CancelUnservedRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, survivor *Deploy, buildNamespaces ...string) error {
+	return cancelRelease(ctx, c, a, generation, buildNamespaces, cancelStamp{survivor: survivor, unservedOnly: true})
 }
 
 // StampSuspendedRelease is the suspend verb's cancel of generation, a's newest
@@ -106,11 +108,11 @@ type cancelStamp struct {
 	bySuspend bool
 }
 
-func cancelRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, buildNamespace string, stamp cancelStamp) error {
+func cancelRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, buildNamespaces []string, stamp cancelStamp) error {
 	if err := markReleaseCanceled(ctx, c, a, generation, stamp); err != nil {
 		return err
 	}
-	if err := deleteReleaseBuild(ctx, c, a, generation, buildNamespace); err != nil {
+	if err := deleteReleaseBuild(ctx, c, a, generation, buildNamespaces...); err != nil {
 		log.Printf("cancel release %s/%s generation %d: %v", a.Namespace, a.Name, generation, err)
 	}
 	return nil
@@ -209,25 +211,29 @@ func endedBySuspend(open Deploy, a *appv1alpha1.App) bool {
 
 // deleteReleaseBuild deletes a canceled repo-backed release's build Job and
 // kpack Image; an image-backed release has no build to stop.
-func deleteReleaseBuild(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, buildNamespace string) error {
+func deleteReleaseBuild(ctx context.Context, c client.Client, a *appv1alpha1.App, generation int64, buildNamespaces ...string) error {
 	if a.Spec.Repo == "" {
 		return nil
 	}
-	ns := cmp.Or(buildNamespace, a.Namespace)
+	namespaces := core.BuildNamespaces(a.Namespace, buildNamespaces...)
 	revision := appv1alpha1.BuildRevision(generation)
 	// builder=auto may resolve to either shape, and cancellation must not race
 	// that resolution: stop both. This is the fast path, run once after the
 	// stamp lands; the operator's canceled passes retry the stop (w5/149).
 	// Failing to stop one still must not spare the other.
-	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.BuildJobName(a.Name, revision), Namespace: ns}}
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.BuildJobName(a.Name, revision), Namespace: namespaces[0]}}
 	var jobErr error
 	if err := deleteBuildArtifact(ctx, c, job); err != nil {
 		jobErr = fmt.Errorf("cancel build job: %w", err)
 	}
-	return errors.Join(jobErr, deleteReleaseKpackImage(ctx, c, a, revision, ns))
+	errs := []error{jobErr}
+	for _, ns := range namespaces {
+		errs = append(errs, deleteReleaseKpackImage(ctx, c, a, revision, ns))
+	}
+	return errors.Join(errs...)
 }
 
-// deleteReleaseKpackImage deletes the release's kpack Image. Its name hashes
+// deleteReleaseKpackImage deletes the release's kpack Image in ns. Its name hashes
 // the App's UID, so it is selected by the labels the operator stamps.
 func deleteReleaseKpackImage(ctx context.Context, c client.Client, a *appv1alpha1.App, revision, ns string) error {
 	images := &unstructured.UnstructuredList{}
@@ -237,7 +243,7 @@ func deleteReleaseKpackImage(ctx context.Context, c client.Client, a *appv1alpha
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("list kpack images: %w", err)
+		return fmt.Errorf("list kpack images in %s: %w", ns, err)
 	}
 	for i := range images.Items {
 		if err := deleteBuildArtifact(ctx, c, &images.Items[i]); err != nil {

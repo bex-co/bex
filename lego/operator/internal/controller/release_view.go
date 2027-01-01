@@ -108,7 +108,7 @@ func (r *AppReconciler) heldReleaseReadsSavedSpec(ctx context.Context, app *appv
 	if app.Status.Phase != appv1alpha1.PhaseBuilding {
 		return true, nil
 	}
-	started, err := build.ReleaseBuildStarted(ctx, r.buildPlaneClient(), r.buildNamespace(app.Namespace), app.Name, string(app.UID), releaseBuildRevision(app))
+	started, err := build.ReleaseBuildStarted(ctx, r.buildPlaneClient(), r.buildNamespaces(app.Namespace), app.Name, string(app.UID), releaseBuildRevision(app))
 	if err != nil {
 		return false, fmt.Errorf("finding the held release's build: %w", err)
 	}

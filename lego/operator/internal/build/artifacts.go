@@ -189,24 +189,15 @@ func deleteArtifact(ctx context.Context, cl client.Client, kind string, obj clie
 // release dispatches (ADR060 §D1a), so every other revision is spent, including
 // an Image kpack is rebuilding on its own. kpack's Builds go with their Image,
 // their controller owner.
-func PruneKpackRevisions(ctx context.Context, cl client.Client, namespace string, identity execution.ArtifactIdentity, keep string) error {
+func PruneKpackRevisions(ctx context.Context, cl client.Client, in Namespaces, identity execution.ArtifactIdentity, keep string) error {
 	if identity.UID == "" {
 		return errors.New("prune kpack revisions: empty App UID")
 	}
 	keep = kpackRevision(Options{Revision: keep})
 	sel := AppBuildSelector(identity.Name, identity.UID)
-	images, err := listKpackImages(ctx, cl, namespace, sel)
+	images, err := listKpackImages(ctx, cl, in, sel)
 	if err != nil {
 		return err
-	}
-	var secrets corev1.SecretList
-	var accounts corev1.ServiceAccountList
-	credentials := []client.ListOption{client.InNamespace(namespace), sel, client.HasLabels{kpackPurposeLabel}}
-	if err := cl.List(ctx, &secrets, credentials...); err != nil {
-		return fmt.Errorf("list kpack credential Secrets: %w", err)
-	}
-	if err := cl.List(ctx, &accounts, credentials...); err != nil {
-		return fmt.Errorf("list kpack service accounts: %w", err)
 	}
 	var errs []error
 	prune := func(kind string, obj client.Object) {
@@ -221,11 +212,22 @@ func PruneKpackRevisions(ctx context.Context, cl client.Client, namespace string
 	for i := range images {
 		prune("kpack Image", &images[i])
 	}
-	for i := range secrets.Items {
-		prune("Secret", &secrets.Items[i])
-	}
-	for i := range accounts.Items {
-		prune("ServiceAccount", &accounts.Items[i])
+	for _, namespace := range in.kpack() {
+		var secrets corev1.SecretList
+		var accounts corev1.ServiceAccountList
+		credentials := []client.ListOption{client.InNamespace(namespace), sel, client.HasLabels{kpackPurposeLabel}}
+		if err := cl.List(ctx, &secrets, credentials...); err != nil {
+			errs = append(errs, fmt.Errorf("list kpack credential Secrets in %s: %w", namespace, err))
+		}
+		if err := cl.List(ctx, &accounts, credentials...); err != nil {
+			errs = append(errs, fmt.Errorf("list kpack service accounts in %s: %w", namespace, err))
+		}
+		for i := range secrets.Items {
+			prune("Secret", &secrets.Items[i])
+		}
+		for i := range accounts.Items {
+			prune("ServiceAccount", &accounts.Items[i])
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -237,20 +239,20 @@ func PruneKpackRevisions(ctx context.Context, cl client.Client, namespace string
 // namesake App's build of the same revision carries another UID. kpack's
 // Builds go with their Image, their controller owner, and a cluster without
 // kpack has no Image to stop.
-func StopRevision(ctx context.Context, cl client.Client, namespace string, identity execution.ArtifactIdentity, revision string) error {
+func StopRevision(ctx context.Context, cl client.Client, in Namespaces, identity execution.ArtifactIdentity, revision string) error {
 	if identity.UID == "" {
 		return errors.New("stop build revision: empty App UID")
 	}
 	var errs []error
 	job := &batchv1.Job{}
-	switch err := cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: JobName(identity.Name, revision)}, job); {
+	switch err := cl.Get(ctx, client.ObjectKey{Namespace: in.Jobs, Name: JobName(identity.Name, revision)}, job); {
 	case apierrors.IsNotFound(err):
 	case err != nil:
 		errs = append(errs, fmt.Errorf("get build Job: %w", err))
 	case appArtifactOwned(identity, job):
 		errs = append(errs, StopJob(ctx, cl, job))
 	}
-	images, err := listKpackImages(ctx, cl, namespace, client.MatchingLabels(appv1alpha1.ReleaseBuildLabels(identity.Name, identity.UID, kpackRevision(Options{Revision: revision}))))
+	images, err := listKpackImages(ctx, cl, in, client.MatchingLabels(appv1alpha1.ReleaseBuildLabels(identity.Name, identity.UID, kpackRevision(Options{Revision: revision}))))
 	errs = append(errs, err)
 	for i := range images {
 		if appArtifactOwned(identity, &images[i]) {

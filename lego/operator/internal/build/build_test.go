@@ -1036,7 +1036,7 @@ func TestKpackCredentialAdaptation(t *testing.T) {
 	push := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: o.PushSecret, Namespace: o.Namespace}, Data: map[string][]byte{"config.json": pushConfig}}
 	clone := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: o.CloneSecret, Namespace: o.Namespace}, Data: map[string][]byte{"token": []byte("redacted-token")}}
 	o.Client = fakeClient(push, clone)
-	if err := ensureKpackCredentials(context.Background(), o); err != nil {
+	if err := ensureKpackCredentials(context.Background(), o, o.Namespace); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1084,7 +1084,7 @@ func TestKpackCredentialObjectsRejectMismatchedIdentity(t *testing.T) {
 				Name: kpackServiceAccountName(o), Namespace: o.Namespace, Labels: labels,
 			}}
 			o.Client = fakeClient(existing)
-			if err := ensureKpackCredentials(context.Background(), o); err == nil {
+			if err := ensureKpackCredentials(context.Background(), o, o.Namespace); err == nil {
 				t.Fatal("mismatched deterministic object was adopted")
 			}
 		})
@@ -1197,7 +1197,7 @@ func TestObservingAppBuild(t *testing.T) {
 		{"a same-named App's kpack Image elsewhere", []client.Object{foreignImage}, "gen-9", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ObservingAppBuild(context.Background(), fakeClient(tc.objs...), o.Namespace, o.Name, o.AppUID, tc.release)
+			got, err := ObservingAppBuild(context.Background(), fakeClient(tc.objs...), o.namespaces(), o.Name, o.AppUID, tc.release)
 			if err != nil || got != tc.want {
 				t.Fatalf("ObservingAppBuild = %v, %v; want %v", got, err, tc.want)
 			}
@@ -1225,7 +1225,7 @@ func TestActiveBuildsByWorkspace(t *testing.T) {
 	otherWS.Labels["app.bex.co/workspace"] = "tea-y"
 
 	cl := fakeClient(activeA, activeB, doneC, otherWS)
-	total, byWorkspace, err := ActiveBuildsByWorkspace(context.Background(), cl, "default")
+	total, byWorkspace, err := ActiveBuildsByWorkspace(context.Background(), cl, Namespaces{Jobs: "default"})
 	if err != nil {
 		t.Fatalf("ActiveBuildsByWorkspace: %v", err)
 	}

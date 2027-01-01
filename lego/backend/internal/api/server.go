@@ -755,6 +755,10 @@ type Deps struct {
 	// the operator's own BEX_BUILD_NAMESPACE for the Job identity to resolve.
 	// Empty falls back to the App's own namespace (the operator's own default).
 	DeployBuildNamespace string
+	// DeployKpackNamespace is BEX_KPACK_BUILD_NAMESPACE: where the operator has
+	// kpack build a buildpack release, for its Cancel and its build log. Empty
+	// is in DeployBuildNamespace.
+	DeployKpackNamespace string
 	// DeployHookBaseURL is BEX_API_PUBLIC_URL — the externally reachable API
 	// origin used to make secret deploy-hook URLs copy-ready for CI systems.
 	DeployHookBaseURL string
@@ -1191,7 +1195,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 	if base != nil {
 		exportSigner = postgres.NewS3ExportSigner(base.Client)
 	}
-	logSvc := &logs.Service{Base: base, PodLogs: d.PodLogs, PodLogsFollow: d.PodLogsFollow, History: d.LogHistory, LabelValues: d.LogLabelValues, FirstLines: d.LogFirstLines, BuildNamespace: d.DeployBuildNamespace}
+	logSvc := &logs.Service{Base: base, PodLogs: d.PodLogs, PodLogsFollow: d.PodLogsFollow, History: d.LogHistory, LabelValues: d.LogLabelValues, FirstLines: d.LogFirstLines, BuildNamespace: d.DeployBuildNamespace, KpackNamespace: d.DeployKpackNamespace}
 	// A cron job's runs past status.runs write their run lines from their
 	// facts (w6/393).
 	if d.CronRunHistory != nil {
@@ -1392,6 +1396,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		Kick:              d.WorkspaceKick,
 		Commits:           gh.DeployCommitSource(),
 		BuildNamespace:    d.DeployBuildNamespace,
+		KpackNamespace:    d.DeployKpackNamespace,
 		DeployHookBaseURL: d.DeployHookBaseURL,
 		DeployHookLimiter: deploys.NewDeployHookRateLimiter(deploys.DefaultDeployHookRPM, deploys.DefaultDeployHookBurst),
 		DeploySavedChange: func(ctx context.Context, a *appv1alpha1.App, trigger string, req store.DeferredRequest) error {

@@ -134,7 +134,8 @@ func cancelTestClient(t *testing.T, app *appv1alpha1.App, funcs interceptor.Func
 // the App's UID among them: the canceled release's build goes, whichever shape
 // it took, while a recreated namesake App's build of the same revision and the
 // App's later release stay. bex-api may list kpack Images only in the build
-// namespace. The operator retries the stop (w5/149), but a failed Job delete
+// namespaces: kpack's own, and the Jobs', where an operator without one wrote
+// them. The operator retries the stop (w5/149), but a failed Job delete
 // still must not spare the Image, and a cluster without kpack has no Image to
 // stop.
 func TestCancelReleaseStopsItsBuild(t *testing.T) {
@@ -159,26 +160,38 @@ func TestCancelReleaseStopsItsBuild(t *testing.T) {
 	}
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.BuildJobName("web", appv1alpha1.BuildRevision(7)), Namespace: "bex-build"}}
 	canceled := image("bld-web-gen-7-0123456789ab", app.UID, 7)
-	kept := []client.Object{image("bld-web-gen-7-ba9876543210", "uid-namesake", 7), image("bld-web-gen-8-00112233aabb", app.UID, 8)}
+	inKpacks := func(u *unstructured.Unstructured) *unstructured.Unstructured {
+		u.SetNamespace("bex-build-kpack")
+		return u
+	}
+	canceledInKpacks := inKpacks(image("bld-web-gen-7-0123456789ab", app.UID, 7))
+	kept := []client.Object{image("bld-web-gen-7-ba9876543210", "uid-namesake", 7), image("bld-web-gen-8-00112233aabb", app.UID, 8),
+		inKpacks(image("bld-web-gen-7-ba9876543210", "uid-namesake", 7)), inKpacks(image("bld-web-gen-8-00112233aabb", app.UID, 8))}
 	cl := cancelTestClient(t, app.DeepCopy(), interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			if ns := (&client.ListOptions{}).ApplyOptions(opts).Namespace; ns != "bex-build" {
-				t.Errorf("kpack Images listed in %q, want only the build namespace", ns)
+			if ns := (&client.ListOptions{}).ApplyOptions(opts).Namespace; ns != "bex-build" && ns != "bex-build-kpack" {
+				t.Errorf("kpack Images listed in %q, want only the build namespaces", ns)
 			}
 			return c.List(ctx, list, opts...)
 		},
-	}, append(kept, job, canceled)...)
-	if err := CancelRelease(ctx, cl, app.DeepCopy(), 7, nil, "bex-build"); err != nil {
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, ok := obj.(*batchv1.Job); ok && obj.GetNamespace() != "bex-build" {
+				t.Errorf("a Job deleted in %q, where no build Job runs", obj.GetNamespace())
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	}, append(kept, job, canceled, canceledInKpacks)...)
+	if err := CancelRelease(ctx, cl, app.DeepCopy(), 7, nil, "bex-build", "bex-build-kpack"); err != nil {
 		t.Fatal(err)
 	}
-	for _, obj := range []client.Object{job, canceled} {
+	for _, obj := range []client.Object{job, canceled, canceledInKpacks} {
 		if !gone(cl, obj) {
-			t.Errorf("canceled release's %s survived the cancel", obj.GetName())
+			t.Errorf("canceled release's %s/%s survived the cancel", obj.GetNamespace(), obj.GetName())
 		}
 	}
 	for _, obj := range kept {
 		if gone(cl, obj) {
-			t.Errorf("%s was not the canceled release's, yet the cancel deleted it", obj.GetName())
+			t.Errorf("%s/%s was not the canceled release's, yet the cancel deleted it", obj.GetNamespace(), obj.GetName())
 		}
 	}
 

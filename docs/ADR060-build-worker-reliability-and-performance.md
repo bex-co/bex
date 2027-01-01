@@ -8,7 +8,7 @@ Refines [ADR034](ADR034-scalable-build-pipeline.md), which accepted the ephemera
 
 ### What exists today
 
-The build plane is `lego/operator/internal/build/` dispatched from the App controller. One admitted build is one ephemeral Kubernetes Job (`bld-<name>-gen-<generation>`) in `BEX_BUILD_NAMESPACE`: a shallow-clone init container, a rootless-confined BuildKit init container exporting an OCI archive, a Skopeo push, and optional Cosign signing — the serial credential-isolated topology whose security closure is recorded in ADR034. The buildpack extension is a kpack `Image`. Deterministic names give idempotent adopt-on-restart; newest-wins cancellation, the best-effort `BEX_MAX_CONCURRENT_BUILDS` workspace cap, a 30-minute `activeDeadlineSeconds`, UID-scoped teardown, and the Pending-vs-Building budget split (added after the 2026-08-11 false-timeout incident) all work as ADR034 specified.
+The build plane is `lego/operator/internal/build/` dispatched from the App controller. One admitted build is one ephemeral Kubernetes Job (`bld-<name>-gen-<generation>`) in `BEX_BUILD_NAMESPACE`: a shallow-clone init container, a rootless-confined BuildKit init container exporting an OCI archive, a Skopeo push, and optional Cosign signing — the serial credential-isolated topology whose security closure is recorded in ADR034. The buildpack extension is a kpack `Image`, in `BEX_KPACK_BUILD_NAMESPACE`. Deterministic names give idempotent adopt-on-restart; newest-wins cancellation, the best-effort `BEX_MAX_CONCURRENT_BUILDS` workspace cap, a 30-minute `activeDeadlineSeconds`, UID-scoped teardown, and the Pending-vs-Building budget split (added after the 2026-08-11 false-timeout incident) all work as ADR034 specified.
 
 ### What the evidence says is wrong
 

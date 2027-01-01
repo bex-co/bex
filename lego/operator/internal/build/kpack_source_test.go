@@ -621,7 +621,7 @@ func TestBuildpackBuildTakesOneActiveBuildSlot(t *testing.T) {
 		"source Job running":         {running},
 		"source pushed, kpack build": {pushed, building},
 	} {
-		total, byWorkspace, err := ActiveBuildsByWorkspace(context.Background(), fakeClient(objs...), o.Namespace)
+		total, byWorkspace, err := ActiveBuildsByWorkspace(context.Background(), fakeClient(objs...), o.namespaces())
 		if err != nil {
 			t.Fatal(err)
 		}

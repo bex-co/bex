@@ -398,7 +398,7 @@ func main() {
 	}
 	rec.Metrics = store.NewReconcilerMetrics(metricRegistry)
 	// A release a suspend ended has its build deleted where Cancel's is.
-	rec.BuildNamespace = cfg.BuildNamespace
+	rec.BuildNamespace, rec.KpackNamespace = cfg.BuildNamespace, cfg.KpackNamespace
 	if cfg.CPResyncSet {
 		rec.Resync = cfg.CPResync
 	}
@@ -420,7 +420,7 @@ func main() {
 	// build_seconds counts Jobs where the operator runs them — must match the
 	// manager's own BEX_BUILD_NAMESPACE, the same way Cancel's Job identity
 	// does (deps.DeployBuildNamespace below).
-	usageSvc.BuildNamespace = cfg.BuildNamespace
+	usageSvc.BuildNamespace, usageSvc.KpackNamespace = cfg.BuildNamespace, cfg.KpackNamespace
 	usageSvc.FreeInstanceHours = cfg.FreeInstanceHours
 	usageSvc.Metrics = usage.NewMetrics(metricRegistry)
 	deps.Usage = usageSvc
@@ -1240,7 +1240,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	deps.DeployStore = st     // deploy history (w2/m5): list/get/trigger read+write the same rows
 	// Cancel (w2/m10) needs to compute a repo-backed App's in-flight build
 	// Job's identity — must match the operator's own BEX_BUILD_NAMESPACE.
-	deps.DeployBuildNamespace = cfg.BuildNamespace
+	deps.DeployBuildNamespace, deps.DeployKpackNamespace = cfg.BuildNamespace, cfg.KpackNamespace
 	deps.GitHubStore = st               // git connections (w2/m8): connect/disconnect/list read+write git_connections
 	deps.EventStore = st                // service events: deploy + audit + typed observed/Git facts
 	deps.EventFacts = st                // typed observed/Git event facts (w3/m19), written outside the operator

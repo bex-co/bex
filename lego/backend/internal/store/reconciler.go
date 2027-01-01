@@ -274,6 +274,9 @@ type Reconciler struct {
 	// has its build artifacts deleted (CancelRelease). Empty means the App's
 	// own namespace.
 	BuildNamespace string
+	// KpackNamespace is BEX_KPACK_BUILD_NAMESPACE, where kpack builds; "" is in
+	// BuildNamespace.
+	KpackNamespace string
 	// DeployGateTimeout bounds how long a deploy may stay open before
 	// recordDeploy closes it as failed even though the CR's phase never
 	// reached Failed on its own (see defaultDeployGateTimeout).
@@ -1554,7 +1557,7 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 	// reconciler built without a cluster client (store-only fixtures) has no
 	// App to stamp.
 	if r.Client != nil && gateAbandonsRollout(open, cur, status, timedOut) {
-		if err := CancelUnservedRelease(ctx, r.Client, cur, open.Generation, nil, r.BuildNamespace); err != nil {
+		if err := CancelUnservedRelease(ctx, r.Client, cur, open.Generation, nil, r.BuildNamespace, r.KpackNamespace); err != nil {
 			if !errors.Is(err, ErrReleaseServes) {
 				log.Printf("controlplane: end timed-out release %s: %v", open.ID, err)
 			}
@@ -1577,7 +1580,7 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 			}
 			return
 		}
-		if err := CancelRelease(ctx, r.Client, cur, open.Generation, nil, r.BuildNamespace); err != nil {
+		if err := CancelRelease(ctx, r.Client, cur, open.Generation, nil, r.BuildNamespace, r.KpackNamespace); err != nil {
 			log.Printf("controlplane: cancel suspended release %s: %v", open.ID, err)
 			return
 		}

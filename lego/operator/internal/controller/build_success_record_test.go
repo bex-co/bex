@@ -247,6 +247,8 @@ func TestAStoredBuildPrunesEarlierReleasesKpackArtifacts(t *testing.T) {
 	r, cl, nn := lifecycleFixture(t, app)
 	serveReleaseOne(t, r, cl, nn)
 	earlier := releaseKpackImage(r, nn, 1)
+	// Release 1 was built before kpack had a namespace of its own.
+	r.KpackNamespace = "builds-kpack"
 	markKpackImageBuilt(earlier)
 	if err := cl.Create(ctx, earlier); err != nil {
 		t.Fatal(err)
@@ -255,6 +257,9 @@ func TestAStoredBuildPrunesEarlierReleasesKpackArtifacts(t *testing.T) {
 	updateApp(t, cl, nn, func(a *appv1alpha1.App) { a.Spec.Builder = build.BuilderBuildpack })
 	reconcileOnce(t, r, nn)
 	own := dispatchedKpackImage(t, r, cl, nn, 2)
+	if own.GetNamespace() != "builds-kpack" {
+		t.Fatalf("release 2 builds in %q, not in kpack's namespace", own.GetNamespace())
+	}
 	markKpackImageBuilt(own)
 	if err := cl.Update(ctx, own); err != nil {
 		t.Fatal(err)

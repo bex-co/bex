@@ -9,7 +9,8 @@
 #   APP / STATIC:
 #     - App CR is absent
 #     - no UID-owned Jobs, Pods, Secrets, ServiceAccounts, or NetworkPolicies
-#       labeled app.bex.co/app=<name> in BEX_BUILD_NAMESPACE
+#       labeled app.bex.co/app=<name> in BEX_BUILD_NAMESPACE or
+#       BEX_KPACK_BUILD_NAMESPACE
 #     - no kpack Images or Builds labeled app.bex.co/app=<name>
 #     - no static purge Job/Pod and no historical TLS Certificate/Secret
 #     - no OpenBao env-var path services/<name>/env
@@ -37,6 +38,7 @@
 # Environment (reads from .env if present):
 #   APPS_NS           — apps namespace (default: default)
 #   BEX_BUILD_NAMESPACE — build Job namespace (default: APPS_NS)
+#   BEX_KPACK_BUILD_NAMESPACE — where kpack builds (default: BEX_BUILD_NAMESPACE)
 #   BEX_OPENBAO_URL   — OpenBao base URL (e.g. http://bao.bex-system.svc:8200)
 #   BAO_TENANT        — workspace id the OpenBao paths and a static site's objects
 #                       are keyed under (default: APPS_NS)
@@ -60,6 +62,7 @@ fi
 
 APPS_NS="${APPS_NS:-default}"
 BUILD_NS="${BEX_BUILD_NAMESPACE:-$APPS_NS}"
+KPACK_BUILD_NS="${BEX_KPACK_BUILD_NAMESPACE:-$BUILD_NS}"
 BAO_URL="${BEX_OPENBAO_URL:-}"
 BAO_TENANT="${BAO_TENANT:-$APPS_NS}"
 STATIC_BUCKET="${BEX_STATIC_S3_BUCKET:-}"
@@ -178,24 +181,26 @@ audit_app() {
     fail "App $name still exists in $APPS_NS (finalization incomplete)"
   fi
 
-  local kind
-  for kind in jobs pods secrets serviceaccounts networkpolicies; do
-    cnt=$(k8s_count "$BUILD_NS" "$kind" "app.bex.co/app=$name")
-    if [ "$cnt" = "0" ]; then
-      ok "no App-owned $kind for $name in $BUILD_NS"
-    else
-      fail "$cnt App-owned $kind still exist for $name in $BUILD_NS"
-    fi
-  done
+  local ns kind
+  for ns in $(printf '%s\n' "$BUILD_NS" "$KPACK_BUILD_NS" | sort -u); do
+    for kind in jobs pods secrets serviceaccounts networkpolicies; do
+      cnt=$(k8s_count "$ns" "$kind" "app.bex.co/app=$name")
+      if [ "$cnt" = "0" ]; then
+        ok "no App-owned $kind for $name in $ns"
+      else
+        fail "$cnt App-owned $kind still exist for $name in $ns"
+      fi
+    done
 
-  for kind in images.kpack.io builds.kpack.io; do
-    cnt=$(kubectl get "$kind" -n "$BUILD_NS" -l "app.bex.co/app=$name" \
-      --ignore-not-found -o name 2>/dev/null | wc -l | tr -d ' ')
-    if [ "$cnt" = "0" ]; then
-      ok "no $kind for $name in $BUILD_NS"
-    else
-      fail "$cnt $kind object(s) still exist for $name in $BUILD_NS"
-    fi
+    for kind in images.kpack.io builds.kpack.io; do
+      cnt=$(kubectl get "$kind" -n "$ns" -l "app.bex.co/app=$name" \
+        --ignore-not-found -o name 2>/dev/null | wc -l | tr -d ' ')
+      if [ "$cnt" = "0" ]; then
+        ok "no $kind for $name in $ns"
+      else
+        fail "$cnt $kind object(s) still exist for $name in $ns"
+      fi
+    done
   done
 
   cnt=$(kubectl get certificate -n "$APPS_NS" -o name 2>/dev/null | \

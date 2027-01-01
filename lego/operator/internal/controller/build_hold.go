@@ -161,7 +161,7 @@ const buildSlotWakeBuffer = 256
 // would have each re-list the build plane for a slot just one can take. One
 // extra is woken in case the first in line has meanwhile moved on. Best
 // effort: the requeue remains the fallback.
-func (r *AppReconciler) wakeHeldBuilds(ctx context.Context, buildNs string) {
+func (r *AppReconciler) wakeHeldBuilds(ctx context.Context, appNS string) {
 	if r.buildSlotFreed == nil || r.MaxActiveBuilds <= 0 {
 		return
 	}
@@ -169,7 +169,7 @@ func (r *AppReconciler) wakeHeldBuilds(ctx context.Context, buildNs string) {
 	if err != nil || len(held) == 0 {
 		return
 	}
-	active, byWorkspace, err := build.ActiveBuildsByWorkspace(ctx, r.buildPlaneClient(), buildNs)
+	active, byWorkspace, err := build.ActiveBuildsByWorkspace(ctx, r.buildPlaneClient(), r.buildNamespaces(appNS))
 	if err != nil {
 		logf.FromContext(ctx).Error(err, "count builds to wake held releases; they retry on their requeue")
 		return

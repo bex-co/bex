@@ -486,6 +486,10 @@ spec:
             # BEX_BUILD_NAMESPACE so the Job's namespace resolves the same way.
             - name: BEX_BUILD_NAMESPACE
               value: bex-build
+            # Where kpack builds, for a buildpack release's Cancel, build log and
+            # build minutes: manager.yaml's value.
+            - name: BEX_KPACK_BUILD_NAMESPACE
+              value: bex-build-kpack
             # GitHub App integration (docs/ADR026-github-integration.md): private-repo
             # deploys + zero-config push-to-deploy. Created out-of-band by
             # scripts/github-app-secret.sh (reads .env). optional:true so bex-api

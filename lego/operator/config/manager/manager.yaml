@@ -7,7 +7,8 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
     # Node-local platform agents (egress meter / SNI proxies) require host
     # capabilities, so this platform namespace remains privileged. Tenant-
-    # controlled execution is isolated in the separate bex-build namespace.
+    # controlled execution is isolated in the separate bex-build and
+    # bex-build-kpack namespaces.
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
@@ -178,6 +179,12 @@ spec:
           # through the tenant same-namespace allow.)
           - name: BEX_BUILD_NAMESPACE
             value: bex-build
+          # Where kpack builds a buildpack release, and its Images, service
+          # accounts and Secrets. Unset, that is BEX_BUILD_NAMESPACE. kpack's
+          # rights and admission policy name this one
+          # (deploy/gitops/charts/kpack/README.md).
+          - name: BEX_KPACK_BUILD_NAMESPACE
+            value: bex-build-kpack
           # The platform's own region (BEX_REGION; its public alias is the
           # region a resource created without one reads back, whose network
           # takes pods without a region label). The operator scopes each

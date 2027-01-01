@@ -98,6 +98,50 @@ func TestAppDeletionRetainsFinalizerAcrossTransientInventoryFailure(t *testing.T
 	}
 }
 
+// What kpack built an App's releases with goes before the App does, in kpack's
+// own namespace and beside the build Jobs, where an operator without one wrote
+// it. Another App's stays.
+func TestAppDeletionRemovesBuildpackArtifactsFromBothNamespaces(t *testing.T) {
+	ctx := context.Background()
+	app := deletionApp("buildpack")
+	app.Namespace = "apps"
+	app.Spec.Repo = "https://github.com/acme/buildpack"
+	artifacts := func(name, uid, kpackNamespace string) []client.Object {
+		image := build.KpackImage(build.Options{Name: name, AppUID: uid, Revision: "gen-1", Repo: app.Spec.Repo,
+			Registry: "zot.example", Namespace: "builds", KpackNamespace: kpackNamespace, AppNamespace: app.Namespace}, testSourceDigest)
+		meta := metav1.ObjectMeta{Name: image.GetName(), Namespace: image.GetNamespace(), Labels: image.GetLabels()}
+		return []client.Object{image, &corev1.Secret{ObjectMeta: meta}, &corev1.ServiceAccount{ObjectMeta: meta}, &corev1.Pod{ObjectMeta: meta}}
+	}
+	own := slices.Concat(artifacts(app.Name, string(app.UID), "builds-kpack"), artifacts(app.Name, string(app.UID), ""))
+	others := artifacts("other", "uid-other", "builds-kpack")
+	cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).WithObjects(slices.Concat([]client.Object{app}, own, others)...).
+		WithStatusSubresource(&appv1alpha1.App{}).Build()
+	nn := types.NamespacedName{Name: app.Name, Namespace: app.Namespace}
+	r := &AppReconciler{Client: cl, BuildClient: cl, BuildNamespace: "builds", KpackNamespace: "builds-kpack", Scheme: cl.Scheme(), Mode: ModeKubernetes}
+	if result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: nn}); err != nil || result.RequeueAfter == 0 {
+		t.Fatalf("first cleanup pass = result %+v err %v, want pending requeue", result, err)
+	}
+	if err := cl.Get(ctx, nn, &appv1alpha1.App{}); err != nil {
+		t.Fatalf("the App went before its builds were seen gone: %v", err)
+	}
+	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: nn}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(ctx, nn, &appv1alpha1.App{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("the App outlived its builds: %v", err)
+	}
+	for _, obj := range own {
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(obj), obj); !apierrors.IsNotFound(err) {
+			t.Errorf("%T %s/%s outlived its App: %v", obj, obj.GetNamespace(), obj.GetName(), err)
+		}
+	}
+	for _, obj := range others {
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+			t.Errorf("another App's %T is gone: %v", obj, err)
+		}
+	}
+}
+
 func TestAppDeletionDuringFirstBuildConvergesAcrossManagerRestart(t *testing.T) {
 	app := deletionApp("first-build")
 	app.Namespace = "apps"

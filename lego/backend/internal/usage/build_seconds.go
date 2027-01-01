@@ -48,9 +48,9 @@ var kpackBuildListGVK = appv1alpha1.KpackGroupVersion.WithKind("BuildList")
 const kpackSucceeded = "Succeeded"
 
 // queryBuildSeconds sums one App's metered build and pre-deploy runs that
-// ended in [window, end). Build Jobs and kpack Builds run in
-// BEX_BUILD_NAMESPACE (or the App's own namespace when it is unset);
-// pre-deploy Jobs always run in the App's namespace (ADR043 D8). crName is the
+// ended in [window, end). Build Jobs run in BEX_BUILD_NAMESPACE (or the App's
+// own namespace when it is unset) and kpack Builds in BEX_KPACK_BUILD_NAMESPACE
+// or beside the Jobs; pre-deploy Jobs always run in the App's namespace (ADR043 D8). crName is the
 // App CR's name, which the operator stamps on all three; the workspace-scoped
 // store name never matches. exempt names the platform-opened release
 // revisions.
@@ -58,7 +58,7 @@ func (s *Service) queryBuildSeconds(ctx context.Context, crName, appNs string, w
 	if s.Client == nil {
 		return 0, false
 	}
-	buildNs := cmp.Or(s.BuildNamespace, appNs)
+	buildNamespaces := core.BuildNamespaces(appNs, s.BuildNamespace, s.KpackNamespace)
 	var total int64
 	for _, q := range []struct {
 		namespace string
@@ -68,7 +68,7 @@ func (s *Service) queryBuildSeconds(ctx context.Context, crName, appNs string, w
 		// migration is the tenant's).
 		buildJob bool
 	}{
-		{buildNs, client.MatchingLabels{appv1alpha1.LabelBuild: crName}, true},
+		{buildNamespaces[0], client.MatchingLabels{appv1alpha1.LabelBuild: crName}, true},
 		{appNs, client.MatchingLabels{core.PodLabelPreDeploy: crName}, false},
 	} {
 		var jobs batchv1.JobList
@@ -82,11 +82,14 @@ func (s *Service) queryBuildSeconds(ctx context.Context, crName, appNs string, w
 			}
 		}
 	}
-	kpack, ok := s.kpackBuildSeconds(ctx, crName, buildNs, window, end, exempt)
-	if !ok {
-		return 0, false
+	for _, namespace := range buildNamespaces {
+		kpack, ok := s.kpackBuildSeconds(ctx, crName, namespace, window, end, exempt)
+		if !ok {
+			return 0, false
+		}
+		total += kpack
 	}
-	return total + kpack, true
+	return total, true
 }
 
 // jobBilledSeconds is what a Job that finished in [window, end) bills: from
@@ -152,8 +155,8 @@ func jobEnd(job *batchv1.Job) (time.Time, string, bool) {
 	return time.Time{}, "", false
 }
 
-// kpackBuildSeconds sums an App's buildpack builds (builder: buildpack) that
-// ended in [window, end). kpack runs them as Builds, not Jobs, and copies the
+// kpackBuildSeconds sums an App's buildpack builds (builder: buildpack) in
+// buildNs that ended in [window, end). kpack runs them as Builds, not Jobs, and copies the
 // operator's labels from the release's Image onto each Build and its pod. A
 // cluster without kpack has none.
 func (s *Service) kpackBuildSeconds(ctx context.Context, crName, buildNs string, window, end time.Time, exempt map[string]bool) (int64, bool) {
@@ -163,7 +166,7 @@ func (s *Service) kpackBuildSeconds(ctx context.Context, crName, buildNs string,
 		if meta.IsNoMatchError(err) {
 			return 0, true
 		}
-		log.Printf("usage: build_seconds list kpack builds for %s: %v", crName, err)
+		log.Printf("usage: build_seconds list kpack builds for %s in %s: %v", crName, buildNs, err)
 		return 0, false
 	}
 	var podStarts map[string]time.Time

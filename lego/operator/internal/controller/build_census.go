@@ -46,6 +46,9 @@ type BuildCensusCollector struct {
 	// run in each App's own namespace, which this collector cannot enumerate from
 	// one place — it then stays off rather than publishing a partial census.
 	Namespace string
+	// KpackNamespace is where kpack builds (BEX_KPACK_BUILD_NAMESPACE). Empty
+	// means in Namespace.
+	KpackNamespace string
 	// Apps reads App status for the releases held before dispatch
 	// (status.buildHold, w6/m306): they have no build Job, so the build-plane
 	// listing above cannot see them. Nil leaves the held gauges unpublished.
@@ -95,7 +98,7 @@ func (c *BuildCensusCollector) collect(ctx context.Context) {
 	}
 	recordBuildSignals(after)
 	logBuildPrepare(ctx, after.Prepare)
-	census, err := build.CountBuilds(ctx, c.Client, c.Namespace, time.Now())
+	census, err := build.CountBuilds(ctx, c.Client, build.Namespaces{Jobs: c.Namespace, Kpack: c.KpackNamespace}, time.Now())
 	if err != nil {
 		logf.FromContext(ctx).Error(err, "build census failed; leaving the previous gauge values in place")
 		return

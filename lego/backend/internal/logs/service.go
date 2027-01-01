@@ -309,6 +309,9 @@ type Service struct {
 	// is unset. (Pre-deploy Jobs are co-located with their App, ADR043 D8 — the
 	// predeploy path uses the App CR's namespace, never this one.)
 	BuildNamespace string
+	// KpackNamespace is BEX_KPACK_BUILD_NAMESPACE, where a buildpack build's
+	// kpack pod runs; "" is in BuildNamespace.
+	KpackNamespace string
 	// BuildPodWaitInterval is the re-list cadence while a type=build tail waits
 	// for a Pending build pod to start (scheduling + image pull take minutes on
 	// a cold node). 0 = the 2s default; tests shrink it.
@@ -2134,7 +2137,7 @@ const AuditVerbFollowLogs = "logs.FollowLogs"
 // FollowLogs streams a resource's new log lines to emit until ctx is cancelled
 // or emit errors. The tail always reads live pod logs (never the store —
 // real-time, zero ingest lag). It serves app logs from App pods and type=build
-// from the active build pod in BuildNamespace, with the text/time/instance
+// from the active build pod in the build namespaces, with the text/time/instance
 // filters, refusing store-only filters over those; and a managed datastore's
 // process log with its instance/text/level filters (w5/m139). Requires a PodLogStream (nil =>
 // core.ErrLogsUnavailable).
@@ -3209,10 +3212,6 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, resource string, 
 	// and its lines are the tail's (w8/m159 t008).
 	before := terminatedBefore(pod, q.readFrom())
 
-	ns := s.BuildNamespace
-	if ns == "" {
-		ns = s.Namespace
-	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ch := make(chan LogEntry, 64)
@@ -3222,7 +3221,7 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, resource string, 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s.streamContainerLogs(ctx, ns, q.App, pod.Name, container, LogTypeBuild, q.readFrom(), false, ch, &opened)
+			s.streamContainerLogs(ctx, pod.Namespace, q.App, pod.Name, container, LogTypeBuild, q.readFrom(), false, ch, &opened)
 		}()
 	}
 	// Phases are attached in the pod's own order: those that ended (after
@@ -3238,7 +3237,7 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, resource string, 
 		go func() {
 			defer wg.Done()
 			for _, container := range ended {
-				s.streamContainerLogs(ctx, ns, q.App, pod.Name, container, LogTypeBuild, q.readFrom(), false, ch, &opened)
+				s.streamContainerLogs(ctx, pod.Namespace, q.App, pod.Name, container, LogTypeBuild, q.readFrom(), false, ch, &opened)
 			}
 			for _, container := range running {
 				startStream(container)
@@ -3267,7 +3266,7 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, resource string, 
 					return
 				case <-time.After(wait):
 				}
-				pods, err := s.BuildPods(ctx, q.App, s.BuildNamespace)
+				pods, err := s.BuildPods(ctx, q.App, s.BuildNamespace, s.KpackNamespace)
 				if err != nil {
 					continue
 				}
@@ -3337,7 +3336,7 @@ func (s *Service) followBuild(ctx context.Context, q LogQuery, resource string, 
 func (s *Service) awaitBuildPod(ctx context.Context, q LogQuery, resource string, isBuildSource bool, prog *progressFollower, emit func(LogEntry) error) (corev1.Pod, error) {
 	wait := s.buildPodWait()
 	for {
-		pods, err := s.BuildPods(ctx, q.App, s.BuildNamespace)
+		pods, err := s.BuildPods(ctx, q.App, s.BuildNamespace, s.KpackNamespace)
 		if err != nil {
 			return corev1.Pod{}, err
 		}

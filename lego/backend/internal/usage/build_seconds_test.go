@@ -324,6 +324,26 @@ func TestBuildSecondsCountsABuildpackBuildsSourceJobAndKpackBuildOnce(t *testing
 	}
 }
 
+// kpack builds in a namespace of its own, where its Builds and their pods are
+// read. One that ended beside the build Jobs in the same hour, before the
+// operator moved kpack, is still metered.
+func TestBuildSecondsCountsKpackBuildsInBothNamespaces(t *testing.T) {
+	moved := kpackBuild("bld-web-gen-2-def-build-1", "gen-2", meterTime(10).Time, "True", meterTime(18).Time)
+	moved.SetNamespace("bex-build-kpack")
+	_ = unstructured.SetNestedField(moved.Object, "bld-web-gen-2-def-build-1-build-pod", "status", "podName")
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bld-web-gen-2-def-build-1-build-pod", Namespace: "bex-build-kpack",
+		Labels: buildLabels("gen-2")}}
+	pod.Status.StartTime = meterTime(11)
+	before := kpackBuild("bld-web-gen-1-abc-build-1", "gen-1", meterTime(0).Time, "True", meterTime(3).Time)
+
+	svc := meterService(t, moved, pod, before)
+	svc.KpackNamespace = "bex-build-kpack"
+	secs, ok := svc.queryBuildSeconds(context.Background(), "web", "tea-a", meterWindow, meterWindow.Add(time.Hour), nil)
+	if want := int64((7 + 3) * 60); !ok || secs != want {
+		t.Errorf("build_seconds = %d (ok=%v), want %d: seven minutes from the moved build's pod start and three from the earlier one", secs, ok, want)
+	}
+}
+
 func TestBuildSecondsWithoutKpackInstalled(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = batchv1.AddToScheme(scheme)

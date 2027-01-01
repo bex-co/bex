@@ -537,6 +537,7 @@ func setupAppReconciler(
 		KpackRegistry:         os.Getenv("BEX_KPACK_REGISTRY"),
 		CNBBuilder:            env.Or("BEX_CNB_BUILDER", defaultCNBBuilder),
 		BuildNamespace:        os.Getenv("BEX_BUILD_NAMESPACE"),
+		KpackNamespace:        os.Getenv("BEX_KPACK_BUILD_NAMESPACE"),
 		Runtime:               bexruntime.New(env.Or("BEX_OPENSANDBOX_URL", "http://127.0.0.1:8077")),
 		BaseDomain:            baseDomain,
 		APIPublicURL:          os.Getenv("BEX_API_PUBLIC_URL"),

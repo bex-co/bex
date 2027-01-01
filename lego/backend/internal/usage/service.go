@@ -162,6 +162,9 @@ type Service struct {
 	// means the operator co-locates them with the App (app_controller.go's
 	// buildNamespace()), so the meter falls back to the App's own namespace.
 	BuildNamespace string
+	// KpackNamespace is BEX_KPACK_BUILD_NAMESPACE, where kpack runs buildpack
+	// builds; "" is in BuildNamespace.
+	KpackNamespace string
 	// passUntraced is set when the pass running now meets a failure that left
 	// no coverage trace (untraced), so it writes no rollup watermark.
 	passUntraced atomic.Bool

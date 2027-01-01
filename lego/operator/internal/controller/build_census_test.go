@@ -72,9 +72,9 @@ func TestShedBuildOvershootBacksOffTheRacerThatJustDispatched(t *testing.T) {
 		overshootJob("bld-incumbent", 5*time.Minute),
 		overshootJob(mine, time.Second),
 	).Build()
-	r := &AppReconciler{Client: cl, MaxActiveBuilds: 1}
+	r := &AppReconciler{Client: cl, BuildNamespace: censusBuildNS, MaxActiveBuilds: 1}
 
-	shed, err := r.shedBuildOvershoot(context.Background(), app, censusBuildNS, cl)
+	shed, err := r.shedBuildOvershoot(context.Background(), app, cl)
 	if err != nil {
 		t.Fatalf("shedBuildOvershoot: %v", err)
 	}
@@ -102,9 +102,9 @@ func TestShedBuildOvershootKeepsTheWinnersBuild(t *testing.T) {
 		overshootJob(mine, 5*time.Minute),
 		overshootJob("bld-latecomer", time.Second),
 	).Build()
-	r := &AppReconciler{Client: cl, MaxActiveBuilds: 1}
+	r := &AppReconciler{Client: cl, BuildNamespace: censusBuildNS, MaxActiveBuilds: 1}
 
-	shed, err := r.shedBuildOvershoot(context.Background(), app, censusBuildNS, cl)
+	shed, err := r.shedBuildOvershoot(context.Background(), app, cl)
 	if err != nil {
 		t.Fatalf("shedBuildOvershoot: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestShedBuildOvershootIsInertWithNoCaps(t *testing.T) {
 	).Build()
 	r := &AppReconciler{Client: cl} // both caps zero
 
-	shed, err := r.shedBuildOvershoot(context.Background(), app, censusBuildNS, cl)
+	shed, err := r.shedBuildOvershoot(context.Background(), app, cl)
 	if err != nil {
 		t.Fatalf("shedBuildOvershoot: %v", err)
 	}

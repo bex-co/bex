@@ -118,7 +118,7 @@ const testSourceDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcde
 // generation with, for an App whose UID is "uid-web".
 func releaseKpackImage(r *AppReconciler, nn types.NamespacedName, generation int64) *unstructured.Unstructured {
 	return build.KpackImage(build.Options{
-		Name: nn.Name, AppUID: "uid-web", Namespace: r.buildNamespace(nn.Namespace), Revision: appv1alpha1.BuildRevision(generation),
+		Name: nn.Name, AppUID: "uid-web", Namespace: r.buildNamespace(nn.Namespace), KpackNamespace: r.KpackNamespace, Revision: appv1alpha1.BuildRevision(generation),
 		Repo: "https://example.invalid/repo.git",
 	}, testSourceDigest)
 }

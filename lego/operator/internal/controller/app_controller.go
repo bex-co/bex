@@ -465,6 +465,7 @@ type AppReconciler struct {
 	KpackRegistry  string                  // optional kpack alias for Registry (e.g. zot.local:5000 for plain HTTP)
 	CNBBuilder     string                  // e.g. paketobuildpacks/builder-jammy-base
 	BuildNamespace string                  // namespace in-cluster build Jobs run in; empty => the App's namespace
+	KpackNamespace string                  // namespace kpack builds in, and its Images, Secrets and service accounts; empty => where the build Jobs run
 	Runtime        *bexruntime.OpenSandbox // OpenSandbox client (ModeOpenSandbox)
 	BaseDomain     string                  // optional: "<name>.<BaseDomain>" when Expose && Host=="" (e.g. bex.co)
 	APIPublicURL   string                  // optional: bex-api's public origin (BEX_API_PUBLIC_URL, e.g. https://api.bex.co); injects RENDER_API_URL=<origin>/v1 unless the service sets it (w6/m720)
@@ -1042,7 +1043,7 @@ func (r *AppReconciler) stopAbandonedBuild(ctx context.Context, app *appv1alpha1
 		return
 	}
 	owner := execution.ArtifactIdentity{Name: app.Name, UID: string(app.UID)}
-	if err := build.StopRevision(ctx, r.buildPlaneClient(), r.buildNamespace(app.Namespace), owner, appv1alpha1.BuildRevision(generation)); err != nil {
+	if err := build.StopRevision(ctx, r.buildPlaneClient(), r.buildNamespaces(app.Namespace), owner, appv1alpha1.BuildRevision(generation)); err != nil {
 		logf.FromContext(ctx).Error(err, "stop the build of a release the cancel settled below", "app", app.Name, "generation", generation)
 	}
 }
@@ -1068,10 +1069,10 @@ func (r *AppReconciler) endCanceledBuild(ctx context.Context, app *appv1alpha1.A
 	buildNs := r.buildNamespace(app.Namespace)
 	if app.Spec.Repo != "" {
 		owner := execution.ArtifactIdentity{Name: app.Name, UID: string(app.UID)}
-		if err := build.StopRevision(ctx, r.buildPlaneClient(), buildNs, owner, appv1alpha1.BuildRevision(generation)); err != nil {
+		if err := build.StopRevision(ctx, r.buildPlaneClient(), r.buildNamespaces(app.Namespace), owner, appv1alpha1.BuildRevision(generation)); err != nil {
 			return err
 		}
-		r.wakeHeldBuilds(ctx, buildNs)
+		r.wakeHeldBuilds(ctx, app.Namespace)
 	}
 	return errors.Join(r.revokeBuildReach(ctx, app, buildNs), r.revokeBuildManagedOIDC(ctx, app, buildNs))
 }
@@ -1382,11 +1383,11 @@ const buildDatastoreWaitRequeue = 10 * time.Second
 // build minutes with no way to buy more (docs/ADR030 §13): no new build starts
 // this month, as Render stops pipeline tasks. A build already running
 // finishes. halted reports that the caller stops with (res, err).
-func (r *AppReconciler) refuseBuildOutOfMinutes(ctx context.Context, app *appv1alpha1.App, buildNs string) (halted bool, res ctrl.Result, err error) {
+func (r *AppReconciler) refuseBuildOutOfMinutes(ctx context.Context, app *appv1alpha1.App) (halted bool, res ctrl.Result, err error) {
 	if !appv1alpha1.BuildMinutesExhaustedIn(app, time.Now()) {
 		return false, ctrl.Result{}, nil
 	}
-	started, err := build.ReleaseBuildStarted(ctx, r.buildPlaneClient(), buildNs, app.Name, string(app.UID), releaseBuildRevision(app))
+	started, err := build.ReleaseBuildStarted(ctx, r.buildPlaneClient(), r.buildNamespaces(app.Namespace), app.Name, string(app.UID), releaseBuildRevision(app))
 	if err != nil {
 		res, err = r.fail(ctx, app, appv1alpha1.ReasonBuildFailed, fmt.Errorf("finding the release's build: %w", err))
 		return true, res, err
@@ -1456,7 +1457,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	buildNs := r.buildNamespace(app.Namespace)
 	builder := sourceBuilder(app)
 
-	if halted, res, err := r.refuseBuildOutOfMinutes(ctx, app, buildNs); halted {
+	if halted, res, err := r.refuseBuildOutOfMinutes(ctx, app); halted {
 		return halt(res, err)
 	}
 
@@ -1486,12 +1487,12 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	// gate is skipped when this pass only observes the App's own build.
 	caps := r.buildCaps(app)
 	if len(caps) > 0 {
-		observing, err := build.ObservingAppBuild(ctx, buildClient, buildNs, app.Name, string(app.UID), releaseBuildRevision(app))
+		observing, err := build.ObservingAppBuild(ctx, buildClient, r.buildNamespaces(app.Namespace), app.Name, string(app.UID), releaseBuildRevision(app))
 		if err != nil {
 			return halt(r.fail(ctx, app, appv1alpha1.ReasonBuildFailed, fmt.Errorf("counting app builds: %w", err)))
 		}
 		if !observing {
-			msg, err := r.admitBuild(ctx, app, caps, buildClient, buildNs)
+			msg, err := r.admitBuild(ctx, app, caps, buildClient)
 			if err != nil {
 				return halt(r.fail(ctx, app, appv1alpha1.ReasonBuildFailed, err))
 			}
@@ -1569,6 +1570,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		ServiceCreatedAt:     app.CreationTimestamp.Time,
 		Revision:             releaseBuildRevision(app),
 		Namespace:            buildNs,
+		KpackNamespace:       r.KpackNamespace,
 		AppNamespace:         app.Namespace,
 		Workspace:            app.Labels[labelWorkspace],
 		CloneSecret:          app.Spec.CloneSecret,
@@ -1602,7 +1604,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	// build and shed the excess (docs/ADR060 D6) — self-correcting, and still not
 	// a distributed lock.
 	if obs.Created {
-		shed, err := r.shedBuildOvershoot(ctx, app, buildNs, buildClient)
+		shed, err := r.shedBuildOvershoot(ctx, app, buildClient)
 		if err != nil {
 			// The build itself is healthy; an overshoot that outlives one reconcile
 			// is a capacity nuisance, not a reason to fail the tenant's deploy.
@@ -1657,7 +1659,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 			recordBuildInfraFailure(app.Labels[labelWorkspace])
 		}
 		r.meterBuildSignals(ctx, app, buildNs, obs)
-		r.wakeHeldBuilds(ctx, buildNs)
+		r.wakeHeldBuilds(ctx, app.Namespace)
 		// The Job/pod identity and Kubernetes' own verdict stay in the operator
 		// log, where they are useful; the tenant-facing message carries the
 		// failing step's own captured output instead (w6/m123 — the raw Job
@@ -1718,7 +1720,7 @@ func (r *AppReconciler) storeBuiltArtifact(ctx context.Context, app *appv1alpha1
 	// Earlier releases' kpack artifacts are spent once this one is stored. A
 	// failed prune is retried by the next stored build and swept with the App.
 	owner := execution.ArtifactIdentity{Name: app.Name, UID: string(app.UID)}
-	if err := build.PruneKpackRevisions(ctx, r.buildPlaneClient(), buildNs, owner, releaseBuildRevision(app)); err != nil {
+	if err := build.PruneKpackRevisions(ctx, r.buildPlaneClient(), r.buildNamespaces(app.Namespace), owner, releaseBuildRevision(app)); err != nil {
 		logf.FromContext(ctx).Error(err, "prune earlier releases' kpack artifacts", "app", app.Name)
 	}
 	// Meter once per build, not once per reconcile: only the pass whose write
@@ -1729,7 +1731,7 @@ func (r *AppReconciler) storeBuiltArtifact(ctx context.Context, app *appv1alpha1
 		recordBuildRunSeconds(obs.RunSeconds)
 		r.meterBuildSignals(ctx, app, buildNs, obs)
 		r.consumeClearCacheAnnotation(ctx, app)
-		r.wakeHeldBuilds(ctx, buildNs)
+		r.wakeHeldBuilds(ctx, app.Namespace)
 	}
 	return image, ctrl.Result{}, false, nil
 }
@@ -1957,8 +1959,8 @@ var clusterFullMessage = appv1alpha1.FormatDeployReason(appv1alpha1.DeployReason
 // Below the cluster ceiling a free slot still goes to whichever release ranks
 // first in the fair order (fairOrderAhead), not to whichever held App's
 // requeue happens to land first.
-func (r *AppReconciler) admitBuild(ctx context.Context, app *appv1alpha1.App, caps []buildCap, cl client.Client, buildNs string) (string, error) {
-	active, byWorkspace, err := build.ActiveBuildsByWorkspace(ctx, cl, buildNs)
+func (r *AppReconciler) admitBuild(ctx context.Context, app *appv1alpha1.App, caps []buildCap, cl client.Client) (string, error) {
+	active, byWorkspace, err := build.ActiveBuildsByWorkspace(ctx, cl, r.buildNamespaces(app.Namespace))
 	if err != nil {
 		return "", fmt.Errorf("counting active builds: %w", err)
 	}
@@ -2005,11 +2007,11 @@ func (r *AppReconciler) buildCaps(app *appv1alpha1.App) []buildCap {
 // observing a Job it just deleted. Deleting the newest means the racer that did
 // the least work backs off, and the ordering is total, so two racers converge on
 // the same survivor.
-func (r *AppReconciler) shedBuildOvershoot(ctx context.Context, app *appv1alpha1.App, buildNs string, cl client.Client) (bool, error) {
+func (r *AppReconciler) shedBuildOvershoot(ctx context.Context, app *appv1alpha1.App, cl client.Client) (bool, error) {
 	mine := build.JobName(app.Name, releaseBuildRevision(app))
 	shed := false
 	for _, cap := range r.buildCaps(app) {
-		deleted, err := build.TrimOvershoot(ctx, cl, buildNs, cap.workspace, cap.limit)
+		deleted, err := build.TrimOvershoot(ctx, cl, r.buildNamespaces(app.Namespace), cap.workspace, cap.limit)
 		for _, name := range deleted {
 			if name == mine {
 				shed = true
@@ -2841,6 +2843,11 @@ func isFreeTier(tier string) bool { return tier == "" || tier == tierFree }
 // registry is reached over cluster DNS either way).
 func (r *AppReconciler) buildNamespace(appNS string) string {
 	return cmp.Or(r.BuildNamespace, appNS)
+}
+
+// buildNamespaces adds to buildNamespace where a buildpack build's kpack Image is.
+func (r *AppReconciler) buildNamespaces(appNS string) build.Namespaces {
+	return build.Namespaces{Jobs: r.buildNamespace(appNS), Kpack: r.KpackNamespace}
 }
 
 // imagePullSecrets returns the imagePullSecrets a tenant pod carries so kubelet
@@ -10118,9 +10125,10 @@ func (r *AppReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	// manager's cache narrows only Secrets, so listing build Pods through it would
 	// start a cluster-wide Pod informer for a gauge.
 	if err := mgr.Add(&BuildCensusCollector{
-		Client:    r.BuildClient,
-		Namespace: r.BuildNamespace,
-		Apps:      mgr.GetClient(),
+		Client:         r.BuildClient,
+		Namespace:      r.BuildNamespace,
+		KpackNamespace: r.KpackNamespace,
+		Apps:           mgr.GetClient(),
 	}); err != nil {
 		return err
 	}
@@ -10235,7 +10243,7 @@ func (r *AppReconciler) handleAppDeletion(ctx context.Context, app *appv1alpha1.
 			}
 		}
 		// Cross-namespace build/predeploy Jobs and kpack Images in the build
-		// namespace — ownerRefs are invalid across namespaces so nothing cascades.
+		// namespaces — ownerRefs are invalid across namespaces so nothing cascades.
 		ns := r.buildNamespace(app.Namespace)
 		cl := r.buildPlaneClient()
 		// Latch static publish evidence before execution cleanup reaps the
@@ -10315,6 +10323,13 @@ func (r *AppReconciler) reclaimAppExecution(ctx context.Context, app *appv1alpha
 	pending = pending || !done
 	if err != nil {
 		errs = append(errs, fmt.Errorf("reclaim build artifacts: %w", err))
+	}
+	if r.KpackNamespace != "" && r.KpackNamespace != namespace {
+		done, _, _, err := build.ReclaimAppArtifacts(ctx, owned, r.KpackNamespace, cl)
+		pending = pending || !done
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reclaim buildpack build artifacts: %w", err))
+		}
 	}
 	// The reclaim has just listed the namespace, so a name its listing lacks is
 	// gone and is not read: a pending cleanup requeues every two seconds, and

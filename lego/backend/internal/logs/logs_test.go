@@ -896,6 +896,35 @@ func TestFollowBuildLogsStreamsNewestActiveBuildPod(t *testing.T) {
 	}
 }
 
+// A buildpack release builds in kpack's own namespace after its source Job ran
+// beside the other build Jobs: the tail finds the pod there and reads its log
+// from there.
+func TestFollowBuildLogsReadsKpacksNamespace(t *testing.T) {
+	source := buildPodFor("web", "bld-web-gen-2-source", "builds", "source-push", time.Unix(1, 0))
+	source.Status.Phase = corev1.PodSucceeded
+	kpack := buildPodFor("web", "bld-web-gen-2-build-1-build-pod", "builds-kpack", "build", time.Unix(2, 0))
+	svc := newService(map[string][]string{kpack.Name: {"2026-07-05T00:00:01Z ===> DETECTING"}}, sampleApp("web"), source, kpack)
+	svc.BuildNamespace, svc.KpackNamespace = "builds", "builds-kpack"
+	read := svc.PodLogsFollow
+	svc.PodLogsFollow = func(ctx context.Context, namespace, pod, container string, since time.Time) (io.ReadCloser, error) {
+		if namespace != kpack.Namespace {
+			return nil, fmt.Errorf("pod %s read in %s, where it does not run", pod, namespace)
+		}
+		return read(ctx, namespace, pod, container, since)
+	}
+
+	var messages []string
+	if err := svc.FollowLogs(context.Background(), LogQuery{App: "web", Types: []string{LogTypeBuild}}, func(entry LogEntry) error {
+		messages = append(messages, entry.Message)
+		return nil
+	}); err != nil {
+		t.Fatalf("FollowLogs(type=build): %v", err)
+	}
+	if len(messages) != 1 || messages[0] != "===> DETECTING" {
+		t.Fatalf("build lines = %q, want kpack's", messages)
+	}
+}
+
 // A Pending build pod (scheduling, image pull — minutes on a cold node) is a
 // build in flight: the tail must wait for it to start, not answer the terminal
 // "no running build" event to a subscriber who connected the moment the deploy

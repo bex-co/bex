@@ -385,6 +385,9 @@ type Service struct {
 	// namespace, must match so the Job identity resolves); empty falls back to
 	// the App's own namespace, the operator's own default (w2/m10).
 	BuildNamespace string
+	// KpackNamespace is BEX_KPACK_BUILD_NAMESPACE, where Cancel looks for a
+	// buildpack release's kpack Image; "" is in BuildNamespace.
+	KpackNamespace string
 	// triggerLocks is withTriggerLock's in-process fallback (app id →
 	// *sync.Mutex) for a store without advisory locks.
 	triggerLocks sync.Map
@@ -1739,7 +1742,7 @@ func (s *Service) cancel(ctx context.Context, service, deployID string, refuseCr
 		if err != nil {
 			return DeployView{}, err
 		}
-		if err := store.CancelUnservedRelease(ctx, s.Client, a, d.Generation, survivor, s.BuildNamespace); err != nil {
+		if err := store.CancelUnservedRelease(ctx, s.Client, a, d.Generation, survivor, s.BuildNamespace, s.KpackNamespace); err != nil {
 			// Too late: its release took traffic, so the deploy is live, and
 			// the reconciler kicked on return closes the row so (w8/265).
 			if errors.Is(err, store.ErrReleaseServes) {

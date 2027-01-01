@@ -78,7 +78,7 @@ func TestCountBuildsSeparatesQueuedFromRunning(t *testing.T) {
 		censusJob("bld-done", "tea-a", 40*time.Minute, true),
 		censusPod("bld-done-x", "bld-done", "node-a", corev1.PodSucceeded),
 	)
-	got, err := CountBuilds(context.Background(), cl, censusNS, signalsEpoch)
+	got, err := CountBuilds(context.Background(), cl, Namespaces{Jobs: censusNS}, signalsEpoch)
 	if err != nil {
 		t.Fatalf("CountBuilds: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestCountBuildsIdleFleetIsZero(t *testing.T) {
 		censusJob("bld-done", "tea-a", time.Hour, true),
 		censusPod("bld-done-x", "bld-done", "node-a", corev1.PodSucceeded),
 	)
-	got, err := CountBuilds(context.Background(), cl, censusNS, signalsEpoch)
+	got, err := CountBuilds(context.Background(), cl, Namespaces{Jobs: censusNS}, signalsEpoch)
 	if err != nil {
 		t.Fatalf("CountBuilds: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestActiveBuildsByWorkspaceIsClusterWide(t *testing.T) {
 		censusJob("bld-b", "tea-b", time.Minute, false),
 		censusJob("bld-c", "tea-c", time.Minute, false),
 	)
-	total, byWorkspace, err := ActiveBuildsByWorkspace(context.Background(), cl, censusNS)
+	total, byWorkspace, err := ActiveBuildsByWorkspace(context.Background(), cl, Namespaces{Jobs: censusNS})
 	if err != nil {
 		t.Fatalf("ActiveBuildsByWorkspace: %v", err)
 	}
@@ -142,14 +142,14 @@ func TestTrimOvershootDeletesTheNewest(t *testing.T) {
 		censusJob("bld-middle", "tea-a", 5*time.Minute, false),
 		censusJob("bld-newest", "tea-a", time.Minute, false),
 	)
-	deleted, err := TrimOvershoot(context.Background(), cl, censusNS, "tea-a", 2)
+	deleted, err := TrimOvershoot(context.Background(), cl, Namespaces{Jobs: censusNS}, "tea-a", 2)
 	if err != nil {
 		t.Fatalf("TrimOvershoot: %v", err)
 	}
 	if len(deleted) != 1 || deleted[0] != "bld-newest" {
 		t.Fatalf("deleted = %v, want [bld-newest]", deleted)
 	}
-	_, byWorkspace, err := ActiveBuildsByWorkspace(context.Background(), cl, censusNS)
+	_, byWorkspace, err := ActiveBuildsByWorkspace(context.Background(), cl, Namespaces{Jobs: censusNS})
 	if err != nil {
 		t.Fatalf("ActiveBuildsByWorkspace: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestTrimOvershootIsInertWithinTheCap(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cl := fakeClient(objs...)
-			deleted, err := TrimOvershoot(context.Background(), cl, censusNS, "tea-a", tc.limit)
+			deleted, err := TrimOvershoot(context.Background(), cl, Namespaces{Jobs: censusNS}, "tea-a", tc.limit)
 			if err != nil {
 				t.Fatalf("TrimOvershoot: %v", err)
 			}
@@ -199,7 +199,7 @@ func TestTrimOvershootClusterWideIgnoresWorkspaces(t *testing.T) {
 		censusJob("bld-b", "tea-b", 5*time.Minute, false),
 		censusJob("bld-c", "tea-c", time.Minute, false),
 	)
-	deleted, err := TrimOvershoot(context.Background(), cl, censusNS, "", 2)
+	deleted, err := TrimOvershoot(context.Background(), cl, Namespaces{Jobs: censusNS}, "", 2)
 	if err != nil {
 		t.Fatalf("TrimOvershoot: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestTrimOvershootNeverDeletesFinishedBuilds(t *testing.T) {
 		censusJob("bld-new-running", "tea-a", 2*time.Minute, false),
 		censusJob("bld-newest-done", "tea-a", time.Minute, true),
 	)
-	deleted, err := TrimOvershoot(context.Background(), cl, censusNS, "tea-a", 1)
+	deleted, err := TrimOvershoot(context.Background(), cl, Namespaces{Jobs: censusNS}, "tea-a", 1)
 	if err != nil {
 		t.Fatalf("TrimOvershoot: %v", err)
 	}
