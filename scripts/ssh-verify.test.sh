@@ -56,6 +56,42 @@ for refused in pinned_first pinned_last other_only no_keys; do
   fi
 done
 
+# The verifier itself, against an API that answers up to the unregistered key's
+# login: the first check that needs a refusal, which ends the run here either way.
+mkdir "$tmp/edge"
+cat >"$tmp/edge/curl" <<'SH'
+#!/usr/bin/env bash
+case "${!#}" in
+  */v1/services\?name=*) echo '[{"service":{"id":"srv-test","name":"fixture"}}]' ;;
+  */v1/services/srv-test) echo '{"phase":"Running","ownerId":"tea-test","imagePath":"busybox","serviceDetails":{"plan":"starter","sshAddress":"srv-test@ssh.example.test"}}' ;;
+  */v1/services/srv-test/instances) echo '[{"id":"srv-test-a"},{"id":"srv-test-b"}]' ;;
+  */v1/services/srv-test/deploys*) echo '[{"deploy":{"status":"live"}}]' ;;
+  *) exit 22 ;;
+esac
+SH
+printf '#!/usr/bin/env bash\ncat "$TEST_KNOWN_HOSTS"\n' >"$tmp/edge/ssh-keyscan"
+# What OpenSSH prints, and its exit status.
+printf '#!/usr/bin/env bash\necho "$TEST_SSH_SAYS" >&2\nexit "$TEST_SSH_EXIT"\n' >"$tmp/edge/ssh"
+chmod +x "$tmp/edge"/*
+# login_case <passes|fails> <ssh's exit status> <what ssh says>
+login_case() {
+  local want="$1" output got=fails
+  output="$(PATH="$tmp/edge:$tmp/bin:$PATH" TEST_KNOWN_HOSTS="$tmp/pinned_only" TEST_SSH_EXIT="$2" TEST_SSH_SAYS="$3" \
+    BEX_API_URL=https://api.example.test BEX_API_TOKEN=test-token BEX_SSH_VERIFY_SERVICE=fixture \
+    BEX_SSH_VERIFY_PRIVATE_KEY_FILE="$tmp/other" BEX_SSH_EXPECTED_HOST_FINGERPRINT="$pin" \
+    bash "$verify" 2>&1)" || true
+  if grep -q '^PASS unknown key rejected$' <<<"$output"; then got=passes; fi
+  grep -q '^PASS public TCP/22' <<<"$output" && [[ "$got" == "$want" ]] || {
+    echo "a login that ends '$3' (exit $2) $got, want $want: $output" >&2
+    exit 1
+  }
+}
+login_case passes 255 'srv-test@ssh.example.test: Permission denied (publickey).'
+login_case fails 255 'ssh: connect to host ssh.example.test port 22: Connection timed out'
+login_case fails 255 'Connection closed by 192.0.2.1 port 22'
+login_case fails 126 'sh: exit: Permission denied'
+login_case fails 0 ''
+
 mock_ssh="$tmp/ssh"
 printf '%s\n' \
   '#!/usr/bin/env bash' \
@@ -89,4 +125,4 @@ for expected in \
   }
 done
 
-echo 'PASS SSH verifier host-key pin, CLI pinning and OpenSSH shim'
+echo 'PASS SSH verifier host-key pin, refused logins, CLI pinning and OpenSSH shim'

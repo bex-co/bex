@@ -50,7 +50,9 @@ scripts/disk-snapshot-secret.sh verify
 - the operator can PUT under the prefix;
 - bex-api can LIST;
 - bex-api **cannot** write and **cannot** delete;
-- neither identity can reach `bex-tfstate`.
+- neither identity can reach `bex-tfstate`, asked for at `TF_STATE_ENDPOINT` and `TF_STATE_REGION` when they are set.
+
+A "cannot" passes only when S3 itself refuses the call. A `FAIL` that says "not proven" got no such answer (Docker, the network, a wrong endpoint): fix that and run it again.
 
 Treat any `FAIL` as blocking. A read credential that can delete is worse than no snapshots at all.
 

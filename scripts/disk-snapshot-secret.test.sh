@@ -185,12 +185,29 @@ case "$all" in
   *) echo "stub kubectl: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF_STUB
+# STUB_S3 is how S3 answers the calls `verify` needs refused: with an error code,
+# with success (open), or not at all (lost). Terraform state is at TF_STATE_* when
+# they are set, and no other region answers for it.
 # STUB_IAM_KEYS is the write identity's key ids; STUB_REFUSED cannot write. An
 # upload is read to its end, as the AWS CLI reads it: a stub that exits first can
 # leave the writer a closed pipe, which fails the caller's pipeline under pipefail.
 cat >"$STUBS/bin/docker" <<'EOF_STUB'
 #!/usr/bin/env bash
 echo "docker as $AWS_ACCESS_KEY_ID: $*" >>"$STUB_CALLS"
+if [ -n "${STUB_S3:-}" ]; then
+  case "$*" in *" s3 cp - "*) cat >/dev/null ;; esac
+  case "$AWS_ACCESS_KEY_ID $*" in
+    *bex-tfstate*)
+      [[ "$* $AWS_DEFAULT_REGION" == *"--endpoint-url ${TF_STATE_ENDPOINT:-https://s3.example.test} "*" ${TF_STATE_REGION:-r}" ]] || STUB_S3=400 ;;
+    "c "*" s3 cp - "* | "c "*" s3 rm "*) ;;
+    *) exit 0 ;;
+  esac
+  case "$STUB_S3" in
+    open) exit 0 ;;
+    lost) echo 'docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock.' >&2; exit 125 ;;
+    *) echo "An error occurred ($STUB_S3) when calling the operation" >&2; exit 254 ;;
+  esac
+fi
 case "$*" in
   *" list-access-keys "*) jq -cn --arg ids "${STUB_IAM_KEYS:-}" '{AccessKeyMetadata: ($ids | split(" ") | map(select(. != "") | {AccessKeyId: .}))}' ;;
   *" create-access-key "*) echo '{"AccessKey":{"AccessKeyId":"stub-id","SecretAccessKey":"stub-value"}}' ;;
@@ -441,6 +458,26 @@ for refused in STUB_MODE= STUB_IAM_KEYS=another-id "STUB_IAM_KEYS=shared-id seco
     [ "$(grep -c create-access-key <<<"$calls")" = "$(grep -c delete-access-key <<<"$calls")" ] && pass "rotate-s3 revokes nothing with $refused" ||
     fail "rotate-s3 with $refused (exit $rc) applied '$applied': $out"
 done
+
+# --- verify passes only on S3's own refusal ---
+# verify_case <what it shows> <exit> <PASS lines> <FAIL lines> [ENV=VALUE ...]
+verify_case() {
+  local what="$1" want="$2 $3 $4"
+  shift 4
+  seed verify "${pair[@]}" BEX_DISK_SNAPSHOT_ENDPOINT=https://s3.example.test BEX_DISK_SNAPSHOT_REGION=r "$@"
+  if [ "$rc $(grep -c '^PASS' <<<"$out") $(grep -c '^FAIL  deny ' <<<"$out")" = "$want" ]; then
+    pass "verify $what"
+  else
+    fail "verify $what: exit $rc, want exit, passed and refused-check failures '$want': $out"
+  fi
+}
+verify_case "passes when S3 refuses what it must" 0 6 0 STUB_S3=AccessDenied
+verify_case "fails each check S3 allows" 1 2 4 STUB_S3=open
+verify_case "fails each check that got no answer from S3" 1 2 4 STUB_S3=lost
+verify_case "fails each check S3 failed for another reason" 1 2 4 STUB_S3=InternalError
+verify_case "takes a concealed bucket as a refusal for Terraform state alone" 1 4 2 STUB_S3=NoSuchBucket
+verify_case "asks for Terraform state where it is kept" 0 6 0 STUB_S3=AccessDenied \
+  TF_STATE_ENDPOINT=https://state.example.test TF_STATE_REGION=state
 
 # --- retire-copies deletes the shared copies and no workspace's own key ---
 job() { printf '{"metadata":{"namespace":"%s"},"status":{"conditions":[%s]}}' "$1" "${2:-}"; }

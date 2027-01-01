@@ -88,11 +88,14 @@ api_json() {
   fi
 }
 
+# Passes only on the gateway's refusal as ssh prints it: a timeout or a dropped
+# connection refuses nobody.
 assert_rejected() {
-  local address="$1" key_file="${2:-$private_key}"
-  if ssh "${ssh_opts[@]}" -i "$key_file" "$address" 'exit 0' >/dev/null 2>&1; then
-    fail "$3"
-  fi
+  local address="$1" key_file="${2:-$private_key}" output status=0
+  output="$(ssh "${ssh_opts[@]}" -i "$key_file" "$address" 'exit 0' 2>&1)" || status=$?
+  [[ "$status" != 0 ]] || fail "$3"
+  [[ "$status" == 255 && "$output" == *"Permission denied (publickey"* ]] \
+    || fail "no refusal from the gateway (ssh exit $status), so not ruled out: $3"
 }
 
 wait_ready() {

@@ -764,6 +764,21 @@ case "$COMMAND" in
     failures=0
     pass() { echo "PASS  $1"; }
     fail() { echo "FAIL  $1" >&2; failures=$((failures + 1)); }
+    # expect_denied <label> <S3's refusals> <command...> passes only on one of
+    # those refusals: a call that never reached S3, or failed there for another
+    # reason, proves nothing.
+    denied='AccessDenied|Forbidden|AllAccessDisabled|status code:[[:space:]]*403'
+    expect_denied() {
+      local label="$1" refusals="$2" output
+      shift 2
+      if output="$("$@" 2>&1)"; then
+        fail "deny   $label, but S3 allowed it"
+      elif grep -Eqi "$refusals" <<<"$output"; then
+        pass "deny   $label"
+      else
+        fail "deny   $label: not proven, the call failed without an access-denied answer"
+      fi
+    }
 
     # The operator's identity must be able to complete a full backup lifecycle.
     if printf 'probe' | credential_s3 "$BEX_DISK_SNAPSHOT_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_SECRET_KEY" \
@@ -780,34 +795,28 @@ case "$COMMAND" in
     else
       fail "read   bex-api cannot LIST"
     fi
-    if printf 'nope' | credential_s3 "$BEX_DISK_SNAPSHOT_READ_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_READ_SECRET_KEY" \
-        s3 cp - "s3://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX/.should-not-exist" >/dev/null 2>&1; then
-      fail "deny   bex-api was able to WRITE — its credential is too broad"
-      credential_s3 "$BEX_DISK_SNAPSHOT_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_SECRET_KEY" \
-        s3 rm "s3://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX/.should-not-exist" >/dev/null 2>&1 || true
-    else
-      pass "deny   bex-api cannot WRITE"
-    fi
-    if credential_s3 "$BEX_DISK_SNAPSHOT_READ_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_READ_SECRET_KEY" \
-        s3 rm "$probe" >/dev/null 2>&1; then
-      fail "deny   bex-api was able to DELETE — its credential is too broad"
-    else
-      pass "deny   bex-api cannot DELETE"
-    fi
+    expect_denied "bex-api cannot WRITE" "$denied" \
+      credential_s3 "$BEX_DISK_SNAPSHOT_READ_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_READ_SECRET_KEY" \
+      s3 cp - "$probe-denied" <<<nope
+    expect_denied "bex-api cannot DELETE" "$denied" \
+      credential_s3 "$BEX_DISK_SNAPSHOT_READ_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_READ_SECRET_KEY" \
+      s3 rm "$probe"
 
-    # Neither identity may reach Terraform state.
+    # Neither identity may reach Terraform state, which is asked for where it is
+    # kept: another region's endpoint answers 400 to any key. Wasabi may answer
+    # NoSuchBucket for a bucket the caller cannot see.
     for who in "$BEX_DISK_SNAPSHOT_ACCESS_KEY:$BEX_DISK_SNAPSHOT_SECRET_KEY:operator" \
                "$BEX_DISK_SNAPSHOT_READ_ACCESS_KEY:$BEX_DISK_SNAPSHOT_READ_SECRET_KEY:bex-api"; do
       IFS=: read -r a s label <<<"$who"
-      if credential_s3 "$a" "$s" s3 ls "s3://$TFSTATE_BUCKET/" >/dev/null 2>&1; then
-        fail "deny   $label can list $TFSTATE_BUCKET"
-      else
-        pass "deny   $label cannot reach $TFSTATE_BUCKET"
-      fi
+      S3_ENDPOINT="${TF_STATE_ENDPOINT:-$S3_ENDPOINT}" S3_REGION="${TF_STATE_REGION:-$S3_REGION}" \
+        expect_denied "$label cannot reach $TFSTATE_BUCKET" "$denied|NoSuchBucket" \
+        credential_s3 "$a" "$s" s3 ls "s3://$TFSTATE_BUCKET/"
     done
 
-    credential_s3 "$BEX_DISK_SNAPSHOT_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_SECRET_KEY" \
-      s3 rm "$probe" >/dev/null 2>&1 || true
+    for object in "$probe" "$probe-denied"; do
+      credential_s3 "$BEX_DISK_SNAPSHOT_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_SECRET_KEY" \
+        s3 rm "$object" >/dev/null 2>&1 || true
+    done
 
     if [ "$failures" -ne 0 ]; then
       echo "error: $failures check(s) failed" >&2

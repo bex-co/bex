@@ -81,19 +81,32 @@ allow_nc() {
   fi
 }
 
+# Passes only when the Pod itself says that it could not connect: refused, or no
+# answer in time. A call that says nothing, or a name that does not resolve, is
+# no denial.
 deny_nc() {
-  local name="$1" host="$2" port="$3" control="$4"
-  if kubectl exec -n "$BUILD_NS" "$SOURCE_POD" -- timeout 5 nc -zw5 "$host" "$port" >/dev/null 2>&1; then
-    fail "$name (connected; positive control: $control)"
-  else
-    pass "$name [positive=$control]"
-  fi
+  local name="$1" host="$2" port="$3" control="$4" answer
+  # shellcheck disable=SC2016 # expanded by the Pod's shell
+  answer="$(kubectl exec -n "$BUILD_NS" "$SOURCE_POD" -- sh -c '
+    said="$(timeout 5 nc -vzw5 "$1" "$2" 2>&1)"
+    case "$?:$said" in
+      0:*) echo OPEN ;;
+      124:* | 143:* | 1:*refused* | 1:*"timed out"*) echo CLOSED ;;
+      *) echo "$said" ;;
+    esac' sh "$host" "$port" 2>/dev/null)" || true
+  case "$answer" in
+    CLOSED) pass "$name [positive=$control]" ;;
+    OPEN) fail "$name (connected; positive control: $control)" ;;
+    *) fail "$name (not tested: ${answer:-the Pod gave no answer})" ;;
+  esac
 }
 
+# A deny passes only in the signature webhook's own words
+# (lego/operator/internal/webhook/pod_admit.go).
 # shellcheck disable=SC2154 # each call sets image, where scripts/image-pin-validate.sh reads it
 server_dry_run() {
-  local name="$1" verify_label="$2" expect="$3" rc=0
-  kubectl create --dry-run=server -f - >/dev/null 2>&1 <<EOF || rc=$?
+  local name="$1" verify_label="$2" expect="$3" rc=0 said
+  said="$(kubectl create --dry-run=server -f - 2>&1 <<EOF
 apiVersion: v1
 kind: Pod
 metadata:
@@ -119,13 +132,11 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
 EOF
-  if [ "$expect" = allow ] && [ "$rc" -eq 0 ]; then
-    pass "$name"
-  elif [ "$expect" = deny ] && [ "$rc" -ne 0 ]; then
-    pass "$name"
-  else
-    fail "$name (server dry-run outcome did not match $expect)"
-  fi
+  )" || rc=$?
+  case "$expect:$rc:$said" in
+    allow:0:* | deny:[1-9]*:*"failed cosign signature verification"*) pass "$name" ;;
+    *) fail "$name (server dry-run outcome did not match $expect: ${said:-no answer})" ;;
+  esac
 }
 
 cleanup() {
@@ -410,10 +421,14 @@ if kubectl exec -n "$BUILD_NS" "$REGISTRY_POD" -- skopeo inspect --tls-verify=fa
 else
   fail "allow-own-registry-repository"
 fi
-if kubectl exec -n "$BUILD_NS" "$REGISTRY_POD" -- skopeo inspect --tls-verify=false --authfile /auth/config.json docker://"$OTHER_IMAGE" >/dev/null 2>&1; then
+# Only what skopeo prints for the registry's 403 is a refusal: an image that does
+# not exist, a wrong password and a lost call each read otherwise.
+if said="$(kubectl exec -n "$BUILD_NS" "$REGISTRY_POD" -- skopeo inspect --tls-verify=false --authfile /auth/config.json docker://"$OTHER_IMAGE" 2>&1 >/dev/null)"; then
   fail "deny-other-registry-repository (credential crossed repository boundary)"
-else
+elif [[ "$said" == *"requested access to the resource is denied"* ]]; then
   pass "deny-other-registry-repository [positive=allow-own-registry-repository]"
+else
+  fail "deny-other-registry-repository (not refused by the registry: ${said:-no answer})"
 fi
 
 echo "==> m59 tenant-image admission"

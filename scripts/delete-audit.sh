@@ -12,14 +12,15 @@
 #       labeled app.bex.co/app=<name> in BEX_BUILD_NAMESPACE
 #     - no kpack Images or Builds labeled app.bex.co/app=<name>
 #     - no static purge Job/Pod and no historical TLS Certificate/Secret
-#     - no manifests in Zot registry under repo <name>
 #     - no OpenBao env-var path services/<name>/env
 #     - no OpenBao secret-file path services/<name>/files
 #     - no <name>-env Secret in the apps namespace
 #   STATIC only:
-#     - no S3 objects under s3://<BEX_STATIC_S3_BUCKET>/<name>/
+#     - no S3 objects under s3://<BEX_STATIC_S3_BUCKET>/<workspace>/<name>/
 #   APP only (custom hosts):
 #     - no TLS Secrets for <name>'s listed hosts in the apps namespace
+#   Not checked: the registry, which answers no request without a login. The
+#   operator's tests cover that purge (internal/controller/registry_cleanup_test.go).
 #   DB:
 #     - no CNPG Cluster CR named <name> in the apps namespace
 #     - no backup-purge Job/Pod remains after its durable terminal result
@@ -36,9 +37,9 @@
 # Environment (reads from .env if present):
 #   APPS_NS           — apps namespace (default: default)
 #   BEX_BUILD_NAMESPACE — build Job namespace (default: APPS_NS)
-#   BEX_REGISTRY      — in-cluster registry host:port (e.g. zot.bex-registry.svc:5000)
 #   BEX_OPENBAO_URL   — OpenBao base URL (e.g. http://bao.bex-system.svc:8200)
-#   BAO_TENANT        — workspace id the OpenBao paths are keyed under (default: APPS_NS)
+#   BAO_TENANT        — workspace id the OpenBao paths and a static site's objects
+#                       are keyed under (default: APPS_NS)
 #   BAO_TOKEN         — OpenBao root/admin token
 #   BEX_STATIC_S3_BUCKET / BEX_STATIC_S3_ENDPOINT — for S3 audit
 #   BEX_KV_BACKUP_DESTINATION / BEX_KV_BACKUP_ENDPOINT — for KeyValue S3 audit
@@ -59,17 +60,12 @@ fi
 
 APPS_NS="${APPS_NS:-default}"
 BUILD_NS="${BEX_BUILD_NAMESPACE:-$APPS_NS}"
-REGISTRY="${BEX_REGISTRY:-}"
 BAO_URL="${BEX_OPENBAO_URL:-}"
 BAO_TENANT="${BAO_TENANT:-$APPS_NS}"
 STATIC_BUCKET="${BEX_STATIC_S3_BUCKET:-}"
 STATIC_ENDPOINT="${BEX_STATIC_S3_ENDPOINT:-}"
 KV_BACKUP_DESTINATION="${BEX_KV_BACKUP_DESTINATION:-}"
 KV_BACKUP_ENDPOINT="${BEX_KV_BACKUP_ENDPOINT:-}"
-REGISTRY_URL="$REGISTRY"
-if [ -n "$REGISTRY_URL" ] && [[ "$REGISTRY_URL" != http://* ]] && [[ "$REGISTRY_URL" != https://* ]]; then
-  REGISTRY_URL="http://$REGISTRY_URL"
-fi
 
 APP=""
 STATIC=""
@@ -147,33 +143,24 @@ print(count)
 ' "$certificate" 2>/dev/null
 }
 
-# bao_secret_exists: exit 0 if the workspace's OpenBao path holds any value.
+# bao_holds: whether the workspace's OpenBao path holds any value, "yes" or
+# "no", or else why that could not be read.
 # Paths live under the tenants/ mount, prefixed by the workspace id (ADR013 §4).
 # A deleted service's paths are retired, not removed (w5/156): they answer 200
-# with an empty map, which counts as gone.
-bao_secret_exists() {
-  local path="$1"
-  local body
-  body=$(bex_curl_bao BAO_TOKEN -sf --connect-timeout 2 --max-time 5 \
-    "$BAO_URL/v1/tenants/data/$BAO_TENANT/$path" 2>/dev/null) || return 1
-  printf '%s' "$body" | python3 -c 'import json,sys; sys.exit(0 if ((json.load(sys.stdin).get("data") or {}).get("data") or {}) else 1)'
-}
-
-# registry_tag_count: number of tags for a repo in Zot via the OCI Distribution API.
-registry_tag_count() {
-  local repo="$1"
-  local status
-  status=$(curl -sf -o /dev/null -w '%{http_code}' \
-    --connect-timeout 2 --max-time 5 \
-    "$REGISTRY_URL/v2/$repo/tags/list" 2>/dev/null || echo "000")
-  if [ "$status" = "404" ]; then
-    echo 0
-  elif [ "$status" = "200" ]; then
-    curl -sf --connect-timeout 2 --max-time 5 "$REGISTRY_URL/v2/$repo/tags/list" 2>/dev/null | \
-      python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d.get('tags') or []))" 2>/dev/null || echo 0
-  else
-    echo "unknown (HTTP $status)"
-  fi
+# with an empty map, which counts as gone, as 404 does.
+bao_holds() {
+  local path="$1" answer
+  answer=$(bex_curl_bao BAO_TOKEN -s -w '\n%{http_code}' --connect-timeout 2 --max-time 5 \
+    "$BAO_URL/v1/tenants/data/$BAO_TENANT/$path") || { echo "no answer"; return; }
+  case "${answer##*$'\n'}" in
+    404) echo no ;;
+    200)
+      printf '%s' "${answer%$'\n'*}" | python3 -c '
+import json, sys
+print("yes" if (json.load(sys.stdin).get("data") or {}).get("data") else "no")' 2>/dev/null || echo "not JSON"
+      ;;
+    *) echo "HTTP ${answer##*$'\n'}" ;;
+  esac
 }
 
 # ---- per-app checks (applies to both APP and STATIC) ----
@@ -226,30 +213,17 @@ audit_app() {
     fail "$cnt TLS Secret(s) still exist for $name in $APPS_NS"
   fi
 
-  # Zot registry
-  if [ -n "$REGISTRY" ]; then
-    cnt=$(registry_tag_count "$name")
-    if [ "$cnt" = "0" ]; then
-      ok "no manifests in Zot registry for $name"
-    else
-      fail "$cnt manifest(s) still in Zot registry for $name (tags)"
-    fi
-  else
-    skip "Zot registry check ($name) — BEX_REGISTRY not set"
-  fi
-
-  # OpenBao env vars
+  # OpenBao env vars and secret files
   if [ -n "$BAO_URL" ] && [ -n "${BAO_TOKEN:-}" ]; then
-    if bao_secret_exists "services/$name/env"; then
-      fail "OpenBao env-var path services/$name/env still exists"
-    else
-      ok "no OpenBao env-var path for $name"
-    fi
-    if bao_secret_exists "services/$name/files"; then
-      fail "OpenBao secret-file path services/$name/files still exists"
-    else
-      ok "no OpenBao secret-file path for $name"
-    fi
+    local path held
+    for path in "services/$name/env" "services/$name/files"; do
+      held=$(bao_holds "$path")
+      case "$held" in
+        no) ok "no OpenBao values at $path" ;;
+        yes) fail "OpenBao path $path still holds values" ;;
+        *) fail "could not read OpenBao path $path ($held)" ;;
+      esac
+    done
   else
     skip "OpenBao check ($name) — BEX_OPENBAO_URL or BAO_TOKEN not set"
   fi
@@ -270,7 +244,11 @@ audit_static_s3() {
   echo ""
   echo "── Static site S3: $name ──"
   if [ -n "$STATIC_BUCKET" ] && [ -n "$STATIC_ENDPOINT" ]; then
-    local prefix="s3://$STATIC_BUCKET/$name/"
+    # Where the operator publishes (StaticAppPrefix in
+    # lego/operator/internal/identity): an App in the default namespace has no
+    # workspace in its path.
+    local prefix="s3://$STATIC_BUCKET/$BAO_TENANT/$name/"
+    [ "$BAO_TENANT" != default ] || prefix="s3://$STATIC_BUCKET/$name/"
     local cnt
     if ! cnt=$(s3_count "$prefix" "$STATIC_ENDPOINT"); then
       fail "could not list $prefix"
@@ -433,10 +411,15 @@ audit_kv() {
 # ---- main ----
 echo "=== delete-audit: checking for zero leftovers after deletion ==="
 
-[ -n "$APP" ]    && audit_app "$APP"
-[ -n "$STATIC" ] && audit_app "$STATIC" && audit_static_s3 "$STATIC"
-[ -n "$DB" ]     && audit_db "$DB"
-[ -n "$KV" ]     && audit_kv "$KV"
+# Not `[ … ] && audit_app … && …`: bash ignores set -e in every command of an &&
+# list but the last, and a refused read has to end the audit.
+if [ -n "$APP" ]; then audit_app "$APP"; fi
+if [ -n "$STATIC" ]; then
+  audit_app "$STATIC"
+  audit_static_s3 "$STATIC"
+fi
+if [ -n "$DB" ]; then audit_db "$DB"; fi
+if [ -n "$KV" ]; then audit_kv "$KV"; fi
 
 echo ""
 echo "=== result: ${PASS} passed, ${FAIL} failed ==="

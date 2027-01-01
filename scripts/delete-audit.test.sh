@@ -85,6 +85,7 @@ if ((scenario == "secret-error" and kind == "secret" and name == certificate)
     or (scenario == "backup-error" and kind == "jobs")
     or (scenario.endswith("helper-error") and kind == "jobs")
     or (scenario == "keyvalue-error" and kind == "keyvalues.app.bex.co")
+    or (scenario.endswith("app-read-error") and kind == "apps.app.bex.co")
     or (scenario == "authority-error" and kind == "secret" and selector)):
     print("Forbidden: simulated metadata access refusal", file=sys.stderr)
     sys.exit(43)
@@ -179,7 +180,7 @@ set -euo pipefail
 # objects with the AWS_ pair.
 case "$* $AWS_ACCESS_KEY_ID/$AWS_SECRET_ACCESS_KEY" in
   's3 ls s3://audit-backups/red-audit/ --recursive --endpoint-url https://s3.example.test fixture-reader-id/fixture-reader-key') ;;
-  's3 ls s3://audit-static/red-audit/ --recursive --endpoint-url https://s3.example.test fixture-other-id/fixture-other-key') ;;
+  's3 ls s3://audit-static/tea-audit/red-audit/ --recursive --endpoint-url https://s3.example.test fixture-other-id/fixture-other-key') ;;
   *)
     echo 'HARNESS_ERROR: unexpected S3 operation or key' >>"$AUDIT_TEST_TRACE"
     exit 91
@@ -192,17 +193,24 @@ case "$AUDIT_TEST_SCENARIO" in
   *) exit 1 ;;
 esac
 SH
-# OpenBao: a service that still holds a value, for the token it is sent on
-# stdin; the token never shows in the arguments.
+# OpenBao, for the token it is sent on stdin; the token never shows in the
+# arguments. AUDIT_TEST_SCENARIO ends in what it answers: a value still held at
+# env, a status, or nothing. As the real curl does, it prints the body, then what
+# -w asks for, and with -f ends 22 for an error.
 cat >"$tmp/bin/curl" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$*" in *fixture-bao-token*) echo 'HARNESS_ERROR: the OpenBao token is in an argument' >>"$AUDIT_TEST_TRACE" ;; esac
 [ "$(cat)" = 'header = "X-Vault-Token: fixture-bao-token"' ] || exit 22
-case "$*" in
-  *"http://bao.example.test/v1/tenants/data/tea-audit/services/red-audit/env") echo '{"data":{"data":{"KEY":"value"}}}' ;;
-  *) echo '{"data":{"data":{}}}' ;;
+status=200 body='{"data":{"data":{}}}'
+case "$AUDIT_TEST_SCENARIO $*" in
+  *-secret-orphan*"http://bao.example.test/v1/tenants/data/tea-audit/services/red-audit/env") body='{"data":{"data":{"KEY":"value"}}}' ;;
+  *-bao-unreachable\ *) exit 7 ;;
+  *-bao-[0-9]*) status="${AUDIT_TEST_SCENARIO##*-}" body='{"errors":[]}' ;;
 esac
+case " $* " in *" -sf "*) [ "$status" -lt 400 ] || exit 22 ;; esac
+printf '%s' "$body"
+case "$*" in *'%{http_code}'*) printf '\n%s' "$status" ;; esac
 SH
 chmod +x "$tmp/bin/kubectl" "$tmp/bin/aws" "$tmp/bin/curl"
 
@@ -301,10 +309,19 @@ run_case app-absent pass 'no App-owned jobs' 0 --app
 run_case app-helper-orphan fail '1 App-owned jobs' 0 --app
 run_case app-helper-error fail 'Cannot inspect jobs' 0 --app
 run_case app-secret-orphan fail 'services/red-audit/env' 0 --app http://bao.example.test
+# A value is gone when OpenBao says so, by 404 or an empty map, and not when it
+# says anything else or nothing.
+run_case app-bao-empty pass 'no OpenBao values at services/red-audit/files' 0 --app http://bao.example.test
+run_case app-bao-404 pass 'no OpenBao values at services/red-audit/env' 0 --app http://bao.example.test
+run_case app-bao-403 fail 'could not read OpenBao path services/red-audit/env (HTTP 403)' 0 --app http://bao.example.test
+run_case app-bao-503 fail 'could not read OpenBao path services/red-audit/files (HTTP 503)' 0 --app http://bao.example.test
+run_case app-bao-unreachable fail 'could not read OpenBao path services/red-audit/env (no answer)' 0 --app http://bao.example.test
+run_case app-read-error fail '' 0 --app
+run_case static-app-read-error fail '' 0 --static
 run_case static-helper-error fail 'Cannot inspect jobs' 0 --static
-run_case static-s3-absent pass 'no S3 objects under s3://audit-static/red-audit/' 0 --static
-run_case static-s3-orphan fail '1 S3 object(s) still under s3://audit-static/red-audit/' 0 --static
-run_case static-s3-error fail 'could not list s3://audit-static/red-audit/' 0 --static
+run_case static-s3-absent pass 'no S3 objects under s3://audit-static/tea-audit/red-audit/' 0 --static
+run_case static-s3-orphan fail '1 S3 object(s) still under s3://audit-static/tea-audit/red-audit/' 0 --static
+run_case static-s3-error fail 'could not list s3://audit-static/tea-audit/red-audit/' 0 --static
 run_case db-absent pass 'no durable backup-purge jobs' 0 --db
 run_case db-helper-orphan fail '1 backup-purge jobs remain' 0 --db
 run_case db-helper-error fail 'Cannot inspect jobs' 0 --db
