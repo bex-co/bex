@@ -250,6 +250,50 @@ func TestForgedConnectingIPIsReplaced(t *testing.T) {
 	}
 }
 
+// w4/m687/t004: the access log tells a CF-Connecting-IP that Render's edge
+// refuses from one it serves, by the request's first CDN-Loop line (captured
+// 2027-01-01 from httpbin.onrender.com), and records nothing on any other
+// request. No app or answer carries the mark, and a caller's is dropped.
+func TestACallersConnectingIPIsRecorded(t *testing.T) {
+	ip := []string{"203.0.113.9"}
+	for _, tc := range []struct {
+		name, peer string
+		header     http.Header
+		want       string
+	}{
+		{"alone", "198.51.100.20:1", http.Header{"Cf-Connecting-Ip": ip}, "refuse"},
+		{"not an address", "198.51.100.20:1", http.Header{"Cf-Connecting-Ip": {"hello"}}, "refuse"},
+		{"with an empty CDN-Loop", "198.51.100.20:1", http.Header{"Cf-Connecting-Ip": ip, "Cdn-Loop": {""}}, "refuse"},
+		{"with an empty CDN-Loop line first", "198.51.100.20:1", http.Header{"Cf-Connecting-Ip": ip, "Cdn-Loop": {"", "forged"}}, "refuse"},
+		{"with the underscore spelling of CDN-Loop", "198.51.100.20:1", http.Header{"Cf-Connecting-Ip": ip, "Cdn_loop": {"forged"}}, "refuse"},
+		{"with the edge's CDN-Loop", "198.51.100.20:1", http.Header{"Cf-Connecting-Ip": ip, "Cdn-Loop": {"cloudflare; loops=1"}}, "pass"},
+		{"with any CDN-Loop", "198.51.100.20:1", http.Header{"Cf-Connecting-Ip": ip, "Cdn-Loop": {"forged", ""}}, "pass"},
+		{"from Cloudflare", "104.16.0.1:1", http.Header{"Cf-Connecting-Ip": ip}, ""},
+		{"empty", "198.51.100.20:1", http.Header{"Cf-Connecting-Ip": {""}}, ""},
+		{"the underscore spelling", "198.51.100.20:1", http.Header{"Cf_connecting_ip": ip}, ""},
+		{"absent", "198.51.100.20:1", http.Header{"Cdn-Loop": {"cloudflare; loops=1"}}, ""},
+		{"a caller's mark", "198.51.100.20:1", http.Header{connectingIPClaimHeader: {"pass"}, "X_bex_connecting_ip_claim": {"pass"}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := throughEdge(t, CreateConfig(), "https://web.onbex.co/", tc.peer, tc.header)
+			if got := res.logged.Get(connectingIPClaimHeader); got != tc.want {
+				t.Errorf("the access log's %s = %q, want %q", connectingIPClaimHeader, got, tc.want)
+			}
+			if res.app == nil {
+				t.Fatalf("refused with %d, want the app reached", res.resp.Code)
+			}
+			for _, name := range []string{connectingIPClaimHeader, "X_bex_connecting_ip_claim"} {
+				if len(res.app[name]) != 0 || len(res.resp.Header()[name]) != 0 {
+					t.Errorf("%s reached the app (%q) or the answer (%q)", name, res.app[name], res.resp.Header()[name])
+				}
+			}
+			if v, ok := res.logged["X_bex_connecting_ip_claim"]; ok {
+				t.Errorf("the access log keeps the caller's mark %q", v)
+			}
+		})
+	}
+}
+
 // A refusal (a CDN-Loop past 16) is Render's 403 byte for byte (captured
 // 2026-11-27) and never reaches the app.
 func TestRefusalIsRendersAnswer(t *testing.T) {

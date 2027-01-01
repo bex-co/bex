@@ -99,6 +99,7 @@ Render drops every copy when a deploy goes live ([static sites](https://render.c
 | --- | --- |
 | `CF-Connecting-IP: 203.0.113.9` | refused before the app: `403`, `content-type: text/plain; charset=UTF-8`, `content-length: 17`, body `error code: 1000` and a newline (17 bytes), `cache-control: private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0`, `expires: Thu, 01 Jan 1970 00:00:01 GMT`, `referrer-policy: same-origin`, `x-frame-options: SAMEORIGIN`, `server: cloudflare`, `cf-ray`, `alt-svc`. No `rndr-id`: Render's proxy never saw it |
 | `CF-Connecting-IP: hello` | the same `403` |
+| `CF-Connecting-IP: 203.0.113.7` with a `CDN-Loop` | `200`, reaches the app with Cloudflare's `cf-connecting-ip` ([below](#a-cf-connecting-ip-beside-a-cdn-loop)) |
 | `CF-Connecting-IP` with an empty value | `200`, reaches the app with Cloudflare's `cf-connecting-ip` |
 | `CF-Connecting-IP: 203.0.113.9` over `http://` | the same `403`, before the `301` |
 | `CF_Connecting_IP: 203.0.113.9` (underscore) | `200`; the header does not reach the app |
@@ -117,6 +118,26 @@ Render drops every copy when a deploy goes live ([static sites](https://render.c
 | `CDN-Loop: cloudflare; loops=15` | `cloudflare; loops=16` |
 | `CDN-Loop: cloudflare; loops=16` (or 17–20) | the `403` `error code: 1000` |
 | two `CDN-Loop` lines, `a` and `b` | the app read `a, cloudflare; loops=1`; whether Cloudflare or the echo dropped `b` is not known |
+
+### A `CF-Connecting-IP` beside a `CDN-Loop`
+
+**Captured:** 2027-01-01 06:43 UTC, on `httpbin.onrender.com/headers`, each request sent twice. `wc3v.onrender.com` (a static site), `dashboard.render.com` and one more web service refused and served the first three rows the same way.
+
+Render's edge refuses a caller's `CF-Connecting-IP` only when the request's first `CDN-Loop` line is missing or empty. Any value there, a forged one too, has it served, with the header replaced by the address Cloudflare saw.
+
+| Sent with `CF-Connecting-IP: 203.0.113.7` | What happened |
+| --- | --- |
+| nothing else, or `CF-Ray`, `CF-Visitor`, `CF-IPCountry` or `X-Forwarded-For` | the `403` `error code: 1000` |
+| `CDN-Loop: cloudflare; loops=1` | `200`; the app reads `cf-connecting-ip: <client>`, `true-client-ip: <client>` and `cdn-loop: cloudflare; loops=2` |
+| `CDN-Loop: forged`, `xcloudflare`, `,`, `;` or `""` | `200`; the app reads `cf-connecting-ip: <client>` |
+| an empty `CDN-Loop`, or an empty line and then `CDN-Loop: forged` | the `403` |
+| `CDN-Loop: forged` and then an empty line | `200` |
+| `CDN_Loop: forged` (underscore) | the `403` |
+| `CDN-Loop: cloudflare; loops=16` | the `403`, as without `CF-Connecting-IP` |
+
+So a proxy behind Cloudflare that forwards every header to a Render service works: Cloudflare's `CDN-Loop` travels with its `CF-Connecting-IP`. A proxy that forwards the address and drops `CDN-Loop` is refused.
+
+**bex** replaces the header on every row and refuses only the last. Its access log records which of the others Render refuses ([ADR022](../ADR022-tenant-isolation.md#client-identity-headers-a-tenant-app-receives-w8-routinem123), w4/m687/t004).
 
 ### A caller's `Forwarded`
 

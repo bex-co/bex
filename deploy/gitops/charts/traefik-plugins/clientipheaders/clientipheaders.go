@@ -27,8 +27,9 @@
 // CF-IPCountry (country.go), CF-Ray, CF-Visitor and CDN-Loop, whatever the
 // caller sent, and its answer carries the same cf-ray. Render's edge refuses a
 // caller's own CF-Connecting-IP from outside Cloudflare with 403 "error code:
-// 1000"; this edge replaces it, because tenants' reverse proxies on bex pass
-// Cloudflare's header on to other bex services (w4/m687 t004). A path that
+// 1000" unless the request carries a CDN-Loop too; this edge replaces either,
+// and has the access log record which it was (connectingIPClaimHeader,
+// w4/m687/t004). A path that
 // decodes to a NUL never reaches a route: Cloudflare answers it with its own
 // 400 page on every Render host (w8-routine/488). Nor does a path that climbs
 // above the root, TRACE, a method Cloudflare does not pass, or a request with
@@ -133,8 +134,9 @@ var cloudflareHeaders = map[string]bool{
 
 // alwaysStripped never comes from a party bex trusts; True-Client-IP, Rndr-Id
 // and X-Request-Start are rewritten below (a WebSocket's keeps the caller's
-// X-Request-Start), and edgeRefusalHeader is set only on a refusal.
-var alwaysStripped = map[string]bool{"x-client-ip": true, "true-client-ip": true, "rndr-id": true, "x-request-start": true, "x-bex-edge-refusal": true}
+// X-Request-Start), edgeRefusalHeader is set only on a refusal, and
+// connectingIPClaimHeader only once the app has answered.
+var alwaysStripped = map[string]bool{"x-client-ip": true, "true-client-ip": true, "rndr-id": true, "x-request-start": true, "x-bex-edge-refusal": true, "x-bex-connecting-ip-claim": true}
 
 // edgeRefusalHeader marks, in the request the access log records, a request
 // the edge answered itself (edgeRefusal, staticSiteFieldsRefused). On Render
@@ -145,6 +147,17 @@ var alwaysStripped = map[string]bool{"x-client-ip": true, "true-client-ip": true
 // scripts/gitops-checks/traefik-entrypoints-sanitize-client-identity.sh
 // fails when the three drift.
 const edgeRefusalHeader = "X-Bex-Edge-Refusal"
+
+// connectingIPClaimHeader marks, in the request the access log records, one
+// that came from outside Cloudflare with a CF-Connecting-IP of its own, so
+// that what refusing it would hit is known before the edge refuses it
+// (w4/m687/t004): "refuse" where Render's edge answers 403, and "pass" where
+// the request also carries a CDN-Loop, as one that a proxy behind Cloudflare
+// or behind this edge forwards whole does, which Render's edge serves with the
+// header replaced. It is set once the app has answered, so no app reads it,
+// no answer carries it and a caller's is dropped. bex-api leaves it out of the
+// line a tenant reads.
+const connectingIPClaimHeader = "X-Bex-Connecting-Ip-Claim"
 
 // forwardedHeaders are the headers Traefik's entrypoint manages (its
 // forwardedheaders.XHeadersSet), which the tenant entrypoints now take from
@@ -294,10 +307,18 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if fromCloudflare {
 		client = net.ParseIP(claimed)
 	}
-	// Render's edge also refuses a CF-Connecting-IP from outside Cloudflare.
-	// This one replaces it: a tenant's Caddy in front of other bex services
-	// forwards Cloudflare's header, and refusing it took those sites down on
-	// 2026-11-27 (w4/m687 t004, parked for the user's decision).
+	// Render's edge refuses a CF-Connecting-IP from outside Cloudflare when the
+	// request's first CDN-Loop line is missing or empty (captured 2027-01-01).
+	// This one replaces it and records it: refusing every one took down sites
+	// whose own proxy forwards Cloudflare's headers to other bex services on
+	// 2026-11-27 (w4/m687/t004).
+	claim := ""
+	if claimed != "" && !fromCloudflare {
+		claim = "pass"
+		if h.Get("CDN-Loop") == "" {
+			claim = "refuse"
+		}
+	}
 	refused := false
 	// The header fields the caller sent, as Cloudflare counts them: Host, and
 	// each line of every other, Transfer-Encoding too, which Go takes out of
@@ -373,6 +394,9 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Rndr-Id", id)
 	s.next.ServeHTTP(w, r)
+	if claim != "" {
+		h.Set(connectingIPClaimHeader, claim)
+	}
 }
 
 // edgeRefusal answers r as Cloudflare answers it on every Render host, and

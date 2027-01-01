@@ -54,9 +54,11 @@ var tenantAccessLogFields = []string{
 // Cf-Cache-Status is the shipper's: it drops the lines the edge cache
 // answered (w1/m1201), and requestLine never shows it. So is
 // X-Bex-Edge-Refusal, the client-identity plugin's mark on a request the edge
-// answered itself, whose line the shipper drops (w8-routine/509). Any other
-// header can carry a credential.
-var tenantAccessLogHeaders = []string{"Cf-Cache-Status", "Rndr-Id", "True-Client-Ip", "User-Agent", "X-Bex-Edge-Refusal"}
+// answered itself, whose line the shipper drops (w8-routine/509), and
+// X-Bex-Connecting-Ip-Claim, its mark on a request that brought its own
+// CF-Connecting-IP, which requestLine never shows either (w4/m687/t004). Any
+// other header can carry a credential.
+var tenantAccessLogHeaders = []string{"Cf-Cache-Status", "Rndr-Id", "True-Client-Ip", "User-Agent", "X-Bex-Connecting-Ip-Claim", "X-Bex-Edge-Refusal"}
 
 // platformAccessLogFields must never reach a tenant (w8/047): the process-wide
 // edge request counter, pod IPs, and the edge's internal routing name.

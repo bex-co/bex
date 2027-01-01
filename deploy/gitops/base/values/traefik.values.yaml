@@ -19,7 +19,7 @@ deployment:
     - name: bex-client-ip-headers-plugin
       configMap:
         # Content-hashed like the egress plugin above (w8/m123).
-        name: bex-client-ip-headers-plugin-fctdcg8592
+        name: bex-client-ip-headers-plugin-dk84578h59
     - name: bex-s3-metadata-case-plugin
       configMap:
         # Content-hashed like the two above (w21/113): the S3 gateway's route
@@ -388,11 +388,17 @@ accessLog:
       # (its edgeRefusalHeader), for the shipper alone too: it drops those
       # lines, as Render's request log never lists them (w8-routine/509). The
       # plugin drops a caller's, so no client can hide its own requests.
+      # X-Bex-Connecting-Ip-Claim is its mark on a request from outside
+      # Cloudflare that carried a CF-Connecting-IP (its
+      # connectingIPClaimHeader), kept until the edge refuses such a request
+      # as Render's does (w4/m687/t004); bex-api leaves it out of the line a
+      # tenant reads.
       names:
         Cf-Cache-Status: keep
         Rndr-Id: keep
         True-Client-Ip: keep
         User-Agent: keep
+        X-Bex-Connecting-Ip-Claim: keep
         X-Bex-Edge-Refusal: keep
     # Deploy-hook credentials use the `key` query parameter so they remain
     # copy/paste URLs without entering RequestPath. Drop every query parameter
