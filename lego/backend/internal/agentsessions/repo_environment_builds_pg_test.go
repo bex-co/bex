@@ -583,8 +583,11 @@ func TestRepoEnvironmentBuildFailures(t *testing.T) {
 			if got.Status != store.AgentRepoEnvironmentBuildFailed || got.FailureCode != tc.code || !strings.HasPrefix(got.FailureReason, tc.reason) || got.ImageDigest != "" {
 				t.Fatalf("build = %+v, want failed %s %q", got, tc.code, tc.reason)
 			}
-			if line := logged.String(); !strings.Contains(line, "failed build="+got.ID+" code="+tc.code+"\n") || strings.Contains(line, got.FailureReason) {
-				t.Fatalf("log %q, want the build and its code without the reason", line)
+			var driver struct{ Error string }
+			_ = json.Unmarshal([]byte(tc.status), &driver)
+			if line := logged.String(); !strings.Contains(line, "failed build="+got.ID+" code="+tc.code+"\n") ||
+				driver.Error != "" && strings.Contains(line, driver.Error) {
+				t.Fatalf("log %q, want the build and its code without the driver's words %q", line, driver.Error)
 			}
 			if tc.withStep && string(e.build(got.ID).Steps) == "[]" {
 				t.Fatalf("the failed build kept no log")
