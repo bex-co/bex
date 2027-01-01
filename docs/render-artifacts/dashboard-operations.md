@@ -603,10 +603,10 @@ Render's External URL warning in the same editor ("This variable references an E
 | `minimalWebhooksForOwner` | query | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |
 | `notificationOverride` | query | matched | ADR018 § Platform events & integrations: Notifications (deploy/failure alerts); [notify-on-fail.md](notify-on-fail.md) |
 | `notificationSettings` | query | matched | ADR018 § Platform events & integrations: Notifications (deploy/failure alerts); [notify-on-fail.md](notify-on-fail.md) |
-| `removeSlackAuth` | mutation | gap | w6/m1034 |
+| `removeSlackAuth` | mutation | non-goal | DO_NOT_DO: Slack deploy-notification delivery |
 | `rerunWebhook` | mutation | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |
 | `resourceTypeByWebhookId` | query | matched | Render's `/resource/<id>` redirector (`ResourceRedirector`): bex reads the kind from the id's prefix instead, [dashboard-routes.md](dashboard-routes.md#renders-url-inventory) `/resource/:param` (w3-routine/m705) |
-| `slackAuth` | mutation | gap | w6/m1034 |
+| `slackAuth` | mutation | non-goal | DO_NOT_DO: Slack deploy-notification delivery |
 | `updateNotificationOverride` | mutation | matched | ADR018 § Platform events & integrations: Notifications (deploy/failure alerts); [notify-on-fail.md](notify-on-fail.md) |
 | `updateNotificationSettings` | mutation | matched | ADR018 § Platform events & integrations: Notifications (deploy/failure alerts); [notify-on-fail.md](notify-on-fail.md) |
 | `updateWebhook` | mutation | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |
@@ -891,7 +891,7 @@ The credential operations are enabled by Render’s `sandbox_brokered_credential
 
 | Operation | Kind | Disposition | Pointer |
 | --- | --- | --- | --- |
-| `addPromotion` | mutation | non-goal | DO_NOT_DO: ADR071 tenant billing credits (Stripe admin issues credits by hand) |
+| `addPromotion` | mutation | non-goal | DO_NOT_DO: billing-credit issuance system (Stripe admin issues credits by hand) |
 | `chargeAndRemoveCard` | mutation | matched | ADR018 § Billing & invoicing: Billing page: plan, payment method, accrued charges, included usage |
 | `connectStripeAccountMutation` | mutation | n/a | Render's SQL Insights Stripe App, which synced a Stripe account's data into a Render Postgres database. Render retired it: render.com/docs/stripe redirects to the docs index (by 2026-01-28), its Stripe App Marketplace page sends visitors to the Marketplace home, and Render's listing there is now its Stripe Projects app, which has no access to Stripe data. The connect page only completes a connection that app started, so a new customer cannot reach it (`w1/150`) |
 | `customerInfo` | query | matched | ADR018 § Billing & invoicing: Billing page: plan, payment method, accrued charges, included usage |

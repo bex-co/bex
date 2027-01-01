@@ -47,7 +47,7 @@ import (
 // meter still exports all agent-model usage, so a paid charge is netted out of
 // the next cycle invoice by a negative pending invoice item on the
 // Subscription. That nets a payment already collected; it issues no
-// value, so it is not ADR071's rejected credit system.
+// value, so it is not a billing credit (ADR040 §5).
 
 const (
 	// agentModelChargeMetadataKey marks a threshold charge invoice (value

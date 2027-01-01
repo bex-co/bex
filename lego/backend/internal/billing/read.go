@@ -36,8 +36,8 @@ type Billing struct {
 	Invoices    []Invoice `json:"invoices"`
 	// Credits is the remaining promotional/purchased billing-credit balance
 	// (w5/m70): read-only display of Stripe credit grants, absent when the
-	// balance is zero or the read degrades. Granting stays operator-side
-	// (ADR071); credit never bypasses the ADR046 payment gate.
+	// balance is zero or the read degrades. A Stripe admin grants them by hand
+	// (ADR040 §5); credit never bypasses the ADR046 payment gate.
 	Credits *Credits `json:"credits,omitempty"`
 }
 
@@ -62,7 +62,7 @@ type CreditGrant struct {
 
 // Amount is a normalized USD major-unit view of one Stripe invoice period.
 //
-// The three money figures are deliberately separate. Under ADR071 credit
+// The three money figures are deliberately separate. Under billing credit
 // grants, Stripe's invoice total is already net of credit consumption, so a
 // single field cannot say both what the period cost and what is owed — a
 // workspace whose usage a grant fully covered read "$0.00 month to date"
@@ -250,7 +250,7 @@ func (c *StripeClient) creditsFor(ctx context.Context, customerID string, period
 }
 
 // meteredCreditCents is the customer's available billing-credit balance on
-// metered prices (ADR071's grant scope), in cents. Credits a draft invoice
+// metered prices (the grant scope of ADR040 §5), in cents. Credits a draft invoice
 // already holds are not available.
 func (c *StripeClient) meteredCreditCents(ctx context.Context, customerID string) (int64, error) {
 	sum, err := c.sc.BillingCreditBalanceSummary.Get(&stripe.BillingCreditBalanceSummaryParams{

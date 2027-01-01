@@ -123,7 +123,7 @@ The existing public `billing` shape does not change:
 - `currentCost` comes from Stripe's current Subscription invoice preview;
 - `invoices` comes from non-draft invoices for that Customer and Subscription;
 - Stripe minor-unit USD totals are normalized to the existing major-unit strings;
-- each amount is reported as three figures rather than one net number (w6/m98): `amountUsd` is the **gross** rated charge (Stripe's invoice `subtotal` — before invoice-level discounts, before billing credit, before tax), `creditsAppliedUsd` is the [ADR071](ADR071-tenant-billing-credits.md) credit-grant consumption Stripe applied to that invoice, and `amountDueUsd` is Stripe's own `amount_due`. Reading the invoice `total` as the current cost made a period whose usage a credit grant fully covered render as `$0.00` beside a nonzero charge tree; credit consumption is reported beside the charge, never folded into it. Mode B comps stay netted out of `amountDueUsd` and are **not** counted as credit — Stripe lists both in `total_pretax_credit_amounts`, and only `credit_balance_transaction` entries are grant consumption;
+- each amount is reported as three figures rather than one net number (w6/m98): `amountUsd` is the **gross** rated charge (Stripe's invoice `subtotal` — before invoice-level discounts, before billing credit, before tax), `creditsAppliedUsd` is the credit-grant consumption (§ 5) Stripe applied to that invoice, and `amountDueUsd` is Stripe's own `amount_due`. Reading the invoice `total` as the current cost made a period whose usage a credit grant fully covered render as `$0.00` beside a nonzero charge tree; credit consumption is reported beside the charge, never folded into it. Mode B comps stay netted out of `amountDueUsd` and are **not** counted as credit — Stripe lists both in `total_pretax_credit_amounts`, and only `credit_balance_transaction` entries are grant consumption;
 - each invoice carries Stripe's own `hosted_invoice_url` as `hostedInvoiceUrl` and `invoice_pdf` as `invoicePdfUrl` (w6/m625): the Billing page's Pay Now on an open invoice and Download PDF on each, as Render's Billing page offers ([capture](render-artifacts/billing-invoices.md)). A link Stripe does not give is omitted (null on GraphQL), and both ride the same `can_view_billing` gate as the rest of the object;
 - failures degrade to estimate-only rather than turning the usage endpoint into a 500.
 
@@ -133,6 +133,10 @@ REST `GET /v1/usage`, GraphQL `usage`, MCP `get_usage`, and the dashboard contin
 
 - **Mode A — structural exclusion:** `tenants.billing_excluded=true` removes a workspace from the outbox selection. Usage reads never create a Customer, so the workspace has no Stripe Customer, Subscription, events, or collection risk. It still sees `estimatedCost`.
 - **Mode B — rated but free:** `CompCustomer` ensures the Customer/Subscription and applies `bex-comp-100` with no proration. Stripe still produces rated line items and invoice history, while the perpetual discount makes the net charge zero.
+- **Service credits — a Stripe admin issues them by hand** (user decisions 2026-08-18 and 2026-12-31). To give a workspace value, a Stripe admin creates a Billing Credit Grant on its Customer in the Stripe Dashboard. bex only reads grants, and has no issuance system (`.pm/DO_NOT_DO.md`).
+  - **Scope it to all metered prices.** That is the balance bex reads (`meteredCreditCents`), and Stripe applies credits only to metered subscription lines.
+  - **Credits are invoice-time money, not a quota.** Stripe applies them when it finalizes the invoice, after discounts and before tax. Usage can exceed the grant during the month, and the saved payment method pays the rest.
+  - **A credit does not satisfy [ADR046](ADR046-payment-onboarding-and-paid-gating.md)'s payment gate.** A workspace still needs a payment method.
 
 Both controls are admin-only and audited. Tenants cannot edit their own billing status.
 

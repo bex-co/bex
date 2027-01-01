@@ -57,7 +57,7 @@ The campaign controller (a script, or an agent connected over MCP per ADR025) cr
 
 ### 5. What does it cost?
 
-Compute is metered per second (`sandbox_compute_seconds`, `instance_seconds`) and priced 30% below Render, with 90%-off bandwidth (ADR030); an advisory `estimatedCost` rides every usage response, and invoices come from Stripe (ADR040). The compute for the 49-minute reference campaign is well under a dollar; the lab's LLM API spend (bounded around $40 in the reference) dominates and stays on the lab's own provider account via BYO keys. Hosted bex requires a bound payment method for all usage (ADR075); academic credit grants are a program lever under the ADR071 credits design (Proposed).
+Compute is metered per second (`sandbox_compute_seconds`, `instance_seconds`) and priced 30% below Render, with 90%-off bandwidth (ADR030); an advisory `estimatedCost` rides every usage response, and invoices come from Stripe (ADR040). The compute for the 49-minute reference campaign is well under a dollar; the lab's LLM API spend (bounded around $40 in the reference) dominates and stays on the lab's own provider account via BYO keys. Hosted bex requires a bound payment method for all usage (ADR075); academic credit grants, which a Stripe admin issues by hand (ADR040 § 5), are a program lever.
 
 ### 6. Do you have GPUs?
 
@@ -100,11 +100,11 @@ Works today, end to end: gVisor sandboxes over REST/CLI/MCP; mandatory credentia
 | 5 | No persistent sandbox volumes; rootfs-only pause (no CRIU memory snapshots) | Medium | v1: checkpoint-out-of-band pattern (already the onboarding doc's own practice) |
 | 6 | Model-proxy budgets are request-count/duration, **not token-dollar caps** (ADR062 phase 2 Proposed) | Medium — labs want "$40 cap" semantics | Prioritize token metering at the proxy seam; interim: provider-side spend caps + BYO key |
 | 7 | Managed Postgres shipped tiers are small (≤1 Gi / 5 GB) | Low–medium | Fine for archives/metrics; larger tiers already designed, deferred |
-| 8 | Card-required-for-all-usage (ADR075) vs. academic procurement | Medium — onboarding friction | Academic credit grants via ADR071 (Proposed) as the program lever |
+| 8 | Card-required-for-all-usage (ADR075) vs. academic procurement | Medium — onboarding friction | Academic credit grants, issued by hand in Stripe (ADR040 § 5), as the program lever; a card is still required |
 
 ### 12. What is the minimum launchable package?
 
-No new product surface. Four items: (1) a **campaign blueprint** — a worked, checked-in example running the OpenEvolve reference campaign on bex sandboxes with Postgres archiving and a BYO-S3 artifact step; (2) **docs** for the BYO-S3 pattern and the honest compute/GPU boundary; (3) **token-dollar budgets** at the model-proxy seam (the already-proposed ADR062 phase 2 — the single most-requested guarantee in this segment); (4) an **academic credits** motion once ADR071 lands. Items 1–2 are documentation-weight; only 3–4 touch code, and both are already on existing ADRs.
+No new product surface. Four items: (1) a **campaign blueprint** — a worked, checked-in example running the OpenEvolve reference campaign on bex sandboxes with Postgres archiving and a BYO-S3 artifact step; (2) **docs** for the BYO-S3 pattern and the honest compute/GPU boundary; (3) **token-dollar budgets** at the model-proxy seam (the already-proposed ADR062 phase 2 — the single most-requested guarantee in this segment); (4) an **academic credits** motion, issued by hand in Stripe (ADR040 § 5). Items 1, 2 and 4 need no code; only 3 does, and it is already on an existing ADR.
 
 ### 13. Any licensing or positioning constraints?
 
@@ -116,4 +116,4 @@ Primary: `sandbox_compute_seconds` and instance-seconds attributable to science 
 
 ### 15. What are the top risks?
 
-(1) **GPU absence caps the segment** — mitigated by scoping to CPU-bound agentic campaigns, but a competitor with cheap GPU sandboxes could own the broader story. (2) **Expectation mismatch on budgets** until token-dollar caps ship — mitigated by explicit interim docs. (3) **Academic payment friction** against the card-for-all-usage gate — mitigated only when ADR071 credits land; sequencing matters. (4) **Reproducibility optics**: if we market "science on bex" and a flagship campaign fails to replicate (as the 2026-08-19 reference reproduction did), the honest-mechanics framing above is the defense — bex sells provenance, not conclusions.
+(1) **GPU absence caps the segment** — mitigated by scoping to CPU-bound agentic campaigns, but a competitor with cheap GPU sandboxes could own the broader story. (2) **Expectation mismatch on budgets** until token-dollar caps ship — mitigated by explicit interim docs. (3) **Academic payment friction** against the card-for-all-usage gate — mitigated only in part by credits issued by hand, because a card is still required. (4) **Reproducibility optics**: if we market "science on bex" and a flagship campaign fails to replicate (as the 2026-08-19 reference reproduction did), the honest-mechanics framing above is the defense — bex sells provenance, not conclusions.
