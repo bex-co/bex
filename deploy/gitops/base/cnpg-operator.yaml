@@ -25,7 +25,8 @@ spec:
         # the extension owns, with actionable per-extension failure logs
         # (0002), restores pg_ivm's views after that
         # upgrade, read from the old server before pg_upgrade with every name
-        # schema-qualified, calling only what belongs to pg_ivm (0003), reads a
+        # schema-qualified, calling only what belongs to pg_ivm, and restoring
+        # only the views it read, each as its owner (0003), reads a
         # new instance manager binary under a 10-minute deadline of its own, not
         # the status server's 20 s (0005), and puts TCP keepalives in every
         # primary_conninfo, so a failover never waits for a WAL receiver whose
@@ -37,7 +38,7 @@ spec:
         # release carries the fix (docs/ADR092 § The CloudNativePG build).
         image:
           repository: ghcr.io/bex-co/bex-operator
-          tag: cnpg-1.30.1-bex.10-4767fe9e7baa9131e9feeac1450370f2f522632a@sha256:c293476d297b9fad2f0b66312dcbc709b50f816f9412eca5d380564f381b6d87
+          tag: cnpg-1.30.1-bex.11-60af2b43df66d124d7a62db23dcb7d09df5f7d12@sha256:119fdad645afcbf9747f262ae174eb0b887ae4932c974c56430a8374b896777d
         # Operator upgrades must preserve running single-instance tenant databases.
         config:
           data:

@@ -1011,6 +1011,8 @@ func waitFor(t *testing.T, timeout time.Duration, what string, done func() bool)
 // restored like the others (seedOwnerSearchPathsBeforeUpgrade). The Job and
 // the primary call only functions that are pg_ivm's own: where one is not,
 // they call none, say so, and the upgrade goes on (verifyOwnPgivmAfterUpgrade).
+// The primary restores only the views the Job read
+// (verifyOnlyTheViewIsRestoredOnCNPG).
 // The database
 // is made with Render's en_US.UTF8 collation and character type
 // (w8-routine/m983), and every database keeps them, with its text order and a
@@ -1067,6 +1069,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 		t.Fatalf("after upgrade: amcheck on the text index: %v %s", err, out)
 	}
 	verifyOwnPgivmAfterUpgrade(t, ctx, cl, kubeconfig, ns, asOwner, upgradeLogs)
+	verifyOnlyTheViewIsRestoredOnCNPG(t, ctx, cl, kubeconfig, ns, owner, asOwner)
 	verifyUpdateKeepsToTheExtensionOnCNPG(t, ctx, cl, kubeconfig, ns, owner, asOwner)
 	verifyPostUpgradeExtensionFailureOnCNPG(t, ctx, cl, kubeconfig, ns)
 }
@@ -1211,6 +1214,25 @@ func reconcileCNPGInstance(t *testing.T, ctx context.Context, cl client.Client, 
 	if err := cl.Patch(ctx, cluster, client.RawPatch(types.MergePatchType, []byte(patch))); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// restoreIMMVsAgainOnCNPG has the primary restore the views of record, as the
+// major-upgrade Job writes them, and waits until it has been through them all.
+func restoreIMMVsAgainOnCNPG(t *testing.T, ctx context.Context, cl client.Client, kubeconfig, ns, reason string, record []map[string]any) {
+	t.Helper()
+	content, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const recordFile = "/var/lib/postgresql/data/pgdata/pg_ivm_restore.json"
+	write := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "-i", "pg-1", "-c", "postgres", "--",
+		"sh", "-c", "cat > "+recordFile+".new && mv "+recordFile+".new "+recordFile)
+	write.Stdin = strings.NewReader(string(content))
+	if out, err := write.CombinedOutput(); err != nil {
+		t.Fatalf("write %s: %v %s", recordFile, err, out)
+	}
+	reconcileCNPGInstance(t, ctx, cl, ns, reason)
+	waitForIMMVRecordConsumed(t, kubeconfig, ns)
 }
 
 // updateExtensionsAgainOnCNPG has the primary update extensions as it does
@@ -1565,19 +1587,7 @@ func verifyOwnPgivmAfterUpgrade(t *testing.T, ctx context.Context, cl client.Cli
 		verifyOwnPgivmCalls(t, asOwner, database, "before a restore", "refresh_immv/false,restore_immv/false")
 		record = append(record, map[string]any{"database": database, "name": "public.totals", "definition": "SELECT 1 AS one", "populated": false})
 	}
-	content, err := json.Marshal(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const recordFile = "/var/lib/postgresql/data/pgdata/pg_ivm_restore.json"
-	write := exec.Command("kubectl", "--kubeconfig", kubeconfig, "-n", ns, "exec", "-i", "pg-1", "-c", "postgres", "--",
-		"sh", "-c", "cat > "+recordFile+".new && mv "+recordFile+".new "+recordFile)
-	write.Stdin = strings.NewReader(string(content))
-	if out, err := write.CombinedOutput(); err != nil {
-		t.Fatalf("write %s: %v %s", recordFile, err, out)
-	}
-	reconcileCNPGInstance(t, ctx, cl, ns, "own-pgivm")
-	waitForIMMVRecordConsumed(t, kubeconfig, ns)
+	restoreIMMVsAgainOnCNPG(t, ctx, cl, kubeconfig, ns, "own-pgivm", record)
 
 	errorLines := extensionUpgradeLogMessages(readCNPGPrimaryLogs(t, kubeconfig, ns), "error")
 	for database := range databases {
@@ -1585,6 +1595,69 @@ func verifyOwnPgivmAfterUpgrade(t *testing.T, ctx context.Context, cl client.Cli
 		want := fmt.Sprintf("Could not restore pg_ivm view public.totals in database %q after the major upgrade: schema pgivm does not hold extension pg_ivm's own objects", database)
 		if !slices.ContainsFunc(errorLines, func(line string) bool { return strings.HasPrefix(line, want) }) {
 			t.Errorf("primary extension-upgrade error logs missing %q; got %v", want, errorLines)
+		}
+	}
+}
+
+// verifyOnlyTheViewIsRestoredOnCNPG checks that the primary restores a view as
+// its owner, and leaves alone a relation that only has a view's name: another
+// view its owner made since, and a table of PostGIS's.
+func verifyOnlyTheViewIsRestoredOnCNPG(t *testing.T, ctx context.Context, cl client.Client, kubeconfig, ns, owner string, asOwner func(string) (string, error)) {
+	t.Helper()
+	const database, definition = "view_names", "SELECT id, maps.owner_only(v) AS v FROM maps.base"
+	mustOwner(t, asOwner, "CREATE DATABASE "+database)
+	in := asOwnerIn(asOwner, database)
+	mustOwner(t, in, `CREATE EXTENSION pg_ivm;
+		CREATE SCHEMA maps;
+		CREATE FUNCTION maps.owner_only(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN
+			IF current_user <> '`+owner+`' OR current_setting('is_superuser') <> 'off' THEN RAISE EXCEPTION 'the view''s code ran as %', current_user; END IF;
+			RETURN $1; END $$;
+		CREATE TABLE maps.base (id int PRIMARY KEY, v int);
+		INSERT INTO maps.base VALUES (1, 10)`)
+	views := []string{"maps.kept", "maps.remade", "maps.spatial_ref_sys"}
+	record := make([]map[string]any, 0, len(views))
+	create := func(view string) {
+		mustOwner(t, in, fmt.Sprintf("SELECT pgivm.create_immv('%s', '%s')", view, definition))
+	}
+	for _, view := range views {
+		create(view)
+		oid, err := strconv.ParseUint(mustOwner(t, in, fmt.Sprintf("SELECT '%s'::regclass::oid", view)), 10, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record = append(record, map[string]any{
+			"database": database, "oid": oid, "name": view, "owner": owner, "definition": definition, "populated": true,
+		})
+	}
+	// An upgrade loses a view's triggers, as parking it does.
+	mustOwner(t, in, `SELECT pgivm.refresh_immv('maps.kept', false); INSERT INTO maps.base VALUES (2, 20);
+		DROP TABLE maps.remade, maps.spatial_ref_sys`)
+	create("maps.remade")
+	mustOwner(t, in, "CREATE EXTENSION postgis SCHEMA maps")
+	rows := "SELECT count(*) FROM maps.spatial_ref_sys"
+	before := mustOwner(t, in, rows)
+
+	restoreIMMVsAgainOnCNPG(t, ctx, cl, kubeconfig, ns, "view-names", record)
+
+	logs := readCNPGPrimaryLogs(t, kubeconfig, ns)
+	if want := fmt.Sprintf("Restored the incremental maintenance of pg_ivm view maps.kept in database %q", database); !slices.Contains(extensionUpgradeLogMessages(logs, "info"), want) {
+		t.Errorf("primary extension-upgrade info logs missing %q", want)
+	}
+	errorLines := extensionUpgradeLogMessages(logs, "error")
+	for _, view := range views[1:] {
+		want := fmt.Sprintf("Could not restore pg_ivm view %s in database %q after the major upgrade: the relation of that name is not the view the old server had, with the same owner", view, database)
+		if !slices.ContainsFunc(errorLines, func(line string) bool { return strings.HasPrefix(line, want) }) {
+			t.Errorf("primary extension-upgrade error logs missing %q; got %v", want, errorLines)
+		}
+	}
+	for sql, want := range map[string]string{
+		"INSERT INTO maps.base VALUES (3, 30); SELECT string_agg(id || '=' || v, ',' ORDER BY id) FROM maps.kept": "1=10,2=20,3=30",
+		rows: before,
+		"SELECT tableowner FROM pg_tables WHERE schemaname = 'maps' AND tablename = 'spatial_ref_sys'": "postgres",
+		"SELECT rolsuper FROM pg_roles WHERE rolname = current_user":                                   "f",
+	} {
+		if got := mustOwner(t, in, sql); got != want {
+			t.Errorf("after the restore: %s = %q, want %q", sql, got, want)
 		}
 	}
 }

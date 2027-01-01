@@ -161,6 +161,36 @@ func TestCheckShConfiguresTheProjectedSettings(t *testing.T) {
 	}
 }
 
+// TestTheOperandGateRestoresViewsAsThePrimaryDoes: check.sh restores a pg_ivm
+// view on each operand with the statements the upgraded primary runs
+// (CloudNativePG build, patch 0003), so what the gate proves about them holds
+// for the primary.
+func TestTheOperandGateRestoresViewsAsThePrimaryDoes(t *testing.T) {
+	read := func(path string) string {
+		t.Helper()
+		raw, err := os.ReadFile("../../../../deploy/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	gate := read("pg-operand/check.sh")
+	patch := strings.ReplaceAll(read("cnpg-operator/patches/0003-instance-carry-pg-ivm-immvs-across-major-upgrade.patch"), "\n+", "\n")
+	for _, name := range []string{
+		"readCommittedSQL", "emptySearchPathSQL", "lockViewSQL", "isViewSQL", "forgetSQL", "becomeSQL", "restoreSQL",
+	} {
+		sql := regexp.MustCompile("\t" + name + " = `([^`]+)`").FindStringSubmatch(patch)
+		if sql == nil {
+			t.Errorf("patch 0003 has no statement %s", name)
+			continue
+		}
+		// The gate names the view with a psql variable.
+		if want := strings.ReplaceAll(sql[1], "%s", ":view"); !strings.Contains(gate, want+";\n") {
+			t.Errorf("check.sh does not run the primary's %s:\n%s", name, want)
+		}
+	}
+}
+
 // TestEveryOperandMajorPreloadsWhatItCarries: every library the image
 // carries that must be preloaded is preloaded from the start on every major,
 // whether or not its extension is admitted, so admitting one later is a

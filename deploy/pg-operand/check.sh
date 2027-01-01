@@ -514,30 +514,98 @@ refused app appdb "CREATE EXTENSION postgres_fdw" "permission denied to create e
 as app appdb "ALTER EXTENSION hstore UPDATE" >/dev/null
 
 # After a major upgrade the primary restores each pg_ivm view and updates each
-# extension as the superuser (CloudNativePG build, patches 0003 and 0002), so
-# the image is held to what those two steps rely on.
+# extension over a superuser's connection (CloudNativePG build, patches 0003
+# and 0002), so the image is held to what those two steps rely on.
 #
-# pg_ivm runs a view's own code as the view's owner, whoever calls
-# restore_immv: owner_only, in the view's query and in an index on the view,
-# fails the restore anywhere else. The is_superuser setting says nothing here,
-# since pg_ivm's switch leaves it as the caller has it.
+# The primary restores a view as the view's owner: owner_only, in the view's
+# query and in an index on the view, fails the restore anywhere else. It
+# restores only the view the old server had, which it looks for with the same
+# statements as here (TestTheOperandGateRestoresViewsAsThePrimaryDoes).
 if admits pg_ivm; then
   super "CREATE DATABASE immv OWNER app"
   as app immv "CREATE EXTENSION pg_ivm;
     CREATE FUNCTION owner_only(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS \$\$ BEGIN
-      IF current_user <> 'app' THEN RAISE EXCEPTION 'the view''s code ran as %', current_user; END IF;
+      IF current_user <> 'app' OR current_setting('is_superuser') <> 'off' THEN RAISE EXCEPTION 'the view''s code ran as %', current_user; END IF;
       RETURN \$1; END \$\$;
     CREATE TABLE base (id int PRIMARY KEY, v int); INSERT INTO base VALUES (1, 10), (2, 20);
     SELECT pgivm.create_immv('kept', 'SELECT id, owner_only(v) AS v FROM base');
     CREATE INDEX kept_v ON kept (owner_only(v))" >/dev/null
   if out="$(super "SELECT owner_only(1)" immv 2>&1)"; then fail "owner_only let a superuser run it: $out"; fi
-  # A row the view has not followed, as after an upgrade, which loses its triggers.
-  super "SET session_replication_role = replica; INSERT INTO base VALUES (3, 30)" immv
-  super "BEGIN; SET LOCAL search_path = '';
-    SELECT pgivm.restore_immv('public.kept', pgivm.get_immv_def('public.kept'), true, true); COMMIT" immv >/dev/null ||
-    fail "the superuser's restore of a pg_ivm view failed"
-  out="$(as app immv "SELECT string_agg(id || '=' || v, ',' ORDER BY id), (SELECT rolsuper FROM pg_roles WHERE rolname = 'app') FROM kept")"
-  [ "$out" = "1=10,2=20,3=30|f" ] || fail "after the superuser's restore the view and its owner's rolsuper are '$out', want '1=10,2=20,3=30|f'"
+  definition="$(super "SET search_path = ''; SELECT pgivm.get_immv_def('public.kept')" immv)"
+  oid_of() { super "SELECT '$1'::regclass::oid" immv; }
+  # Restores view $1, which the old server had as relation $2 of role $3, and
+  # prints t, or prints f and changes nothing when $1 is not that view.
+  primary_restores() {
+    psql -X -q -v ON_ERROR_STOP=1 -At -U postgres -d immv -v view="$1" -v oid="$2" -v owner="$3" -v definition="$definition" <<'SQL'
+BEGIN;
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE;
+SET LOCAL search_path = '';
+PREPARE is_view AS SELECT EXISTS (SELECT FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_roles r ON r.oid OPERATOR(pg_catalog.=) c.relowner
+JOIN pgivm.pg_ivm_immv i ON i.immvrelid OPERATOR(pg_catalog.=) c.oid
+WHERE c.oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass($1)
+  AND c.oid OPERATOR(pg_catalog.=) $2::pg_catalog.oid
+  AND r.rolname OPERATOR(pg_catalog.=) $3::pg_catalog.name
+  AND NOT r.rolsuper
+  AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
+    WHERE d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
+      AND d.objid OPERATOR(pg_catalog.=) c.oid AND d.deptype OPERATOR(pg_catalog.=) 'e'));
+PREPARE forget AS DELETE FROM pgivm.pg_ivm_immv WHERE immvrelid OPERATOR(pg_catalog.=) $1::pg_catalog.oid;
+PREPARE become AS SELECT pg_catalog.set_config('role', $1, true);
+PREPARE restore AS SELECT pgivm.restore_immv($1, $2, $3, false);
+LOCK TABLE ONLY :view IN ACCESS EXCLUSIVE MODE;
+EXECUTE is_view(:'view', :oid, :'owner') \gset
+\if :exists
+  EXECUTE forget(:oid);
+  EXECUTE become(:'owner') \gset
+  EXECUTE restore(:'view', :'definition', true) \gset
+  COMMIT;
+\endif
+\echo :exists
+SQL
+  }
+  leaves_alone() { # what view oid owner
+    local got
+    got="$(primary_restores "$2" "$3" "$4")" || fail "the primary's check of $1 failed"
+    [ "$got" = f ] || fail "the primary restored $1"
+  }
+  # What an upgrade loses: the view's triggers, and so the rows written since.
+  as app immv "SELECT pgivm.refresh_immv('kept', false); INSERT INTO base VALUES (3, 30)" >/dev/null
+  kept="$(oid_of kept)"
+  [ "$(primary_restores public.kept "$kept" app)" = t ] || fail "the primary's restore of a pg_ivm view failed"
+  as app immv "INSERT INTO base VALUES (4, 40)" >/dev/null
+  out="$(as app immv "SELECT string_agg(id || '=' || v, ',' ORDER BY id) FROM kept")"
+  [ "$out" = "1=10,2=20,3=30,4=40" ] || fail "after the primary's restore the view is '$out', want '1=10,2=20,3=30,4=40'"
+
+  # Each of these is the view but for one thing.
+  super "ALTER TABLE kept OWNER TO other" immv
+  leaves_alone "a view that changed hands" public.kept "$kept" app
+  super "ALTER TABLE kept OWNER TO postgres" immv
+  leaves_alone "a superuser's view" public.kept "$kept" postgres
+  super "ALTER TABLE kept OWNER TO app; CREATE EXTENSION hstore; ALTER EXTENSION hstore ADD TABLE kept" immv
+  leaves_alone "an extension's table" public.kept "$kept" app
+  super "ALTER EXTENSION hstore DROP TABLE kept; CREATE TABLE registered AS SELECT * FROM pgivm.pg_ivm_immv; DELETE FROM pgivm.pg_ivm_immv" immv
+  leaves_alone "a table pg_ivm does not maintain" public.kept "$kept" app
+  super "INSERT INTO pgivm.pg_ivm_immv SELECT * FROM registered" immv
+  as app immv "ALTER TABLE kept RENAME TO moved; CREATE TABLE kept (LIKE moved)"
+  leaves_alone "a table that took a view's name" public.kept "$kept" app
+  as app immv "DROP TABLE kept; ALTER TABLE moved RENAME TO kept"
+  [ "$(primary_restores public.kept "$kept" app)" = t ] || fail "the primary did not restore the view once it was itself again"
+  as app immv "DROP TABLE kept; SELECT pgivm.create_immv('kept', 'SELECT id, owner_only(v) AS v FROM base')" >/dev/null
+  leaves_alone "another view of the same name" public.kept "$kept" app
+  # A view's name that is now an extension's own table, which pg_ivm also
+  # refuses to restore for the view's owner.
+  if admits postgis; then
+    as app immv "CREATE SCHEMA maps; SELECT pgivm.create_immv('maps.spatial_ref_sys', 'SELECT id, owner_only(v) AS v FROM base')" >/dev/null
+    mapped="$(oid_of maps.spatial_ref_sys)"
+    as app immv "DROP TABLE maps.spatial_ref_sys; CREATE EXTENSION postgis SCHEMA maps" >/dev/null
+    leaves_alone "PostGIS's own table" maps.spatial_ref_sys "$mapped" app
+    if out="$(super "BEGIN; SET LOCAL ROLE app; SELECT pgivm.restore_immv('maps.spatial_ref_sys', 'SELECT id, owner_only(v) AS v FROM base', true, false)" immv 2>&1)"; then
+      fail "the view's owner restored PostGIS's own table: $out"
+    fi
+    grep -q 'must be owner of table spatial_ref_sys' <<<"$out" || fail "the owner's restore of PostGIS's own table failed differently: $out"
+  fi
+  expect f "SELECT rolsuper FROM pg_roles WHERE rolname = 'app'"
   echo "superuser_restore_pg_ivm=PASS"
 fi
 
