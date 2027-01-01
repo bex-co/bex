@@ -8,6 +8,10 @@ export interface DeployLink {
 
 const TREE_RE = /^(https:\/\/[^/]+\/[^/]+\/[^/]+?)\/tree\/(.+?)\/?$/;
 
+// A match starts only at the first slash of a run, so each run is read once and
+// the time stays linear in the link's length.
+const TRAILING_SLASHES_RE = /(?<!\/)\/+$/;
+
 /**
  * Parse the `repo` of a Deploy-to-Render-style link (`/deploy?repo=<url>`). As
  * on Render, the branch is the repository's default unless the URL ends in
@@ -20,7 +24,7 @@ export function parseDeployRepo(raw: unknown): DeployLink | null {
   if (!isValidGitUrl(value)) return null;
   const tree = TREE_RE.exec(value);
   if (tree) return { repo: tree[1], branch: tree[2] };
-  return { repo: value.replace(/\/+$/, "") };
+  return { repo: value.replace(TRAILING_SLASHES_RE, "") };
 }
 
 /**

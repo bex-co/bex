@@ -19,6 +19,22 @@ describe("parseDeployRepo", () => {
     });
   });
 
+  it("drops every slash at the end and keeps those in the middle", () => {
+    for (const end of ["", "/", "///"]) {
+      expect(parseDeployRepo(`https://github.com/a/b${end}`)).toEqual({
+        repo: "https://github.com/a/b",
+      });
+    }
+    expect(parseDeployRepo("https://github.com//a///b//")).toEqual({
+      repo: "https://github.com//a///b",
+    });
+  });
+
+  it("reads each run of slashes once, however long", () => {
+    const repo = `https://h/a${"/".repeat(300_000)}x`;
+    expect(parseDeployRepo(repo)?.repo === repo).toBe(true);
+  });
+
   it("refuses anything that is not a clone URL", () => {
     expect(parseDeployRepo(undefined)).toBeNull();
     expect(parseDeployRepo("")).toBeNull();
