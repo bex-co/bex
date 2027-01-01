@@ -446,6 +446,10 @@ bex-ssh-gateway-ingress~bex-operator-prod~.ingress[1].from += [{"namespaceSelect
 bex-ssh-gateway-ingress~bex-operator-prod~.ingress[2].ports[0].endPort = 9999
 sfs-store-nfs-ingress~bex-operator-prod~.ingress[0].fromEntities += ["cluster"]
 sfs-store-ingress~bex-operator-prod~.ingress[0].from += [{"namespaceSelector": {}}]
+sandbox-exec-gateway-ingress~prod-apps~.ingressDeny[3].fromEntities = ["world"]
+sandbox-exec-gateway-ingress~prod-apps~(.. | select(. == "NotIn")) = "In"
+sandbox-ports-resolver-ingress~prod-apps~.ingressDeny[3].fromEntities = ["world"]
+sandbox-ports-resolver-ingress~prod-apps~(.. | select(. == "NotIn")) = "In"
 opensandbox-controller-egress~prod-apps~.egress += [{"toEntities": ["world"]}]
 log-forwarder-egress~prod-apps~.egress += [{"toCIDR": ["169.254.0.0/16"]}]
 log-forwarder-egress~prod-apps~.egress[6].toCIDRSet += [{"cidr": "10.0.0.0/8"}]

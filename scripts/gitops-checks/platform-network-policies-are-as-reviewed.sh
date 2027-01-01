@@ -40,6 +40,54 @@ reviewed NetworkPolicy bex-system bex-ssh-gateway-ingress <<'SPEC'
              {"port": 8086, "protocol": "TCP"}, {"port": 8087, "protocol": "TCP"}]}]}
 SPEC
 
+# Two listeners answer one caller each, by namespace, ServiceAccount and
+# workload name: the SSH gateway's exec listener (8081) answers bex-api, and
+# bex-api's resolve verb (8095) answers the sandbox-ports edge (w22/m937).
+# bex-system's shared ingress policy admits more peers than that, so the denies
+# name every other identity, the nodes and the world.
+reviewed CiliumClusterwideNetworkPolicy - sandbox-exec-gateway-ingress <<'SPEC'
+{"endpointSelector": {"matchLabels": {
+   "k8s:io.kubernetes.pod.namespace": "bex-system",
+   "k8s:io.cilium.k8s.policy.serviceaccount": "bex-ssh-gateway",
+   "k8s:app.kubernetes.io/name": "bex-ssh-gateway"}},
+ "ingressDeny": [
+  {"fromEndpoints": [{"matchExpressions": [{"key": "k8s:io.kubernetes.pod.namespace", "operator": "NotIn", "values": ["bex-system"]}]}],
+   "toPorts": [{"ports": [{"port": "8081", "protocol": "TCP"}]}]},
+  {"fromEndpoints": [{"matchExpressions": [{"key": "k8s:io.cilium.k8s.policy.serviceaccount", "operator": "NotIn", "values": ["bex-api"]}]}],
+   "toPorts": [{"ports": [{"port": "8081", "protocol": "TCP"}]}]},
+  {"fromEndpoints": [{"matchExpressions": [{"key": "k8s:app.kubernetes.io/name", "operator": "NotIn", "values": ["bex-api"]}]}],
+   "toPorts": [{"ports": [{"port": "8081", "protocol": "TCP"}]}]},
+  {"fromEntities": ["world", "host", "remote-node"],
+   "toPorts": [{"ports": [{"port": "8081", "protocol": "TCP"}]}]}],
+ "ingress": [
+  {"fromEndpoints": [{"matchLabels": {
+     "k8s:io.kubernetes.pod.namespace": "bex-system",
+     "k8s:io.cilium.k8s.policy.serviceaccount": "bex-api",
+     "k8s:app.kubernetes.io/name": "bex-api"}}],
+   "toPorts": [{"ports": [{"port": "8081", "protocol": "TCP"}]}]}]}
+SPEC
+reviewed CiliumClusterwideNetworkPolicy - sandbox-ports-resolver-ingress <<'SPEC'
+{"endpointSelector": {"matchLabels": {
+   "k8s:io.kubernetes.pod.namespace": "bex-system",
+   "k8s:io.cilium.k8s.policy.serviceaccount": "bex-api",
+   "k8s:app.kubernetes.io/name": "bex-api"}},
+ "ingressDeny": [
+  {"fromEndpoints": [{"matchExpressions": [{"key": "k8s:io.kubernetes.pod.namespace", "operator": "NotIn", "values": ["bex-system"]}]}],
+   "toPorts": [{"ports": [{"port": "8095", "protocol": "TCP"}]}]},
+  {"fromEndpoints": [{"matchExpressions": [{"key": "k8s:io.cilium.k8s.policy.serviceaccount", "operator": "NotIn", "values": ["bex-sandbox-ports"]}]}],
+   "toPorts": [{"ports": [{"port": "8095", "protocol": "TCP"}]}]},
+  {"fromEndpoints": [{"matchExpressions": [{"key": "k8s:app.kubernetes.io/name", "operator": "NotIn", "values": ["bex-sandbox-ports"]}]}],
+   "toPorts": [{"ports": [{"port": "8095", "protocol": "TCP"}]}]},
+  {"fromEntities": ["world", "host", "remote-node"],
+   "toPorts": [{"ports": [{"port": "8095", "protocol": "TCP"}]}]}],
+ "ingress": [
+  {"fromEndpoints": [{"matchLabels": {
+     "k8s:io.kubernetes.pod.namespace": "bex-system",
+     "k8s:io.cilium.k8s.policy.serviceaccount": "bex-sandbox-ports",
+     "k8s:app.kubernetes.io/name": "bex-sandbox-ports"}}],
+   "toPorts": [{"ports": [{"port": "8095", "protocol": "TCP"}]}]}]}
+SPEC
+
 # The shared-filesystems store: NFS only from the nodes, the agent only from
 # bex-api and Prometheus.
 reviewed CiliumNetworkPolicy bex-sfs sfs-store-nfs-ingress <<'SPEC'

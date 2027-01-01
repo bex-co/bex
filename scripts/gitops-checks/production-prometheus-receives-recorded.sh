@@ -296,30 +296,11 @@ if [ -f "$EGRESS" ]; then
   [ "$server_ingress" = "opensandbox-system:opensandbox-server:1:bex-system:bex-api:bex-api:1:TCP:8077" ] \
     || { echo "FAIL: lifecycle-server ingress identity is '$server_ingress'" >&2; fail=1; }
 
-  exec_gateway_ingress="$(yq -N \
-    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-exec-gateway-ingress") |
-      [.spec.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace",
-       .spec.endpointSelector.matchLabels."k8s:io.cilium.k8s.policy.serviceaccount",
-       .spec.endpointSelector.matchLabels."k8s:app.kubernetes.io/name",
-       (.spec.ingressDeny | length | tostring),
-       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:io.kubernetes.pod.namespace",
-       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:io.cilium.k8s.policy.serviceaccount",
-       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:app.kubernetes.io/name",
-       .spec.ingress[0].toPorts[0].ports[0].protocol,
-       .spec.ingress[0].toPorts[0].ports[0].port] | join(":")' \
-    "$EGRESS" | tr -d '\n')"
-  [ "$exec_gateway_ingress" = "bex-system:bex-ssh-gateway:bex-ssh-gateway:4:bex-system:bex-api:bex-api:TCP:8081" ] \
-    || { echo "FAIL: sandbox exec-gateway ingress identity is '$exec_gateway_ingress'" >&2; fail=1; }
-  exec_gateway_deny_keys="$(yq -N \
-    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-exec-gateway-ingress") |
-      .spec.ingressDeny[].fromEndpoints[]?.matchExpressions[]?.key' "$EGRESS" | sort)"
-  [ "$exec_gateway_deny_keys" = $'k8s:app.kubernetes.io/name\nk8s:io.cilium.k8s.policy.serviceaccount\nk8s:io.kubernetes.pod.namespace' ] \
-    || { echo "FAIL: sandbox exec-gateway deny complement drifted: '$exec_gateway_deny_keys'" >&2; fail=1; }
-
   # Public sandbox ports (w22/m937): the edge reaches /v1/sandboxes Pods on every
   # TCP port but 44772 and no agent-session Pod, and 44772 only on a Pod that
-  # runs no execd (bex.co/execd=none, w22/m957), and bex-api's :8095 resolve
-  # verb admits the edge alone. Each side is pinned by exact identity.
+  # runs no execd (bex.co/execd=none, w22/m957). Each side is pinned by exact
+  # identity; platform-network-policies-are-as-reviewed.sh pins who reaches
+  # bex-api's :8095 resolve verb.
   sandbox_ports_ingress="$(yq -N -o=json -I=0 \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-ingress")' "$EGRESS" | jq -cS '
       {"selector": .spec.endpointSelector, "rules": (.spec.ingress | length), "denies": (.spec.ingressDeny | length),
@@ -338,26 +319,6 @@ if [ -f "$EGRESS" ]; then
        "sandbox": .spec.egress[2], "execdFree": .spec.egress[3], "api": .spec.egress[1]}')"
   [ "$sandbox_ports_egress" = '{"api":{"toEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/name":"bex-api","k8s:io.cilium.k8s.policy.serviceaccount":"bex-api","k8s:io.kubernetes.pod.namespace":"bex-system"}}],"toPorts":[{"ports":[{"port":"8095","protocol":"TCP"}]}]},"execdFree":{"toEndpoints":[{"matchExpressions":[{"key":"k8s:bex.co/sandbox-id","operator":"Exists"},{"key":"k8s:bex.co/agent-session","operator":"DoesNotExist"}],"matchLabels":{"k8s:app.bex.co/regime":"sandbox","k8s:bex.co/execd":"none"}}],"toPorts":[{"ports":[{"port":"44772","protocol":"TCP"}]}]},"rules":4,"sandbox":{"toEndpoints":[{"matchExpressions":[{"key":"k8s:bex.co/sandbox-id","operator":"Exists"},{"key":"k8s:bex.co/agent-session","operator":"DoesNotExist"}],"matchLabels":{"k8s:app.bex.co/regime":"sandbox"}}],"toPorts":[{"ports":[{"endPort":44771,"port":"1","protocol":"TCP"},{"endPort":65535,"port":"44773","protocol":"TCP"}]}]},"selector":{"k8s:app.kubernetes.io/name":"bex-sandbox-ports","k8s:io.cilium.k8s.policy.serviceaccount":"bex-sandbox-ports","k8s:io.kubernetes.pod.namespace":"bex-system"}}' ] \
     || { echo "FAIL: sandbox-ports edge egress is '$sandbox_ports_egress': DNS, bex-api :8095, /v1/sandboxes Pods but 44772, and 44772 of Pods labelled bex.co/execd=none, nothing else" >&2; fail=1; }
-  resolver_ingress="$(yq -N \
-    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-resolver-ingress") |
-      [.spec.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace",
-       .spec.endpointSelector.matchLabels."k8s:io.cilium.k8s.policy.serviceaccount",
-       .spec.endpointSelector.matchLabels."k8s:app.kubernetes.io/name",
-       (.spec.ingressDeny | length | tostring),
-       ([.spec.ingressDeny[].toPorts[0].ports[0].port] | unique | join(",")),
-       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:io.kubernetes.pod.namespace",
-       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:io.cilium.k8s.policy.serviceaccount",
-       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:app.kubernetes.io/name",
-       .spec.ingress[0].toPorts[0].ports[0].protocol,
-       .spec.ingress[0].toPorts[0].ports[0].port] | join(":")' \
-    "$EGRESS" | tr -d '\n')"
-  [ "$resolver_ingress" = "bex-system:bex-api:bex-api:4:8095:bex-system:bex-sandbox-ports:bex-sandbox-ports:TCP:8095" ] \
-    || { echo "FAIL: sandbox-ports resolver ingress identity is '$resolver_ingress'" >&2; fail=1; }
-  resolver_deny_values="$(yq -N \
-    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-resolver-ingress") |
-      .spec.ingressDeny[].fromEndpoints[]?.matchExpressions[]? | .key + "=" + (.values | join(","))' "$EGRESS" | sort | paste -sd' ' -)"
-  [ "$resolver_deny_values" = "k8s:app.kubernetes.io/name=bex-sandbox-ports k8s:io.cilium.k8s.policy.serviceaccount=bex-sandbox-ports k8s:io.kubernetes.pod.namespace=bex-system" ] \
-    || { echo "FAIL: sandbox-ports resolver deny complement drifted: '$resolver_deny_values'" >&2; fail=1; }
 
   credential_gateway_ingress="$(yq -N \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "agent-credential-gateway-ingress") |
