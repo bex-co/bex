@@ -653,7 +653,7 @@ Single runs moved by up to 5 s with other work on the host. [w33/m1200](../.pm/w
 
 #### D3 amendment (w8-routine/m1008) — the home directory is `/opt/render`, npm's downloads and `.render` are in the build cache
 
-Render's `HOME` is `/opt/render`, at build and at runtime, npm's cache directory is `/opt/render/.cache`, and `/opt/render/project/.render` is kept between builds. The public evidence is in [w8-routine/m1008](../.pm/w8-routine/blocked/m1008/README.md#what-render-does). bex had root's `/root`, so the build script many repositories copy to install Chrome, which returns with `cd $HOME/project/src` under `errexit`, ended the build. npm's `~/.npm` shipped in every image (235 MB for 513 packages), and `.render` was lost.
+Render's `HOME` is `/opt/render`, at build and at runtime, npm's cache directory is `/opt/render/.cache`, and `/opt/render/project/.render` is kept between builds. The public evidence is in [w8-routine/m1008](../.pm/w8-routine/done/m1008/README.md#what-render-does). bex had root's `/root`, so the build script many repositories copy to install Chrome, which returns with `cd $HOME/project/src` under `errexit`, ended the build. npm's `~/.npm` shipped in every image (235 MB for 513 packages), and `.render` was lost.
 
 **Decision.**
 
@@ -675,7 +675,7 @@ Render's `HOME` is `/opt/render`, at build and at runtime, npm's cache directory
 
 What is moved leaves the build cache, so each build downloads it, as before, and old browsers do not pile up in the image. Two things change. A build command that removes `~/.cache` itself fails, because it is a mount (`Device or resource busy`); removing what is in it works. And a script in the repository that names `/root/.cache` is not seen, only the service's settings are.
 
-**Measured (2027-01-01, arm64 host, BuildKit `v0.30.0`).** The two steps after the build command take 0.1 s each with nothing to keep. A 402 MB `.render` took 0.3 s to copy out and 0.2 s to move in; its archive adds to the restore like any other. npm, Yarn 1, pnpm, Bun, pip, uv, Poetry, Bundler, RubyGems, Cargo, Go and Mix each installed a package in a build and the service used it. `TestNativeImageHomeDirectory` builds and runs a Node and a Python service through every row of the table, with a file in place of each browser. How many services on production depend on `/root` was not counted: the host had no cluster access, so each case above is kept rather than weighed.
+**Measured (2027-01-01, arm64 host, BuildKit `v0.30.0`).** The two steps after the build command take 0.1 s each with nothing to keep. A 402 MB `.render` took 0.3 s to copy out and 0.2 s to move in; its archive adds to the restore like any other. On production (pin `10db8e346101`, a Free Node service on bex's own repository) a 150 MB `.render` and 144 MB of npm's downloads came back as 226 MB, 2 s to download and 3 s to unpack, and the three deploys, the second with that cache, took 101, 96 and 92 s. npm, Yarn 1, pnpm, Bun, pip, uv, Poetry, Bundler, RubyGems, Cargo, Go and Mix each installed a package in a build and the service used it. `TestNativeImageHomeDirectory` builds and runs a Node and a Python service through every row of the table, with a file in place of each browser. How many services on production depend on `/root` was not counted: the host had no cluster access, so each case above is kept rather than weighed.
 
 ### D4 — Registry hardening for the build path
 
