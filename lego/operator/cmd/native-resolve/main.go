@@ -47,8 +47,11 @@ limitations under the License.
 //
 // When Docker Hub rate-limits it, it waits and says so at once
 // (build.RegistryWaitBound), leaving the wait's end in build.RegistryWaitFile
-// for the buildkit phase. It exits build.ExitWaited when the wait ends without
-// the answer, so that the Job does not start it again.
+// for the buildkit phase, and its length, which the workspace is not billed
+// for. It exits build.ExitWaited when the wait ends without the answer, so that
+// the Job does not start it again. When it refuses the customer's version, no
+// later phase runs to report the length, so it does so itself
+// (build.DockerHubResolver.RefusalMessage).
 package main
 
 import (
@@ -61,6 +64,8 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/bex-co/bex/lego/operator/internal/build"
 )
 
@@ -70,14 +75,14 @@ func main() {
 	created, _ := time.Parse(time.RFC3339, os.Getenv(build.NativeServiceCreatedEnv))
 	projectDir := cmp.Or(os.Getenv(build.NativeProjectDirEnv), build.NativeWorkdir)
 	quietDefaultNode := os.Getenv(build.NativeQuietDefaultNodeEnv) == "1"
-	var narration, pip strings.Builder
+	var narration, pip, refusal strings.Builder
 	packed := packSource(os.Getenv(build.NativeSourceEnv), build.NativeSourceArchive)
 	// A canceled deploy's SIGTERM ends the phase at once, a wait included: Go's
 	// own answer to it, which a handler here would only delay.
 	code := run(context.Background(), exact, created, time.Now(),
 		os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
 		"/native/render-env", "/native/Dockerfile", os.Getenv(build.NativeBuildCommandEnv), quietDefaultNode,
-		&narration, &pip, os.Stderr)
+		&narration, &pip, io.MultiWriter(os.Stderr, &refusal))
 	// Last, on the Dockerfile the resolver rewrote.
 	if code == 0 && <-packed == nil {
 		_ = build.AddNativeSource("/native/Dockerfile")
@@ -89,6 +94,10 @@ func main() {
 		}
 	}
 	code = build.ExitAfterWait(code, build.RegistryWaitFile)
+	if code == build.ExitTenantError {
+		// Unwritten, the kubelet takes the phase's log for it.
+		_ = os.WriteFile(corev1.TerminationMessagePathDefault, []byte(exact.RefusalMessage(refusal.String())), 0o644)
+	}
 	build.SayNativeNarration(narration.String(), pip.String(), code == 0, os.Getenv(build.NativeInstallNarrationEnv),
 		os.Getenv(build.NativeCacheTransferEnv), build.NativeNarrationFile, os.Stdout)
 	if staged != nil {

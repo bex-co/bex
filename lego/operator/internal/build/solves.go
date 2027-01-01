@@ -175,8 +175,14 @@ const reportWaited = `{ printf '%s %s\n' ` + waitedLine + ` "$bex_waited" >> /de
 `
 
 // awaitImage opens the push's script: it says it runs, then pushes nothing
-// until the image is whole, and says nothing when BuildKit ended without it.
-var awaitImage = pushAlive + awaitBuildkit + `bex_await ` + imageReadyFile + ` || exit ` + strconv.Itoa(exitImageNotBuilt) + "\n"
+// until the image is whole. When BuildKit ended without it, the push runs
+// report, shell text of its own line, and ends without a word in the log.
+func awaitImage(report string) string {
+	return pushAlive + awaitBuildkit + `bex_await ` + imageReadyFile + ` || {
+` + report + `exit ` + strconv.Itoa(exitImageNotBuilt) + `
+}
+`
+}
 
 // awaitCache opens the registry backend's cache-save script: it stores
 // nothing until the solves after the image are done, and nothing at all when

@@ -736,7 +736,7 @@ const skopeoQuiet = `bex_skopeo() {
 // Render's upload lines and verdict are in its runtime forms (w32/m576); bex's
 // own failure line is plain. A push keeps its own exit, which the Job retries,
 // but after a build that waited for a registry (ExitWaited).
-var nativePushNarration = skopeoQuiet + awaitImage + `bex_now() { ` + monotonicNowCommand + `; }
+var nativePushNarration = skopeoQuiet + awaitImage(reportRegistryWait) + `bex_now() { ` + monotonicNowCommand + `; }
 bex_started=$(cat ` + uploadStartedFile + ` 2>/dev/null)
 bex_stamped=
 if LC_ALL=C awk -v s="$bex_started" 'BEGIN { exit !(s ~ /^[0-9]+(\.[0-9]+)?$/) }'; then
@@ -764,7 +764,7 @@ bex_summary=$(LC_ALL=C awk -v start="$bex_started" -v end="$(bex_now)" -v comp="
     printf "Uploaded in %.1fs\n", total
   }
 }')
-` + reportWaited + shellLine(renderlog.BuildRuntime, "$bex_summary") + `
+` + reportRegistryWait + reportWaited + shellLine(renderlog.BuildRuntime, "$bex_summary") + `
 ` + shellLine(renderlog.BuildRuntimeSuccess, "Build successful \U0001F389")
 
 // dockerfilePush is a Dockerfile build's push phase in Render's two lines
@@ -776,7 +776,7 @@ bex_summary=$(LC_ALL=C awk -v start="$bex_started" -v end="$(bex_now)" -v comp="
 // skopeo's per-blob transcript stays out, as a native push's does, and a
 // failed upload says so in product words (bex_skopeo) instead of claiming
 // success.
-var dockerfilePush = skopeoQuiet + awaitImage + `echo 'Pushing image to registry...'
+var dockerfilePush = skopeoQuiet + awaitImage("") + `echo 'Pushing image to registry...'
 bex_skopeo "$@" >/dev/null || { bex_failed=$?; echo '==> Uploading build failed' >&2; exit $bex_failed; }
 ` + reportWaited + `echo 'Upload succeeded'`
 
@@ -1722,6 +1722,9 @@ func failureDetail(o Options, pods []corev1.Pod) Observation {
 			at = t.FinishedAt.Time
 			detail = Observation{FailedStep: cmp.Or(buildStepNames[cs.Name], cs.Name)}
 			ran, said := phaseExit(t.Message)
+			if cs.Name == nativeResolveContainer {
+				_, said = cutRegistryWaited(said)
+			}
 			msg, failed := nativeCommandFailure(said)
 			detail.Tail = execution.FailureTail(buildkitFailureSummary(msg))
 			detail.ExitCode = failureExit(cs.Name, t, failed, ran)

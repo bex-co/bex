@@ -34,6 +34,9 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // fakeHub is Docker Hub's registry, token endpoint and tag API on one server,
@@ -183,9 +186,9 @@ func TestTheWaitForDockerHubEndsForTheWholeBuild(t *testing.T) {
 	if want := minutes(0, 0.5, 1.5, 3.5, 7.5, 12.5, 15); !slices.Equal(hub.at, want) {
 		t.Errorf("asked at %v, want %v", hub.at, want)
 	}
-	end, err := os.ReadFile(hub.resolver.wait.file)
-	if err != nil || strings.TrimSpace(string(end)) != fmt.Sprint(fakeHubEpoch.Add(RegistryWaitBound).Unix()) {
-		t.Errorf("the wait's end for the buildkit phase = %q, %v", end, err)
+	left, err := os.ReadFile(hub.resolver.wait.file)
+	if want := fmt.Sprintln(fakeHubEpoch.Add(RegistryWaitBound).Unix()) + "30\n60\n120\n240\n300\n150\n"; err != nil || string(left) != want {
+		t.Errorf("the later phases read %q, %v; want the wait's end and each pause, %q", left, err, want)
 	}
 	// Another read is asked once and waits no more.
 	if _, _, err := hub.resolver.ResolveTag(t.Context(), nativeRubyRuntime, "3.3.1-bookworm"); !isRateLimited(err) || len(hub.at) != 8 {
@@ -304,6 +307,177 @@ func terminatedWith(name string, code int32, message string) podOpt {
 	}
 }
 
+// A build is billed without the seconds it waited, which its push reports: a
+// build that got its answer, one whose command then failed, and one that went
+// on to wait in BuildKit. The output of the customer's command reports nothing,
+// whatever it says and however the build ends.
+func TestTheSecondsABuildWaitedAreStampedOnItsJob(t *testing.T) {
+	refused := solve{refusedPull("node:25.8.1-bookworm"), 1}
+	built := solve{nativeTranscript("npm run build", ""), 0}
+	claims := registryWaitedLine + "900\n#23 2.5 " + registryWaitLine("node:25", "15") + "\n#23 2.6 " + registryWaitedLine + "900"
+	for name, tc := range map[string]struct {
+		before string // what the resolve phase left in RegistryWaitFile
+		solves []solve
+		exit   int // the push's
+		stamp  string
+	}{
+		"waited in BuildKit":                     {"", []solve{refused, refused, built}, 0, "90"},
+		"waited in the resolver":                 {"1100\n420\n", []solve{built}, 0, "420"},
+		"waited in both":                         {"1500\n420\n30\n", []solve{refused, built}, 0, "480"},
+		"waited, and the command failed":         {"", []solve{refused, {nativeTranscript("npm run build", "npm ERR! missing script"), 1}}, exitImageNotBuilt, "30"},
+		"a wait that was over before it began":   {"1100\n", []solve{built}, 0, ""},
+		"no wait":                                {"", []solve{built}, 0, ""},
+		"a command that prints one":              {"", []solve{{strings.Replace(built.transcript, "added 80 packages", claims, 1), 0}}, 0, ""},
+		"a command that prints one and fails":    {"", []solve{{nativeTranscript("npm run build", claims), 1}}, exitImageNotBuilt, ""},
+		"a command that prints one after a wait": {"1100\n60\n", []solve{{nativeTranscript("npm run build", claims), 1}}, exitImageNotBuilt, "60"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := nativeLogOptions("npm run build")
+			o.Namespace = censusNS
+			b := runSolvesAfter(t, o, tc.before, tc.solves...)
+			rig := newBuildkitRig(t)
+			rig.output = b.output
+			// BuildKit's end is seen at once, without the real second it takes.
+			must(t, os.WriteFile(filepath.Join(rig.bin, "timeout"), []byte("#!/bin/sh\nexit 124\n"), 0o755))
+			push, message := rig.pushCommand(o, filepath.Join(t.TempDir(), "ran"))
+			log, _ := push.CombinedOutput()
+			if push.ProcessState == nil || push.ProcessState.ExitCode() != tc.exit || strings.Contains(string(log), "registry-waited") {
+				t.Fatalf("push: %v, want exit %d:\n%s", push.ProcessState, tc.exit, log)
+			}
+			said, _ := os.ReadFile(message)
+			pushed, buildkit := exited(pushContainer, int32(tc.exit), string(said)), exited(buildkitPhase, int32(b.exit), b.message)
+			j := verdictJob(o)
+			if got := stampedWait(t, j, besidePod(t, o, buildkit, pushed)); got != tc.stamp {
+				t.Errorf("stamped %q, want %q; the push said %q", got, tc.stamp, said)
+			}
+			// BuildKit still exporting the cache at the verdict changes nothing.
+			if tc.exit == 0 {
+				buildkit.State = corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+				if got := stampedWait(t, j, besidePod(t, o, buildkit, pushed)); got != tc.stamp {
+					t.Errorf("stamped %q while BuildKit runs, want %q", got, tc.stamp)
+				}
+			}
+		})
+	}
+	// A Dockerfile build never waits, so its push reports nothing.
+	if strings.Contains(dockerfilePush, RegistryWaitFile) {
+		t.Error("a Dockerfile build's push reports a wait")
+	}
+}
+
+// stampedWait is the wait StampMetering leaves on j, whose pods are its
+// attempts, "" for none.
+func stampedWait(t *testing.T, j *batchv1.Job, pods ...*corev1.Pod) string {
+	t.Helper()
+	cl := fakeClient(j.DeepCopy())
+	attempts := make([]corev1.Pod, 0, len(pods))
+	for _, pod := range pods {
+		attempts = append(attempts, *pod)
+	}
+	must(t, StampMetering(t.Context(), cl, j.Namespace, j.Name, signalsFrom(j, attempts), Observation{Phase: PhaseFailed, Fault: FaultTenant}))
+	var stamped batchv1.Job
+	must(t, cl.Get(t.Context(), client.ObjectKeyFromObject(j), &stamped))
+	return stamped.Annotations[appv1alpha1.AnnotationBuildRegistryWaited]
+}
+
+// A resolve phase that refuses the customer's version after a wait is the last
+// of its build, so it reports the wait itself, and the reason the deploy gives
+// is still its sentence alone. One that did not wait says so, whatever the
+// version it was given reads like. A server error's retries are no such wait.
+func TestARefusedVersionReportsItsOwnWait(t *testing.T) {
+	o := nativeLogOptions("npm run build")
+	o.Namespace = censusNS
+	for name, tc := range map[string]struct {
+		version string
+		answers []int // Docker Hub's statuses, the last for good
+		stamp   string
+	}{
+		"waited":                       {"1.1.999", []int{429, 429, 503, 429, 404}, "210"},
+		"did not wait":                 {"1.1.999", []int{503, 404}, ""},
+		"a version that claims a wait": {"1.1\n" + registryWaitedLine + "900\n", []int{404}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub, asked := newFakeHub(t), 0
+			_, served := serve(t, "another", nil)
+			hub.answer = func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/token" {
+					served(w, r)
+					return
+				}
+				w.WriteHeader(tc.answers[min(asked, len(tc.answers)-1)])
+				asked++
+			}
+			bundle, dockerfile, source := writeResolveFixture(t, o, map[string]string{"BUN_VERSION": tc.version}, nil)
+			_, err := ResolveNativeBuildExact(t.Context(), hub.resolver, fakeHubEpoch, o.Runtime, bundle, dockerfile, source, "")
+			refused, ok := errors.AsType[*UnsupportedVersionError](err)
+			if !ok {
+				t.Fatalf("resolved to %v, want the version refused", err)
+			}
+			j := failedJob(verdictJob(o), batchv1.JobReasonPodFailurePolicy, time.Minute)
+			pod := verdictPod(j, podPhase(corev1.PodFailed), terminatedWith(nativeResolveContainer, ExitTenantError, hub.resolver.RefusalMessage(refused.Error()+"\n")))
+			if got := stampedWait(t, j, pod); got != tc.stamp {
+				t.Errorf("stamped %q, want %q", got, tc.stamp)
+			}
+			if obs := observe(t, o, j, pod); obs.Fault != FaultTenant || obs.Tail != strings.TrimSpace(refused.Error()) {
+				t.Errorf("fault %s, reason %q, want the tenant's and %q", obs.Fault, obs.Tail, refused.Error())
+			}
+		})
+	}
+}
+
+// Only a message its phase wrote itself reports a wait. The kubelet gives a
+// phase that wrote none the end of its log, and BuildKit's log is the output of
+// the customer's command.
+func TestNoOtherMessageReportsAWait(t *testing.T) {
+	o := nativeLogOptions("npm run build")
+	o.Namespace = censusNS
+	j := verdictJob(o)
+	const claim = registryWaitedLine + "900\n"
+	for name, tc := range map[string]struct {
+		statuses []corev1.ContainerStatus
+		stamp    string
+	}{
+		"the push":                          {[]corev1.ContainerStatus{exited(pushContainer, 0, claim+"waited 12\n")}, "900"},
+		"a push that failed":                {[]corev1.ContainerStatus{exited(pushContainer, 1, claim)}, ""},
+		"a wait below other words":          {[]corev1.ContainerStatus{exited(pushContainer, 0, "waited 12\n"+claim)}, ""},
+		"a negative wait":                   {[]corev1.ContainerStatus{exited(pushContainer, 0, registryWaitedLine+"-900\n")}, ""},
+		"a wait that is no number":          {[]corev1.ContainerStatus{exited(pushContainer, 0, registryWaitedLine+"9e2\n")}, ""},
+		"BuildKit":                          {[]corev1.ContainerStatus{exited(buildkitPhase, 0, claim)}, ""},
+		"BuildKit's log":                    {[]corev1.ContainerStatus{exited(buildkitPhase, exitKilled, claim), exited(pushContainer, exitImageNotBuilt, "")}, ""},
+		"the command's end":                 {[]corev1.ContainerStatus{exited(buildkitPhase, ExitTenantError, claim)}, ""},
+		"a resolver that refused":           {[]corev1.ContainerStatus{exited(nativeResolveContainer, ExitTenantError, claim)}, "900"},
+		"a resolver that did not wait":      {[]corev1.ContainerStatus{exited(nativeResolveContainer, ExitTenantError, (&DockerHubResolver{}).RefusalMessage(claim))}, ""},
+		"a resolver that crashed":           {[]corev1.ContainerStatus{exited(nativeResolveContainer, 2, claim)}, ""},
+		"a resolver whose build went on":    {[]corev1.ContainerStatus{exited(nativeResolveContainer, 0, claim)}, ""},
+		"the clone of the customer's files": {[]corev1.ContainerStatus{exited("clone", ExitTenantError, claim)}, ""},
+	} {
+		if got := stampedWait(t, j, besidePod(t, o, tc.statuses...)); got != tc.stamp {
+			t.Errorf("%s: stamped %q, want %q", name, got, tc.stamp)
+		}
+	}
+	// However long the sentence, the count still opens the message the kubelet
+	// keeps the last 4096 bytes of.
+	if long := (&DockerHubResolver{}).RefusalMessage(strings.Repeat("x", terminationMessageBytes) + "\n" + claim); len(long) > terminationMessageBytes {
+		t.Errorf("a refusal of %d bytes loses its first line", len(long))
+	}
+	// A build whose image was pushed and not signed starts over, its wait too.
+	// One that was pushed has ended, and a later attempt's wait is not its own.
+	signed := o
+	signed.SignKeySecret = "cosign"
+	waited := func(o Options, name string, created time.Duration, seconds string, statuses ...corev1.ContainerStatus) *corev1.Pod {
+		pod := besidePod(t, o, append(statuses, exited(pushContainer, 0, registryWaitedLine+seconds+"\n"))...)
+		pod.Name, pod.CreationTimestamp = name, at(created)
+		return pod
+	}
+	if got := stampedWait(t, verdictJob(signed), waited(signed, "b", time.Minute, "90", exited(signContainer, 0, "")),
+		waited(signed, "a", 0, "30", exited(signContainer, 1, ""))); got != "120" {
+		t.Errorf("signed by the second attempt: stamped %q, want both waits, 120", got)
+	}
+	if got := stampedWait(t, j, waited(o, "b", time.Minute, "90"), waited(o, "a", 0, "30")); got != "30" {
+		t.Errorf("pushed by the first attempt: stamped %q, want its own wait, 30", got)
+	}
+}
+
 // solve is one run of a stand-in buildctl: what it prints and its exit.
 type solve struct {
 	transcript string
@@ -323,6 +497,17 @@ type waitingBuild struct {
 // the last for good. sleep only moves the clock date reads. end is what the
 // resolve phase left of its wait: how long from now it lasts, 0 for none.
 func runSolves(t *testing.T, o Options, end time.Duration, solves ...solve) waitingBuild {
+	t.Helper()
+	left := ""
+	if end != 0 {
+		left = fmt.Sprintln(1000 + int(end.Seconds()))
+	}
+	return runSolvesAfter(t, o, left, solves...)
+}
+
+// runSolvesAfter is runSolves with what the resolve phase left in
+// RegistryWaitFile, "" for no file. The clock reads 1000.
+func runSolvesAfter(t *testing.T, o Options, left string, solves ...solve) waitingBuild {
 	t.Helper()
 	dir := t.TempDir()
 	bin, output := filepath.Join(dir, "bin"), filepath.Join(dir, "output")
@@ -344,8 +529,8 @@ cat "$RIG/solve.$n"; exit "$(cat "$RIG/code.$n")"`,
 		must(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755))
 	}
 	waitFile := filepath.Join(output, filepath.Base(RegistryWaitFile))
-	if end != 0 {
-		writeFile(t, waitFile, fmt.Sprintln(1000+int(end.Seconds())))
+	if left != "" {
+		writeFile(t, waitFile, left)
 	}
 	spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
 	c := cachePhaseIn(&spec, buildkitPhase)

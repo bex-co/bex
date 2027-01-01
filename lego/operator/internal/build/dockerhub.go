@@ -159,7 +159,8 @@ func NewDockerHubResolver() *DockerHubResolver {
 }
 
 // WaitAsOneBuild has the resolver say in log when its wait for Docker Hub
-// begins, and leave in file when it ends, for the build's later phases.
+// begins, and leave in file when it ends and each pause of it, for the build's
+// later phases (RegistryWaitFile).
 func (d *DockerHubResolver) WaitAsOneBuild(file string, log io.Writer) {
 	d.wait.file, d.wait.say = file, log
 }

@@ -187,6 +187,56 @@ func TestBuildSecondsEndsAtTheImagePush(t *testing.T) {
 	}
 }
 
+// w8-routine/612: the minutes a native build waited for Docker Hub's rate limit
+// are the platform's, as the wait for a build node is, whether the build then
+// succeeded or failed on the tenant's code. The stamp takes off no more than a
+// build may wait and never more than the build ran, and one that cannot be read
+// takes off nothing.
+func TestBuildSecondsLeavesOutTheWaitForDockerHub(t *testing.T) {
+	const ran = 20 * 60
+	for name, tc := range map[string]struct {
+		stamp  string
+		failed bool
+		fault  string
+		want   int64
+	}{
+		"no wait":                             {"", false, "", ran},
+		"waited, then succeeded":              {"420", false, "", ran - 420},
+		"waited, then failed on their code":   {"420", true, appv1alpha1.BuildFaultTenant, ran - 420},
+		"waited, and the platform failed":     {"420", true, appv1alpha1.BuildFaultInfra, 0},
+		"waited as long as a build may":       {"900", false, "", ran - 900},
+		"more than a build may wait":          {"1199", false, "", ran - 900},
+		"far more, on a failed build":         {"86400", true, appv1alpha1.BuildFaultTenant, ran - 900},
+		"negative":                            {"-420", false, "", ran},
+		"not a number":                        {"7m", false, "", ran},
+		"not whole seconds":                   {"420.5", false, "", ran},
+		"a number no wait could ever come to": {"99999999999999999999", false, "", ran},
+	} {
+		job := meterJob("bld-web", "bex-build", buildLabels("gen-1"), 0, 25, tc.failed)
+		job.Annotations = map[string]string{appv1alpha1.AnnotationBuildPlacedAt: meterTime(5).UTC().Format(time.RFC3339)}
+		if !tc.failed {
+			// Pushed at 9:25, and its cache-save ran on for three minutes.
+			job.Annotations[appv1alpha1.AnnotationBuildEndedAt] = meterTime(25).UTC().Format(time.RFC3339)
+			job.Status.CompletionTime = meterTime(28)
+		}
+		if tc.stamp != "" {
+			job.Annotations[appv1alpha1.AnnotationBuildRegistryWaited] = tc.stamp
+		}
+		if tc.fault != "" {
+			job.Annotations[appv1alpha1.AnnotationBuildFault] = tc.fault
+		}
+		// Another build of the hour, shorter than the wait it is stamped with:
+		// it bills nothing, and takes nothing off this one.
+		short := meterJob("bld-short", "bex-build", buildLabels("gen-2"), 40, 44, false)
+		short.Annotations = map[string]string{appv1alpha1.AnnotationBuildRegistryWaited: "900"}
+
+		secs, ok := meterService(t, job, short).queryBuildSeconds(context.Background(), "web", "tea-a", meterWindow, meterWindow.Add(time.Hour), nil)
+		if !ok || secs != tc.want {
+			t.Errorf("%s: build_seconds = %d (%v), want %d", name, secs, ok, tc.want)
+		}
+	}
+}
+
 func TestBuildSecondsCountsPreDeployRunsInTheAppsNamespace(t *testing.T) {
 	predeploy := func(name, revision string, startMin, endMin int, failed bool) *batchv1.Job {
 		return meterJob(name, "tea-a", map[string]string{

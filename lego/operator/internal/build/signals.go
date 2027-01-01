@@ -89,6 +89,10 @@ type Signals struct {
 	// PlacedAt is that first placement: when the build's own work could start,
 	// so the start of what the tenant is metered for (StampMetering).
 	PlacedAt metav1.Time
+	// RegistryWaitSeconds is how long the build's attempts, up to the one that
+	// pushed its image, waited for Docker Hub's rate limit (registrywait.go):
+	// the platform's time, which the tenant is not metered for (StampMetering).
+	RegistryWaitSeconds int64
 	// PushSeconds is the skopeo push phase's own duration on the final
 	// attempt, and PushFailed whether it exited non-zero. The push phase is the
 	// one part of a build the platform owns end to end (docs/ADR060 D4), so its
@@ -250,7 +254,8 @@ func ReadSignals(ctx context.Context, cl client.Client, namespace, jobName strin
 // meter needs and cannot see once the pods are reaped (w6/m307, docs/ADR023):
 // when the build's pod was first placed; for a succeeded build, when it ended,
 // its image push and not the Job's end after cache-save (obs.FinishedAt,
-// w33/012); for a failed build, its fault. A zero time or an empty fault
+// w33/012); for a failed build, its fault; and how long it waited for Docker
+// Hub's rate limit (w8-routine/612). A zero time or wait or an empty fault
 // leaves that annotation off. A phase after the image still running gets the
 // Job marked for PendingAfterImage.
 func StampMetering(ctx context.Context, cl client.Client, namespace, jobName string, sig Signals, obs Observation) error {
@@ -263,6 +268,9 @@ func StampMetering(ctx context.Context, cl client.Client, namespace, jobName str
 	}
 	if obs.Fault != FaultNone {
 		annotations[appv1alpha1.AnnotationBuildFault] = string(obs.Fault)
+	}
+	if sig.RegistryWaitSeconds > 0 {
+		annotations[appv1alpha1.AnnotationBuildRegistryWaited] = strconv.FormatInt(sig.RegistryWaitSeconds, 10)
 	}
 	meta := map[string]any{}
 	if len(annotations) > 0 {
@@ -366,6 +374,14 @@ func signalsFrom(job *batchv1.Job, pods []corev1.Pod) Signals {
 			sig.QueueSeconds = max(at.Sub(job.CreationTimestamp.Time).Seconds(), 0)
 			sig.QueueMeasured = true
 			sig.PlacedAt = at
+			break
+		}
+	}
+	// The tenant is metered to the first image push that succeeded
+	// (imagePushedAt), so an attempt after it waited outside the metered time.
+	for _, pod := range attempts {
+		sig.RegistryWaitSeconds += registryWaitedSeconds(pod)
+		if PushedImage(pod) {
 			break
 		}
 	}

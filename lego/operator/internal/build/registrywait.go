@@ -27,7 +27,11 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/registry"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // A native build waits out Docker Hub's rate limit (docs/ADR060 D2,
@@ -44,13 +48,75 @@ import (
 // that would earn a retry ends the Job instead (ExitWaited). Two attempts start
 // over all the same, their wait too: one on a node that was drained, and one
 // whose image could not be signed, as cosign's exit is its own.
+//
+// The seconds waited are the platform's, so the workspace is not billed for
+// them (docs/ADR023, w8-routine/612). Each phase that pauses adds the pause to
+// RegistryWaitFile, and the push reports their sum (reportRegistryWait), not
+// the buildkit phase: that one may still be exporting the cache when the build
+// is metered at its push, and its message on a failure is the tail of an
+// output the customer's command writes to. The push runs no customer code, and
+// no step of a build mounts the volume the file is on. A resolve phase that
+// refuses the customer's version ends the build before the push, and reports
+// for itself (RefusalMessage).
 const (
 	// RegistryWaitBound is how long a build waits in all.
-	RegistryWaitBound = 15 * time.Minute
-	// RegistryWaitFile holds the wait's end in epoch seconds, written at the
-	// first refusal. Its presence says the attempt waited.
+	RegistryWaitBound = appv1alpha1.BuildRegistryWaitBound
+	// RegistryWaitFile holds the wait's end in epoch seconds on its first
+	// line, written at the first refusal, and under it the whole seconds of
+	// each pause that is over. Its presence says the attempt waited.
 	RegistryWaitFile = outputMount + "/bex-registry-wait"
+	// registryWaitedLine heads the termination message in which a phase
+	// reports the whole seconds the attempt waited (cutRegistryWaited).
+	registryWaitedLine = "registry-waited "
 )
+
+// reportRegistryWait has the push open its termination message with the
+// pauses RegistryWaitFile counts. A build that did not wait leaves no line.
+const reportRegistryWait = `{ awk 'NR > 1 { s += $1 } END { if (s > 0) print "` + registryWaitedLine + `" s }' ` + RegistryWaitFile + ` >> /dev/termination-log; } 2>/dev/null || :
+`
+
+// RefusalMessage is the termination message of a resolve phase that refused
+// the customer's version, with what it said. It opens with the seconds the
+// phase waited even when there were none, so that nothing the customer wrote
+// can stand where the operator reads them. What it said is cut to what a
+// deploy's reason shows, as the kubelet keeps only the end of a long message.
+func (d *DockerHubResolver) RefusalMessage(said string) string {
+	return registryWaitedLine + strconv.FormatInt(d.wait.waited, 10) + "\n" + execution.FailureTail(said)
+}
+
+// cutRegistryWaited splits a termination message into the seconds its first
+// line reports (registryWaitedLine) and what follows. A message that does not
+// open with such a line is returned whole.
+func cutRegistryWaited(message string) (seconds int64, rest string) {
+	line, rest, _ := strings.Cut(message, "\n")
+	digits, ok := strings.CutPrefix(line, registryWaitedLine)
+	seconds, err := strconv.ParseInt(digits, 10, 64)
+	if !ok || err != nil || seconds < 0 {
+		return 0, message
+	}
+	return seconds, rest
+}
+
+// registryWaitedSeconds is how long pod's attempt waited, as the one phase
+// that knows it reported: its push, or a resolve phase that refused the
+// customer's version. Only an exit on which the message is that phase's own
+// counts. On any other it may be the end of the phase's log, which the kubelet
+// puts there for a phase that failed without one; the log of a push that got
+// no image is empty.
+func registryWaitedSeconds(pod *corev1.Pod) (seconds int64) {
+	for _, cs := range containerStatuses(pod) {
+		t := cs.State.Terminated
+		if t == nil {
+			continue
+		}
+		pushed := cs.Name == pushContainer && (t.ExitCode == 0 || t.ExitCode == exitImageNotBuilt)
+		refused := cs.Name == nativeResolveContainer && t.ExitCode == ExitTenantError
+		if pushed || refused {
+			seconds, _ = cutRegistryWaited(t.Message)
+		}
+	}
+	return seconds
+}
 
 // registryWaitLine is the build log's line when a phase's wait begins, in the
 // words of an image deploy's stall message (imageRegistryRateLimitedMessage):
@@ -107,6 +173,7 @@ type registryWait struct {
 
 	end      time.Time
 	refusals int
+	waited   int64 // whole seconds of the pauses that are over
 }
 
 // read calls ask until it answers. A rate limit is waited out; a server error
@@ -120,7 +187,8 @@ func (w *registryWait) read(ctx context.Context, what string, ask func() error) 
 			return err
 		}
 		pause := time.Duration(failures) * registryReadPause
-		if transient.Status == http.StatusTooManyRequests {
+		limited := transient.Status == http.StatusTooManyRequests
+		if limited {
 			if pause = w.refused(what, transient.RetryAfter); pause <= 0 {
 				return &RateLimitedError{What: what, err: err}
 			}
@@ -129,6 +197,9 @@ func (w *registryWait) read(ctx context.Context, what string, ask func() error) 
 		}
 		if err := w.pause(ctx, pause); err != nil {
 			return err
+		}
+		if limited {
+			w.count(pause)
 		}
 	}
 }
@@ -161,6 +232,17 @@ func (w *registryWait) refused(what string, retryAfter time.Duration) time.Durat
 	}
 	w.refusals++
 	return min(max(registry.RetryDelay(w.refusals), retryAfter), w.end.Sub(now()))
+}
+
+// count adds a pause that is over to the build's wait, for its push to report.
+func (w *registryWait) count(pause time.Duration) {
+	seconds := int64(pause / time.Second)
+	w.waited += seconds
+	// Best effort: a pause that is not written down is billed.
+	if f, err := os.OpenFile(w.file, os.O_APPEND|os.O_WRONLY, 0); err == nil {
+		_, _ = fmt.Fprintln(f, seconds)
+		_ = f.Close()
+	}
 }
 
 func (w *registryWait) pause(ctx context.Context, d time.Duration) error {
@@ -209,6 +291,7 @@ bex_wait() {
   [ "$bex_pause" -le ` + strconv.Itoa(int(registry.RetryMost.Seconds())) + ` ] || bex_pause=` + strconv.Itoa(int(registry.RetryMost.Seconds())) + `
   [ "$bex_pause" -le $(( bex_end - bex_now )) ] || bex_pause=$(( bex_end - bex_now ))
   sleep "$bex_pause"
+  { echo "$bex_pause" >> ` + RegistryWaitFile + `; } 2>/dev/null || :
 }
 while :; do
   rm -f ` + refusedSolveFile + `*

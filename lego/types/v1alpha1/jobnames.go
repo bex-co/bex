@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	"strconv"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -106,11 +107,20 @@ const (
 	// from BuildJobFault, e.g. a toolchain bex supplies that failed to arrive
 	// is the platform's failure whatever the build step exited with.
 	AnnotationBuildFault = "app.bex.co/build-fault"
+	// AnnotationBuildRegistryWaited is the whole seconds a native build slept
+	// because Docker Hub rate-limited bex (w8-routine/612): the platform's
+	// time, as the wait for a build node is. At most BuildRegistryWaitBound of
+	// it is left out of the meter. A build that did not wait has none.
+	AnnotationBuildRegistryWaited = "app.bex.co/build-registry-waited"
 
 	BuildFaultTenant  = "tenant"
 	BuildFaultInfra   = "infra"
 	BuildFaultTimeout = "timeout"
 )
+
+// BuildRegistryWaitBound is how long a native build waits in all for a
+// registry that rate-limits bex (docs/ADR060 D2).
+const BuildRegistryWaitBound = 15 * time.Minute
 
 // BuildJobFault reads a failed build Job's fault off its Failed condition's
 // reason, which Kubernetes writes: the build's pod failure policy fails the

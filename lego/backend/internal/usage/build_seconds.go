@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"log"
+	"strconv"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -36,9 +37,10 @@ import (
 // docs/ADR023): the build, Dockerfile or buildpack, and the pre-deploy command,
 // whether it succeeded or failed, from when its pod was placed to when the
 // build ended, which for a succeeded build is its image push and not the
-// cache-save after it (w33/012). Two exceptions, both the platform's own time:
-// a build that failed for a platform reason, and a platform-opened release
-// (w1/m184). A run is metered in the hour its Job or kpack Build ended.
+// cache-save after it (w33/012). Three exceptions, all the platform's own time:
+// a build that failed for a platform reason, a platform-opened release
+// (w1/m184), and the minutes a native build waited for Docker Hub's rate limit
+// (w8-routine/612). A run is metered in the hour its Job or kpack Build ended.
 
 var kpackBuildListGVK = appv1alpha1.KpackGroupVersion.WithKind("BuildList")
 
@@ -89,7 +91,8 @@ func (s *Service) queryBuildSeconds(ctx context.Context, crName, appNs string, w
 
 // jobBilledSeconds is what a Job that finished in [window, end) bills: from
 // its pod's first placement (the operator's app.bex.co/build-placed-at, else
-// the Job's own startTime) to the build's end. A build that succeeded ended at
+// the Job's own startTime) to the build's end, without the seconds it waited
+// for Docker Hub (registryWaitSeconds). A build that succeeded ended at
 // its image push (app.bex.co/build-ended-at, w33/012): the cache-save beside
 // it can keep the Job running a minute or more, and is not a build command.
 // Any other run ends at the Job's completion or failure. A build that failed
@@ -112,13 +115,26 @@ func jobBilledSeconds(job *batchv1.Job, buildJob bool, window, end time.Time) in
 	// A stamped end is the operator's verdict that the build succeeded, so
 	// a cache-save that then failed the Job, or a retry after the push that
 	// spent its backoff, changes neither the fault nor the end.
+	ended := finished
 	if at, err := time.Parse(time.RFC3339, job.Annotations[appv1alpha1.AnnotationBuildEndedAt]); err == nil && at.After(started) && !at.After(finished) {
-		return runSeconds(started, at)
-	}
-	if buildJob && cmp.Or(job.Annotations[appv1alpha1.AnnotationBuildFault], appv1alpha1.BuildJobFault(failureReason)) == appv1alpha1.BuildFaultInfra {
+		ended = at
+	} else if buildJob && cmp.Or(job.Annotations[appv1alpha1.AnnotationBuildFault], appv1alpha1.BuildJobFault(failureReason)) == appv1alpha1.BuildFaultInfra {
 		return 0
 	}
-	return runSeconds(started, finished)
+	return max(runSeconds(started, ended)-registryWaitSeconds(job), 0)
+}
+
+// registryWaitSeconds is how long a build Job waited for a registry that
+// rate-limited bex, by the operator's stamp
+// (app.bex.co/build-registry-waited). It is 0 without a stamp or with one that
+// is not a whole number of seconds, and never more than a build may wait,
+// whatever the stamp says.
+func registryWaitSeconds(job *batchv1.Job) int64 {
+	waited, err := strconv.ParseInt(job.Annotations[appv1alpha1.AnnotationBuildRegistryWaited], 10, 64)
+	if err != nil || waited < 0 {
+		return 0
+	}
+	return min(waited, int64(appv1alpha1.BuildRegistryWaitBound/time.Second))
 }
 
 // jobEnd is when a Job finished and, for a failed one, why. Kubernetes sets
