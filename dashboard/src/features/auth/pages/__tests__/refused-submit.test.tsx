@@ -52,8 +52,9 @@ const GITHUB = {
 function kratos(form: unknown, refusal: unknown) {
   vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
     if (init?.method !== "POST") return Response.json(form);
-    // An answer takes longer than drawing the form as submitted.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // No answer comes before the form is drawn as submitted. After a fixed
+    // wait one did on a busy machine, and the focus stayed on the button.
+    await vi.waitUntil(() => document.querySelector("form[aria-busy]"));
     return Response.json(refusal, { status: 400 });
   });
 }

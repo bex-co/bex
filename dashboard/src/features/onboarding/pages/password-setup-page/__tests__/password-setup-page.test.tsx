@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -158,7 +158,8 @@ describe("the password step (ADR075 D8)", () => {
       await submit();
       const alert = await screen.findByRole("alert");
       expect(field).toHaveAccessibleDescription(alert.textContent!);
-      expect(field).toHaveFocus();
+      // The focus moves in an effect, which can run after the alert is there.
+      await waitFor(() => expect(field).toHaveFocus());
       await userEvent.keyboard("another");
       expect(field).toHaveValue("another");
     },
