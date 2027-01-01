@@ -1,6 +1,6 @@
 # w4 · m714 — Managed Postgres, Key Value and registry image volumes are encrypted at rest, as Render's are
 
-**Worker:** worker4 **Goal:** every Postgres instance (primary, HA standby, read replica), every persistent Key Value instance and the registry that holds every service's OCI images keep their data on a LUKS-encrypted volume with its own passphrase, new ones from the start and existing ones after a migration, and ADR018 says so, as Render promises AES-256 at rest for all three. **Status:** todo (t001–t004, t007, t009 and t010 done, t005 and t006 abandoned; next t008: prove on production that the registry's encrypted volume locks and unlocks, then delete the old plain volume; then t011, see § 解阻记录 2026-12-31)
+**Worker:** worker4 **Goal:** every Postgres instance (primary, HA standby, read replica), every persistent Key Value instance and the registry that holds every service's OCI images keep their data on a LUKS-encrypted volume with its own passphrase, new ones from the start and existing ones after a migration, and ADR018 says so, as Render promises AES-256 at rest for all three. **Status:** done (t005 and t006 abandoned: no such volume was left after the 2026-12-18 rebuild)
 
 ## Tasks (in order)
 
@@ -13,10 +13,10 @@
 | [t005](done/t005.md) | Existing Postgres volumes move to the encrypted class, one switchover each (since w6/m729: the bounded Postgres class) — **ABANDONED** (2026-12-27: no such volume is left) | 1h30m | t002 |
 | [t006](done/t006.md) | Existing Key Value volumes move to the encrypted class — **ABANDONED** (2026-12-27: no such volume is left) | 1h | t003 |
 | [t007](done/t007.md) | ADR018, ADR009, ADR021 and ADR082 state encryption at rest — **DONE** | 30m | t002, t003, t004 |
-| [t008](t008.md) | Live: on production, every datastore and registry volume is encrypted | 40m | t004, t007 |
+| [t008](done/t008.md) | Live: on production, every datastore and registry volume is encrypted — **DONE** | 40m | t004, t007 |
 | [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
 | [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008, t009 |
-| [t011](t011.md) | Closeout | 10m | t010 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t010 |
 
 Total: **11 tasks, about 8h50m**.
 
@@ -24,15 +24,15 @@ Total: **11 tasks, about 8h50m**.
 
 - **New Postgres:** a new database's every PVC (the primary, an HA standby, each read-replica cluster, a restore-to-new or PITR recovery, and an instance CNPG adds later to replace one) is on an encrypted StorageClass, and its passphrase Secret exists before the instance pod mounts. The node shows a `crypt` mapping under the mount (`lsblk -o NAME,TYPE,MOUNTPOINT`).
 - **New Key Value:** a new paid instance's `data-<name>-0` PVC is on the encrypted class with its passphrase Secret. A grow still applies online (`allowVolumeExpansion`).
-- **Passphrases:** one random passphrase per volume, in the datastore's own namespace, as [ADR082](../../../docs/ADR082-persistent-disks.md) D3 does for service disks. The operator never rewrites one, and never deletes one while its PVC exists. A missing or empty key fails closed, as `ensureDiskPassphrase` does (`lego/operator/internal/controller/disk.go:366`).
+- **Passphrases:** one random passphrase per volume, in the datastore's own namespace, as [ADR082](../../../../docs/ADR082-persistent-disks.md) D3 does for service disks. The operator never rewrites one, and never deletes one while its PVC exists. A missing or empty key fails closed, as `ensureDiskPassphrase` does (`lego/operator/internal/controller/disk.go:366`).
 - **Registry:** the Zot PVC in `bex-registry` is on the encrypted class, every image that existed before the move still pulls, and a new build pushes and deploys.
 - **Existing volumes:** on production no Database or KeyValue PVC and no registry PVC is left on plain `hcloud-volumes`. Each Postgres moved with at most one CNPG switchover of downtime and no data loss. Each Key Value kept its keys.
 - **Local:** the CAPD mock and every `dev-N` still create Postgres and Key Value instances (the class there may alias `local-path`, which cannot encrypt). `scripts/gitops-validate.sh` pins production to the encrypted class.
-- **Docs:** [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md) and [ADR018 § Other datastores & storage](../../../docs/ADR018/other-datastores-storage.md) state AES-256 encryption at rest for Postgres (primary, replicas, backups), Key Value and OCI images, with Render's citations. The `hipaa-best-practices` row in [docs-pages.md](../../../docs/render-artifacts/docs-pages.md) no longer lists encryption at rest as a gap.
+- **Docs:** [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md) and [ADR018 § Other datastores & storage](../../../../docs/ADR018/other-datastores-storage.md) state AES-256 encryption at rest for Postgres (primary, replicas, backups), Key Value and OCI images, with Render's citations. The `hipaa-best-practices` row in [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md) no longer lists encryption at rest as a gap.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w4/747](../done/747.md) on 2026-11-28 by `/loopx w4`. That note came from w4/m688 t002, a full read of Render's hipaa-best-practices page on 2026-11-27.
+- **Source:** promoted from [w4/747](../747.md) on 2026-11-28 by `/loopx w4`. That note came from w4/m688 t002, a full read of Render's hipaa-best-practices page on 2026-11-27.
 - **Render (read 2026-11-28):**
   - [hipaa-best-practices](https://render.com/docs/hipaa-best-practices): "Render provides minimum AES-256 encryption at rest for database systems and OCI images", and "minimum AES-256 encryption for databases, backups, and secrets".
   - [postgresql-creating-connecting](https://render.com/docs/postgresql-creating-connecting): "Render Postgres databases are encrypted at rest using AES-256 data encryption. This encryption applies to both primary and replica instances, along with all backups."
@@ -43,8 +43,8 @@ Total: **11 tasks, about 8h50m**.
   - `deploy/gitops/base/disk-storageclass.yaml` says "Hetzner Cloud volumes are not encrypted by the provider" and gives LUKS only to service disks (`hcloud-volumes-luks`, `${pvc.name}-luks`); production disks use `hcloud-volumes-luks-bounded` (`lego/operator/config/prod/kustomization.yaml:131`).
   - The Zot chart values in `deploy/gitops/base/zot.yaml` set `persistence: true` and `pvc.storage: 100Gi` with no class, so the registry takes the cluster default, plain `hcloud-volumes`.
   - `scripts/dev-env/hcloud-volumes-storageclass.yaml` aliases `hcloud-volumes` onto `local-path` for dev-N, and `scripts/dev-env.test.sh:556` asserts both operator constants equal that alias.
-  - No ADR018 row states encryption at rest for Postgres, Key Value or images. [docs-pages.md](../../../docs/render-artifacts/docs-pages.md)'s `hipaa-best-practices` row lists it as the gap `w4/747`.
-- **Goal linkage:** Render parity (managed data and security), [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+  - No ADR018 row states encryption at rest for Postgres, Key Value or images. [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md)'s `hipaa-best-practices` row lists it as the gap `w4/747`.
+- **Goal linkage:** Render parity (managed data and security), [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a tenant's database rows, cached keys and built images rest on encrypted volumes in every workspace, as on Render, and a stolen or mis-recycled Hetzner volume yields ciphertext.
 - **Why now:** Render's security and HIPAA pages promise it, bex's service disks and backups already have it, and every new database created before this ships adds a volume the migration must move later.
 - **Render parity task omitted:** the change has no REST, GraphQL, MCP or dashboard surface. Render's API and dashboard show no encryption state either, so there is nothing to compare there. The parity record is t007's ADR018 rows.
@@ -53,7 +53,7 @@ Total: **11 tasks, about 8h50m**.
 
 - **CNPG's PVC names change.** CNPG names an instance's PVC `<cluster>-<serial>`, and the serial grows when it replaces an instance or adds a standby, so a class templated on `${pvc.name}-luks` needs a Secret for a name the operator cannot know at Cluster create. Two ways out, for t001 to pick and record: mint `<pvc>-luks` when a PVC labelled `cnpg.io/cluster` appears (the kubelet retries the mount until the Secret exists), or a datastore class whose node-publish secret name is `${pvc.annotations['<key>']}` (external-provisioner templates PVC annotations for node-publish secrets), set through the Cluster's `inheritedMetadata`. Either way one passphrase per volume, never shared across tenants.
 - **Existing Clusters.** The operator reapplies each Cluster's spec on every reconcile. Check whether CNPG accepts a changed `storage.storageClass` on an existing Cluster and applies it only to new PVCs, before flipping the class for all of them (t002).
-- **No maintenance scheduling.** Render's `/maintenance` runs are a recorded non-goal ([ADR018 gap backlog](../../../docs/ADR018/gap-backlog.md)), so t005 and t006 are platform operations: one database or instance at a time, bex's own fixture workspaces (`scripts/lib/first_party_workspaces.txt`) first.
+- **No maintenance scheduling.** Render's `/maintenance` runs are a recorded non-goal ([ADR018 gap backlog](../../../../docs/ADR018/gap-backlog.md)), so t005 and t006 are platform operations: one database or instance at a time, bex's own fixture workspaces (`scripts/lib/first_party_workspaces.txt`) first.
 - **Out of scope:** the platform's own volumes (`deploy/gitops/charts/bex-postgres`, `auth-dbs`, OpenBao, Loki). They are not tenant datastores; file them separately if wanted.
 
 ## Parked 2026-11-28 (`/loopx w4`)
@@ -67,7 +67,7 @@ Total: **11 tasks, about 8h50m**.
   - the Zot registry in `bex-registry`: a push freeze, a copy onto a new claim, a swap of its StatefulSet, and a restart that every kubelet pull depends on (t004). `zot.yaml` cannot name the class until that swap runs, because the StatefulSet's claim template is immutable and Argo would fail the sync.
 
   Each move ends by deleting or detaching a live customer volume, and the Key Value and registry moves need customer-facing downtime. Render's `/maintenance` scheduling is a recorded non-goal. No migration code is written yet. This worker could not count the affected volumes either: this checkout has no `.env`, so `scripts/ops/fetch-app-kubeconfig.sh` had no `HCLOUD_TOKEN`.
-- **Docs (t007, half done).** [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md) and [§ Other datastores & storage](../../../docs/ADR018/other-datastores-storage.md) each have an "Encryption at rest" row, ◐ on every surface. Each row cites Render and names the code that encrypts new volumes. ADR009 § Security floor, ADR021 § 5 and ADR082 D3 state the mechanism. The `hipaa-best-practices` row of [docs-pages.md](../../../docs/render-artifacts/docs-pages.md) names this milestone for what is left. t007 turns both rows ✅ once t004–t006 have moved the old volumes.
+- **Docs (t007, half done).** [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md) and [§ Other datastores & storage](../../../../docs/ADR018/other-datastores-storage.md) each have an "Encryption at rest" row, ◐ on every surface. Each row cites Render and names the code that encrypts new volumes. ADR009 § Security floor, ADR021 § 5 and ADR082 D3 state the mechanism. The `hipaa-best-practices` row of [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md) names this milestone for what is left. t007 turns both rows ✅ once t004–t006 have moved the old volumes.
 - **Shipped in `050aa6bdb2`.**
 - **Gate (the user, `/unblock w4`):** sign off on moving the volumes made before production carries this change, with the downtime each move costs, or have ADR018 record those volumes as a divergence. After that a worker builds t005 and t006, runs t004 and both of them on bex's own fixtures first, then on every other volume, then runs t007–t011.
   - Postgres: one CNPG switchover per database, a few seconds of writes refused and connections dropped.
@@ -80,7 +80,7 @@ Total: **11 tasks, about 8h50m**.
 
 - **Affected:** `w4/m714`, `w4/m714/t008` (step 1).
 - **Source:** verified evidence. Production runs pin `a55c5c8850e2` (`1fa5985cc2`, operator `sha256:3e342854ab28899701859edfa31b44e22eabe00c2df10fbdeacc09d6cf44dd9e`, `BEX_DATASTORE_STORAGE_CLASS=hcloud-volumes-luks`), and `git merge-base --is-ancestor 050aa6bdb2 a55c5c8850e2` holds. The pin gate cleared.
-- **t008 step 1 passed on production (`bex-canary`, disposable):** created a disposable HA Postgres with a read replica (`w4-m714-pg-luks` / `dpg-dc5r2tm2v89s739cbo3g`, `enableHighAvailability: true`, replica `w4-m714-pg-luks-r1`) and a disposable paid Key Value (`w4-m714-kv-luks` / `red-dc5r2tq15rps73a1f71g`, `starter`). All four PVCs bound on `hcloud-volumes-luks` (primary, HA standby, read replica, Key Value), each had its own distinct 32-byte `<pvc>-luks` Secret, and `cryptsetup status` on each pod's node confirmed an active `LUKS1` `aes-xts-plain64` `512 [bits]` device-mapper crypt volume backing each mount. Read/write verified across primary → standby + read replica and on Key Value. Both resources were deleted (`204`, then `404`), and all four PVCs, `<pvc>-luks` Secrets, and PVs were removed cleanly. Full evidence in [t008](t008.md).
+- **t008 step 1 passed on production (`bex-canary`, disposable):** created a disposable HA Postgres with a read replica (`w4-m714-pg-luks` / `dpg-dc5r2tm2v89s739cbo3g`, `enableHighAvailability: true`, replica `w4-m714-pg-luks-r1`) and a disposable paid Key Value (`w4-m714-kv-luks` / `red-dc5r2tq15rps73a1f71g`, `starter`). All four PVCs bound on `hcloud-volumes-luks` (primary, HA standby, read replica, Key Value), each had its own distinct 32-byte `<pvc>-luks` Secret, and `cryptsetup status` on each pod's node confirmed an active `LUKS1` `aes-xts-plain64` `512 [bits]` device-mapper crypt volume backing each mount. Read/write verified across primary → standby + read replica and on Key Value. Both resources were deleted (`204`, then `404`), and all four PVCs, `<pvc>-luks` Secrets, and PVs were removed cleanly. Full evidence in [t008](done/t008.md).
 - **Pre-pin plain `hcloud-volumes` inventory on production (counted 2026-11-29):**
   - **Postgres:** 5 PVCs (4 in `bex`, 1 in `tian-personal`; **0 in customer workspaces**).
   - **Key Value:** 3 PVCs (2 in `bex`, 1 in `bex-canary`; **0 in customer workspaces**).
@@ -91,7 +91,7 @@ Total: **11 tasks, about 8h50m**.
 ## Bounded Postgres class (w6/m729, 2026-11-30)
 
 - **Affected:** `w4/m714/t005`; the gate above is unchanged.
-- **Change:** [w6/m729](../../w6/done/m729/README.md) puts new Postgres Clusters on the disks' bounded LUKS class `hcloud-volumes-luks-bounded` (`BEX_POSTGRES_STORAGE_CLASS`), so a 1 GB or 5 GB database's filesystem is its size, as on Render. A Cluster made before keeps its whole-volume class for every new instance (`clusterStorageClass`).
+- **Change:** [w6/m729](../../../w6/done/m729/README.md) puts new Postgres Clusters on the disks' bounded LUKS class `hcloud-volumes-luks-bounded` (`BEX_POSTGRES_STORAGE_CLASS`), so a 1 GB or 5 GB database's filesystem is its size, as on Render. A Cluster made before keeps its whole-volume class for every new instance (`clusterStorageClass`).
 - **For t005:** its switchover moves each pre-pin Postgres volume onto the bounded class, so one switchover covers encryption and size and no second migration is planned. "Pre-pin" now also covers the whole-volume `hcloud-volumes-luks` claims made before m729's pin. A database whose data exceeds its size needs a storage increase before it can move. t005's objective, steps and acceptance say so.
 
 ## 复核记录 2026-12-27（复核证据，`/unblock w4`）
@@ -125,7 +125,7 @@ Total: **11 tasks, about 8h50m**.
   - No copy pod is running, so nothing ties Zot to a node.
   - `zot.yaml` names the class since `cbf91e73dc`. Argo CD took it at 04:23Z: the `zot` Application is `Synced`, and the StatefulSet (generation 4) and its pod are as they were.
 - **Measured:** the first copy 974 s for 60.9 GB at 60 MiB/s, online. The pause's parts add up to about a minute, inside the "few minutes" the user accepted.
-- **Next worker, between 13:00 and 14:00 UTC only:** [runbook](../../../docs/runbooks/registry-volume-encryption.md) step 4 (copy pod, one more online `rsync`, every go/no-go check, the cutover), then step 5. Resumed outside that hour, or with the checks still failing at 14:00 UTC: do not cut over; park again with the next day's `date gate: …T13:00Z`. If the pause passes five minutes, roll back and give the user the measurement, as the 2026-12-27 record asks.
+- **Next worker, between 13:00 and 14:00 UTC only:** [runbook](../../../../docs/runbooks/registry-volume-encryption.md) step 4 (copy pod, one more online `rsync`, every go/no-go check, the cutover), then step 5. Resumed outside that hour, or with the checks still failing at 14:00 UTC: do not cut over; park again with the next day's `date gate: …T13:00Z`. If the pause passes five minutes, roll back and give the user the measurement, as the 2026-12-27 record asks.
 - **The old volume** stays until every other check of t008 has passed; t008 step 3 is its delete. Nothing else is deleted.
 - **Then:** the image half of t007 (ADR018 § Other datastores & storage to ✅, docs-pages), drop `/spec/volumeClaimTemplates/0/spec/storageClassName` from `zot.yaml`'s `ignoreDifferences` once the StatefulSet is recreated, and t008–t011. For t010, `scripts/ops/volume-secrets.test.sh` already covers a passphrase rewritten, replaced or minted twice, and `scripts/gitops-checks/datastore-luks-class-contract.sh` the class and the Secret's name drifting (each refused when mutated).
 
@@ -154,3 +154,8 @@ Total: **11 tasks, about 8h50m**.
 - **核查（2026-12-31，只读，`465edab843`）：** `zot-0` 自 2026-12-29T13:23:40Z 起运行，0 次重启；迁移后的日志有 2237 个 2xx、20 个 4xx，没有 error。这只说明读写正常，**还没有证明**这个卷关闭后能用保存的口令重新打开。
 - **剩余 gate：** 无。
 - **worker 下一步：** t008 第 3 步，然后 t011。
+
+## Done 2027-01-01 (`/loopx w4`)
+
+- **The registry's encrypted volume locks and unlocks on production,** and the old plain one is deleted: [t008](done/t008.md) has the four checks and the delete. Zot was down for 33 seconds, from 13:07:09 UTC.
+- **ADR018's** "Encryption at rest (Key Value data, OCI images)" row is ✅, and the runbook's step 6 says how to prove the volume before the delete.

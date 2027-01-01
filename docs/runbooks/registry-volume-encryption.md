@@ -1,6 +1,6 @@
 # Runbook: move the registry's images onto an encrypted volume
 
-**Status:** written 2026-12-28 for [w4/m714/t004](../../.pm/w4/README.md). Steps 1–5 have run on production, the cutover on 2026-12-29 at 13:23 UTC with Zot down for 31 seconds. Step 6 has not: the old volume waits for the owner's agreement.
+**Status:** written 2026-12-28 for [w4/m714/t004](../../.pm/w4/README.md). Every step has run on production: the cutover on 2026-12-29 at 13:23 UTC, with Zot down for 31 seconds, and step 6 on 2027-01-01.
 
 A registry installed today starts encrypted: `deploy/gitops/base/zot.yaml` names the LUKS class, and the deploy mints the passphrase first ([ADR130 D6](../ADR130-registry-storage-ownership-and-capacity.md)). This runbook is for a registry whose claim `zot-pvc-zot-0` is still on a plain class. A claim's class is immutable and the CSI driver encrypts only a new volume, so the images are copied onto a new one, and the claim is made again on it under the same name.
 
@@ -222,7 +222,14 @@ kubectl -n bex-registry get statefulset zot -o jsonpath='{.spec.volumeClaimTempl
 
 ## 6. Delete the old volume
 
-Only after step 5 holds, and only with the owner's agreement: it is the one copy of the images as they were before the move. Set its policy back to `Delete` and delete the PersistentVolume; the driver then deletes the Hetzner volume.
+Only after step 5 holds, and only with the owner's agreement: it is the one copy of the images as they were before the move, and there is no way back after it.
+
+1. Show that the stored passphrase opens the new volume: `cryptsetup open --test-passphrase` on its raw device in the `hcloud-csi-node` pod, with the Secret's value on stdin and never on a command line or in a file, exits 0. A wrong passphrase exits 2.
+2. Show that the volume opens again after it was closed: in the quiet hour and with [§ 4](#4-cut-over-in-the-quiet-hour)'s checks clear, record every tag's digest and delete the pod `zot-0` once. The `hcloud-csi-node` log has `closing LUKS device` and then `opening LUKS device` for the volume. Every tag must resolve to the digest it had, and a pull and a push must work.
+3. Show that nothing uses the old volume: no claim names it, no VolumeAttachment does, Hetzner lists it with no server, and Zot's claim names the other one.
+4. Set its policy back to `Delete`. The driver then deletes the Hetzner volume, and the PersistentVolume with it.
+
+On production, on 2027-01-01, the restart had Zot down for 33 s, and the volume was gone at Hetzner within 10 s of the policy change.
 
 ## Roll back
 

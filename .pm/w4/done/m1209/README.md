@@ -41,7 +41,7 @@ Total: **9 tasks, ~5h15m**, plus two waits for a production deploy (t004 and t00
 
 ## Limits on when production may change
 
-- **No hour is closed any more.** 13:00–14:00 UTC was, for the registry's cutover, until [w4/m714](../../m714/README.md) t004 was done on 2026-12-29. Still leave the objects in `bex-registry` and the registry's old volume alone, and remember that a new sandbox node pulls about 2.5 GB from that registry.
+- **No hour is closed any more.** 13:00–14:00 UTC was, for the registry's cutover, until [w4/m714](../m714/README.md) t004 was done on 2026-12-29. Still leave the objects in `bex-registry` and the registry's old volume alone, and remember that a new sandbox node pulls about 2.5 GB from that registry.
 - **The quietest hours** for the sandbox node were 03Z and 14Z over the seven days to 2026-12-28 ([w22/m1232/t001](../../../w22/done/m1232/done/t001.md)). Read them again before t003.
 
 ## Triage (2026-12-29, `/loopx w4`, `main` at `1d73bc81ed`)
