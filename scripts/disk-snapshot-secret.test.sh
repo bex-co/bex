@@ -332,32 +332,11 @@ else
 fi
 
 # 2c. No namespace bex-api can read Secrets in is given the age private key.
-#    Its ServiceAccount's grants are the committed manifests', and in a
-#    workspace's namespaces those its NamespaceReconciler binds
-#    (lego/backend/internal/store/namespaces.go).
 rbac="$(yq -o=json -I=0 'select(.kind == "Role" or .kind == "ClusterRole" or .kind == "RoleBinding" or .kind == "ClusterRoleBinding")' \
   deploy/gitops/base/*.yaml lego/operator/config/api/rbac.yaml | jq -s .)"
-# bex_api_reads <namespace> <secret>
+# bex_api_reads <namespace> <secret>, by the committed RBAC
 bex_api_reads() {
-  local bound=""
-  case "$1" in
-    tea-*-sandbox) bound=bex-tenant-sandbox-api ;;
-    tea-*) bound=bex-tenant-api ;;
-  esac
-  jq -e --arg ns "$1" --arg secret "$2" --arg bound "$bound" '
-    def has($wanted): any(.[]?; . == "*" or IN($wanted[]));
-    . as $objects
-    | ([{kind: "ClusterRole", name: $bound}] + [.[]
-        | select(.kind == "ClusterRoleBinding" or (.kind == "RoleBinding" and .metadata.namespace == $ns))
-        | select(any(.subjects[]?; .kind == "ServiceAccount" and
-            ((.name == "bex-api" and .namespace == "bex-system") or (.name == "api" and .namespace == "system"))))
-        | .roleRef | {kind, name}]) as $roles
-    | any($objects[]
-        | select({kind, name: .metadata.name} | IN($roles[]))
-        | select(.kind == "ClusterRole" or .metadata.namespace == $ns)
-        | .rules[]?;
-        (.apiGroups | has([""])) and (.resources | has(["secrets"])) and (.verbs | has(["get", "list", "watch"]))
-        and (.resourceNames == null or (.resourceNames | index($secret) != null)))' <<<"$rbac" >/dev/null || {
+  jq -e --arg ns "$1" --arg secret "$2" -f scripts/lib/bex-api-reads.jq <<<"$rbac" >/dev/null || {
     [ "$?" = 1 ] || fail "could not evaluate the committed RBAC"
     return 1
   }

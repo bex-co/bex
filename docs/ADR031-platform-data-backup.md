@@ -30,7 +30,7 @@ The platform stores and paid KeyValue backups use the same Wasabi/Hetzner Object
   - paid KeyValue (operator-templated Job): set the operator env `BEX_BACKUP_AGE_PUBLIC_KEY`.
   - The private half is `AGE_BACKUP_PRIVATE_KEY` in `.env`/GitHub Actions (custodied like the OpenBao unseal keys); `scripts/ops/restore-*.sh` source it to decrypt. With it set, a backup without the `.age` suffix is still restored, and a warning names the object. OpenBao's Raft snapshot is already encrypted at rest, so its `age` layer is transport-only — a full OpenBao restore chains three secrets in order: reader S3 credential → `AGE_BACKUP_PRIVATE_KEY` → original `BAO_UNSEAL_KEY_1/2/3`.
 - **Tier B — provider SSE** (`encryption: AES256`) on the three Barman `ObjectStore` CRs, since bex does not control that upload pipeline. This is explicitly weaker (SSE decrypts transparently on an authenticated `GetObject`), and Barman's own key must read what it wrote to apply retention, so a leaked Postgres backup key reads that one store's backups.
-- **Write-only, per-store credentials** replace the shared `TF_STATE_*` key in every backup Secret. `scripts/backup-s3-credentials.sh` (`provision`/`verify`/`revoke-legacy`, mirroring `static-s3-credentials.sh`) mints a `<store>-backup-writer` IAM identity (Put/Delete/List, **no** Get but for the Postgres stores) per prefix for the Jobs, and a `<store>-backup-reader` (Get/List) recorded in `.env` and used **only** by the restore scripts. `restore-postgres.sh` gives the recovery Cluster the store's reader when its `BEX_BACKUP_READER_<STORE>_*` lines are exported, and otherwise a copy of the source's own key, which can read. Its plan says which, and it does not read `.env`. Policies live in `infra/wasabi/backup-{writer,readwrite,reader}-policy.json`.
+- **Write-only, per-store credentials** replace the shared `TF_STATE_*` key in every backup Secret. `scripts/backup-s3-credentials.sh` (`provision`/`verify`/`revoke-legacy`/`retire-shared`, mirroring `static-s3-credentials.sh`) mints a `<store>-backup-writer` IAM identity (Put/Delete/List, **no** Get but for the Postgres stores) per prefix for the Jobs, and a `<store>-backup-reader` (Get/List) recorded in `.env` and used **only** by the restore scripts. `restore-postgres.sh` gives the recovery Cluster the store's reader when its `BEX_BACKUP_READER_<STORE>_*` lines are exported, and otherwise a copy of the source's own key, which can read. Its plan says which, and it does not read `.env`. Policies live in `infra/wasabi/backup-{writer,readwrite,reader}-policy.json`.
 
 ## Barman Cloud plugin
 
@@ -41,10 +41,10 @@ Three GitOps-managed `ObjectStore` resources preserve the transport contracts wi
 | ObjectStore | destination | retention | credential reference |
 | --- | --- | --- | --- |
 | `bex-system/bex-db` | `s3://bex-tfstate/bex-db` | 7d | `bex-system/bex-db-backup-s3` |
-| `default/bex-tenant-postgres` | `s3://bex-tfstate/postgres` | 30d | `default/bex-db-backup-s3` |
+| `default/bex-tenant-postgres` | `s3://bex-tfstate/postgres` | 30d | `bex-db-backup-s3` beside the operator's copy of it in each workspace's namespace |
 | `auth/auth-dbs` | `s3://bex-tfstate/auth-dbs` | 7d | `auth/auth-dbs-backup-s3` |
 
-All three references require only `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`; those Secrets remain provisioned out of band. Tenant and auth clusters share transport definitions but pass immutable per-database/per-major archive identities as the plugin's `serverName` parameter. This keeps one credential/config surface per retention/custody policy while preserving archive isolation.
+All three references require only `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`; those Secrets remain provisioned out of band, and a workspace's by the operator ([ADR050 §3](ADR050-encrypted-platform-backups.md#3-write-only-per-store-credentials-replace-the-shared-tf-state-credential)). Tenant and auth clusters share transport definitions but pass immutable per-database/per-major archive identities as the plugin's `serverName` parameter. This keeps one credential/config surface per retention/custody policy while preserving archive isolation.
 
 New platform database archives use `serverName: <cluster>-pg<major>` (for example, `kratos-db-pg18`). A PostgreSQL major upgrade creates a new system identifier and WAL history, so the upgrade must atomically advance this suffix rather than append incompatible WAL to the old archive identity. `bex-db` retains the older plain `serverName: bex-db` because that production archive predates the convention; changing it without a major upgrade would strand its current PITR history.
 
@@ -137,10 +137,10 @@ Artifacts live under `s3://bex-tfstate/auth-dbs/<cluster>-pg<major>/{base,wals}/
 
 ### Paid KeyValue
 
-The production operator config sets the non-secret `BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue`, Wasabi endpoint, and Secret name `bex-kv-backup-s3`. Provision the credential in the apps namespace, and a reader for restores, without committing or printing either:
+The production operator config sets the non-secret `BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue`, Wasabi endpoint, and Secret name `bex-kv-backup-s3`. There the operator gives each workspace its own writer, so `provision keyvalue` installs nothing and only the reader is yours to make ([ADR050 §3](ADR050-encrypted-platform-backups.md#3-write-only-per-store-credentials-replace-the-shared-tf-state-credential), **Retiring the two shared keys**). On a cluster without workspace keys, provision the writer in the apps namespace too. No command prints a key:
 
 ```sh
-bash scripts/backup-s3-credentials.sh provision keyvalue          # the writer alone
+bash scripts/backup-s3-credentials.sh provision keyvalue          # the writer alone, where workspaces share one
 bash scripts/backup-s3-credentials.sh provision-reader keyvalue   # then move its lines into .env
 bash scripts/backup-s3-credentials.sh verify keyvalue
 ```
@@ -148,7 +148,7 @@ bash scripts/backup-s3-credentials.sh verify keyvalue
 All three settings are required. With any unset, the operator adds no backup CronJob or finalizer to new KeyValue resources. With the contract complete, every non-Free instance gets `kvbak-<id>`; Free receives none. Verify names and schedules without reading either Secret value:
 
 ```sh
-kubectl -n default get cronjob -l app.bex.co/component=keyvalue-backup
+kubectl get cronjob -A -l app.bex.co/component=keyvalue-backup
 ```
 
 ### Log store

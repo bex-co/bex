@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Guards for scripts/backup-s3-credentials.sh (ADR050 §3): every backup Secret
 # it installs or keeps carries the label the operator reads to refuse a service
-# or job that names it. Offline: kubectl and docker are stubs, and the script
-# runs from a copy, so it never reads this checkout's .env.
+# or job that names it, and none is installed where bex-api can read it once the
+# operator gives each workspace its own key. Offline: kubectl and docker are
+# stubs, and the script runs from a copy, so it never reads this checkout's .env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,11 +24,36 @@ cp -R infra/wasabi "$STUBS/repo/infra/"
 # exists. STUB_CLUSTERS is the CloudNativePG Cluster list, by default none, and
 # "refused" when it cannot be read. STUB_MINTER is the policy the cluster's
 # tenant backup minter names, by default the installed one; "none" is no minter,
-# and "refused" one that cannot be read.
+# and "refused" one that cannot be read. STUB_KEYS is the operator's
+# BEX_TENANT_BACKUP_KEYS, by default no operator at all, and "refused" one that
+# cannot be read; STUB_UPDATED is how many of its one replica run that setting,
+# and STUB_APPS its apps namespace. STUB_LEFT and STUB_SECRETS are the items of
+# the apps namespace's datastore list and of every namespace's Secrets;
+# STUB_NO_LIST names a list that fails, and STUB_CONFLICT a Secret that changed.
 cat >"$STUBS/bin/kubectl" <<'EOF_STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$STUB_CALLS"
+if [ -n "${STUB_NO_LIST:-}" ] && [[ "$*" == *"$STUB_NO_LIST"* ]]; then echo 'Error from server (Forbidden)' >&2; exit 1; fi
 case "$*" in
+  "-n bex-system get deployment bex-controller-manager --ignore-not-found -o json")
+    case "${STUB_KEYS:-}" in
+      "") ;;
+      refused) echo 'Error from server (Forbidden)' >&2; exit 1 ;;
+      *) jq -cn --arg keys "$STUB_KEYS" --arg apps "${STUB_APPS:-default}" --argjson updated "${STUB_UPDATED:-1}" '{metadata: {generation: 2},
+        status: {observedGeneration: 2, updatedReplicas: $updated, replicas: 1},
+        spec: {replicas: 1, template: {spec: {containers: [{name: "sidecar"}, {name: "manager",
+          env: [{name: "BEX_APPS_NAMESPACE", value: $apps}, {name: "BEX_TENANT_BACKUP_KEYS", value: $keys}]}]}}}}' ;;
+    esac ;;
+  "-n default get "*".app.bex.co -o name")
+    jq -r --arg kind "$4" '.[] | select((.kind | ascii_downcase) + "s.app.bex.co" == $kind) | "\($kind)/\(.metadata.name)"' <<<"[${STUB_LEFT:-}]" ;;
+  "-n default get databases.app.bex.co,keyvalues.app.bex.co,clusters.postgresql.cnpg.io,cronjobs.batch -o json")
+    echo '{"items":['"${STUB_LEFT:-}"']}' ;;
+  "get secrets -A --field-selector metadata.name="*" -o json")
+    name="${5#metadata.name=}"
+    jq -c --arg name "$name" '{items: map(select(.metadata.name == $name))}' <<<"[${STUB_SECRETS:-}]" ;;
+  "delete --raw "*" -f -")
+    [[ "$3" != */"${STUB_CONFLICT:-none}" ]] || { echo 'Error from server (Conflict)' >&2; exit 1; }
+    echo "$3 $(cat)" >>"$STUB_STATE/deleted" ;;
   "get secrets -A "*) echo '{"items":[]}' ;;
   "config current-context") echo stub-context ;;
   "get clusters.postgresql.cnpg.io -A -o json")
@@ -43,8 +69,8 @@ case "$*" in
   *" get secret "*" -o json") [ -z "${STUB_INSTALLED:-}" ] ||
     jq -cn --arg id "$STUB_INSTALLED" '{data:{AWS_ACCESS_KEY_ID:($id|@base64),AWS_SECRET_ACCESS_KEY:("kept"|@base64)}}' ;;
   *" label secret "*) ;;
-  "create -f -") cat >"$STUB_WRITTEN" ;;
-  *" patch secret "*) cat >"$STUB_WRITTEN" ;;
+  "create -f -") cat >"$STUB_WRITTEN"; jq -r '.metadata | "\(.namespace)/\(.name)"' "$STUB_WRITTEN" >>"$STUB_STATE/installed" ;;
+  *" patch secret "*) cat >"$STUB_WRITTEN"; echo "$2/$5" >>"$STUB_STATE/installed" ;;
   *) echo "stub kubectl: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF_STUB
@@ -53,7 +79,7 @@ EOF_STUB
 # STUB_VERSIONS the versions it has. The key "workspace" is the created user's
 # own: it reaches that user's objects and listings, or with STUB_WIDE everything.
 # The key "reader" is a store's reader: it gets, and lists its own prefix, or
-# with STUB_WIDE everything. The key "barman" is bex-db's writer, which reads too.
+# with STUB_WIDE everything. Wasabi's root key puts what it is asked to. The key "barman" is bex-db's writer, which reads too.
 cat >"$STUBS/bin/docker" <<'EOF_STUB'
 #!/usr/bin/env bash
 all="$*"
@@ -251,6 +277,162 @@ if [ "$rc" != 0 ] && grep -q '^FAIL  allow  bex-db ' <<<"$out"; then
 else
   fail "verify bex-db with a writer that cannot read (exit $rc): $out"
 fi
+
+# --- an operator that gives each workspace its own backup key ---
+# installed: the namespace/name of every Secret the run wrote.
+installed() { LC_ALL=C sort "$STUBS/state/installed" 2>/dev/null | paste -sd ' ' -; }
+rbac="$(yq -o=json -I=0 'select(.kind == "Role" or .kind == "ClusterRole" or .kind == "RoleBinding" or .kind == "ClusterRoleBinding")' \
+  deploy/gitops/base/*.yaml lego/operator/config/api/rbac.yaml | jq -s .)"
+# bex_api_reads <namespace> <secret>, by the committed RBAC
+bex_api_reads() {
+  jq -e --arg ns "$1" --arg secret "$2" -f scripts/lib/bex-api-reads.jq <<<"$rbac" >/dev/null || {
+    [ "$?" = 1 ] || fail "could not evaluate the committed RBAC"
+    return 1
+  }
+}
+# readable: which of them bex-api may read.
+readable() {
+  local secret
+  for secret in $(installed); do ! bex_api_reads "${secret%/*}" "${secret#*/}" || echo "$secret"; done | paste -sd ' ' -
+}
+shared="default/bex-db-backup-s3 default/bex-kv-backup-s3"
+platform="auth/auth-dbs-backup-s3 bex-system/bex-db-backup-s3 kube-system/etcd-backup-s3 monitoring/loki-backup-s3 monitoring/prometheus-backup-s3 secrets/openbao-backup-s3"
+# The tenant Postgres writer alone is verified before it is installed, and this
+# stub's new key cannot read, so without workspace keys that run is keyvalue's.
+run provision keyvalue
+if [ "$rc" = 0 ] && [ "$(readable)" = default/bex-kv-backup-s3 ]; then
+  pass "the committed RBAC reads as this check expects: bex-api can read a Secret in the apps namespace"
+else
+  fail "provision keyvalue without an operator (exit $rc) installed '$(installed)', which bex-api reads '$(readable)': $out"
+fi
+run provision STUB_KEYS=workspace
+if [ "$rc" = 0 ] && [ "$(installed)" = "$platform" ] && [ -z "$(readable)" ] && ! grep -Eq 'bex-backup-writer-(keyvalue|tenant-postgres)' <<<"$out" &&
+   [ "$(grep -c '^skipped ' <<<"$out")" = 2 ]; then
+  pass "under workspace keys, provision installs no backup Secret where bex-api can read it"
+else
+  fail "provision under workspace keys (exit $rc) installed '$(installed)', which bex-api reads '$(readable)': $out"
+fi
+for store in keyvalue tenant-postgres; do
+  for held in "" active; do
+    run provision "$store" STUB_KEYS=workspace STUB_INSTALLED="$held"
+    if [ "$rc" = 0 ] && [ -z "$written" ] && ! grep -Eq '^minted$| label secret ' <<<"$calls" && grep -q "^skipped $store: .*retire-shared" <<<"$out"; then
+      pass "under workspace keys, provision $store changes nothing${held:+ when its shared Secret is still there}"
+    else
+      fail "provision $store under workspace keys (exit $rc) called: $calls; $out"
+    fi
+  done
+done
+# item <kind> <name>
+item() { printf '{"kind":"%s","metadata":{"name":"%s"}}' "$1" "$2"; }
+run provision keyvalue STUB_KEYS=workspace STUB_LEFT="$(item KeyValue red-left)"
+if [ "$rc" = 0 ] && [ "$(installed)" = default/bex-kv-backup-s3 ]; then
+  pass "a Key Value in the apps namespace keeps its shared key under workspace keys"
+else
+  fail "provision keyvalue with one in the apps namespace (exit $rc) installed '$(installed)': $out"
+fi
+run provision keyvalue STUB_KEYS=workspace STUB_LEFT="$(item Database dpg-left)"
+if [ "$rc" = 0 ] && [ -z "$(installed)" ]; then
+  pass "a Database in the apps namespace does not bring Key Value's shared key back"
+else
+  fail "provision keyvalue with a Database in the apps namespace (exit $rc) installed '$(installed)': $out"
+fi
+for unread in "STUB_KEYS=refused" "STUB_KEYS=workspace STUB_NO_LIST=databases.app.bex.co"; do
+  read -ra settings <<<"$unread"
+  run provision etcd tenant-postgres "${settings[@]}"
+  if [ "$rc" != 0 ] && [ -z "$(installed)" ] && ! grep -qx minted <<<"$calls" && grep -q '^error: .*tenant-postgres needs its shared key is unknown' <<<"$out"; then
+    pass "provision mints nothing when the cluster does not say which keys it uses ($unread)"
+  else
+    fail "provision with $unread (exit $rc) called: $calls; $out"
+  fi
+done
+
+reader=(BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID=reader BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY=reader-value)
+run verify tenant-postgres keyvalue STUB_KEYS=workspace "${reader[@]}"
+if [ "$rc" = 0 ] && [ "$(grep -c '^RETIRED ' <<<"$out")" = 2 ] && [ "$(grep -c '^PASS .* keyvalue reader ' <<<"$out")" = 5 ] &&
+   grep -Eq '^root .* s3 cp - s3://bex-tfstate/keyvalue/' <<<"$calls"; then
+  pass "verify takes a retired shared Secret as such, and still proves the Key Value reader"
+else
+  fail "verify with the shared Secrets retired (exit $rc): $out"
+fi
+run verify keyvalue STUB_KEYS=workspace "${reader[@]}" STUB_WIDE=" s3 rm "
+[ "$rc" != 0 ] && grep -q '^FAIL  deny   keyvalue reader delete' <<<"$out" && pass "verify still fails on a wide Key Value reader then" ||
+  fail "verify with a wide reader and the shared Secrets retired (exit $rc): $out"
+run verify keyvalue STUB_KEYS=workspace STUB_INSTALLED=active "${reader[@]}"
+[ "$rc" = 0 ] && grep -q 'allow  keyvalue delete' <<<"$out" && ! grep -q RETIRED <<<"$out" && pass "verify proves a shared writer that is not retired yet" ||
+  fail "verify under workspace keys with the Secret there (exit $rc): $out"
+for needed in STUB_KEYS=shared "STUB_KEYS=" "STUB_KEYS=workspace STUB_LEFT=$(item KeyValue red-left)"; do
+  read -ra settings <<<"$needed"
+  run verify keyvalue "${settings[@]}" "${reader[@]}"
+  [ "$rc" != 0 ] && ! grep -q RETIRED <<<"$out" && grep -q 'default/bex-kv-backup-s3 is missing' <<<"$out" &&
+    pass "verify fails on a missing shared Secret that is needed (${needed%%=\{*})" ||
+    fail "verify with $needed and no Secret (exit $rc): $out"
+done
+
+# --- retire-shared deletes the two shared Secrets once nothing uses them ---
+# secret <namespace> <name> [key id] [owner]
+secret() {
+  jq -cn --arg ns "$1" --arg name "$2" --arg id "${3:-}" --arg owner "${4:-}" '{metadata: {namespace: $ns, name: $name, uid: ("uid-" + $name), resourceVersion: "7",
+    annotations: (if $owner == "" then null else {"app.bex.co/backup-credential-workspace": $owner} end)},
+    data: (if $id == "" then null else {AWS_ACCESS_KEY_ID: ($id | @base64), AWS_SECRET_ACCESS_KEY: ("stub-value" | @base64)} end)}'
+}
+join() { paste -sd , -; }
+ready="$({
+  secret default bex-db-backup-s3 shared-db
+  secret default bex-kv-backup-s3 shared-kv
+  secret bex-system bex-db-backup-s3 platform-db
+  secret tea-a bex-db-backup-s3 minted-a tea-a
+  secret tea-a bex-kv-backup-s3 minted-a tea-a
+  secret tea-b bex-kv-backup-s3 minted-b tea-b
+} | join)"
+deleted() { sed -E 's#^/api/v1/namespaces/([^/]*)/secrets/([^ ]*) .*#\1/\2#' "$STUBS/state/deleted" 2>/dev/null | LC_ALL=C sort | paste -sd ' ' -; }
+retire() {
+  run retire-shared STUB_KEYS=workspace "$@"
+  if grep -Eq 'stub-value|shared-db|shared-kv|minted-|platform-db' <<<"$out$calls"; then fail "retire-shared printed a key or passed one as an argument: $out"; fi
+}
+retire STUB_SECRETS="$ready"
+if [ "$rc" = 0 ] && [ "$(deleted)" = "$shared" ] && ! grep -Eq 'objectstore|minted' <<<"$calls" && grep -q '^next: revoke ' <<<"$out" &&
+   grep -qx '/api/v1/namespaces/default/secrets/bex-kv-backup-s3 {"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"uid-bex-kv-backup-s3","resourceVersion":"7"}}' "$STUBS/state/deleted"; then
+  pass "retire-shared deletes the two shared Secrets, as they were read, and no other"
+else
+  fail "retire-shared (exit $rc) deleted '$(deleted)', want '$shared': $out"
+fi
+retire STUB_SECRETS="$ready" STUB_LEFT="$(item CronJob nightly)" DRY_RUN=1
+[ "$rc" = 0 ] && [ -z "$(deleted)" ] && [ "$(grep -c '^DRY_RUN: would delete default/' <<<"$out")" = 2 ] && ! grep -q '^next:' <<<"$out" &&
+  pass "retire-shared names what it would delete with DRY_RUN=1" || fail "retire-shared DRY_RUN (exit $rc) deleted '$(deleted)': $out"
+retire STUB_SECRETS="$(secret tea-a bex-db-backup-s3 minted-a tea-a)"
+[ "$rc" = 0 ] && [ -z "$(deleted)" ] && grep -qx 'default of stub-context holds neither shared Secret' <<<"$out" &&
+  pass "retire-shared has nothing to do the second time" || fail "retire-shared with both gone (exit $rc): $out"
+retire STUB_SECRETS="$ready" STUB_CONFLICT=bex-db-backup-s3
+[ "$rc" != 0 ] && [ "$(deleted)" = default/bex-kv-backup-s3 ] && ! grep -q '^next:' <<<"$out" && pass "retire-shared says when a Secret changed under it" ||
+  fail "retire-shared with a conflict (exit $rc) deleted '$(deleted)': $out"
+# refuses <what> <words of the refusal> [ENV=VALUE ...]
+refuses() {
+  local what="$1" words="$2"
+  shift 2
+  retire STUB_SECRETS="$ready" "$@"
+  if [ "$rc" != 0 ] && [ -z "$(deleted)" ] && grep -qF -- "$words" <<<"$out" && ! grep -q '^next:' <<<"$out"; then
+    pass "retire-shared refuses $what"
+  else
+    fail "retire-shared $what (exit $rc) deleted '$(deleted)', want the refusal '$words': $out"
+  fi
+}
+refuses "without an operator" BEX_TENANT_BACKUP_KEYS=workspace STUB_KEYS=
+refuses "an operator on the shared keys" BEX_TENANT_BACKUP_KEYS=workspace STUB_KEYS=shared
+refuses "while an operator from before the setting still runs" BEX_TENANT_BACKUP_KEYS=workspace STUB_UPDATED=0
+refuses "an operator it cannot read" Forbidden STUB_KEYS=refused
+refuses "a namespace that is not the operator's apps namespace" "default is not the apps namespace" STUB_APPS=apps
+for left in Database/dpg-left KeyValue/red-left Cluster/dpg-left CronJob/kvbak-red-left; do
+  refuses "with a ${left%/*} in the apps namespace" "  $left" STUB_LEFT="$(item "${left%/*}" "${left#*/}")"
+done
+refuses "datastores it cannot list" "could not list the datastores" STUB_NO_LIST=databases.app.bex.co
+for name in bex-db-backup-s3 bex-kv-backup-s3; do
+  refuses "a workspace's unmarked $name" "  tea-c/$name" STUB_SECRETS="$ready,$(secret tea-c "$name" old-shared)"
+  refuses "a workspace's $name marked as another's" "  tea-c/$name" STUB_SECRETS="$ready,$(secret tea-c "$name" minted-a tea-a)"
+  refuses "a workspace's $name with no key yet" "  tea-c/$name" STUB_SECRETS="$ready,$(secret tea-c "$name")"
+  refuses "copies of $name it cannot list" "could not read the copies of $name" STUB_NO_LIST="metadata.name=$name"
+done
+refuses "a marked copy that holds the shared key" "  tea-c/bex-db-backup-s3" STUB_SECRETS="$ready,$(secret tea-c bex-db-backup-s3 shared-db tea-c)"
+refuses "a restore that holds the shared key" "  restore-x/bex-db-backup-s3" STUB_SECRETS="$ready,$(secret restore-x bex-db-backup-s3 shared-db)"
 
 run revoke-legacy STUB_INSTALLED=active
 if [ "$rc" = 0 ] && grep -qx -- "get secrets -A -o json -l $LABEL=true,app.kubernetes.io/managed-by!=backup-s3-credentials" <<<"$calls"; then

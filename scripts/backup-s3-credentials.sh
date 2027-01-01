@@ -33,6 +33,12 @@
 #   prometheus      prometheus-blocks  monitoring/prometheus-backup-s3 endpoint+aws
 #   loki            loki-logs          monitoring/loki-backup-s3      endpoint+aws
 #
+# keyvalue and tenant-postgres are the two tenant stores. Where the operator
+# gives each workspace its own backup key (BEX_TENANT_BACKUP_KEYS=workspace), only
+# a datastore in the apps namespace itself still uses their shared Secrets. With
+# none there, `provision` installs neither, `verify` takes a missing one as
+# retired, and `retire-shared` deletes those an earlier run installed.
+#
 # Decision (per-store, not shared): bex-db and tenant-postgres get DISTINCT writer
 # identities even though their in-cluster Secrets share the name bex-db-backup-s3
 # (they live in different namespaces — bex-system vs the apps namespace — and back
@@ -50,6 +56,7 @@
 #   scripts/backup-s3-credentials.sh verify         [store...]
 #   scripts/backup-s3-credentials.sh verify         tenant-policy
 #   scripts/backup-s3-credentials.sh revoke-legacy               # all stores
+#   DRY_RUN=1 scripts/backup-s3-credentials.sh retire-shared     # the two tenant stores' shared Secrets
 #
 # Tenant Postgres needs read/write for archiving, recovery, and logical exports,
 # so its restores use the key the cluster holds and it has no reader.
@@ -62,7 +69,9 @@
 # IAM user it makes and deletes: its datastores' backups and its disks'
 # snapshots, and nothing of another workspace's. `revoke-legacy` refuses until
 # every backup Secret carries a per-store writer credential rather than the
-# shared TF_STATE_* key.
+# shared TF_STATE_* key. `retire-shared` refuses until nothing on the cluster
+# uses the two tenant stores' shared keys, and leaves Wasabi alone: revoking the
+# keys is the step after it (ADR050 §3).
 #
 # provision, provision-reader and verify tenant-policy make IAM users, policies
 # and keys with Wasabi's root key (scripts/ops/lib/wasabi-root.sh), never the
@@ -78,8 +87,8 @@ require_bash 4
 
 COMMAND="${1:-}"
 case "$COMMAND" in
-  provision|provision-reader|verify|revoke-legacy) ;;
-  *) echo "usage: $0 {provision|provision-reader|verify|revoke-legacy} [store...]" >&2; exit 2 ;;
+  provision|provision-reader|verify|revoke-legacy|retire-shared) ;;
+  *) echo "usage: $0 {provision|provision-reader|verify|revoke-legacy|retire-shared} [store...]" >&2; exit 2 ;;
 esac
 shift || true
 
@@ -154,6 +163,11 @@ declare -A STORE_SHAPE=(
   [loki]=endpoint
 )
 ALL_STORES=(etcd openbao keyvalue bex-db tenant-postgres auth-dbs prometheus loki)
+# The datastores each tenant store backs up.
+declare -A TENANT_KIND=(
+  [keyvalue]=keyvalues.app.bex.co
+  [tenant-postgres]=databases.app.bex.co
+)
 
 require_nonempty() {
   local name="$1" value="$2"
@@ -309,8 +323,33 @@ record_reader() {
   } >>"$READER_FILE"
 }
 
-tenant_store() {
-  [ "$1" = tenant-postgres ] || [ "$1" = keyvalue ]
+tenant_store() { [ -n "${TENANT_KIND[$1]:-}" ]; }
+
+# operator_deployment prints the operator's Deployment, or nothing on a cluster
+# without one.
+operator_deployment() {
+  kubectl -n bex-system get deployment bex-controller-manager --ignore-not-found -o json
+}
+
+# jq: this Deployment's operator gives each workspace its own backup key.
+WORKSPACE_KEYS='any(.spec.template.spec.containers[].env[]?; .name == "BEX_TENANT_BACKUP_KEYS" and .value == "workspace")'
+
+# shared_key_retired reports that this cluster has no use for the tenant store's
+# shared key: the operator is set to give each workspace its own, and no
+# datastore is in the apps namespace, where one would use the shared key. It
+# ends the script when the cluster does not answer.
+shared_key_retired() {
+  local operator datastores
+  operator="$(operator_deployment)" || {
+    echo "error: could not read bex-system/bex-controller-manager, so whether $1 needs its shared key is unknown" >&2
+    exit 1
+  }
+  jq -e "$WORKSPACE_KEYS" <<<"$operator" >/dev/null || return 1
+  datastores="$(kubectl -n "$APPS_NAMESPACE" get "${TENANT_KIND[$1]}" -o name)" || {
+    echo "error: could not list ${TENANT_KIND[$1]} in $APPS_NAMESPACE, so whether $1 needs its shared key is unknown" >&2
+    exit 1
+  }
+  [ -z "$datastores" ]
 }
 
 has_reader() { [ "$1" != tenant-postgres ]; }
@@ -726,19 +765,108 @@ verify_reader() (
 
 verify_store() {
   local store="$1" installed waccess wsecret raccess rsecret up
-  installed="$(read_writer_secret "$store")"
-  waccess="$(jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d' <<<"$installed")"
-  wsecret="$(jq -r '.data.AWS_SECRET_ACCESS_KEY // "" | @base64d' <<<"$installed")"
-  [ -n "$waccess" ] && [ -n "$wsecret" ] || {
-    echo "error: ${STORE_SECRET_NS[$store]}/${STORE_SECRET_NAME[$store]} lacks writer credentials" >&2; exit 1; }
-  verify_writer "$store" "$waccess" "$wsecret"
-  has_reader "$store" || return 0
+  installed="$(read_writer_secret "$store" --ignore-not-found)"
+  if [ -z "$installed" ] && tenant_store "$store" && shared_key_retired "$store"; then
+    echo "RETIRED  $store writer: each workspace has its own key (verify tenant-policy)"
+    has_reader "$store" || return 0
+    # With no writer left, the root key puts the reader's probe.
+    bex_require_wasabi_root
+    waccess="$ROOT_ACCESS" wsecret="$ROOT_SECRET"
+  else
+    waccess="$(jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d' <<<"$installed")"
+    wsecret="$(jq -r '.data.AWS_SECRET_ACCESS_KEY // "" | @base64d' <<<"$installed")"
+    [ -n "$waccess" ] && [ -n "$wsecret" ] || {
+      echo "error: ${STORE_SECRET_NS[$store]}/${STORE_SECRET_NAME[$store]} is missing or lacks writer credentials" >&2; exit 1; }
+    verify_writer "$store" "$waccess" "$wsecret"
+    has_reader "$store" || return 0
+  fi
   up="$(printf '%s' "$store" | tr '[:lower:]-' '[:upper:]_')"
   raccess="$(eval "printf '%s' \"\${BEX_BACKUP_READER_${up}_ACCESS_KEY_ID:-}\"")"
   rsecret="$(eval "printf '%s' \"\${BEX_BACKUP_READER_${up}_SECRET_ACCESS_KEY:-}\"")"
   [ -n "$raccess" ] && [ -n "$rsecret" ] || {
     echo "error: reader credential for $store not in env; load $READER_FILE (or .env) with bex_load_env (scripts/ops/lib/env-file.sh) first" >&2; exit 1; }
   verify_reader "$store" "$waccess" "$wsecret" "$raccess" "$rsecret"
+}
+
+# retire_shared deletes the tenant stores' shared Secrets from the apps
+# namespace. It deletes neither unless all of these hold:
+#   - every running operator gives each workspace its own key, and serves this
+#     apps namespace;
+#   - the apps namespace holds no datastore, nor a Postgres Cluster or Key Value
+#     backup CronJob one left behind;
+#   - every workspace's copy holds that workspace's own key, and no Secret of
+#     these names anywhere else holds a shared one.
+# The ObjectStore in the apps namespace stays: it holds no key, and the operator
+# copies its spec into each workspace's namespace.
+retire_shared() {
+  local context operator left store name uid version answers="" held shared kept=0
+  context="$(kubectl config current-context)"
+  operator="$(operator_deployment)"
+  jq -e "$WORKSPACE_KEYS"' and .status.observedGeneration == .metadata.generation and
+      .status.updatedReplicas == .spec.replicas and .status.replicas == .spec.replicas' <<<"$operator" >/dev/null || {
+    echo "error: not every running operator of $context has BEX_TENANT_BACKUP_KEYS=workspace, so backups may still use the shared keys" >&2
+    exit 1
+  }
+  jq -e --arg apps "$APPS_NAMESPACE" '([.spec.template.spec.containers[].env[]?
+      | select(.name == "BEX_APPS_NAMESPACE") | .value][0] // "default") == $apps' <<<"$operator" >/dev/null || {
+    echo "error: $APPS_NAMESPACE is not the apps namespace of the operator of $context; set BEX_APPS_NAMESPACE to its value" >&2
+    exit 1
+  }
+  left="$(kubectl -n "$APPS_NAMESPACE" get \
+      databases.app.bex.co,keyvalues.app.bex.co,clusters.postgresql.cnpg.io,cronjobs.batch -o json |
+    jq -r '.items[] | select(.kind != "CronJob" or (.metadata.name | startswith("kvbak-")))
+      | "  \(.kind)/\(.metadata.name)"')" || {
+    echo "error: could not list the datastores in $APPS_NAMESPACE of $context, so nothing was deleted" >&2
+    exit 1
+  }
+  [ -z "$left" ] || {
+    echo "error: these back up with the shared keys in $APPS_NAMESPACE of $context:" >&2
+    printf '%s\n' "$left" >&2
+    exit 1
+  }
+  for store in "${!TENANT_KIND[@]}"; do
+    name="${STORE_SECRET_NAME[$store]}"
+    # Only what decides leaves jq: no key reaches a variable.
+    answers+="$(kubectl get secrets -A --field-selector "metadata.name=$name" -o json | jq -r --arg apps "$APPS_NAMESPACE" '
+      def id: .data.AWS_ACCESS_KEY_ID // "" | @base64d;
+      def own: .metadata.annotations["app.bex.co/backup-credential-workspace"] == .metadata.namespace and id != "";
+      (first(.items[] | select(.metadata.namespace == $apps)) // null) as $shared
+      | (.items[] | select(.metadata.namespace != $apps)
+          | select(((.metadata.namespace | startswith("tea-")) and (own | not)) or ($shared != null and id == ($shared | id)))
+          | "held \(.metadata.namespace)/\(.metadata.name)"),
+        ($shared | select(. != null) | "shared \(.metadata | "\(.name) \(.uid) \(.resourceVersion)")")')"$'\n' || {
+      echo "error: could not read the copies of $name on $context, so nothing was deleted" >&2
+      exit 1
+    }
+  done
+  held="$(sed -n 's/^held /  /p' <<<"$answers")"
+  [ -z "$held" ] || {
+    echo "error: these Secrets of $context hold a shared key, or no key of their workspace's own:" >&2
+    printf '%s\n' "$held" >&2
+    echo "The operator gives a workspace its own within a minute or two while it has such a datastore. Delete any other once nothing uses it, such as a finished restore's namespace." >&2
+    exit 1
+  }
+  shared="$(sed -n 's/^shared //p' <<<"$answers")"
+  [ -n "$shared" ] || echo "$APPS_NAMESPACE of $context holds neither shared Secret"
+  while read -r name uid version; do
+    [ -n "$name" ] || continue
+    if [ "${DRY_RUN:-}" = "1" ]; then
+      echo "DRY_RUN: would delete $APPS_NAMESPACE/$name of $context"
+      continue
+    fi
+    # Only as it was read.
+    if jq -cn --arg uid "$uid" --arg version "$version" \
+        '{apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid: $uid, resourceVersion: $version}}' |
+        kubectl delete --raw "/api/v1/namespaces/$APPS_NAMESPACE/secrets/$name" -f - >/dev/null; then
+      echo "deleted $APPS_NAMESPACE/$name of $context"
+    else
+      echo "kept $APPS_NAMESPACE/$name: it changed meanwhile, or could not be deleted" >&2
+      kept=1
+    fi
+  done <<<"$shared"
+  [ "$kept" = 0 ] || { echo "error: a shared Secret is left; run retire-shared again" >&2; exit 1; }
+  [ "${DRY_RUN:-}" = "1" ] ||
+    echo "next: revoke the keys of bex-backup-writer-tenant-postgres and bex-backup-writer-keyvalue in Wasabi IAM (docs/ADR050-encrypted-platform-backups.md §3)"
 }
 
 case "$COMMAND" in
@@ -757,14 +885,23 @@ case "$COMMAND" in
       exit
     fi
     stores="$(selected_stores "$@")"
-    reader_file_created=false
+    # Asked before the first key is minted, so that no answer changes nothing.
+    wanted=()
     while IFS= read -r store; do
+      if tenant_store "$store" && shared_key_retired "$store"; then
+        echo "skipped $store: the operator gives each workspace its own key, and nothing uses ${STORE_SECRET_NS[$store]}/${STORE_SECRET_NAME[$store]} (retire-shared deletes it)"
+      else
+        wanted+=("$store")
+      fi
+    done <<<"$stores"
+    reader_file_created=false
+    for store in ${wanted[@]+"${wanted[@]}"}; do
       if ! tenant_store "$store" && [ "$reader_file_created" = false ]; then
         : >"$READER_FILE"
         reader_file_created=true
       fi
       provision_store "$store" </dev/null
-    done <<<"$stores"
+    done
     if [ "$reader_file_created" = true ]; then
       echo "reader credentials written to $READER_FILE (mode 0600); merge into .env and delete the file"
     fi
@@ -819,5 +956,8 @@ case "$COMMAND" in
     fi
     echo "all backup Secrets carry per-store writer credentials; the shared TF_STATE_* key no longer writes backups"
     echo "(it remains in out-of-band custody for Terraform state)"
+    ;;
+  retire-shared)
+    retire_shared
     ;;
 esac

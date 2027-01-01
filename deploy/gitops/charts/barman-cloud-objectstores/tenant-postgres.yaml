@@ -1,7 +1,9 @@
 # Shared object-store transport for operator-managed tenant Postgres. Each
 # Database supplies its immutable backup server name through the Cluster plugin
 # parameter, retaining per-database/per-major archive isolation without copying
-# credentials into Git. The Secret is provisioned out of band in this namespace.
+# credentials into Git. The operator copies this spec into each workspace's
+# namespace, where the Secret it names holds that workspace's own key, so this
+# namespace needs none (docs/ADR050-encrypted-platform-backups.md §3).
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata:
