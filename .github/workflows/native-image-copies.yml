@@ -15,13 +15,15 @@ name: native image copies (Docker Hub → ghcr.io)
 # copy the image they pin themselves. A push that changes the inventory makes
 # whatever copy is still missing.
 #
-# A build on an official Elixir or Erlang image that is not on the common base's
-# Debian needs its Erlang compiled for that base (w8-routine/m1007). Copying such
-# an image also compiles its release, once: from the source the official image
+# A build on an official Elixir or Erlang image takes two small images of bex's in
+# place of its 620 to 690 MB (w8-routine/634). One has the image's own layers of
+# rebar, rebar3 and Elixir and no other, as its digest shows, and is made with the
+# copy. The other is its Erlang, compiled for the common base (w8-routine/m1007):
+# copying such an image also compiles its release, once: from the source it
 # was compiled from, whose checksum has to be the one the Erlang project
 # publishes, on the common base. The result has to have everything the official
 # image's Erlang has (deploy/native-erlang/Dockerfile) and is signed before its
-# tag exists. native-images writes its digest beside the official image.
+# tag exists. native-images writes the digest of each beside the official image.
 
 on:
   push:

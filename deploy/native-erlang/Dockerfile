@@ -1,7 +1,8 @@
 # One Erlang/OTP release compiled for the common base (docs/ADR060 D7,
 # w8-routine/m1007). Most official Erlang and Elixir images are on a newer
-# Debian, so a native build cannot take their Erlang, and compiling the release
-# in the customer's build took five minutes. native-image-copies.yml builds this
+# Debian, so a native build cannot take their Erlang, compiling the release in
+# the customer's build took five minutes, and each of those images is eight times
+# the size of this one (w8-routine/634). native-image-copies.yml builds this
 # once for each release, on GitHub's runners, and native-images.json names it by
 # digest beside the official image it stands for.
 #

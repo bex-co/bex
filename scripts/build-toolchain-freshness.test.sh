@@ -691,11 +691,12 @@ else
   fails=$((fails + 1))
 fi
 
-# An official Elixir or Erlang image on another Debian than the common base's
-# needs its release compiled for that base (w8-routine/m1007): missing-erlangs
-# names each release once until it is published, from the source whose checksum
-# the Erlang project publishes, and native-images neither writes nor passes an
-# entry without it. So no pin can move and have customers' builds compile Erlang.
+# A build takes its Erlang from bex's image of the release, whatever Debian the
+# official Elixir or Erlang image is on (w8-routine/m1007, w8-routine/634):
+# missing-erlangs names each release once until it is published, from the source
+# whose checksum the Erlang project publishes, and native-images neither writes
+# nor passes an entry without it. So no pin can move and have customers' builds
+# compile Erlang.
 mkdir -p "$tmp/erlangs"
 if erlangs_out="$(python3 - "$here/lib/toolchain-freshness.py" "$tmp/erlangs" <<'PY' 2>&1
 import contextlib, hashlib, importlib.util, io, json, os, sys
@@ -712,22 +713,25 @@ base = "ghcr.io/bex-co/bex-cnb-run@sha256:" + "0" * 64
 (build / "nativebases.go").write_text(f'package build\n\nvar nativeCommonBase = "{base}"\n')
 documents = {}
 def image(name, suite, otp, source):
-    document = {"config": {"Env": ["OTP_VERSION=" + otp]}, "history": [
-        {"created_by": f"# debian.sh --arch 'amd64' out/ '{suite}' '@1797552000'"},
-        {"created_by": f'RUN OTP_DOWNLOAD_SHA256="{source}" && make'}]}
+    steps = [f"# debian.sh --arch 'amd64' out/ '{suite}' '@1797552000'", f'RUN OTP_DOWNLOAD_SHA256="{source}" && make',
+             'RUN REBAR_DOWNLOAD_URL="x"', 'RUN REBAR3_DOWNLOAD_URL="x"', 'RUN ELIXIR_DOWNLOAD_URL="x"'][:5 if name.startswith("elixir") else 4]
+    document = {"config": {"Env": ["OTP_VERSION=" + otp]}, "history": [{"created_by": step} for step in steps],
+                "rootfs": {"diff_ids": ["sha256:" + str(n) * 64 for n in range(len(steps))]},
+                "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": "sha256:" + str(n) * 64, "size": n}
+                           for n in range(len(steps))]}
     digest = "sha256:" + hashlib.sha256((name + json.dumps(document)).encode()).hexdigest()
     documents[digest] = document
     return name + "@" + digest
 lines = [image("elixir:1.18", "trixie", "28.5.0.11", "a" * 64), image("elixir:1.19", "trixie", "28.5.0.11", "a" * 64)]
 pair = image("erlang:28.3.3.0", "trixie", "28.3.3", "b" * 64)
-ready = [image("elixir:1.17", "bookworm", "27.3.4.21", "c" * 64), image("node:26-bookworm", "bookworm", "", "d" * 64)]
+older, node = image("elixir:1.17", "bookworm", "27.3.4.21", "c" * 64), image("node:26-bookworm", "bookworm", "", "d" * 64)
 (root / "documents.json").write_text(json.dumps(documents))
 os.environ["FRESHNESS_NATIVE_IMAGES"] = str(root / "documents.json")
 def pin(images):
     m.inventory_path(None).write_text(json.dumps({"schema": m.SCHEMA, "images": [
         {"id": "cnb-builder" if i == 0 else f"image-{i}", "kind": "native-base", "upstream": "docker.io/library/" + name.split("@")[0],
          "committed": name, "resolved_at": "2026-08-18T00:00:00Z", "source": "fixture", "files": ["lego/x"]} for i, name in enumerate(images)]}))
-published, sums = {}, {"28.5.0.11": "a" * 64, "28.3.3": "b" * 64}
+published, sums = {}, {"28.5.0.11": "a" * 64, "28.3.3": "b" * 64, "27.3.4.21": "c" * 64}
 def resolve_upstream(ref):
     if ref not in published:
         raise m.NotFound(ref)
@@ -749,10 +753,10 @@ def missing(*images):
     out, err = run("missing-erlangs", *images)
     assert out is not None, err
     return json.loads(out)
-pin(ready + lines)
+pin([node] + lines)
 tag = "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.11-bookworm"
 assert missing() == [{"release": "28.5.0.11", "source": "a" * 64, "tag": tag, "official": m.copy_of(lines[0]), "base": base}], missing()
-assert [row["release"] for row in missing(pair)] == ["28.3.3"] and missing(*ready) == []
+assert [row["release"] for row in missing(pair, older)] == ["28.3.3", "27.3.4.21"] and missing(node) == []
 out, err = run("native-images")
 assert out is None and "native-image-copies.yml -f image=" + lines[0] in err, err
 sums["28.5.0.11"] = "f" * 64
@@ -761,7 +765,7 @@ published[tag] = "sha256:" + "1" * 64
 assert missing() == [], "compiled again"
 assert run("native-images")[0] is not None
 entries = {entry["image"]: entry for entry in json.loads(m.native_images_path().read_text())}
-assert {name: entry.get("erlang") for name, entry in entries.items()} == dict.fromkeys(ready) | dict.fromkeys(lines, tag + "@" + published[tag]), entries
+assert {name: entry.get("erlang") for name, entry in entries.items()} == {node: None} | dict.fromkeys(lines, tag + "@" + published[tag]), entries
 assert run("native-images", "--check")[0] is not None
 published.clear()
 out, err = run("native-images", "--check")
@@ -771,6 +775,110 @@ PY
   echo "ok: a pinned Elixir or Erlang image has its Erlang compiled for the common base"
 else
   echo "FAIL: compiled Erlang releases — $erlangs_out" >&2
+  fails=$((fails + 1))
+fi
+
+# What a build takes from an official Elixir or Erlang image beside Erlang is an
+# image of its own, of those very layers (w8-routine/634): its digest follows from
+# the official image, `copies --publish` pushes it once, native-images writes no
+# entry before that, and an image whose steps are not the known ones is refused.
+mkdir -p "$tmp/tools/bin"
+cat >"$tmp/tools/bin/skopeo" <<'SH'
+#!/bin/sh
+echo "$*" >>"$TOOLS/skopeo.log"
+case "$*" in *" oci:"*) ;; *) exit 0 ;; esac
+for target; do from="$last" last="$target"; done
+cp -R "${from#oci:}" "$TOOLS/pushed"
+SH
+chmod +x "$tmp/tools/bin/skopeo"
+if tools_out="$(TOOLS="$tmp/tools" PATH="$tmp/tools/bin:$PATH" python3 - "$here/lib/toolchain-freshness.py" "$tmp/tools" <<'PY' 2>&1
+import contextlib, hashlib, importlib.util, io, json, os, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("freshness", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+root = Path(sys.argv[2])
+os.environ["FRESHNESS_ROOT"] = str(root)
+os.environ.pop("FRESHNESS_INVENTORY", None)
+m.native_images_path().parent.mkdir(parents=True)
+sha = lambda body: "sha256:" + hashlib.sha256(body).hexdigest()
+blobs, documents = {}, {}
+def image(name, *steps, kind="application/vnd.oci.image.layer.v1.tar+gzip"):
+    layers = []
+    for step in steps:
+        body = (name + step).encode()
+        blobs[sha(body)] = body
+        layers.append({"mediaType": kind, "digest": sha(body), "size": len(body), "annotations": {"buildkit/x": "y"}})
+    history = [{"created_by": step} for step in steps] + [{"created_by": "ENV LANG=C.UTF-8", "empty_layer": True}]
+    document = {"config": {"Env": ["OTP_VERSION=28.3.3"]}, "history": history, "layers": layers,
+                "rootfs": {"diff_ids": [sha(step.encode()) for step in steps]}}
+    digest = sha(json.dumps([name, document]).encode())
+    documents[digest] = document
+    return name + "@" + digest
+base = ["# debian.sh --arch 'amd64' out/ 'trixie' '@1'", f'RUN OTP_DOWNLOAD_SHA256="{"a" * 64}"']
+rebar = ['RUN REBAR_DOWNLOAD_URL="x"', 'RUN REBAR3_DOWNLOAD_URL="x"']
+elixir = image("elixir:1.20", *base, *rebar, 'RUN ELIXIR_DOWNLOAD_URL="x"')
+erlang = image("erlang:28.3.3.0", *base, *rebar)
+hexpm = image("hexpm/elixir:1.18.4-erlang-28.0.2-debian-trixie-20260610", base[0], "COPY /usr/local /usr/local", "COPY /ELIXIR_LOCAL/usr/local /usr/local",
+              kind="application/vnd.docker.image.rootfs.diff.tar.gzip")
+node = image("node:26-bookworm", base[0])
+odd = [image("erlang:28.9.9.0", *base, rebar[0]), image("erlang:28.9.8.0", *base, *rebar, rebar[1]),
+       image("erlang:28.9.7.0", *base, *rebar, kind="application/vnd.oci.image.layer.v1.tar+zstd")]
+m.image_document = lambda image: documents[image.split("@")[1]]
+for ref, count in ((elixir, 3), (erlang, 2), (hexpm, 1)):
+    document = documents[ref.split("@")[1]]
+    tools = m.tools_image(ref, document)
+    manifest, config = json.loads(tools.manifest), json.loads(tools.config)
+    want = document["layers"][-count:]
+    assert tools.ref == m.copy_of(ref).split("@")[0] + "-tools@" + sha(tools.manifest), tools.ref
+    assert manifest["config"]["digest"] == sha(tools.config) and manifest["config"]["size"] == len(tools.config)
+    assert [(l["digest"], l["size"]) for l in manifest["layers"]] == [(l["digest"], l["size"]) for l in want], manifest
+    assert {l["mediaType"] for l in manifest["layers"]} == {"application/vnd.oci.image.layer.v1.tar+gzip"}, manifest
+    assert config["rootfs"]["diff_ids"] == document["rootfs"]["diff_ids"][-count:] and len(config["history"]) == count, config
+assert m.tools_image(node, documents[node.split("@")[1]]) is None
+for ref in odd:
+    try:
+        m.tools_image(ref, documents[ref.split("@")[1]])
+    except RuntimeError as err:
+        assert ref in str(err), err
+    else:
+        sys.exit(f"{ref} was sliced")
+m.registry_headers = lambda registry, repo: {}
+m.http_bytes = lambda url, headers=None: blobs[url.removeprefix("https://ghcr.io/v2/bex-co/bex-cnb-run/blobs/")]
+m.resolve_upstream = lambda ref: "sha256:" + "1" * 64
+pushed = root / "pushed"
+served = lambda ref: "-tools@" not in ref or (pushed / "blobs/sha256" / ref.split("@sha256:")[1]).is_file()
+m.missing_copies = lambda refs: [ref for ref in refs if not served(ref)]
+m.inventory_path(None).write_text(json.dumps({"schema": m.SCHEMA, "images": [
+    {"id": ident, "kind": "native-base", "upstream": "docker.io/library/" + ref.split("@")[0], "committed": ref,
+     "resolved_at": "2026-08-18T00:00:00Z", "source": "fixture", "files": ["lego/x"]} for ident, ref in (("cnb-builder", node), ("line", elixir))]}))
+err = io.StringIO()
+try:
+    with contextlib.redirect_stderr(err):
+        m.main(["x", "native-images"])
+    sys.exit("native-images wrote an entry whose tools no build can pull")
+except SystemExit as exit:
+    assert exit.code == 1 and "native-image-copies.yml -f image=" + elixir in err.getvalue(), (exit, err.getvalue())
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    m.main(["x", "copies", "--publish"])
+ref = m.tools_image(elixir, documents[elixir.split("@")[1]]).ref
+assert ref in out.getvalue().splitlines(), out.getvalue()
+log = (root / "skopeo.log").read_text().splitlines()
+assert len(log) == 1 and log[0].startswith("copy --preserve-digests ") and log[0].endswith(" docker://" + ref.split("@")[0]), log
+held = {path.name: path.read_bytes() for path in (pushed / "blobs/sha256").iterdir()}
+assert len(held) == 5 and all("sha256:" + name == sha(body) for name, body in held.items()), held.keys()
+assert json.loads((pushed / "index.json").read_text())["manifests"][0]["digest"] == ref.split("@")[1]
+m.main(["x", "copies", "--publish"])
+assert len((root / "skopeo.log").read_text().splitlines()) == 1, "pushed again"
+m.main(["x", "native-images"])
+entries = {entry["image"]: entry for entry in json.loads(m.native_images_path().read_text())}
+assert entries[elixir]["tools"] == ref and "tools" not in entries[node], entries
+PY
+)"; then
+  echo "ok: an Elixir or Erlang image's tools are an image of its own layers"
+else
+  echo "FAIL: tools images — $tools_out" >&2
   fails=$((fails + 1))
 fi
 

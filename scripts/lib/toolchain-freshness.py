@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 import urllib.error
 import urllib.parse
@@ -382,7 +383,7 @@ DOCKER_HUB_MIRROR = "mirror.gcr.io"
 
 
 def platform_images(upstream: str, digest: str, platforms: tuple[str, ...]) -> dict[str, dict]:
-    """The image config document of each of platforms ("linux/amd64") under one index digest."""
+    """The image config document of each of platforms ("linux/amd64") under one index digest, with its manifest's layers."""
     registry, repo, _ = parse_upstream(upstream)
     if registry == "docker.io":
         try:
@@ -401,8 +402,8 @@ def index_images(registry: str, repo: str, digest: str, platforms: tuple[str, ..
         key = f"{platform.get('os')}/{platform.get('architecture')}"
         if key not in platforms or key in images:
             continue
-        config = http_pinned_json(f"{base}/manifests/{entry['digest']}", headers)["config"]["digest"]
-        images[key] = http_pinned_json(f"{base}/blobs/{config}", headers)
+        manifest = http_pinned_json(f"{base}/manifests/{entry['digest']}", headers)
+        images[key] = http_pinned_json(f"{base}/blobs/{manifest['config']['digest']}", headers) | {"layers": manifest.get("layers") or []}
     return images
 
 
@@ -502,9 +503,10 @@ def line_version_mismatches(images: list[dict], fields: dict[str, dict[str, str 
 
 # native-images.json holds what the operator reads of each runtime image the
 # inventory pins, the environment and the build history of its linux/amd64
-# config, and the copy a build pulls (copy_of). The images are pinned by digest,
-# so none of it ever changes, and a customer's build asks no registry for it
-# (w8-routine/m1004). go-apply and
+# config, and the copy a build pulls (copy_of). Of an Elixir or Erlang image a
+# build takes two smaller images of bex's in place of that copy (compiled_erlang,
+# tools_image). The images are pinned by digest, so none of it ever changes, and
+# a customer's build asks no registry for it (w8-routine/m1004). go-apply and
 # rust-apply move their image's entry with its pin; native-images writes the
 # entry of any other new pin, and TestReviewedImagesShipTheirMetadata names it.
 NATIVE_IMAGES = "native-images.json"
@@ -520,24 +522,34 @@ def pinned_native_images() -> set[str]:
             if parse_upstream(image["upstream"])[:2] in {("docker.io", repo) for repo in NATIVE_IMAGE_REPOS}}
 
 
-def image_contents(image: str) -> dict:
-    """What a registry says image holds (FRESHNESS_NATIVE_IMAGES, digest → config document, in tests)."""
+def image_document(image: str) -> dict:
+    """image's linux/amd64 config document and layers (FRESHNESS_NATIVE_IMAGES, digest → document, in tests)."""
     upstream, digest = image.split("@")
     fixture = os.environ.get("FRESHNESS_NATIVE_IMAGES")
     if fixture:
         document = json.loads(Path(fixture).read_text(encoding="utf-8")).get(digest) or {}
     else:
         document = platform_images(upstream, digest, ("linux/amd64",)).get("linux/amd64") or {}
-    env = (document.get("config") or {}).get("Env")
-    if not env:
+    if not (document.get("config") or {}).get("Env"):
         raise RuntimeError(f"{image}: no linux/amd64 config with an environment")
-    return {"image": image, "copy": copy_of(image), "env": env,
+    return document
+
+
+def image_contents(image: str, document: dict) -> dict:
+    return {"image": image, "copy": copy_of(image), "env": document["config"]["Env"],
             "history": [step.get("created_by", "") for step in document.get("history") or []]}
 
 
 def native_image(image: str) -> dict:
-    """image's entry: what it holds, and the Erlang of bex's that a build takes in place of its own."""
-    entry = image_contents(image)
+    """image's entry: what it holds, and bex's images that a build takes in place of an Elixir or Erlang one."""
+    document = image_document(image)
+    entry = image_contents(image, document)
+    tools = tools_image(image, document)
+    if tools:
+        entry["tools"] = tools.ref
+        if missing_copies([tools.ref]):
+            raise RuntimeError(f"{image}: bex has no image of its tools alone; run "
+                               f"`gh workflow run native-image-copies.yml -f image={image}`")
     erlang = compiled_erlang(entry)
     if erlang:
         try:
@@ -580,11 +592,12 @@ def check_native_images() -> None:
              + "\n  ".join(wrong))
 
 
-# An official Elixir or Erlang image on another Debian than the common base's
-# cannot give a build its Erlang: the libraries it was compiled against differ.
-# native-image-copies.yml compiles that Erlang/OTP release once, on the common
-# base, and a build copies it in seconds (docs/ADR060 D7, w8-routine/m1007).
-# Compiling it in the customer's build took five minutes.
+# A build takes no Erlang from an official Elixir or Erlang image. Most are on
+# another Debian than the common base's, so the libraries that Erlang was compiled
+# against differ, and every one is 620 to 690 MB for the 79 MB a build needs
+# (w8-routine/634). native-image-copies.yml compiles the Erlang/OTP release once,
+# on the common base, and a build copies it in seconds (docs/ADR060 D7,
+# w8-routine/m1007). Compiling it in the customer's build took five minutes.
 ERLANG_REPOS = frozenset({"library/elixir", "library/erlang"})
 COMMON_DEBIAN = "bookworm"
 COMMON_BASE_RE = re.compile(r'^var nativeCommonBase = "(\S+@sha256:[a-f0-9]{64})"$', re.MULTILINE)
@@ -602,8 +615,8 @@ class Erlang(NamedTuple):
 
 
 def compiled_erlang(entry: dict) -> Erlang | None:
-    """The Erlang a build on entry's image needs compiled for the common base, None when it can take the image's own."""
-    if parse_upstream(entry["image"].split("@")[0])[1] not in ERLANG_REPOS or f"'{COMMON_DEBIAN}'" in entry["history"][0]:
+    """The Erlang that bex compiles for a build on entry's image, None for an image of something else."""
+    if parse_upstream(entry["image"].split("@")[0])[1] not in ERLANG_REPOS:
         return None
     release = config_env({"Env": entry["env"]}, "OTP_VERSION")
     sources = set(ERLANG_SOURCE_RE.findall("\n".join(entry["history"])))
@@ -629,7 +642,7 @@ def missing_erlangs(images: list[str]) -> list[dict[str, str]]:
     for image in images or sorted(pinned_native_images()):
         if parse_upstream(image.split("@")[0])[1] not in ERLANG_REPOS:
             continue
-        erlang = compiled_erlang(entries.get(image) or image_contents(image))
+        erlang = compiled_erlang(entries.get(image) or image_contents(image, image_document(image)))
         if not erlang or erlang.release in rows:
             continue
         try:
@@ -638,6 +651,84 @@ def missing_erlangs(images: list[str]) -> list[dict[str, str]]:
             require_published_source(erlang)
             rows[erlang.release] = {**erlang._asdict(), "tag": erlang.tag, "official": copy_of(image), "base": base.group(1)}
     return list(rows.values())
+
+
+# Beside Erlang, a build takes rebar, rebar3 and Elixir from an official image, and
+# Elixir alone from one of hexpm's. Each is a layer of its own there, 1 to 9 MB in
+# all, and BuildKit unpacks an image whole to copy one file of it. So bex publishes
+# those layers as an image (docs/ADR060 D7, w8-routine/634): the same bytes, under
+# a manifest that follows from the official image alone, which is why it carries no
+# signature, as a copy carries none. Whoever derives it again, as native-images
+# --check does every week, gets the digest the build pulls.
+TOOL_STEPS = {
+    "library/erlang": ("REBAR_DOWNLOAD_URL=", "REBAR3_DOWNLOAD_URL="),
+    "library/elixir": ("REBAR_DOWNLOAD_URL=", "REBAR3_DOWNLOAD_URL=", "ELIXIR_DOWNLOAD_URL="),
+    "hexpm/elixir": ("COPY /ELIXIR_LOCAL/",),
+}
+LAYER_TYPES = frozenset({"application/vnd.oci.image.layer.v1.tar+gzip", "application/vnd.docker.image.rootfs.diff.tar.gzip"})
+
+
+class Tools(NamedTuple):
+    ref: str  # its name in bex's package, a tag that never moves, and its digest
+    manifest: bytes
+    config: bytes
+
+
+def oci_json(document: dict) -> tuple[bytes, dict]:
+    """document's bytes, the same for the same document, and the descriptor that names them."""
+    body = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+    return body, {"digest": "sha256:" + hashlib.sha256(body).hexdigest(), "size": len(body)}
+
+
+def tools_image(image: str, document: dict) -> Tools | None:
+    """bex's image of the layers a build takes from image beside Erlang, None when it takes none."""
+    wanted = TOOL_STEPS.get(parse_upstream(image.split("@")[0])[1])
+    if not wanted:
+        return None
+    steps = [step for step in document["history"] if not step.get("empty_layer")]
+    layers = list(zip(steps, document["rootfs"]["diff_ids"], document["layers"], strict=True))
+    kept = []
+    for text in wanted:
+        found = [layer for layer in layers if text in layer[0]["created_by"]]
+        if len(found) != 1:
+            raise RuntimeError(f"{image}: {len(found)} layers are of a step with {text!r}, not one")
+        kept += found
+    if any(layer["mediaType"] not in LAYER_TYPES for _, _, layer in kept):
+        raise RuntimeError(f"{image}: has a layer that is no gzipped tar")
+    config, named = oci_json({"architecture": "amd64", "os": "linux", "config": {}, "history": [step for step, _, _ in kept],
+                              "rootfs": {"type": "layers", "diff_ids": [diff for _, diff, _ in kept]}})
+    manifest, pinned = oci_json({
+        "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": {"mediaType": "application/vnd.oci.image.config.v1+json", **named},
+        "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": layer["digest"], "size": layer["size"]}
+                   for _, _, layer in kept]})
+    return Tools(f"{copy_of(image).split('@')[0]}-tools@{pinned['digest']}", manifest, config)
+
+
+def publish_tools(image: str) -> str | None:
+    """Push the image of image's tools, if it has any and bex's package lacks it, and return its name."""
+    if parse_upstream(image.split("@")[0])[1] not in TOOL_STEPS:
+        return None
+    tools = tools_image(image, image_document(image))
+    if not missing_copies([tools.ref]):
+        return None
+    registry, repo, _ = parse_upstream(COPIES + ":latest")
+    base, headers = f"https://{REGISTRY_API[registry]}/v2/{repo}/blobs", registry_headers(registry, repo)
+    manifest = json.loads(tools.manifest)
+    with tempfile.TemporaryDirectory() as name:
+        blobs = Path(name, "blobs/sha256")
+        blobs.mkdir(parents=True)
+        # skopeo refuses a layer that is not the one the manifest names.
+        for body in (tools.manifest, tools.config, *(http_bytes(f"{base}/{layer['digest']}", headers) for layer in manifest["layers"])):
+            (blobs / hashlib.sha256(body).hexdigest()).write_bytes(body)
+        Path(name, "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}', encoding="utf-8")
+        Path(name, "index.json").write_text(json.dumps({"schemaVersion": 2, "manifests": [
+            {"mediaType": manifest["mediaType"], "digest": tools.ref.split("@")[1], "size": len(tools.manifest)}]}), encoding="utf-8")
+        subprocess.run(["skopeo", "copy", "--preserve-digests", "--retry-times", "3", "--quiet",
+                        f"oci:{name}", f"docker://{tools.ref.split('@')[0]}"], timeout=SKOPEO_SECONDS, check=True)
+    if missing_copies([tools.ref]):
+        raise RuntimeError(f"{tools.ref} cannot be pulled without a credential")
+    return tools.ref
 
 
 # Every image that a build or a Key Value's pod takes from Docker Hub under a pin
@@ -704,7 +795,7 @@ def require_copies(images: list[str]) -> None:
 
 
 def copies(args: list[str]) -> None:
-    """--check fails on a pin without a copy; --publish [image…] makes the missing ones."""
+    """--check fails on a pin without a copy; --publish [image…] makes the missing ones, and their tools' images."""
     images = args[1:] or copied_images(load_inventory(inventory_path(None)))
     for image in images:
         if not PINNED_IMAGE_RE.fullmatch(image):
@@ -713,7 +804,8 @@ def copies(args: list[str]) -> None:
         missing = missing_copies(images)
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(publish_copy, missing))
-        print("".join(copy_of(image) + "\n" for image in missing), end="")
+            tools = [ref for ref in pool.map(publish_tools, images) if ref]
+        print("".join(ref + "\n" for ref in [copy_of(image) for image in missing] + tools), end="")
     require_copies(images)
     print(f"PASS: {len(images)} images have their copy")
 
@@ -1278,7 +1370,7 @@ def main(argv: list[str]) -> None:
     if cmd == "copies" and rest[:1] in (["--check"], ["--publish"]):
         try:
             copies(rest)
-        except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
+        except (OSError, RuntimeError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as err:
             fail(f"{cmd}: {err}")
         return
     if cmd == "missing-erlangs":
