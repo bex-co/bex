@@ -23,6 +23,11 @@ vi.mock(
   () => ({ EnvironmentNetworkingCard: () => null }),
 );
 
+const workspace = vi.hoisted(() => ({ id: "tea-1", plan: "pro" }));
+vi.mock("@/features/workspaces/context", () => ({
+  useWorkspace: () => ({ currentWorkspace: workspace }),
+}));
+
 const staging = {
   __typename: "Environment",
   id: "evm-1",
@@ -33,22 +38,28 @@ const staging = {
   networkIsolationEnabled: false,
 };
 
+const PROTECTED = { protectedStatus: "protected" };
+const ISOLATED = { networkIsolationEnabled: true };
+const CONNECTIONS = "Cross-Environment Connections";
+const REMOVE = "Yes, remove restrictions";
+
 // The answer writes the new value into the list the page reads, and the card
-// it was saved from stays on the page.
+// it was saved from stays on the page. Below Pro a card with its restriction
+// off has Upgrade in place of Edit (w3-routine/369).
 it.each([
-  ["Permissions", { protectedStatus: "protected" }, /Protected/, null],
-  [
-    "Cross-Environment Connections",
-    { networkIsolationEnabled: true },
-    /Blocked/,
-    "Restrict connections",
-  ],
+  ["Permissions", "pro", {}, PROTECTED, /Protected/, null, "Edit"],
+  [CONNECTIONS, "pro", {}, ISOLATED, /Blocked/, "Restrict connections", "Edit"],
+  ["Permissions", "pro", PROTECTED, {}, /^Default/, REMOVE, "Edit"],
+  [CONNECTIONS, "pro", ISOLATED, {}, /Allowed/, REMOVE, "Edit"],
+  ["Permissions", "hobby", PROTECTED, {}, /^Default/, REMOVE, "Upgrade"],
+  [CONNECTIONS, "hobby", ISOLATED, {}, /Allowed/, REMOVE, "Upgrade"],
 ])(
-  "%s: a finished save puts the keyboard back on Edit (w3-routine/327)",
-  async (section, saved, option, confirm) => {
+  "%s on %s, %o to %o: a finished save puts the keyboard on the card's own button (w3-routine/327)",
+  async (section, plan, before, saved, option, confirm, next) => {
+    workspace.plan = plan;
     const after = { ...staging, ...saved };
     const answers = {
-      Environments: { environments: [staging] },
+      Environments: { environments: [{ ...staging, ...before }] },
       UpdateEnvironment: { updateEnvironment: after },
     };
     const { client } = fakeBexApi(answers);
@@ -80,7 +91,8 @@ it.each([
     const card = within(radio.closest("section")!);
     expect(card.getByText(section)).toBeInTheDocument();
     await press(user, card.getByRole("button", { name: "Edit" }));
-    await user.click(radio);
+    await user.keyboard("{ArrowDown}");
+    expect(radio).toBeChecked();
     answers.Environments = { environments: [after] };
     await press(user, card.getByRole("button", { name: "Save" }));
     if (confirm) {
@@ -88,9 +100,7 @@ it.each([
       await press(user, within(dialog).getByRole("button", { name: confirm }));
     }
 
-    await waitFor(() =>
-      expect(card.getByRole("button", { name: "Edit" })).toHaveFocus(),
-    );
-    expect(card.getByRole("radio", { name: option })).toBeChecked();
+    await waitFor(() => expect(card.getByText(next)).toHaveFocus());
+    expect(radio).toBeChecked();
   },
 );

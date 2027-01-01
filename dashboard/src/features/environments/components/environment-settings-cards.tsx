@@ -370,14 +370,24 @@ function useChoiceEdit<T extends string>(
   };
 }
 
-/** Render's Pro plan gate on a choice card: its sentence and Upgrade. */
-function ProPlanGate({ text }: { text: string }) {
+/**
+ * Render's Pro plan gate on a choice card: its sentence and Upgrade. The card
+ * then has no Edit, and Upgrade takes its ref: the keyboard goes there once a
+ * restriction is taken off below Pro (w3-routine/369).
+ */
+function ProPlanGate({
+  editRef,
+  text,
+}: {
+  editRef: RefObject<HTMLButtonElement | null>;
+  text: string;
+}) {
   const { t } = useTranslations();
   return (
     <PlanGateRow
       text={text}
       action={
-        <Button asChild size="sm">
+        <Button ref={editRef} asChild size="sm">
           <UpgradePlanLink plan="pro">
             {t("environments.upgrade")}
           </UpgradePlanLink>
@@ -502,6 +512,7 @@ export function EnvironmentPermissionsCard({
         {edit.error ? <CardError message={edit.error} /> : null}
         {gated ? (
           <ProPlanGate
+            editRef={editRef}
             text={t("environments.permissionsPaywall", {
               plan: t("workspaces.planProName"),
             })}
@@ -600,6 +611,7 @@ export function EnvironmentConnectionsCard({
         {edit.error ? <CardError message={edit.error} /> : null}
         {gated ? (
           <ProPlanGate
+            editRef={editRef}
             text={t("environments.connectionsPaywall", {
               plan: t("workspaces.planProName"),
             })}
