@@ -81,6 +81,12 @@ updates:
       # Must be the copy @ory/elements-react pins, or Ory's portaled toasts
       # lose their intl context (cb8fc797a8). It moves with Ory Elements.
       - dependency-name: "react-intl"
+      # Yarn 4.17 (package.json's packageManager) patches TypeScript as it installs
+      # it and fails on 7, which has no lib/_tsc.js, so every update of this tree
+      # ended in an error. Yarn 4.19 installs 7: drop this when Yarn and the
+      # dashboard's code move there.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       # Everything in one quarterly PR, majors included. Splitting majors into
       # their own PRs (the pre-2026-08 config) produced exactly the standing
