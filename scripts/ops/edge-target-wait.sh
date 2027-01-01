@@ -22,6 +22,10 @@
 # The token is HCLOUD_TOKEN, or TF_VAR_hcloud_token as Terraform's environment
 # carries it. It reaches curl on stdin (scripts/ops/lib/curl-auth.sh), and
 # nothing here prints it. Read-only: one GET per poll.
+#
+# The apply's log is public (ADR019 §Decision 5), so servers are counted, never
+# named, and Hetzner's answer is never quoted. The load balancer's page in the
+# Hetzner console shows which ones are missing.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/ops/lib/curl-auth.sh
@@ -50,31 +54,38 @@ fi
 # One line per poll: whether the target is there, how many other targets the
 # load balancer has, how many servers the target resolves to, and its gaps:
 # `<port>:none` for a listen port with no healthy server in the target, and
-# `<port>:<server>` for a server another target has healthy there and this one
-# does not yet ("-" when there is no gap).
+# `<port>:<n>-missing` for the n servers another target has healthy there and
+# this one does not yet ("-" when there is no gap). No line at all when the
+# answer holds no load balancer.
 summary='
   def healthy($ts; $port):
     [ $ts[] | (if .type == "label_selector" then (.targets // [])[] else . end)
       | select(any(.health_status[]?; .listen_port == $port and .status == "healthy"))
       | (.server.id // .ip.ip) | tostring ] | unique;
   def mine: .type == "label_selector" and .label_selector.selector == $selector;
-  (.load_balancer.targets // []) as $targets
+  (.load_balancer | objects) as $lb
+  | ($lb.targets // []) as $targets
   | [ $targets[] | select(mine) ] as $mine
   | [ $targets[] | select(mine | not) ] as $rest
-  | [ .load_balancer.services[]?.listen_port ] | sort
+  | [ $lb.services[]?.listen_port ] | sort
   | map(. as $port | healthy($mine; $port) as $have
       | (if ($have | length) == 0 then ["\($port):none"] else [] end)
-        + (healthy($rest; $port) - $have | map("\($port):\(.)")))
+        + (healthy($rest; $port) - $have | if length == 0 then [] else ["\($port):\(length)-missing"] end))
   | add // [] | . as $gaps
   | [ ($mine | length), ($rest | length), ([ $mine[] | (.targets // [])[] ] | length),
       (if ($gaps | length) == 0 then "-" else ($gaps | join(",")) end) ]
   | @tsv'
 
+answer="$(mktemp)"
+trap 'rm -f -- "$answer"' EXIT
 deadline=$((SECONDS + wait_seconds))
 while :; do
-  if body="$(bex_curl_bearer HCLOUD_TOKEN --fail --silent --show-error \
-    "https://api.hetzner.cloud/v1/load_balancers/${lb_id}" 2>&1)" &&
-    line="$(jq -er --arg selector "$selector" "$summary" <<<"$body" 2>/dev/null)"; then
+  if ! error="$(bex_curl_bearer HCLOUD_TOKEN --fail --silent --show-error \
+    "https://api.hetzner.cloud/v1/load_balancers/${lb_id}" 2>&1 >"$answer")"; then
+    state="could not read load balancer ${lb_id}: ${error:0:200}"
+  elif ! line="$(jq -er --arg selector "$selector" "$summary" "$answer" 2>/dev/null)"; then
+    state="could not read load balancer ${lb_id}: the answer describes no load balancer"
+  else
     read -r present others resolved gaps <<<"$line"
     if [ "$present" -eq 0 ]; then
       state="target ${selector} is not on load balancer ${lb_id}"
@@ -87,8 +98,6 @@ while :; do
     else
       state="target ${selector} has gaps ${gaps} (${resolved} servers)"
     fi
-  else
-    state="could not read load balancer ${lb_id}: ${body:0:200}"
   fi
   if [ "$SECONDS" -ge "$deadline" ]; then
     echo "after ${wait_seconds} s, ${state}; the old target stays" >&2

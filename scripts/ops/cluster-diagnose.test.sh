@@ -8,8 +8,10 @@
 #     tenant event text, and still reports counts, reasons, readiness,
 #     allocation and autoscaler state;
 #   * the local run prints the full detail;
-#   * the redactor's patterns, one id of every kind id.go declares, keyed and
-#     stable hashes, and no workflow command let through; mask-inputs.
+#   * the redactor's patterns, one id of every kind id.go declares, a node of
+#     every pool the cluster overlay declares, keyed and stable hashes, and no
+#     workflow command let through; mask-inputs, and what the KeyValue restore
+#     drill leaves unmasked.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -210,6 +212,20 @@ esac
 case "$(redact 'node/bex-tenant-burst-qwert-yuiop condition met; etcd-bex-control-plane-kkkkk')" in
   "node/node#"??????" condition met; etcd-node#"??????) ;; *) fail "node names are not hashed: $(redact 'node/bex-tenant-burst-qwert-yuiop condition met; etcd-bex-control-plane-kkkkk')" ;;
 esac
+# A node of every pool the cluster declares, its name read from the overlay.
+pools="$(python3 - infra/clusterapi/overlays/hetzner-caph/*.yaml <<'PY'
+import sys, yaml
+for path in sys.argv[1:]:
+    with open(path, encoding="utf-8") as fh:
+        for doc in yaml.safe_load_all(fh):
+            if doc and doc["kind"] == "MachineDeployment":
+                print(doc["metadata"]["name"])
+PY
+)"
+[ -n "$pools" ] || fail "could not read a MachineDeployment from the cluster overlay"
+nodes="$(redact "$(sed 's/$/-abcde-fghij/' <<<"$pools")")"
+kept="$(grep -vE '^node#[0-9a-f]{6}$' <<<"$nodes" || true)"
+[ -z "$kept" ] || fail "nodes of these pools are not hashed: $kept"
 expect "template bex-tenant-0-k134-cpx32 and pool bex-tenant-0" "template bex-tenant-0-k134-cpx32 and pool bex-tenant-0"
 case "$(redact 'via CP 203.0.113.9:6443, 2001:db8::17 and fe80::1%eth0.')" in
   "via CP ip#"??????":6443, ip#"??????" and ip#"??????"%eth0.") ;; *) fail "addresses are not hashed: $(redact 'via CP 203.0.113.9:6443, 2001:db8::17 and fe80::1%eth0.')" ;;
@@ -245,7 +261,25 @@ want="$(printf '::add-mask::srv-c0ffee0000000000000a\n::add-mask::tea-c0ffee0000
 [ "$got" = "$want" ] || fail "mask-inputs printed '$got'"
 env -u GITHUB_EVENT_PATH python3 scripts/ops/lib/public_log.py mask-inputs service_id >/dev/null 2>&1 \
   && fail "mask-inputs succeeded outside GitHub Actions"
+# The runner decodes a command's value, so a percent sign goes in encoded.
+printf '{"inputs": {"expected_value": "a%%25b"}}' >"$work/event.json"
+got="$(GITHUB_EVENT_PATH="$work/event.json" python3 scripts/ops/lib/public_log.py mask-inputs expected_value)"
+[ "$got" = "::add-mask::a%2525b" ] || fail "mask-inputs printed '$got' for a value with a percent sign"
 ok "mask-inputs masks each set dispatch input, and refuses to run without an event"
+
+# The restore drill masks each input but those that say nothing of a tenant.
+unmasked="$(python3 - .github/workflows/keyvalue-restore-drill.yml <<'PY'
+import re, sys, yaml
+with open(sys.argv[1], encoding="utf-8") as fh:
+    text = fh.read()
+inputs = yaml.safe_load(text)[True]["workflow_dispatch"]["inputs"]  # YAML 1.1 reads `on` as true
+masked = re.search(r"public_log\.py mask-inputs (.+)", text).group(1).split()
+print(*(name for name in inputs if name not in masked))
+PY
+)"
+[ "$unmasked" = "snapshot_not_before target_namespace confirm" ] \
+  || fail "the KeyValue restore drill leaves these inputs unmasked: $unmasked"
+ok "the KeyValue restore drill masks every input that can name or quote a tenant's data"
 
 if [ "$fails" -eq 0 ]; then
   echo "PASS: cluster-diagnose --public-log keeps tenant data out of a public log; the local run keeps full detail"

@@ -79,11 +79,12 @@ COMPONENT_NAMESPACES = frozenset({
 WORKLOAD_NAMESPACES = frozenset({"bex-build", "bex-sandbox", "default", "local", "opensandbox-snapshot"})
 
 # Cluster API node names: <cluster>-control-plane-<5> and
-# <cluster>-<pool>-<machineset 5>-<5>. The live node list is matched too;
-# this catches names that left the cluster before the log was written.
+# <cluster>-<pool>-<machineset 5>-<5>, a tenant pool's name in any number of
+# segments. The live node list is matched too; this catches names that left the
+# cluster before the log was written, or joined it after the list was read.
 NODE_RE = re.compile(
     r"(?<![A-Za-z0-9])bex-(?:control-plane-[a-z0-9]{5}"
-    r"|(?:platform|sandbox|tenant(?:-[a-z0-9]+)?)-[a-z0-9]{5}-[a-z0-9]{5})(?![A-Za-z0-9-])"
+    r"|(?:platform|sandbox|tenant(?:-[a-z0-9]+)*)-[a-z0-9]{5}-[a-z0-9]{5})(?![A-Za-z0-9-])"
 )
 HOST_RE = re.compile(r"(?<![A-Za-z0-9.-])((?:[A-Za-z0-9-]+\.)+)onbex\.co(?![A-Za-z0-9-])", re.IGNORECASE)
 UID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -196,7 +197,8 @@ def mask_inputs(names: list[str]) -> int:
     for name in names:
         value = str(inputs.get(name) or "").strip()
         if value:
-            print(f"::add-mask::{value}")
+            # The runner decodes %25, %0D and %0A in a command's value.
+            print("::add-mask::" + value.replace("%", "%25"))
     return 0
 
 

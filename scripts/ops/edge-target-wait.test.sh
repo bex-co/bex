@@ -9,8 +9,11 @@
 #     on, and one that leaves out a server the old target has healthy all fail
 #     at the timeout and say the old target stays;
 #   * a target that is the load balancer's only one passes: nothing hands over;
-#   * an API refusal is retried, then fails; bad arguments, settings and a
-#     missing token stop with exit 2 before any request;
+#   * an API refusal is retried, then fails, and so does an answer that holds
+#     no load balancer; bad arguments, settings and a missing token stop with
+#     exit 2 before any request;
+#   * the output counts servers: no server id and no address of an answer is in
+#     it, whatever the outcome;
 #   * the token is read from HCLOUD_TOKEN or TF_VAR_hcloud_token and reaches
 #     curl on stdin, never its argv or the output.
 set -euo pipefail
@@ -21,20 +24,20 @@ trap 'rm -rf -- "$work"' EXIT
 bin="$work/bin"
 mkdir -p "$bin"
 # The stub logs its argv and stdin and answers its Nth call with
-# $FIXTURES/<N>.json, or the highest-numbered one past the last; it fails as
-# curl --fail does when $CURL_FAIL is set.
+# $FIXTURES/<N>.json, or the highest-numbered one past the last. With
+# $CURL_FAIL set it fails as curl --fail does, after the answer it had so far.
 cat > "$bin/curl" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CURL_LOG"
 cat >> "$CURL_STDIN"
 n=$(( $(wc -l < "$CURL_LOG") ))
+last=$(ls "$FIXTURES" | sed 's/\.json$//' | sort -n | tail -1)
+[ "$n" -le "$last" ] || n="$last"
+cat "$FIXTURES/$n.json"
 if [ -n "${CURL_FAIL:-}" ]; then
   echo "curl: (22) The requested URL returned error: $CURL_FAIL" >&2
   exit 22
 fi
-last=$(ls "$FIXTURES" | sed 's/\.json$//' | sort -n | tail -1)
-[ "$n" -le "$last" ] || n="$last"
-cat "$FIXTURES/$n.json"
 STUB
 chmod +x "$bin/curl"
 
@@ -72,7 +75,7 @@ poll() {
 
 # check <label> <want exit> <output substring> <args or -> [VAR=value ...]
 check() {
-  local label="$1" want="$2" needle="$3" args="$4" got=0 out
+  local label="$1" want="$2" needle="$3" args="$4" got=0 out named
   shift 4
   : > "$work/curl.log"
   : > "$work/curl.stdin"
@@ -82,6 +85,8 @@ check() {
     CURL_LOG="$work/curl.log" CURL_STDIN="$work/curl.stdin" \
     BEX_EDGE_TARGET_WAIT_SECONDS=0 BEX_EDGE_TARGET_POLL_SECONDS=0 "$@" \
     bash scripts/ops/edge-target-wait.sh $args 2>&1) || got=$?
+  # Every server id and address the answers hold, and which of them got out.
+  named=$(grep -oF -f <(jq -r '.. | objects | .server?.id?, .ip? | scalars | values' "$work/fx"/*.json) <<<"$out" | sort -u) || true
   if [ "$got" -ne "$want" ]; then
     echo "FAIL [$label]: exit $got, want $want: $out" >&2
     fails=$((fails + 1))
@@ -90,6 +95,9 @@ check() {
     fails=$((fails + 1))
   elif [[ "$out" == *"$token"* ]] || grep -qF "$token" "$work/curl.log"; then
     echo "FAIL [$label]: the token reached the output or curl's argv" >&2
+    fails=$((fails + 1))
+  elif [ -n "$named" ]; then
+    echo "FAIL [$label]: the output names a server or an address: $named" >&2
     fails=$((fails + 1))
   else
     echo "ok [$label]"
@@ -123,7 +131,7 @@ check "health still unknown, then healthy" 0 "serves every listener" - HCLOUD_TO
 }
 fixtures
 poll 1 "$(target "$broad" "${platform[@]}" "${tenants[@]}")" "$(target "$narrow" 1001:unknown 1002:unknown 1003:unknown)"
-check "health never known" 1 "gaps 22:none,22:1001,22:1002,22:1003," - HCLOUD_TOKEN="$token"
+check "health never known" 1 "gaps 22:none,22:3-missing,80:none,80:3-missing," - HCLOUD_TOKEN="$token"
 check "the old target stays" 1 "the old target stays" - HCLOUD_TOKEN="$token"
 
 fixtures
@@ -132,7 +140,7 @@ check "replacement not on the load balancer" 1 "target $narrow is not on load ba
 
 fixtures
 poll 1 "$(target "$broad" "${platform[@]}" 2001:healthy:5432 2002:unhealthy)" "$(target "$narrow" "${platform[@]}")"
-check "a server the old target has healthy is left out" 1 "gaps 5432:2001 (3 servers)" - HCLOUD_TOKEN="$token"
+check "a server the old target has healthy is left out" 1 "gaps 5432:1-missing (3 servers)" - HCLOUD_TOKEN="$token"
 
 fixtures
 poll 1 "$(target "$broad" "${platform[@]}" "${tenants[@]}")" "$(target "$narrow" 1001:healthy:80,443 1002:healthy:80,443)"
@@ -152,6 +160,13 @@ check "an API refusal is retried, then fails" 1 "could not read load balancer 7:
   echo "FAIL [retry]: a refusal was not retried" >&2
   fails=$((fails + 1))
 }
+
+fixtures
+mkdir -p "$work/fx"
+echo '{"name": "bex-edge", "public_net": {"ipv4": {"ip": "203.0.113.7"}}}' > "$work/fx/1.json"
+check "an answer with no load balancer in it" 1 "could not read load balancer 7: the answer describes no load balancer; the old target stays" - HCLOUD_TOKEN="$token"
+echo '{"load_balancer": {"public_net": {"ipv4": {"ip": "203.0.113.7"}}, "targets": "none"}}' > "$work/fx/1.json"
+check "a load balancer of another shape" 1 "could not read load balancer 7: the answer describes no load balancer" - HCLOUD_TOKEN="$token"
 
 check "no token" 2 "HCLOUD_TOKEN (or TF_VAR_hcloud_token) is required" -
 check "no selector" 2 "usage:" "7" HCLOUD_TOKEN="$token"
