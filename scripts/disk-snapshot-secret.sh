@@ -20,10 +20,10 @@
 # Modeled on the retired agent-snapshot secret script (ADR059, removed
 # 2026-10-25), with two differences that matter:
 #
-#   1. TWO identities, not one. The operator writes and deletes (backup +
-#      retention + purge-on-detach); bex-api only LISTS, so it gets a separate
-#      read-only credential. What bex-api's Kubernetes token can read is another
-#      matter: docs/runbooks/disk-snapshot-setup.md.
+#   1. TWO identities, not one. The operator reads, writes and deletes (restore,
+#      backup, retention, purge-on-detach); bex-api only LISTS, so it gets a
+#      separate credential that can do nothing else. What bex-api's Kubernetes
+#      token can read is another matter: docs/runbooks/disk-snapshot-setup.md.
 #
 #   2. An age keypair DEDICATED to disks — deliberately not ADR050's platform
 #      key (AGE_BACKUP_*). A disk restore has to decrypt inside the cluster, and
@@ -788,13 +788,16 @@ case "$COMMAND" in
       fail "write  operator cannot PUT under $SNAPSHOT_PREFIX/"
     fi
 
-    # bex-api must be able to LIST — and must NOT be able to write or delete.
+    # bex-api must be able to LIST, and to do nothing else.
     if credential_s3 "$BEX_DISK_SNAPSHOT_READ_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_READ_SECRET_KEY" \
         s3 ls "s3://$SNAPSHOT_BUCKET/$SNAPSHOT_PREFIX/" >/dev/null 2>&1; then
       pass "read   bex-api can LIST"
     else
       fail "read   bex-api cannot LIST"
     fi
+    expect_denied "bex-api cannot READ" "$denied" \
+      credential_s3 "$BEX_DISK_SNAPSHOT_READ_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_READ_SECRET_KEY" \
+      s3 cp "$probe" -
     expect_denied "bex-api cannot WRITE" "$denied" \
       credential_s3 "$BEX_DISK_SNAPSHOT_READ_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_READ_SECRET_KEY" \
       s3 cp - "$probe-denied" <<<nope

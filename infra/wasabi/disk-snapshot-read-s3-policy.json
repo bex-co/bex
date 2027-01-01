@@ -9,14 +9,6 @@
         "s3:ListBucket"
       ],
       "Resource": "arn:aws:s3:::bex-disk-snapshots"
-    },
-    {
-      "Sid": "DiskSnapshotReadObjects",
-      "Effect": "Allow",
-      "Action": [
-        "s3:GetObject"
-      ],
-      "Resource": "arn:aws:s3:::bex-disk-snapshots/*"
     }
   ]
 }

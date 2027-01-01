@@ -10,9 +10,9 @@ That inertness is deliberate — a disk snapshot is a full copy of a tenant file
 | --- | --- |
 | Bucket `bex-disk-snapshots` | **Dedicated.** Never `bex-tfstate` — that would put every tenant's filesystem beside the credentials that rebuild the platform. |
 | IAM user `bex-disk-snapshot` | The **operator**: PUT/GET/DELETE, for backup, 7-day retention, and purge-on-detach. |
-| IAM user `bex-disk-snapshot-read` | **bex-api**: LIST/GET only. bex-api's S3 credential can never write or delete a tenant's backups. Its Kubernetes token is a different matter: see _What bex-api's Kubernetes token can read_ below. |
+| IAM user `bex-disk-snapshot-read` | **bex-api**: LIST only. bex-api's S3 credential can never read, write or delete a tenant's backups. Its Kubernetes token is a different matter: see _What bex-api's Kubernetes token can read_ below. |
 | Secret `bex-system/bex-disk-snapshot` | Operator's credential + the age **recipient** (public) key it encrypts to. Until disk Jobs use workspace keys, the script installs it in the apps namespace too, and the operator copies it from there into each disk-bearing App's namespace. |
-| Secret `bex-system/bex-disk-snapshot-read` | bex-api's read-only credential. |
+| Secret `bex-system/bex-disk-snapshot-read` | bex-api's list-only credential. |
 | Secret `bex-system/bex-disk-snapshot-age` | The age **private** key, in this namespace alone. The operator reads it to open the one snapshot a restore asks for, and gives the restore Job that snapshot's own key. |
 
 The operator refuses a service or one-off job that names its Secret or the age Secret, both by the configured name and by the label `app.bex.co/protected-from-tenant-mount`, which the script and the operator put on every copy they install. Only the operator's own backup, restore and purge Jobs mount the S3 credential, and no Job mounts the age private key. An age Secret installed before the script set the label gets it at the next `provision` or `install`.
@@ -49,7 +49,7 @@ scripts/disk-snapshot-secret.sh verify
 
 - the operator can PUT under the prefix;
 - bex-api can LIST;
-- bex-api **cannot** write and **cannot** delete;
+- bex-api **cannot** read, write or delete a snapshot;
 - neither identity can reach `bex-tfstate`, asked for at `TF_STATE_ENDPOINT` and `TF_STATE_REGION` when they are set.
 
 A "cannot" passes only when S3 itself refuses the call. A `FAIL` that says "not proven" got no such answer (Docker, the network, a wrong endpoint): fix that and run it again.
@@ -146,7 +146,7 @@ Snapshots need no way back: their place and format are the same in both modes.
 Re-running `provision` keeps existing keys: it takes the age recipient from the installed key and refuses an S3 pair in `.env` that was replaced since. `install` refuses an age recipient that is not the newest installed key's.
 
 - **A workspace's own key** is rotated by the operator, as a datastore's is (ADR050 §3).
-- **The operator's shared S3 key**: `rotate-s3`. Before disk Jobs use workspace keys, delete the access key in Wasabi IAM, clear the matching `.env` values and re-run `provision` instead; that is also how bex-api's read-only key is rotated.
+- **The operator's shared S3 key**: `rotate-s3`. Before disk Jobs use workspace keys, delete the access key in Wasabi IAM, clear the matching `.env` values and re-run `provision` instead; that is also how bex-api's list-only key is rotated.
 - **The age key**: `rotate`, then `rotate-finish` once the snapshots made before it have aged past the 7-day retention window. A snapshot can only be opened by the key it was encrypted to, so the old one must stay until then.
 
 ## If it goes wrong

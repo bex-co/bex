@@ -72,19 +72,18 @@ grep -q 'DRY_RUN: would install' <<<"$out" \
   || fail "DRY_RUN should report the Secrets it would install"
 
 # --- the two IAM policies must stay least-privilege ---
-# The operator writes and deletes; bex-api must be able to do NEITHER. A policy
-# edit that hands bex-api PutObject or DeleteObject is exactly the mistake this
-# separation exists to prevent, and it would not show up in any Go test.
+# The operator reads, writes and deletes; bex-api lists and does nothing else, so
+# its policy is held to the whole list of actions. A wider one would not show up
+# in any Go test.
 read_policy=infra/wasabi/disk-snapshot-read-s3-policy.json
 write_policy=infra/wasabi/disk-snapshot-s3-policy.json
 
-for verb in s3:PutObject s3:DeleteObject s3:AbortMultipartUpload; do
-  if jq -e --arg v "$verb" '[.Statement[].Action[]] | index($v)' "$read_policy" >/dev/null 2>&1; then
-    fail "read-only policy grants $verb — bex-api must never write or delete"
-  else
-    pass "read-only policy withholds $verb"
-  fi
-done
+read_actions="$(jq -r '[.Statement[].Action] | flatten | sort | join(",")' "$read_policy")"
+if [ "$read_actions" = s3:GetBucketLocation,s3:ListBucket ]; then
+  pass "bex-api's policy lists snapshots and grants nothing else"
+else
+  fail "bex-api's policy must grant s3:GetBucketLocation and s3:ListBucket alone, and grants $read_actions"
+fi
 for verb in s3:PutObject s3:DeleteObject s3:GetObject; do
   if jq -e --arg v "$verb" '[.Statement[].Action[]] | index($v)' "$write_policy" >/dev/null 2>&1; then
     pass "operator policy grants $verb"
@@ -199,7 +198,7 @@ if [ -n "${STUB_S3:-}" ]; then
   case "$AWS_ACCESS_KEY_ID $*" in
     *bex-tfstate*)
       [[ "$* $AWS_DEFAULT_REGION" == *"--endpoint-url ${TF_STATE_ENDPOINT:-https://s3.example.test} "*" ${TF_STATE_REGION:-r}" ]] || STUB_S3=400 ;;
-    "c "*" s3 cp - "* | "c "*" s3 rm "*) ;;
+    "c "*" s3 cp "* | "c "*" s3 rm "*) ;;
     *) exit 0 ;;
   esac
   case "$STUB_S3" in
@@ -471,12 +470,12 @@ verify_case() {
     fail "verify $what: exit $rc, want exit, passed and refused-check failures '$want': $out"
   fi
 }
-verify_case "passes when S3 refuses what it must" 0 6 0 STUB_S3=AccessDenied
-verify_case "fails each check S3 allows" 1 2 4 STUB_S3=open
-verify_case "fails each check that got no answer from S3" 1 2 4 STUB_S3=lost
-verify_case "fails each check S3 failed for another reason" 1 2 4 STUB_S3=InternalError
-verify_case "takes a concealed bucket as a refusal for Terraform state alone" 1 4 2 STUB_S3=NoSuchBucket
-verify_case "asks for Terraform state where it is kept" 0 6 0 STUB_S3=AccessDenied \
+verify_case "passes when S3 refuses what it must" 0 7 0 STUB_S3=AccessDenied
+verify_case "fails each check S3 allows" 1 2 5 STUB_S3=open
+verify_case "fails each check that got no answer from S3" 1 2 5 STUB_S3=lost
+verify_case "fails each check S3 failed for another reason" 1 2 5 STUB_S3=InternalError
+verify_case "takes a concealed bucket as a refusal for Terraform state alone" 1 4 3 STUB_S3=NoSuchBucket
+verify_case "asks for Terraform state where it is kept" 0 7 0 STUB_S3=AccessDenied \
   TF_STATE_ENDPOINT=https://state.example.test TF_STATE_REGION=state
 
 # --- retire-copies deletes the shared copies and no workspace's own key ---
