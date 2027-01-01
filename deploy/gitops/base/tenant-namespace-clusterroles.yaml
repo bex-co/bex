@@ -120,11 +120,13 @@ rules:
     verbs: ["get", "list"]
 ---
 # The OpenSandbox lifecycle server (m32 t002, opensandbox-system) drives
-# BatchSandboxes and the pods/services/configmaps/PVCs they spawn INSIDE each
-# workspace's `<ws>-sandbox` namespace. The NamespaceReconciler binds this to the
-# server's ServiceAccount per-`<ws>-sandbox` (RegimeSandbox), so the server's
-# write authority is confined to tenant sandbox namespaces — never cluster-wide
-# (ADR042 D4 / m32 t006). No Secrets grant: sandbox pods carry no tenant creds.
+# BatchSandboxes, their snapshots and their PVCs INSIDE each workspace's
+# `<ws>-sandbox` namespace. The NamespaceReconciler binds this to the server's
+# ServiceAccount per-`<ws>-sandbox` (RegimeSandbox), so its write authority is
+# confined to tenant sandbox namespaces — never cluster-wide (ADR042 D4 / m32
+# t006). It only reads pods and their logs: the controller makes the pods, and
+# the SSH gateway alone execs into them. No Secrets grant: sandbox pods carry no
+# tenant creds.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -134,11 +136,14 @@ rules:
     resources: ["batchsandboxes", "pools", "sandboxsnapshots"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
-    resources: ["pods", "pods/log", "services", "configmaps", "persistentvolumeclaims"]
+    resources: ["persistentvolumeclaims"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
-    resources: ["pods/exec"]
-    verbs: ["create", "get"]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
 ---
 # The OpenSandbox controller watches cluster-wide through the vendored chart's
 # read-only informer ClusterRole. Its reconciliation writes are separately bound

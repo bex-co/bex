@@ -268,15 +268,12 @@ var _ = Describe("RBAC least-privilege invariants", func() {
 				"pods: get list",
 			},
 			"bex-tenant-sandbox-server": {
-				"configmaps: " + crud,
 				"persistentvolumeclaims: " + crud,
-				"pods/exec: create get",
-				"pods/log: " + crud,
-				"pods: " + crud,
+				"pods/log: get",
+				"pods: get list",
 				"sandbox.opensandbox.io/batchsandboxes: " + crud,
 				"sandbox.opensandbox.io/pools: " + crud,
 				"sandbox.opensandbox.io/sandboxsnapshots: " + crud,
-				"services: " + crud,
 			},
 			"bex-operator-snapshot-pull": {
 				"secrets: create get patch update",

@@ -1453,6 +1453,8 @@ cmd_agent_up() {
       sed "s|__BEX_SANDBOX_LOOKUP_TOKEN__|$(agent_sandbox_lookup_token)|g") \
     --from-file=batchsandbox-template.yaml="$AGENT_TEMPLATES/batchsandbox-template.local.yaml" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  # The server once held a ClusterRole here, and an older cluster still has it.
+  kubectl delete clusterrolebinding,clusterrole opensandbox-server --ignore-not-found >/dev/null
   render "$AGENT_TEMPLATES/opensandbox-server.yaml" | kubectl apply -f - >/dev/null
   kubectl -n opensandbox-system rollout status deploy/opensandbox-server --timeout=300s
 

@@ -20,7 +20,6 @@ holds() {
 # sandbox's objects through bex-tenant-sandbox-controller, in that workspace's
 # sandbox namespace alone, and runs its snapshot Jobs in their own namespace.
 holds opensandbox-system opensandbox-controller-manager <<'RIGHTS'
-cluster-wide /configmaps: get,list,watch
 cluster-wide /pods/status: get
 cluster-wide /pods: get,list,watch
 cluster-wide batch/jobs/status: get
@@ -39,17 +38,10 @@ opensandbox-system /events: create,patch
 opensandbox-system coordination.k8s.io/leases: create,delete,get,list,patch,update,watch
 RIGHTS
 
-# The lifecycle server likewise: no Secret and no Namespace, and its writes come
-# from bex-tenant-sandbox-server.
+# The lifecycle server reads two RuntimeClasses cluster-wide and nothing else.
+# The rest of its rights come from bex-tenant-sandbox-server.
 holds opensandbox-system opensandbox-server <<'RIGHTS'
-cluster-wide /configmaps: get,list,watch
-cluster-wide /persistentvolumeclaims: get,list,watch
-cluster-wide /pods: get,list,watch
-cluster-wide /services: get,list,watch
 cluster-wide node.k8s.io/runtimeclasses[gvisor,gvisor-docker]: get
-cluster-wide sandbox.opensandbox.io/batchsandboxes: get,list,watch
-cluster-wide sandbox.opensandbox.io/pools: get,list,watch
-cluster-wide sandbox.opensandbox.io/sandboxsnapshots: get,list,watch
 RIGHTS
 
 # Barman's controller needs exactly get, list and watch on every Secret. With

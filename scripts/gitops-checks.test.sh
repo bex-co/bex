@@ -413,7 +413,8 @@ refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not ''" \
 accounts=platform-accounts-hold-only-reviewed-rights
 refuses $accounts "extra:   cluster-wide /*: get" "$(grant opensandbox-manager-role "" "*" get)" argo-sources
 refuses $accounts "extra:   cluster-wide /secrets: get" "$(grant opensandbox-server "" secrets get)" argo-sources
-refuses $accounts "extra:   cluster-wide /namespaces: list" "$(grant opensandbox-server "" namespaces list)" argo-sources
+refuses $accounts "extra:   cluster-wide /pods: list" "$(grant opensandbox-server "" pods list)" argo-sources
+refuses $accounts "extra:   cluster-wide /configmaps: get" "$(grant opensandbox-manager-role "" configmaps get)" argo-sources
 # A rule that holds Secrets beside another resource, and the reads Barman needs taken away.
 refuses $accounts "extra:   cluster-wide /secrets: create,delete,get,list,watch" \
   '(select(.kind == "ClusterRole" and .metadata.name == "plugin-barman-cloud") | .rules) += [{"apiGroups": [""], "resources": ["configmaps", "secrets"], "verbs": ["create", "delete"]}]' argo-sources

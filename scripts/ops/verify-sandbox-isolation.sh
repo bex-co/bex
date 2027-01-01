@@ -313,16 +313,12 @@ preflight_cluster() {
   done
 
   role_json="$(kubectl get clusterrole opensandbox-server -o json)" \
-    || broken "OpenSandbox server informer ClusterRole is absent"
-  jq -e '
-    ([.rules[]?.verbs[]?] | any(. == "create" or . == "update" or . == "patch" or . == "delete")) | not' \
-    <<<"$role_json" >/dev/null \
-    || fail "OpenSandbox server still has cluster-wide mutation verbs"
-  jq -e '([.rules[]?.resources[]?] | any(. == "secrets")) | not' <<<"$role_json" >/dev/null \
-    || fail "OpenSandbox server informer role can read Secrets"
+    || broken "OpenSandbox server ClusterRole is absent"
+  jq -e 'all(.rules[]?; .resources == ["runtimeclasses"] and .verbs == ["get"])' <<<"$role_json" >/dev/null \
+    || fail "OpenSandbox server holds more cluster-wide than its RuntimeClass read"
 
   expect_can yes "OpenSandbox server lacks its sandbox-namespace mutation grant" \
-    create pods -n "$namespace_a" --as "$server_as"
+    create batchsandboxes.sandbox.opensandbox.io -n "$namespace_a" --as "$server_as"
   expect_can no "OpenSandbox server can create Pods in opensandbox-system" \
     create pods -n opensandbox-system --as "$server_as"
   expect_can yes "OpenSandbox controller lacks its sandbox-namespace mutation grant" \
@@ -1388,21 +1384,32 @@ expect_dropped "controller DNS exfiltration" "opensandbox-system/$controller_pro
 echo "==> verify lifecycle-server ServiceAccount least privilege"
 expect_can yes "server SA cannot create BatchSandboxes in an authorized sandbox namespace" \
   create batchsandboxes.sandbox.opensandbox.io -n "$namespace_a" --as "$server_as"
-expect_can yes "server SA cannot delete Pods in an authorized sandbox namespace" \
-  delete pods -n "$namespace_a" --as "$server_as"
+expect_can yes "server SA cannot list Pods in an authorized sandbox namespace" \
+  list pods -n "$namespace_a" --as "$server_as"
+expect_can yes "server SA cannot read the RuntimeClass it starts with" \
+  get runtimeclasses.node.k8s.io/gvisor-docker --as "$server_as"
 for tuple in \
+  "create pods -n $namespace_a" \
+  "delete pods -n $namespace_a" \
+  "create pods --subresource=exec -n $namespace_a" \
+  "get pods --subresource=exec -n $namespace_a" \
+  "create services -n $namespace_a" \
+  "get configmaps -n $namespace_a" \
   "create pods -n $BEX_WORKSPACE_A" \
   "create pods -n bex-system" \
   "create pods -n opensandbox-system" \
   "create namespaces" \
   "create clusterroles.rbac.authorization.k8s.io" \
-  "get secrets -n $namespace_a"; do
+  "get secrets -n $namespace_a" \
+  "list pods -n bex-system" \
+  "list configmaps -n bex-system" \
+  "list pods --all-namespaces" \
+  "list configmaps --all-namespaces" \
+  "list batchsandboxes.sandbox.opensandbox.io --all-namespaces"; do
   # shellcheck disable=SC2086
   expect_can no "server SA unexpectedly can $tuple" $tuple --as "$server_as"
 done
-expect_can yes "server SA lost its required read-only informer permission" \
-  list batchsandboxes.sandbox.opensandbox.io --all-namespaces --as "$server_as"
-pass "server SA mutates only provisioned sandbox namespaces and reads no Secrets"
+pass "server SA acts only in provisioned sandbox namespaces, without exec, Pod writes, Services, ConfigMaps or Secrets"
 
 expect_can yes "controller SA cannot reconcile Pods in an authorized sandbox namespace" \
   create pods -n "$namespace_a" --as "$controller_as"

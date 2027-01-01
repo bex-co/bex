@@ -8,7 +8,10 @@
 #     hosted manifest's init-container token-render step is unnecessary;
 #   - the `admit-only-bex-api` NetworkPolicy is omitted: locally bex-api is a
 #     HOST process reaching the server through `kubectl port-forward`, and the
-#     Cilium policy that supplies the hosted positive allow does not exist here.
+#     Cilium policy that supplies the hosted positive allow does not exist here;
+#   - there is no ClusterRole: the hosted one reads the gVisor RuntimeClasses,
+#     which the local config does not name. All the server's rights come from the
+#     per-`<ws>-sandbox` RoleBindings, as in production.
 #
 # The namespace and ServiceAccount NAMES are load-bearing and match production
 # exactly: lego/backend/internal/store/namespaces.go binds each `<ws>-sandbox`
@@ -37,34 +40,6 @@ metadata:
   namespace: opensandbox-system
   labels:
     app.bex.co/dev-env: __DEV_NS__
----
-# Cluster-wide authority is informer-only, exactly as in production. All
-# mutation comes from the per-`<ws>-sandbox` RoleBindings the bex-api namespace
-# reconciler stamps.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: opensandbox-server
-rules:
-  - apiGroups: ["sandbox.opensandbox.io"]
-    resources: ["batchsandboxes", "pools", "sandboxsnapshots"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: [""]
-    resources: ["pods", "services", "configmaps", "persistentvolumeclaims"]
-    verbs: ["get", "list", "watch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: opensandbox-server
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: opensandbox-server
-subjects:
-  - kind: ServiceAccount
-    name: opensandbox-server
-    namespace: opensandbox-system
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

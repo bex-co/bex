@@ -36,15 +36,13 @@ import (
 const serviceExternalIPsRule = "a Service takes no external IP it did not already have"
 
 // The deployed bex-service-external-ips policy gives no Service an external IP
-// it did not already have, whoever writes it: the operator in a workspace, the
-// OpenSandbox server in a sandbox namespace with the rights the
-// NamespaceReconciler binds it there, and an administrator.
+// it did not already have, whoever writes it, in a workspace's namespace or its
+// sandbox namespace.
 var _ = Describe("Service external IP admission", func() {
 	It("gives no writer's Service an external IP it did not already have", func() {
 		const (
-			workspace     = "tea-00000000000000000000"
-			sandbox       = workspace + "-sandbox"
-			sandboxServer = "system:serviceaccount:opensandbox-system:opensandbox-server"
+			workspace = "tea-00000000000000000000"
+			sandbox   = workspace + "-sandbox"
 		)
 		env := &envtest.Environment{BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir()}
 		DeferCleanup(env.Stop)
@@ -71,21 +69,13 @@ var _ = Describe("Service external IP admission", func() {
 		exposed := service(workspace, "exposed", "192.0.2.1")
 		Expect(admin.Create(ctx, exposed)).To(Succeed())
 
-		// Each writer's own rights, so that a refusal is the policy's and not RBAC's.
+		// The operator's own rights, so that a refusal is the policy's and not RBAC's.
 		for _, object := range yamlObjects(operatorRoleFile) {
 			Expect(admin.Create(ctx, object)).To(Succeed(), object.GetName())
 		}
 		Expect(admin.Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "manager-role"},
 			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "manager-role"},
 			Subjects: []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: operatorIdentity}}})).To(Succeed())
-		for _, object := range yamlObjects("../../../../deploy/gitops/base/tenant-namespace-clusterroles.yaml") {
-			if object.GetName() == "bex-tenant-sandbox-server" {
-				Expect(admin.Create(ctx, object)).To(Succeed())
-			}
-		}
-		Expect(admin.Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "bex-tenant-sandbox-server", Namespace: sandbox},
-			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "bex-tenant-sandbox-server"},
-			Subjects: []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "opensandbox-server", Namespace: "opensandbox-system"}}})).To(Succeed())
 
 		for _, object := range yamlObjects("../../../../deploy/gitops/base/service-external-ips-admission.yaml") {
 			Expect(admin.Create(ctx, object)).To(Succeed(), object.GetName())
@@ -105,8 +95,8 @@ var _ = Describe("Service external IP admission", func() {
 			client          client.Client
 		}{
 			{"the operator", workspace, as(operatorIdentity)},
-			{"the OpenSandbox server", sandbox, as(sandboxServer)},
 			{"an administrator", workspace, admin},
+			{"an administrator in a sandbox namespace", sandbox, admin},
 		}
 		for i, writer := range writers {
 			c, ns := writer.client, writer.namespace

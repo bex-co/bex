@@ -25,8 +25,9 @@ metadata:
   name: opensandbox-server
   namespace: opensandbox-system
 ---
-# Cluster-wide authority is informer-only. All mutation comes exclusively from
-# the per-`<ws>-sandbox` RoleBindings stamped by the NamespaceReconciler.
+# The server's one cluster-wide right. Every other call it makes, informers
+# included, names one workspace's sandbox namespace, where the
+# NamespaceReconciler binds it bex-tenant-sandbox-server.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -34,12 +35,6 @@ metadata:
   # mutation role in place instead of leaving it active beside a new role.
   name: opensandbox-server
 rules:
-  - apiGroups: ["sandbox.opensandbox.io"]
-    resources: ["batchsandboxes", "pools", "sandboxsnapshots"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: [""]
-    resources: ["pods", "services", "configmaps", "persistentvolumeclaims"]
-    verbs: ["get", "list", "watch"]
   # OpenSandbox resolves and verifies secure_runtime at startup. RuntimeClass
   # is cluster-scoped, but only an exact-name read is needed by the client.
   - apiGroups: ["node.k8s.io"]

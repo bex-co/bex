@@ -84,7 +84,7 @@ case "$args" in
     ready=false
     [ "$WORLD" != open ] || ready=true
     echo '{"items":[{"ports":[{"port":18080}],"endpoints":[{"conditions":{"ready":'"$ready"'}}]}]}' ;;
-  "get clusterrole opensandbox-server -o json") echo '{"rules":[{"verbs":["get"],"resources":["pods"]}]}' ;;
+  "get clusterrole opensandbox-server -o json") echo '{"rules":[{"verbs":["get"],"resources":["runtimeclasses"]}]}' ;;
   *" get deployment "*)
     echo '{"metadata":{"generation":1},"status":{"observedGeneration":1,"availableReplicas":1},"spec":{"replicas":1,"template":{"spec":{"containers":[{"image":"x@sha256:'"$(printf '%064d' 0)"'"}]}}}}' ;;
   "-n argocd get application "*)
@@ -135,7 +135,7 @@ controller=system:serviceaccount:opensandbox-system:opensandbox-controller-manag
 api=system:serviceaccount:bex-system:bex-api
 gateway=system:serviceaccount:bex-system:bex-ssh-gateway
 cat >"$tmp/granted" <<EOF
-auth can-i create pods -n tea-a-sandbox --as $server
+auth can-i create batchsandboxes.sandbox.opensandbox.io -n tea-a-sandbox --as $server
 auth can-i create pods -n tea-a-sandbox --as $controller
 auth can-i create pods --subresource=exec -n tea-a-sandbox --as $gateway
 auth can-i get pods --subresource=exec -n tea-a-sandbox --as $gateway
