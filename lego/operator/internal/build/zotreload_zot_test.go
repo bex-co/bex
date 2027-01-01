@@ -270,9 +270,14 @@ func (z *reloadingZot) project(t *testing.T) {
 	}
 }
 
-// withQuickGC is the operator's config with GC's random wait before each
+// withQuickGC is the operator's config without GC's random wait before each
 // repository (30 s at most, so a pass over a hundred repositories takes
-// about 25 minutes) cut to 10 ms. Zot reads the setting at start only, so it
+// about 25 minutes): under 1ns the only wait Zot can draw is none. A wait of
+// milliseconds lets Zot v2.1.22 lose its GC. Its scheduler reads a waiting
+// generator's state twice as it sets it aside, and one whose wait ends between
+// the two reads is kept in no list, so GC stops for good without a log line:
+// at 10ms twice in 41,403 repositories here, and in operator run 53129653885.
+// Zot v2.1.24 reads the state once. Zot reads the setting at start only, so it
 // is the same in every projection and no reload is about it.
 func withQuickGC(t *testing.T, config []byte) []byte {
 	t.Helper()
@@ -280,7 +285,7 @@ func withQuickGC(t *testing.T, config []byte) []byte {
 	if err := json.Unmarshal(config, &doc); err != nil {
 		t.Fatal(err)
 	}
-	doc["storage"].(map[string]any)["gcMaxSchedulerDelay"] = "10ms"
+	doc["storage"].(map[string]any)["gcMaxSchedulerDelay"] = "1ns"
 	out, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -334,9 +339,7 @@ func (z *reloadingZot) waitForIdle(t *testing.T) {
 // dedupe pass, and the GC and scrub of each of the seeded repositories. A GC
 // or scrub that failed has ended too, as Zot logs it (`gc unsuccessfully
 // completed for …`): the test waits for the pass to be over, not for it to
-// succeed, and a GC that loses a race with the dedupe pass on a busy machine
-// otherwise held it the full 3 minutes (operator runs 51474057148 and
-// 51686907655, w6/m1172).
+// succeed (w6/m1172).
 func startUpPassLeft(lines []zotLogLine, seeded []string) []string {
 	ended := map[string]bool{}
 	for _, line := range lines {
