@@ -451,6 +451,73 @@ describe("WebShellTerminal", () => {
     }
   });
 
+  // w3-routine/378: Render's terminal has the focus as it comes on the page.
+  describe("the keyboard as the terminal comes on the page", () => {
+    const control = () => screen.getByTestId("control");
+
+    it.each([
+      ["the link that opened the page", <a data-testid="control" href="/x" />],
+      ["the top of the page", <p data-testid="control" />],
+    ])("is the terminal's, from %s", async (_, before) => {
+      const { rerender } = render(before);
+      act(() => control().focus());
+      rerender(
+        <>
+          {before}
+          <WebShellTerminal serviceId="srv-x" />
+        </>,
+      );
+      await advance(20);
+      expect(h.term.focus).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["a field", <input data-testid="control" />],
+      [
+        "a dialog over the page",
+        <div role="dialog" data-state="open">
+          <button data-testid="control" />
+        </div>,
+      ],
+    ])("stays in %s", async (_, before) => {
+      render(
+        <>
+          {before}
+          <WebShellTerminal serviceId="srv-x" />
+        </>,
+      );
+      act(() => control().focus());
+      await advance(20);
+      expect(h.term.focus).not.toHaveBeenCalled();
+    });
+
+    /** The page that Tab went to a link on, and then its terminal. */
+    async function tabThenTerminal(pressed: boolean) {
+      const link = <a data-testid="control" href="#shell" />;
+      const { rerender } = render(link);
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      act(() => control().focus());
+      if (pressed) fireEvent.click(control());
+      rerender(
+        <>
+          {link}
+          <WebShellTerminal serviceId="srv-x" />
+        </>,
+      );
+      await advance(20);
+    }
+
+    it("stays with a link that Tab went to while the page was loading", async () => {
+      await tabThenTerminal(false);
+      expect(h.term.focus).not.toHaveBeenCalled();
+    });
+
+    it("is the terminal's once that link is pressed", async () => {
+      await tabThenTerminal(true);
+      expect(h.term.focus).toHaveBeenCalledTimes(1);
+    });
+  });
+
   // w1/m763: Render's Maximize moves the box; the session goes on.
   it("refits and focuses the same session after each toggle of Maximize", async () => {
     const { rerender } = render(<WebShellTerminal serviceId="srv-x" />);

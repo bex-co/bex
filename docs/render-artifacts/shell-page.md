@@ -194,6 +194,14 @@ So an exit of 137 or 143 (a signal, such as the container stopping) tries again,
 - With the session's first output, before that output reaches the terminal, the kept keys are sent and forgotten. A shell that asks the terminal something in its first output (busybox `ash` asks where the cursor is) gets the keys before the answer.
 - A session that ends drops them. A key after an end starts a new shell and is not sent (§ The status bar).
 
+### The focus (w3-routine/378)
+
+**Read** 2027-01-01 from Render's public dashboard bundle, without signing in: entry chunk `index-Df17s-O2.js`, in the terminal hook a service's and a sandbox's Shell share, and `ServiceShellStarter-qThdLtkm.js`. No flag gates it.
+
+- **The terminal takes the focus as it comes on the page,** before its shell opens, whatever has the focus then. "Start a new shell" and a toggle of Maximize give it the focus again. A sandbox's takes it once more as its socket opens.
+- **bex's does the same** since w3-routine/378. Until then a service's Shell needed a click before it took a key. Choosing an instance leads to that instance's terminal too, by mouse or by keyboard.
+- **bex's leaves the focus** in a field, a menu or a dialog, and with a control that Tab went to while the page was loading.
+
 ### Starting (w1/203)
 
 **Read** 2026-12-05 from Render's public dashboard bundle, without signing in: entry chunk `index-N7T1WV1W.js` (the terminal hook and its box), `useSSHAddress-BHb4v7hY.js` (the indicator, served for `useSSHAddress-BxyhggW7.js`) and the stylesheet `index-Eqk3oW93.css` (its animations). No flag gates it.

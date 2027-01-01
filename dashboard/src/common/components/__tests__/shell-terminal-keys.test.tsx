@@ -14,11 +14,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionTerminalSheet } from "@/features/agent-sessions/components/session-terminal-sheet";
 import type { AgentSessionView } from "@/features/agent-sessions/types";
 import { SandboxDrawer } from "@/features/sandbox-group-pages/components/sandbox-drawer";
+import type { SandboxDrawerTab } from "@/features/sandbox-group-pages/lib/drawer-tabs";
 import { SandboxGroupDetailProvider } from "@/features/sandbox-group-pages/lib/group-detail";
 
-// w3-routine/377: who gets a key typed in the two sheets that hold a terminal.
-// Radix and xterm.js both listen for it, so both are the real ones here, and
-// only the WebSocket is a fake.
+// w3-routine/377, w3-routine/378: who gets a key typed in the two sheets that
+// hold a terminal, and who has the keyboard as its shell opens. Radix and
+// xterm.js both listen for it, so both are the real ones here, and only the
+// WebSocket is a fake.
 const ticket = { ticket: "tkt", url: "wss://ssh.bex.co/shell" };
 
 vi.mock(
@@ -115,8 +117,9 @@ function SessionSheet() {
   );
 }
 
-function SandboxSheet() {
+function SandboxSheet({ at = "shell" }: { at?: SandboxDrawerTab }) {
   const [open, setOpen] = useState(true);
+  const [tab, setTab] = useState(at);
   const group = { id: "sbg-dc44tha9086ovmjtv6c0", ownerId: "tea-a" };
   return open ? (
     <ApolloProvider client={bexApi}>
@@ -125,8 +128,8 @@ function SandboxSheet() {
       >
         <SandboxDrawer
           sandboxId="sbx-0000000000000000000a"
-          tab="shell"
-          onTabChange={vi.fn()}
+          tab={tab}
+          onTabChange={setTab}
           onClose={() => setOpen(false)}
           onChanged={vi.fn()}
           logs={{ search: {}, onChange: vi.fn(), onView: vi.fn() }}
@@ -159,6 +162,20 @@ function type(key: object) {
   return fireEvent.keyDown(terminal(), key);
 }
 
+/** The WebSocket of the shell that starts, which has not opened yet. */
+async function connecting() {
+  await waitFor(() => expect(FakeWebSocket.last).toBeDefined());
+  return FakeWebSocket.last!;
+}
+function opens(ws: FakeWebSocket) {
+  act(() => {
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen?.();
+  });
+}
+const says = (ws: FakeWebSocket, frame: object) =>
+  act(() => ws.onmessage?.({ data: JSON.stringify(frame) }));
+
 beforeEach(() => {
   FakeWebSocket.last = undefined;
   vi.stubGlobal("WebSocket", FakeWebSocket);
@@ -171,20 +188,31 @@ describe.each([
   ["a session's Terminal", SessionSheet],
   ["a sandbox's Shell", SandboxSheet],
 ])("the keys of %s", (_, Sheet) => {
-  /** The sheet over a WebSocket that has not opened yet. */
-  async function connecting() {
-    render(<Sheet />);
-    await waitFor(() => expect(FakeWebSocket.last).toBeDefined());
-    return FakeWebSocket.last!;
-  }
   async function openShell() {
+    render(<Sheet />);
     const ws = await connecting();
-    act(() => {
-      ws.readyState = FakeWebSocket.OPEN;
-      ws.onopen?.();
-    });
+    opens(ws);
     return ws;
   }
+
+  it("go to the shell once it has opened, with no click", async () => {
+    render(<Sheet />);
+    const ws = await connecting();
+    opens(ws);
+    expect(terminal()).toHaveFocus();
+    await userEvent.keyboard("ls");
+    expect(ws.typed).toBe("ls");
+  });
+
+  it("stay with the control the person went to before the shell opened", async () => {
+    render(<Sheet />);
+    const ws = await connecting();
+    act(() => terminal().focus());
+    await userEvent.tab();
+    expect(close()).toHaveFocus();
+    opens(ws);
+    expect(close()).toHaveFocus();
+  });
 
   it("go to an open shell, Escape and Tab included", async () => {
     const ws = await openShell();
@@ -214,6 +242,7 @@ describe.each([
   });
 
   it("are the sheet's before the shell opens", async () => {
+    render(<Sheet />);
     const ws = await connecting();
     expect(type(KEYS.tab)).toBe(true);
     type(KEYS.escape);
@@ -223,12 +252,65 @@ describe.each([
 
   it("are the sheet's once the shell has ended", async () => {
     const ws = await openShell();
-    act(() =>
-      ws.onmessage?.({ data: JSON.stringify({ type: "exit", code: 0 }) }),
-    );
+    says(ws, { type: "exit", code: 0 });
     expect(type(KEYS.tab)).toBe(true);
     type(KEYS.escape);
     await closed();
     expect(ws.typed).toBe("");
   });
+});
+
+describe("the focus as a sandbox's shell opens", () => {
+  const shellTab = () => screen.getByRole("tab", { name: "Shell" });
+
+  it("goes from the Shell tab to the terminal, and to each new shell's", async () => {
+    render(<SandboxSheet at="events" />);
+    await userEvent.click(shellTab());
+    const first = await connecting();
+    expect(shellTab()).toHaveFocus();
+    opens(first);
+    expect(terminal()).toHaveFocus();
+
+    says(first, { type: "exit", code: 0 });
+    FakeWebSocket.last = undefined;
+    await userEvent.click(
+      screen.getByRole("button", { name: "Start a new shell" }),
+    );
+    const second = await connecting();
+    expect(terminal()).not.toHaveFocus();
+    opens(second);
+    expect(terminal()).toHaveFocus();
+  });
+
+  it("goes there from the Shell tab that an arrow key chose", async () => {
+    render(<SandboxSheet at="logs" />);
+    act(() => screen.getByRole("tab", { name: "Logs" }).focus());
+    await userEvent.keyboard("{ArrowRight}");
+    const ws = await connecting();
+    opens(ws);
+    expect(terminal()).toHaveFocus();
+  });
+
+  it("stays in the drawer's menu", async () => {
+    render(<SandboxSheet at="events" />);
+    await userEvent.click(shellTab());
+    const ws = await connecting();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Sandbox actions" }),
+    );
+    opens(ws);
+    expect(screen.getByRole("menu")).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+  });
+});
+
+it("a session's Terminal takes the focus once its sandbox is up, not while it starts", async () => {
+  render(<SessionSheet />);
+  const ws = await connecting();
+  says(ws, { type: "starting" });
+  opens(ws);
+  expect(close()).toHaveFocus();
+  says(ws, { type: "ready" });
+  expect(terminal()).toHaveFocus();
 });

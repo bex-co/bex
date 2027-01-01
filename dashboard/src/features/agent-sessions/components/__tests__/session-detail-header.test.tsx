@@ -191,6 +191,7 @@ vi.mock("@xterm/xterm", () => ({
       unicode: { activeVersion: "6" },
       open: () => {},
       attachCustomKeyEventHandler: () => {},
+      focus: () => {},
       onData: () => {},
       write: () => {},
       dispose: () => {},

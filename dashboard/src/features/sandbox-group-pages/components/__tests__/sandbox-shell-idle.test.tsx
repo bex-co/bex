@@ -18,6 +18,7 @@ const h = vi.hoisted(() => {
       unicode: { activeVersion: "6" },
       open: () => {},
       attachCustomKeyEventHandler: () => {},
+      focus: () => {},
       onData: (cb: (d: string) => void) => {
         dataCb = cb;
       },

@@ -68,6 +68,27 @@ export function focusLost(dialog: Element | null): boolean {
   );
 }
 
+/** Where Tab last took the keyboard, until the next press of a button or a
+ *  link: that one says where the person goes on (w3-routine/378). */
+let tabStop: EventTarget | null = null;
+export const tabbedTo = () => tabStop;
+if (typeof document !== "undefined") {
+  let tabbing = false;
+  const onKeyDown = ({ key }: KeyboardEvent) => {
+    tabbing = key === "Tab";
+  };
+  const onFocusIn = ({ target }: FocusEvent) => {
+    if (tabbing) tabStop = target;
+  };
+  const onClick = () => {
+    tabbing = false;
+    tabStop = null;
+  };
+  document.addEventListener("keydown", onKeyDown, true);
+  document.addEventListener("focusin", onFocusIn);
+  document.addEventListener("click", onClick, true);
+}
+
 /** What each hook on the page waits for. */
 const awaited = new Set<RefObject<FindControl | null>>();
 

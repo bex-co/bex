@@ -1,4 +1,6 @@
+import { tabbedTo } from "@/common/hooks/use-focus-next";
 import { surfaceOf } from "@/common/lib/dialog-openers";
+import { TYPING } from "@/common/lib/shortcut-guards";
 
 /**
  * For the `onEscapeKeyDown` of a sheet that holds a `ShellTerminal`: an Escape
@@ -40,4 +42,20 @@ export function focusAfterShell(terminal: HTMLElement): void {
         Node.DOCUMENT_POSITION_FOLLOWING,
     )
     ?.focus();
+}
+
+/**
+ * Whether a shell may take the keyboard as it opens, as Render's does. It can
+ * open long after it was asked for, so not from a field, from a control the
+ * person has gone to meanwhile, or from a menu or a dialog over the terminal.
+ */
+export function mayFocusShell(terminal: HTMLElement): boolean {
+  const focused = document.activeElement;
+  if (!focused || focused.contains(terminal)) return true;
+  if (focused === tabbedTo() || focused.matches(TYPING)) return false;
+  const surface = surfaceOf(focused);
+  // A list still fades out after the choice that asked for the shell.
+  return (
+    surface === surfaceOf(terminal) || !surface?.matches("[data-state=open]")
+  );
 }

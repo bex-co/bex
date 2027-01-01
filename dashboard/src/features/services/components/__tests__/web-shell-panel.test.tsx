@@ -194,6 +194,23 @@ describe("the Shell's instance", () => {
     expect(toasts.info).not.toHaveBeenCalled();
   });
 
+  // w3-routine/378: that terminal takes the focus.
+  it("keeps the focus from the picker once another instance is picked", async () => {
+    render(<Panel />);
+    /** Radix gives the focus back a moment after the list closes. */
+    const settle = () =>
+      act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await userEvent.click(picker());
+    await userEvent.click(screen.getByRole("option", { name: "pod02" }));
+    await settle();
+    expect(picker()).not.toHaveFocus();
+
+    await userEvent.click(picker());
+    await userEvent.keyboard("{Escape}");
+    await settle();
+    expect(picker()).toHaveFocus();
+  });
+
   it("opens a new terminal on the picked instance, and names it in the URL", async () => {
     const { rerender } = render(<Panel param="pod01" />);
     expect(onParamChange).not.toHaveBeenCalled();

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { MaximizeButton } from "@/common/components/maximize-button";
 import {
   ShellFrame,
@@ -171,7 +171,8 @@ export function WebShellPanel({
  * Render's picker (w1/199): the button reads "Instance {suffix}", and its
  * label, "Select an instance", is read only by assistive technology, which
  * names the button by both. It is not drawn for a caller who may not open a
- * shell, as Render's is not, nor while no instance runs.
+ * shell, as Render's is not, nor while no instance runs. Choosing an instance
+ * leaves the focus to its terminal (w3-routine/378).
  */
 function InstancePicker({
   instance: { instances, selected, select, refresh },
@@ -181,6 +182,7 @@ function InstancePicker({
   const { t } = useTranslations();
   const labelId = useId();
   const triggerId = useId();
+  const chosen = useRef(false);
   if (instances !== null && selected === null) return null;
   const only = instances?.length === 1;
   const picker =
@@ -189,9 +191,14 @@ function InstancePicker({
     ) : (
       <Select
         value={selected}
-        onValueChange={select}
+        onValueChange={(id) => {
+          chosen.current = true;
+          select(id);
+        }}
         onOpenChange={(open) => {
-          if (open) refresh();
+          if (!open) return;
+          chosen.current = false;
+          refresh();
         }}
         disabled={only}
       >
@@ -215,7 +222,11 @@ function InstancePicker({
             </span>
           </span>
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent
+          onCloseAutoFocus={(event) => {
+            if (chosen.current) event.preventDefault();
+          }}
+        >
           {instances?.map((id) => (
             <SelectItem key={id} value={id}>
               {instanceSlug(id)}

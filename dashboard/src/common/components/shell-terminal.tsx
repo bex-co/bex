@@ -42,7 +42,11 @@ import {
   enableUnicode11,
   enableWebglRenderer,
 } from "@/common/lib/xterm-addons";
-import { focusAfterShell, leavesShell } from "@/common/lib/shell-keys";
+import {
+  focusAfterShell,
+  leavesShell,
+  mayFocusShell,
+} from "@/common/lib/shell-keys";
 import { restartStartingClock } from "@/common/lib/shell-starting-clock";
 import { cn } from "@/common/lib/utils/utils.ts";
 
@@ -178,6 +182,9 @@ const encoder = new TextEncoder();
  * input and no output for `idleTimeoutSeconds`, as Render's sandbox Shell
  * does so the sandbox can suspend (w8-routine/504). The clock looks every
  * 30 seconds and reads the timeout as it is then; none or 0 never closes it.
+ *
+ * It takes the focus as its shell opens, a new one's included, unless the
+ * person has gone elsewhere meanwhile (w3-routine/378).
  *
  * It sits in a sheet, whose `onEscapeKeyDown` is `leaveEscapeToShell`. An open
  * shell gets every key, Escape and Tab included, but Ctrl+Shift+M, which goes
@@ -325,6 +332,11 @@ export function ShellTerminal({
         );
       };
 
+      const connected = () => {
+        setStatus("connected");
+        if (mayFocusShell(container)) term?.focus();
+      };
+
       // A session that ended otherwise stops the clock at its next look.
       const checkIdle = (idleClosed: CopyKey) => {
         if (finalized || ws?.readyState !== WebSocket.OPEN) {
@@ -346,7 +358,7 @@ export function ShellTerminal({
 
       ws.onopen = () => {
         if (cancelled) return;
-        if (!starting) setStatus("connected");
+        if (!starting) connected();
         sendResize();
         lastActivity = Date.now();
         const { idleClosed } = copy;
@@ -393,7 +405,7 @@ export function ShellTerminal({
           markStarting(msg.elapsed);
         } else if (msg.type === "ready") {
           starting = false;
-          setStatus("connected");
+          connected();
           setDetail("");
         } else if (msg.type === "error") {
           // A reason means the server ended a live session, or refused one for
@@ -619,6 +631,10 @@ function cursorCell(
  * terminal refits to the room it leaves in the box. `onEnd` is told every
  * reason the gateway gives, as `ShellTerminal`'s is, and `onRefused` that a
  * ticket mint was refused.
+ *
+ * The terminal takes the focus as it comes on the page, as Render's does, so
+ * the first key is the shell's, unless the person has gone elsewhere meanwhile
+ * (w3-routine/378).
  *
  * `maximized` puts its box over the whole window (w1/m763). After each
  * toggle the terminal refits and takes focus, on the next frame, as Render's
@@ -918,6 +934,7 @@ export function ReconnectingShellTerminal({
       // Render's terminal hides its cursor before it first draws.
       container.style.opacity = "0";
       ({ term, fit } = open(container));
+      if (mayFocusShell(container)) term.focus();
       term.write(HIDE_CURSOR, () => {
         container.style.opacity = "";
       });
@@ -955,7 +972,11 @@ export function ReconnectingShellTerminal({
     };
   }, [mint, copy, ephemeral, t, language]);
 
+  // A terminal that comes on the page has its size and its focus already.
+  const fitted = useRef(maximized);
   useEffect(() => {
+    if (fitted.current === maximized) return;
+    fitted.current = maximized;
     const frame = requestAnimationFrame(() => refit.current());
     return () => cancelAnimationFrame(frame);
   }, [maximized]);
