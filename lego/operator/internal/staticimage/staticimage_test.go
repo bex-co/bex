@@ -32,6 +32,8 @@ import (
 	"image/png"
 	"io"
 	"math/rand/v2"
+	"os"
+	"os/exec"
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
@@ -817,8 +819,20 @@ func TestALargeJPEGIsEncodedTheQuickWay(t *testing.T) {
 // that take the most: noise, whose encodings are the largest. An image that
 // noise of its size leaves no room for holds no more than the room it is given.
 // The collector runs each time the heap grows by a tenth, and counts what is in
-// use.
+// use. It also counts all that is allocated while it runs, which on a busy
+// machine was a seventh more than Memory, so the test runs in a process whose
+// collector stops everything else. Only a process's start can set that.
 func TestMemoryCoversTheEncode(t *testing.T) {
+	const stopsTheWorld = "GODEBUG=gcstoptheworld=1"
+	if !slices.Contains(os.Environ(), stopsTheWorld) {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+		cmd.Env = append(os.Environ(), stopsTheWorld)
+		out, err := cmd.CombinedOutput()
+		if t.Logf("%s", out); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	noise := rand.New(rand.NewPCG(3, 4))
 	const side = 1000
 	loud := image.NewNRGBA(image.Rect(0, 0, side, side))
@@ -938,8 +952,7 @@ func TestMemoryCoversTheEncode(t *testing.T) {
 				t.Fatalf("no WebP (%v)", err)
 			}
 			t.Logf("%.1f MiB of %.1f", float64(peak)/(1<<20), float64(m.Memory())/(1<<20))
-			// A busy machine's collector finds a little more in use than is.
-			if peak > m.Memory()*11/10 {
+			if peak > m.Memory() {
 				t.Errorf("the encode held %d bytes, Memory says %d", peak, m.Memory())
 			}
 		})
