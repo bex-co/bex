@@ -196,23 +196,3 @@ patches:
       - op: replace
         path: /spec/validationActions
         value: [Audit]
-  # bex-operator-platform-hosts (this overlay) and bex-operator-service-exposure
-  # (base) only record on production, without refusing, until they have met every
-  # Ingress, Certificate and Service its operator writes. By 2027-01-15, after a
-  # new custom domain, a public Postgres and a public Key Value, and after at
-  # least a day of ordinary deploys in which no API server counted a failed check
-  # of either (apiserver_validating_admission_policy_check_total, which each
-  # server keeps for itself and loses on a restart), delete this patch, and change
-  # what scripts/gitops-checks/operator-serves-no-platform-host.sh expects. One
-  # server counted two of bex-operator-platform-hosts on 2026-12-30, the ops
-  # workspace's first hosts under bex.co, which its rule has admitted since: the
-  # day starts with that change, and only a count above two is a new failure.
-  - target:
-      group: admissionregistration.k8s.io
-      version: v1
-      kind: ValidatingAdmissionPolicyBinding
-      name: bex-operator-(platform-hosts|service-exposure)
-    patch: |-
-      - op: replace
-        path: /spec/validationActions
-        value: [Audit]

@@ -412,8 +412,9 @@ for binding in bex-tenant-pods bex-tenant-pods-shared bex-build-pods; do
 done
 platform_hosts=operator-serves-no-platform-host
 for policy_name in bex-operator-platform-hosts bex-operator-service-exposure; do
-  refuses $platform_hosts "missing: $policy_name Audit" \
-    "del(select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"$policy_name\"))" prod-apps
+  platform_binding="select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"$policy_name\")"
+  refuses $platform_hosts "missing: $policy_name Deny,Audit" "del($platform_binding)" prod-apps
+  refuses $platform_hosts "extra:   $policy_name Audit" "($platform_binding | .spec.validationActions) = [\"Audit\"]" prod-apps
 done
 platform_host='(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-operator-platform-hosts") | .spec.variables[] | select(.name == "platformHost").expression)'
 refuses $platform_hosts 'objects.onbex.co' "$platform_host |= sub(\"objects\|\", \"\")" prod-apps

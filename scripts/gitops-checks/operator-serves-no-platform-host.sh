@@ -6,15 +6,14 @@ apps="$(gitops_render prod-apps)"
 
 # Production keeps the operator to customers' hosts and to Services inside the
 # cluster (deploy/gitops/overlays/prod/operator-platform-hosts-admission.yaml and
-# bex-operator-service-exposure in base/operator-workload-admission.yaml). Both
-# record only, until the patch in overlays/prod/kustomization.yaml goes; then
-# "Audit" becomes "Deny,Audit" here.
+# bex-operator-service-exposure in base/operator-workload-admission.yaml), and
+# refuses anything else rather than only recording it.
 echo "==> production's operator serves none of the hosts GitOps routes"
 binding='select(.kind == "ValidatingAdmissionPolicyBinding" and (.metadata.name | test("^bex-operator-(platform-hosts|service-exposure)$")))'
-same "bex-operator-platform-hosts Audit
-bex-operator-service-exposure Audit" \
+same "bex-operator-platform-hosts Deny,Audit
+bex-operator-service-exposure Deny,Audit" \
   "$(yq -N "$binding | .spec.policyName + \" \" + (.spec.validationActions | join(\",\"))" "$apps" | sort)" \
-  "production must bind bex-operator-platform-hosts and bex-operator-service-exposure, both with Audit"
+  "production must bind bex-operator-platform-hosts and bex-operator-service-exposure, both with Deny,Audit"
 
 # A host GitOps adds is the platform's, so the policy's platformHost names it,
 # and under bex.co, where the ops workspace may serve any other name, its

@@ -274,7 +274,7 @@ The operator writes every App's Ingress and every datastore's Certificate. Admis
 - **Services, everywhere** (`bex-operator-service-exposure`, [`operator-workload-admission.yaml`](../deploy/gitops/base/operator-workload-admission.yaml)). A Service, or one CloudNativePG makes from a Cluster's or a Pooler's template, has the type ClusterIP or ExternalName and no external IPs.
 - **TCP routes.** The operator's ClusterRole grants no Traefik kind but Middlewares.
 
-Production records both policies' verdicts without refusing until the patch in `deploy/gitops/overlays/prod/kustomization.yaml` is deleted. The first period counted two failures, the ops workspace's first two hosts under `bex.co`, which the rule did not know then. `scripts/gitops-checks/operator-serves-no-platform-host.sh` fails when GitOps routes a host the policy does not name, or one under `bex.co` that `servedHost` leaves out.
+Both policies deny, on production since 2027-01-01. Before that it only recorded their verdicts: the first day counted two failures, the ops workspace's first two hosts under `bex.co`, which the rule did not know then, and the day after the correction none. If one of them refuses something the operator has to write, a patch in `deploy/gitops/overlays/prod/kustomization.yaml` that sets both bindings' `validationActions` to `[Audit]` takes production back to recording. `scripts/gitops-checks/operator-serves-no-platform-host.sh` fails when GitOps routes a host the policy does not name, or one under `bex.co` that `servedHost` leaves out.
 
 Residual: an Ingress may name a Secret, and CEL cannot read the certificate in it. One made out to a platform host could interrupt that host's HTTPS at most, since no browser trusts a certificate its CA did not issue.
 
