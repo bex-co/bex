@@ -2616,9 +2616,8 @@ function StagedDeleteRow({
 /**
  * Whether a field was left, by someone who clicked or pressed a key in it, and
  * the handlers that tell. Add puts the focus in the new row's field, and a
- * click elsewhere is not leaving it: an error shown as the mouse goes down
- * would move the button under the pointer, and lose the click
- * (w3-routine/375).
+ * click elsewhere is not leaving it: a second Add would call the first row's
+ * blank field wrong (w3-routine/375).
  */
 function useTouched() {
   const [touched, setTouched] = useState(false);
@@ -2634,6 +2633,39 @@ function useTouched() {
       onBlur: () => setTouched(used.current),
     },
   ] as const;
+}
+
+/**
+ * The line under a row's name: a new row's naming rule, or the error in its
+ * place. The rule keeps its room unseen under the error, which often shows as
+ * the mouse goes down elsewhere: a shorter line then would move the button
+ * under the pointer, and lose the click (w3-routine/380).
+ */
+function NameNote({
+  rule,
+  error,
+}: {
+  rule: string | null;
+  error: string | null;
+}) {
+  if (rule === null && error === null) return null;
+  return (
+    <div className="grid grid-cols-1 text-xs [&>*]:[grid-area:1/1]">
+      {rule !== null ? (
+        <p
+          aria-hidden={error !== null || undefined}
+          className={cn("text-muted-foreground", error !== null && "invisible")}
+        >
+          {rule}
+        </p>
+      ) : null}
+      {error !== null ? (
+        <p className="text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 // eslint-disable-next-line complexity -- one memoized row of the editor: the score counts its per-cell render conditions, and a split would put memo boundaries inside a row
@@ -2773,32 +2805,35 @@ const EnvDraftItem = memo(function EnvDraftItem({
           aria-invalid={showKeyError}
           placeholder={t("services.envKeyPlaceholder")}
         />
-        {showKeyError ? (
-          <p className="text-destructive text-xs" role="alert">
-            {/* Render's words: a blank key is Required (two blank keys
-                collide, but what's wrong is that they're blank), and a
-                repeated one names itself (w4/771). */}
-            {error === "value"
-              ? t("services.environmentValueRequired")
-              : error === "limit"
-                ? t("services.environmentLimit")
-                : key === ""
-                  ? t("services.environmentNameRequired")
-                  : error === "duplicate"
-                    ? t("services.environmentDuplicateKey", { key })
-                    : t(
-                        ENV_KEY_MESSAGES[
-                          error === "single" || error === "platform"
-                            ? error
-                            : "invalid"
-                        ],
-                      )}
-          </p>
-        ) : isNewDraftRow(row) && row.key === "" ? (
-          <p className="text-muted-foreground text-xs">
-            {t("services.envKeyRule")}
-          </p>
-        ) : null}
+        <NameNote
+          rule={
+            isNewDraftRow(row) && row.key === ""
+              ? t("services.envKeyRule")
+              : null
+          }
+          // Render's words: a blank key is Required (two blank keys collide,
+          // but what's wrong is that they're blank), and a repeated one names
+          // itself (w4/771).
+          error={
+            !showKeyError
+              ? null
+              : error === "value"
+                ? t("services.environmentValueRequired")
+                : error === "limit"
+                  ? t("services.environmentLimit")
+                  : key === ""
+                    ? t("services.environmentNameRequired")
+                    : error === "duplicate"
+                      ? t("services.environmentDuplicateKey", { key })
+                      : t(
+                          ENV_KEY_MESSAGES[
+                            error === "single" || error === "platform"
+                              ? error
+                              : "invalid"
+                          ],
+                        )
+          }
+        />
         {row.blueprintManaged ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
             <ManifestManagedNote />
@@ -3075,29 +3110,28 @@ const FileDraftItem = memo(function FileDraftItem({
           aria-invalid={showError}
           placeholder={t("services.secretFileNamePlaceholder")}
         />
-        {showError ? (
-          <p className="text-destructive text-xs" role="alert">
-            {/* Render's schema gives a file name a variable key's two
-                messages (w4/771). */}
-            {error === "content"
-              ? t("services.secretFileContentRequired")
-              : error === "limit"
-                ? t("services.secretFileLimit")
-                : name === ""
-                  ? t("services.environmentNameRequired")
-                  : error === "duplicate"
-                    ? t("services.environmentDuplicateKey", { key: name })
-                    : t(
-                        SECRET_FILE_NAME_MESSAGES[
-                          error === "platform" ? error : "invalid"
-                        ],
-                      )}
-          </p>
-        ) : isNewDraftRow(row) ? (
-          <p className="text-muted-foreground text-xs">
-            {t("services.secretFileNameRule")}
-          </p>
-        ) : null}
+        <NameNote
+          rule={isNewDraftRow(row) ? t("services.secretFileNameRule") : null}
+          // Render's schema gives a file name a variable key's two messages
+          // (w4/771).
+          error={
+            !showError
+              ? null
+              : error === "content"
+                ? t("services.secretFileContentRequired")
+                : error === "limit"
+                  ? t("services.secretFileLimit")
+                  : name === ""
+                    ? t("services.environmentNameRequired")
+                    : error === "duplicate"
+                      ? t("services.environmentDuplicateKey", { key: name })
+                      : t(
+                          SECRET_FILE_NAME_MESSAGES[
+                            error === "platform" ? error : "invalid"
+                          ],
+                        )
+          }
+        />
       </div>
       <Button
         variant="outline"

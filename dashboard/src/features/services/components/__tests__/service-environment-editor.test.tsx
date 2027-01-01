@@ -4821,14 +4821,16 @@ describe("ServiceEnvironmentEditor: where the keyboard goes (w3-routine/327)", (
       expect(last("File name")).toHaveFocus();
     });
 
-    // "Required" in place of the longer rule moves what is under it, so the
-    // mouse would come up beside the button it went down on.
+    // "Required" shows as the mouse goes down elsewhere. In place of the longer
+    // rule it would move what is under it, and the mouse would come up beside
+    // the button it went down on, so the rule keeps its room unseen in the same
+    // cell (w3-routine/380).
     it.each([
-      ["Add variable", "Key"],
-      ["Add secret file", "File name"],
+      ["Add variable", "Key", /^Environment variable keys must/],
+      ["Add secret file", "File name", /^File names must/],
     ])(
-      "%s calls its field blank once the person leaves it, not when the mouse is pressed elsewhere",
-      async (add, field) => {
+      "%s calls its field blank once the person leaves it, not when the mouse is pressed elsewhere, and keeps the rule's room",
+      async (add, field, rule) => {
         const user = userEvent.setup();
         await edit(user);
         await user.click(button(add));
@@ -4837,9 +4839,17 @@ describe("ServiceEnvironmentEditor: where the keyboard goes (w3-routine/327)", (
         expect(screen.queryByRole("alert")).toBeNull();
 
         await user.click(button(add));
+        const neutral = screen.getAllByText(rule).at(-1)!;
+        expect(neutral).not.toHaveClass("invisible");
         await user.tab();
         expect(last(field)).not.toHaveFocus();
-        expect(screen.getByRole("alert")).toHaveTextContent(/^Required$/);
+        const alert = screen.getByRole("alert");
+        expect(alert).toHaveTextContent(/^Required$/);
+        expect(neutral).toHaveTextContent(rule);
+        expect(neutral).toHaveClass("invisible");
+        expect(neutral).toHaveAttribute("aria-hidden", "true");
+        expect(neutral.parentElement).toBe(alert.parentElement);
+        expect(neutral.parentElement).toHaveClass("[&>*]:[grid-area:1/1]");
       },
     );
   });
