@@ -32,8 +32,8 @@ import (
 )
 
 // testZotImage is the Zot production runs (deploy/gitops/base/zot.yaml): bex's
-// build of v2.1.22 (deploy/zot, w37/m1146).
-const testZotImage = "ghcr.io/bex-co/bex-operator:zot-2.1.22-bex.1-2a179bd6e6c595a51f886856a7796f93fd60fd7e@sha256:c444108629edfb97c23532e421f9f5c79d2572f41c702f662877aa5f9777e30f"
+// build of v2.1.24 (deploy/zot, w8-routine/627).
+const testZotImage = "ghcr.io/bex-co/bex-operator:zot-2.1.24-bex.1-cc7c12264375e27e9db3b1f3cb132e20162a52d2@sha256:a9f5a6063d491f9c92cd42b374aac305ae1211eba517e09e2fdc7143644590ce"
 
 func startTestZot(t *testing.T, client *http.Client) string {
 	t.Helper()

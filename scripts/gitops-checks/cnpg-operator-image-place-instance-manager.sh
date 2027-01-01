@@ -47,8 +47,8 @@ if [ -f "$ZOT" ]; then
   helm template zot "$chart_archive" -n bex-registry -f "$tmp/zot-values.yaml" >"$tmp/zot-render.yaml"
   zot_image=$(yq -N 'select(.kind == "StatefulSet") | .spec.template.spec.containers[0].image' "$tmp/zot-render.yaml")
   scalar zot_image "$zot_image"
-  # bex's build of v2.1.22 (deploy/zot): the GC fix and the reload patch (w37/m1146).
-  [ "$zot_image" = 'ghcr.io/bex-co/bex-operator:zot-2.1.22-bex.1-2a179bd6e6c595a51f886856a7796f93fd60fd7e@sha256:c444108629edfb97c23532e421f9f5c79d2572f41c702f662877aa5f9777e30f' ] \
+  # bex's build of v2.1.24 (deploy/zot): the GC fixes (w8-routine/627) and the reload patch (w37/m1146).
+  [ "$zot_image" = 'ghcr.io/bex-co/bex-operator:zot-2.1.24-bex.1-cc7c12264375e27e9db3b1f3cb132e20162a52d2@sha256:a9f5a6063d491f9c92cd42b374aac305ae1211eba517e09e2fdc7143644590ce' ] \
     || { echo "FAIL: bex's Zot (GC fix, reload patch) is not pinned in the rendered StatefulSet: $zot_image" >&2; fail=1; }
   # Per-App pull credentials (w7/m36): the operator manages the full Zot config via
   # the zot-config Secret, so mountConfig must be false (chart must not override it).

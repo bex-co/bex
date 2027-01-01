@@ -36,7 +36,7 @@ import (
 )
 
 // Credential activation (w9/m43, reworked by w4/m347). The pinned zot
-// (v2.1.22) hot-reloads both /secret/htpasswd and the accessControl block of
+// (since v2.1.22) hot-reloads both /secret/htpasswd and the accessControl block of
 // /etc/zot/config.json: each file is fingerprint-polled every second, which
 // catches the kubelet's atomic ..data symlink swap that v2.1.18 missed. So a
 // credential write activates without a restart once the kubelet has projected
