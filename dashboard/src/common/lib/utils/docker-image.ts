@@ -59,7 +59,11 @@ function unsafeRegistryHost(ref: string): boolean {
   }
   const host = first.split(":", 1)[0].toLowerCase();
   if (host === "localhost") return true;
-  return unsafeIPv4(host) || unsafeIPv6(host);
+  // A bare host is a DNS name or an IPv4 literal, never an IPv6 literal:
+  // the grammar only allows IPv6 in brackets, handled above. Running the
+  // IPv6 prefix check here would refuse public names such as
+  // fd-registry.example.com for starting with an IPv6 prefix's letters.
+  return unsafeIPv4(host);
 }
 
 // The digest algorithms the server registers (crypto/sha256 and crypto/sha512
