@@ -4296,23 +4296,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@stripe/react-stripe-js@npm:^7.0.0":
-  version: 7.0.0
-  resolution: "@stripe/react-stripe-js@npm:7.0.0"
+"@stripe/react-stripe-js@npm:^7.1.0":
+  version: 7.1.0
+  resolution: "@stripe/react-stripe-js@npm:7.1.0"
   dependencies:
     prop-types: "npm:^15.7.2"
   peerDependencies:
-    "@stripe/stripe-js": ">=10.0.0 <11.0.0"
+    "@stripe/stripe-js": ">=10.3.0 <11.0.0"
     react: ">=16.8.0 <20.0.0"
     react-dom: ">=16.8.0 <20.0.0"
-  checksum: 10c0/e361a602533778179dcc8473c74d16a046e8c30b33a96614fe011ac68915b0675290595689acf4bac95c3e6f56eacb339ec20d1e58e3f1609676b05d7ea6dd2b
+  checksum: 10c0/8af95131b2ea91b54de5eedada591c8505f0e80a32a6d25f5f92ee0369fa561e628246a973fd025340a930082ff427700f9e260b758c0041c8ed36ea821d28d8
   languageName: node
   linkType: hard
 
-"@stripe/stripe-js@npm:^10.0.0":
-  version: 10.0.0
-  resolution: "@stripe/stripe-js@npm:10.0.0"
-  checksum: 10c0/3fa2cd6dafe69aa276441520ae7b0e2f749d04dd5d720034dcab48de6dab6535cfc13cf3c9937e13d2de09da9a327a11220da7be84e2a5c5ab2c417701fd5bb9
+"@stripe/stripe-js@npm:^10.5.0":
+  version: 10.5.0
+  resolution: "@stripe/stripe-js@npm:10.5.0"
+  checksum: 10c0/7d4a9a88272d894a41f03ce2bafdd12fd94bffe104292548327f2398dabdc4c6f88642273cd369f9bbb43057b854ed59be2cf8be4e660f4a94d5003de0290a90
   languageName: node
   linkType: hard
 
@@ -6503,8 +6503,8 @@ __metadata:
     "@radix-ui/react-switch": "npm:^1.3.7"
     "@radix-ui/react-tabs": "npm:^1.1.21"
     "@radix-ui/react-tooltip": "npm:^1.2.16"
-    "@stripe/react-stripe-js": "npm:^7.0.0"
-    "@stripe/stripe-js": "npm:^10.0.0"
+    "@stripe/react-stripe-js": "npm:^7.1.0"
+    "@stripe/stripe-js": "npm:^10.5.0"
     "@tailwindcss/vite": "npm:^4.3.5"
     "@tanstack/devtools-vite": "npm:^0.8.7"
     "@tanstack/react-devtools": "npm:^0.10.15"
