@@ -233,7 +233,7 @@ Render's static sites send a PNG, a JPEG or a GIF re-encoded smaller: as WebP to
   | 19, 4.3 MB | 4.1 s more from build to live than the same files under names that are no image's (8.1 s and 4.0 s, medians of six deploys) | 2.3 s |
   | 80 photos of 0.84 MB | 6 to 8 reached in the five seconds | 14 reached |
   | 18 of public pages, 5.9 MB | not read | 0.9 s on fast cores, 1.7 s on slow ones |
-  | 200 grainy photos of 1.1 MB | not read | 34 and 20 reached |
+  | 200 grainy photos of 1.1 MB | 10 reached, on pin `6a7307d2dd9f` | 34 and 20 reached |
 
   Production, read on pin `1c55e0776e65` on 2026-12-31 ([w8-routine/m1002/t006](../.pm/w8-routine/done/m1002/done/t006.md)), takes 1.8 times as long as that workstation.
 
@@ -353,7 +353,7 @@ Generated GIFs, on one core of an ARM64 workstation:
 
 ### Images left (w8-routine/m1003)
 
-A publish stops at its five seconds, so a deploy takes no longer for its images. The ones it did not get to get their forms a few minutes after the deploy is live, in a Job of their own.
+A publish stops at its five seconds, so a deploy takes no longer for its images. The ones it did not get to get their forms after the deploy is live, in a Job of their own: seconds later for a few images, minutes later for hundreds.
 
 - **What the publish says.** The process that encodes names each image as it begins it and again once it is done with it, so the step knows how far it got even when it was killed. An image that is corrupt, over a bound or no smaller in any form is done. Every other is left, one too large or too long for a deploy to wait for among them: the manifest lists it a second time, as `/left/<path>`, a name no request asks for, so an older server reads the manifest as before. Listing them never costs the manifest: an image is left out of the list where the manifest, or the late one after it, has no room for it. The step reports how many it listed as its termination message, and the operator reads a number from it and nothing else.
 - **The pass** (`publish.ImagesJob`, `img-<app>-<revision>`) runs three containers in turn: `fetch` reads the listed images from the store into a volume, `images` encodes them into another with the publish's own process and memory limits, and `store` stores the forms. The first and the last hold the store's credential, and the one that decodes has none and runs while neither does. Nobody waits for a pass, so its steps need not run beside each other as the publish's do, which leaves out that pod's FIFOs and locks. `fetch` refuses a path or a size the manifest does not list for a file.
@@ -367,13 +367,23 @@ A publish stops at its five seconds, so a deploy takes no longer for its images.
 | images read | 2 GiB, the largest first | the most a publish can stage, so a site has none past it |
 | images listed as left | about 30,000 of 50-byte paths, the largest first | the server holds a revision's two manifests within 8 MiB, and each image takes four records of them |
 | forms written | 2 GiB | a site of 1,778 photos of 1.2 MB, 2 GiB in all, left 1,738, whose forms took 1.7 GB |
-| time to encode | 15 min on two cores, and never past 22 min from the Job's creation | those took 200 s on two cores of an ARM64 workstation, and 160 of 200 such photos 18 s |
+| time to encode | 15 min on two cores, and never past 22 min from the Job's creation | those took 200 s on two cores of an ARM64 workstation, and 160 of 200 such photos 18 s; production is below |
 | the whole Job | 25 min, its wait for a node included, and one more try | reading 2 GiB took 1 s and storing 1.7 GB 2 s against a store on the same machine, and the last step has at least 3 min |
 | start | within 30 min of the publish | so that a pass ends inside the server's hour |
 | memory | the publish's: 432 MiB of images in hand, 960 MiB mapped, 1 GiB for the container; and 608 MiB for an image taken alone | 20 images at the bounds of § Images took 601 MiB, the 1,738 photos 178 MiB, and those of § A large image at most 675 |
 | at once | four passes, one a site | eight of the tenant pool's 64 cores at most |
 
 An image past a bound stays as published, and the pass still ends with a late manifest of what it made.
+
+**Read on production** on 2027-01-01, pin `6a7307d2dd9f` ([w8-routine/m1003/t007](../.pm/w8-routine/done/m1003/done/t007.md)), from a deploy being live to its forms being there to send:
+
+| Images left | Time |
+| --- | --- |
+| 8 photos of 2.7 megapixels (1.1 MB) and 10 small ones | 6 to 7 s, the pod's start included |
+| 190 of those photos and 10 small ones | 31 to 65 s |
+| 397 photos of 11.8 megapixels (0.2 MB) and 10 small ones | 317 to 347 s, and 487 to 517 s in a second run |
+
+The pass encodes a photo of 11.8 megapixels alone, because two do not fit the 432 MiB. So several hundred large photos can use up its 15 minutes, and since a deploy starts again with the largest, the rest stay as published ([w8-routine/620](../.pm/w8-routine/620.md)).
 
 | When | What happens |
 | --- | --- |

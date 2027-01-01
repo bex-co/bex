@@ -1,6 +1,6 @@
 # w8-routine · m1003 — A static site's images past the publish's five seconds get their smaller forms after the deploy is live
 
-**Worker:** worker8 **Goal:** every image of a site goes out smaller a few minutes after a deploy, however many it has, and no deploy takes longer for it. **Status:** blocked (t001 to t006, t008 and t009 done; t007 waits for a production pin)
+**Worker:** worker8 **Goal:** every image of a site goes out smaller a few minutes after a deploy, however many it has, and no deploy takes longer for it. **Status:** done 2027-01-01 (walked on production pin `6a7307d2dd9f`)
 
 ## Tasks (in order)
 
@@ -12,10 +12,10 @@
 | [t004](done/t004.md) | One pod makes the forms left over, and decodes away from the store's credential — **DONE** | 1h30m | t003 |
 | [t005](done/t005.md) | The operator starts that pod once the revision is live, one per site, and only when images are left — **DONE** | 1h15m | t002, t004 |
 | [t006](done/t006.md) | The static server sends the late forms without a restart or a new deploy — **DONE** | 1h | t003 |
-| [t007](t007.md) | Render parity, with a production walk | 45m | t005, t006 |
+| [t007](done/t007.md) | Render parity, with a production walk — **DONE** | 45m | t005, t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
-| [t010](t010.md) | Closeout | 10m | t008, t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t008, t009 |
 
 Total: **10 tasks, about 8h**.
 
@@ -49,12 +49,20 @@ Total: **10 tasks, about 8h**.
 - `2a713cd2b3`: t002, the purge of a deleted site waits for its publishes.
 - `970ba703d3`: t001, t003 to t006, t008 and t009. The design and its bounds are in [ADR029 § Images left](../../../../docs/ADR029-static-sites.md#images-left-w8-routinem1003).
 
+## Unblocked and walked (2027-01-01)
+
+The gate cleared by itself: production runs pin `6a7307d2dd9f`, which carries `970ba703d3`. The definition of done holds there ([t007](done/t007.md)). This host has no cluster access, so what only the cluster shows (that no Job starts for a site with nothing left, and which container holds the credential) rests on the tests.
+
+- **200 photos of 1.1 MB** are live in the time they took before, and all in their smaller forms about a minute later.
+- **For [w8-routine/611](../../611.md):** a deploy waits about the five seconds for its images, even for 14 of them that weigh 2.7 MB, and the pass after it has a small site's forms stored 6 to 7 s after live.
+- **Left:** a site of several hundred large photos does not fit the pass's 15 minutes: [w8-routine/620](../../620.md).
+
 ## Source + Goal linkage
 
-- **Source:** promoted from [w8-routine/608](../../done/608.md) on 2026-12-31 by `/loopx w8-routine`, itself from the measurements of [w8-routine/m1002](../../done/m1002/README.md).
+- **Source:** promoted from [w8-routine/608](../608.md) on 2026-12-31 by `/loopx w8-routine`, itself from the measurements of [w8-routine/m1002](../m1002/README.md).
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). ADR018's Static site row lists the difference as unsigned, and this milestone owns it.
 - **Expected outcome:** a photographer's or a shop's site weighs on bex what it weighs on Render, not only its largest 20 to 34 photos.
 - **Why now:** the encoder, the forms and the serving rules are on `main` since `5f4c021231`, and each deploy of such a site starts again with the same largest images.
 - **Severity:** minor. Every image shows.
 - **Render parity is included:** a tenant's site is what visitors see. REST, GraphQL, MCP, the CLI and the dashboard do not change.
-- **Not in this milestone:** the kinds of image bex leaves alone ([w8-routine/609](../../done/609.md)), and carrying unchanged images' forms over from the last publication, which would save work but is not needed for the result.
+- **Not in this milestone:** the kinds of image bex leaves alone ([w8-routine/609](../609.md)), and carrying unchanged images' forms over from the last publication, which would save work but is not needed for the result.
