@@ -20,40 +20,48 @@ v1.17):
   way pg_upgrade does (binary-upgrade mode, no TCP, a private socket),
   read every IMMV with pgivm.get_immv_def in each database that allows
   connections, stop it cleanly, and record the views in the new PGDATA
-  as pg_ivm_restore.json. A database whose views cannot be read fails
+  as pg_ivm_restore.json, each with its relation's OID, which pg_upgrade
+  keeps, and its owner. A database whose views cannot be read fails
   the upgrade before pg_upgrade touches the data. The reads run under
   an empty search_path, which no database or role setting overrides,
   and name every object with its schema and every operator as
   pg_catalog's, so each definition comes back with every name
   qualified and restores whatever search_path its database sets.
 - On the upgraded primary, after the post-upgrade extension updates,
-  re-register each view as superuser with pgivm.restore_immv(...,
-  populate => true, replace => true), which regenerates its contents and
-  recreates its triggers and index, and return a view refreshed WITH NO
-  DATA to that state. A view that cannot be restored is logged under the
-  extension-upgrade logger with the commands that recreate it, without
-  blocking readiness or the other views; the record is removed once
-  every database was reached.
+  re-register each view with pgivm.restore_immv(..., populate => true),
+  which regenerates its contents and recreates its triggers and index,
+  and return a view refreshed WITH NO DATA to that state. A view that
+  cannot be restored is logged under the extension-upgrade logger with
+  the commands that recreate it, without blocking readiness or the other
+  views; the record is removed once every database was reached.
 
-Both run as the superuser. Before the first call into schema pgivm, in the
-same transaction, each empties the search_path, locks pgivm.pg_ivm_immv in
-ACCESS SHARE mode, which keeps the extension installed until the
-transaction ends, and checks that the schema, that table and every
-function it calls are members of extension pg_ivm owned by a superuser.
-Where they are not, nothing there is called: the Job goes on without that
-database's views, and the primary leaves the view as it is, each with a
-log line that says what to do.
+Both connect as the superuser. Before the first call into schema pgivm, in
+the same transaction, each empties the search_path, locks
+pgivm.pg_ivm_immv in ACCESS SHARE mode, which keeps the extension installed
+until the transaction ends, and checks that the schema, that table and
+every function it calls are members of extension pg_ivm owned by a
+superuser. Where they are not, nothing there is called: the Job goes on
+without that database's views, and the primary leaves the view as it is,
+each with a log line that says what to do.
+
+The primary then locks the view's relation and checks that it is still the
+one the Job recorded: the same OID and owner, a view in pg_ivm's catalog,
+and no extension's. The superuser removes only the view's old catalog row,
+as restore_immv's replace option would. The calls into pg_ivm run as the
+view's owner, which is never a superuser: the Job leaves out a superuser's
+view and logs its name. A relation that is not the view is left as it is,
+with a log line.
 ---
- .../manager/instance/upgrade/execute/cmd.go   |  17 ++
- .../manager/instance/upgrade/execute/immv.go  | 181 +++++++++++++
- .../instance/upgrade/execute/immv_test.go     | 171 ++++++++++++
- .../management/controller/immv_upgrade.go     | 111 ++++++++
- .../controller/immv_upgrade_test.go           | 197 ++++++++++++++
+ .../manager/instance/upgrade/execute/cmd.go   |  17 +
+ .../manager/instance/upgrade/execute/immv.go  | 181 ++++++++++
+ .../instance/upgrade/execute/immv_test.go     | 173 +++++++++
+ .../management/controller/immv_upgrade.go     | 116 ++++++
+ .../controller/immv_upgrade_test.go           | 228 ++++++++++++
  .../controller/instance_controller.go         |   5 +-
- internal/management/immv/immv.go              | 251 +++++++++++++++++
- internal/management/immv/immv_test.go         | 253 ++++++++++++++++++
- internal/management/immv/suite_test.go        |  32 +++
- 9 files changed, 1217 insertions(+), 1 deletion(-)
+ internal/management/immv/immv.go              | 339 ++++++++++++++++++
+ internal/management/immv/immv_test.go         | 311 ++++++++++++++++
+ internal/management/immv/suite_test.go        |  32 ++
+ 9 files changed, 1401 insertions(+), 1 deletion(-)
  create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv.go
  create mode 100644 internal/cmd/manager/instance/upgrade/execute/immv_test.go
  create mode 100644 internal/management/controller/immv_upgrade.go
@@ -286,10 +294,10 @@ index 0000000..3b80e68
 +}
 diff --git a/internal/cmd/manager/instance/upgrade/execute/immv_test.go b/internal/cmd/manager/instance/upgrade/execute/immv_test.go
 new file mode 100644
-index 0000000..1099af5
+index 0000000..18b5929
 --- /dev/null
 +++ b/internal/cmd/manager/instance/upgrade/execute/immv_test.go
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,173 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -328,12 +336,8 @@ index 0000000..1099af5
 +var _ = Describe("capturing pg_ivm's views before pg_upgrade", func() {
 +	const (
 +		hasPgIvmSQL = `SELECT EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname OPERATOR(pg_catalog.=) 'pg_ivm')`
-+		listSQL     = `SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), pgivm.get_immv_def(i.immvrelid), i.ispopulated
-+FROM pgivm.pg_ivm_immv i
-+JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.immvrelid
-+JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
-+ORDER BY 1`
-+		// The first lines of package immv's own query, whose text its specs pin.
++		// The first lines of package immv's own queries, whose text its specs pin.
++		listSQL       = "SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), c.oid, r.rolname, r.rolsuper,"
 +		ownObjectsSQL = "SELECT pg_catalog.count(d.objid)\nFROM pg_catalog.pg_extension e"
 +		definition    = " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
 +		databasesSQL  = "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn"
@@ -354,6 +358,14 @@ index 0000000..1099af5
 +	}
 +	expectOwn := func(mock sqlmock.Sqlmock, own int) {
 +		mock.ExpectQuery(ownObjectsSQL).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(own))
++	}
++	expectTotals := func(mock sqlmock.Sqlmock) {
++		mock.ExpectQuery(listSQL).
++			WillReturnRows(sqlmock.NewRows([]string{"name", "oid", "owner", "superuser", "def", "populated"}).
++				AddRow("app.totals", 16401, "app", false, definition, true))
++	}
++	totals := immv.View{
++		Database: "shop", OID: 16401, Name: "app.totals", Owner: "app", Definition: definition, Populated: true,
 +	}
 +	expectHold := func(mock sqlmock.Sqlmock) {
 +		mock.ExpectExec("SET LOCAL search_path = ''").WillReturnResult(sqlmock.NewResult(0, 0))
@@ -396,8 +408,7 @@ index 0000000..1099af5
 +		shopDB, shopMock := newMockDB()
 +		expectInstalled(shopMock, true)
 +		expectHold(shopMock)
-+		shopMock.ExpectQuery(listSQL).WillReturnRows(sqlmock.NewRows([]string{"name", "def", "populated"}).
-+			AddRow("app.totals", definition, true))
++		expectTotals(shopMock)
 +		shopMock.ExpectRollback()
 +
 +		// Each database gets its own connection, closed once it is read.
@@ -408,7 +419,7 @@ index 0000000..1099af5
 +			return next, nil
 +		})
 +		Expect(err).ToNot(HaveOccurred())
-+		Expect(views).To(Equal([]immv.View{{Database: "shop", Name: "app.totals", Definition: definition, Populated: true}}))
++		Expect(views).To(Equal([]immv.View{totals}))
 +		for _, mock := range []sqlmock.Sqlmock{listingMock, postgresMock, shopMock} {
 +			Expect(mock.ExpectationsWereMet()).To(Succeed())
 +		}
@@ -442,15 +453,14 @@ index 0000000..1099af5
 +		shopDB, shopMock := newMockDB()
 +		expectInstalled(shopMock, true)
 +		expectHold(shopMock)
-+		shopMock.ExpectQuery(listSQL).WillReturnRows(sqlmock.NewRows([]string{"name", "def", "populated"}).
-+			AddRow("app.totals", definition, true))
++		expectTotals(shopMock)
 +		shopMock.ExpectRollback()
 +
 +		views, err := collectIMMVs(ctx, func(name string) (*sql.DB, error) {
 +			return map[string]*sql.DB{"postgres": listing, "own": ownDB, "shop": shopDB}[name], nil
 +		})
 +		Expect(err).ToNot(HaveOccurred())
-+		Expect(views).To(Equal([]immv.View{{Database: "shop", Name: "app.totals", Definition: definition, Populated: true}}))
++		Expect(views).To(Equal([]immv.View{totals}))
 +		for _, mock := range []sqlmock.Sqlmock{listingMock, ownMock, shopMock} {
 +			Expect(mock.ExpectationsWereMet()).To(Succeed())
 +		}
@@ -463,10 +473,10 @@ index 0000000..1099af5
 +})
 diff --git a/internal/management/controller/immv_upgrade.go b/internal/management/controller/immv_upgrade.go
 new file mode 100644
-index 0000000..d938f53
+index 0000000..81f0ab3
 --- /dev/null
 +++ b/internal/management/controller/immv_upgrade.go
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,116 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -551,14 +561,19 @@ index 0000000..d938f53
 +			continue
 +		}
 +		if err := immv.Restore(ctx, db, view); err != nil {
++			advice := fmt.Sprintf(
++				"It keeps its contents but no longer follows its tables. Recreate it as its owner: "+
++					"DROP TABLE %s; SELECT pgivm.create_immv(%s, %s);",
++				view.Name, pq.QuoteLiteral(view.Name), pq.QuoteLiteral(view.Definition),
++			)
++			if errors.Is(err, immv.ErrNotTheView) {
++				advice = "Nothing was changed. If the view is still wanted, its owner makes it again with pgivm.create_immv"
++			}
 +			extLog.Error(
 +				err,
 +				fmt.Sprintf(
-+					"Could not restore pg_ivm view %s in database %q after the major upgrade: %s. "+
-+						"It keeps its contents but no longer follows its tables. Recreate it: "+
-+						"DROP TABLE %s; SELECT pgivm.create_immv(%s, %s);",
-+					view.Name, view.Database, formatExtensionUpdateError(err),
-+					view.Name, pq.QuoteLiteral(view.Name), pq.QuoteLiteral(view.Definition),
++					"Could not restore pg_ivm view %s in database %q after the major upgrade: %s. %s",
++					view.Name, view.Database, formatExtensionUpdateError(err), advice,
 +				),
 +				"database", view.Database,
 +				"immv", view.Name,
@@ -580,10 +595,10 @@ index 0000000..d938f53
 +}
 diff --git a/internal/management/controller/immv_upgrade_test.go b/internal/management/controller/immv_upgrade_test.go
 new file mode 100644
-index 0000000..d042b08
+index 0000000..3a1d27e
 --- /dev/null
 +++ b/internal/management/controller/immv_upgrade_test.go
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,228 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -623,7 +638,7 @@ index 0000000..d042b08
 +
 +var _ = Describe("reconcilePostUpgradeIMMVs", func() {
 +	const (
-+		restoreSQL    = `SELECT pgivm.restore_immv($1, $2, $3, true)`
++		restoreSQL    = `SELECT pgivm.restore_immv($1, $2, $3, false)`
 +		unpopulateSQL = `SELECT pgivm.refresh_immv($1, false)`
 +		definition    = " SELECT region,\n    count(*) AS cnt\n   FROM app.orders\n  GROUP BY region"
 +	)
@@ -655,11 +670,32 @@ index 0000000..d042b08
 +		const ownObjectsSQL = "SELECT pg_catalog.count(d.objid)\nFROM pg_catalog.pg_extension e"
 +		rows := func() *sqlmock.Rows { return sqlmock.NewRows([]string{"count"}).AddRow(own) }
 +		mock.ExpectBegin()
++		mock.ExpectExec("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE").WillReturnResult(sqlmock.NewResult(0, 0))
 +		mock.ExpectExec("SET LOCAL search_path = ''").WillReturnResult(sqlmock.NewResult(0, 0))
 +		mock.ExpectQuery(ownObjectsSQL).WillReturnRows(rows())
 +		if own == 4 {
 +			mock.ExpectExec("LOCK TABLE pgivm.pg_ivm_immv IN ACCESS SHARE MODE").WillReturnResult(sqlmock.NewResult(0, 0))
 +			mock.ExpectQuery(ownObjectsSQL).WillReturnRows(rows())
++		}
++	}
++	// expectView starts a restore's transaction up to its check of the view,
++	// and expectRestore goes on to the call that restores it.
++	expectView := func(mock sqlmock.Sqlmock, view immv.View, same bool) {
++		expectBegin(mock, 4)
++		mock.ExpectExec("LOCK TABLE ONLY " + view.Name + " IN ACCESS EXCLUSIVE MODE").WillReturnResult(sqlmock.NewResult(0, 0))
++		mock.ExpectQuery("SELECT EXISTS (SELECT FROM pg_catalog.pg_class c").WithArgs(view.Name, view.OID, view.Owner).
++			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(same))
++	}
++	expectRestore := func(mock sqlmock.Sqlmock, view immv.View) *sqlmock.ExpectedExec {
++		expectView(mock, view, true)
++		mock.ExpectExec("DELETE FROM pgivm.pg_ivm_immv").WithArgs(view.OID).WillReturnResult(sqlmock.NewResult(0, 1))
++		mock.ExpectExec("SELECT pg_catalog.set_config('role', $1, true)").WithArgs(view.Owner).
++			WillReturnResult(sqlmock.NewResult(0, 1))
++		return mock.ExpectExec(restoreSQL).WithArgs(view.Name, view.Definition, view.Populated)
++	}
++	viewIn := func(database, name string, populated bool) immv.View {
++		return immv.View{
++			Database: database, OID: 16401, Name: name, Owner: "app", Definition: definition, Populated: populated,
 +		}
 +	}
 +	recordExists := func() bool {
@@ -676,22 +712,18 @@ index 0000000..d042b08
 +	})
 +
 +	It("restores every view in its own database and removes the record", func(ctx SpecContext) {
-+		Expect(immv.Write(pgData, []immv.View{
-+			{Database: "shop", Name: `app."Totals"`, Definition: definition, Populated: true},
-+			{Database: "shop", Name: "app.empty_totals", Definition: definition},
-+			{Database: "reports", Name: "public.daily", Definition: definition, Populated: true},
-+		})).To(Succeed())
++		totals := viewIn("shop", `app."Totals"`, true)
++		empty := viewIn("shop", "app.empty_totals", false)
++		daily := viewIn("reports", "public.daily", true)
++		Expect(immv.Write(pgData, []immv.View{totals, empty, daily})).To(Succeed())
 +		shop, shopMock := newMockDB()
 +		reports, reportsMock := newMockDB()
-+		expectBegin(shopMock, 4)
-+		shopMock.ExpectExec(restoreSQL).WithArgs(`app."Totals"`, definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
++		expectRestore(shopMock, totals).WillReturnResult(sqlmock.NewResult(0, 1))
 +		shopMock.ExpectCommit()
-+		expectBegin(shopMock, 4)
-+		shopMock.ExpectExec(restoreSQL).WithArgs("app.empty_totals", definition, false).WillReturnResult(sqlmock.NewResult(0, 1))
++		expectRestore(shopMock, empty).WillReturnResult(sqlmock.NewResult(0, 1))
 +		shopMock.ExpectExec(unpopulateSQL).WithArgs("app.empty_totals").WillReturnResult(sqlmock.NewResult(0, 1))
 +		shopMock.ExpectCommit()
-+		expectBegin(reportsMock, 4)
-+		reportsMock.ExpectExec(restoreSQL).WithArgs("public.daily", definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
++		expectRestore(reportsMock, daily).WillReturnResult(sqlmock.NewResult(0, 1))
 +		reportsMock.ExpectCommit()
 +
 +		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(name string) (*sql.DB, error) {
@@ -706,17 +738,13 @@ index 0000000..d042b08
 +	})
 +
 +	It("logs a view it cannot restore with the commands that recreate it, and restores the rest", func(ctx SpecContext) {
-+		Expect(immv.Write(pgData, []immv.View{
-+			{Database: "shop", Name: "app.gone", Definition: "SELECT 'it''s' AS note", Populated: true},
-+			{Database: "shop", Name: "app.totals", Definition: definition, Populated: true},
-+		})).To(Succeed())
++		changed, totals := viewIn("shop", "app.changed", true), viewIn("shop", "app.totals", true)
++		changed.Definition = "SELECT 'it''s' AS note"
++		Expect(immv.Write(pgData, []immv.View{changed, totals})).To(Succeed())
 +		shop, mock := newMockDB()
-+		expectBegin(mock, 4)
-+		mock.ExpectExec(restoreSQL).WithArgs("app.gone", "SELECT 'it''s' AS note", true).
-+			WillReturnError(errors.New(`relation "app.gone" does not exist`))
++		expectRestore(mock, changed).WillReturnError(errors.New("too many columns in table"))
 +		mock.ExpectRollback()
-+		expectBegin(mock, 4)
-+		mock.ExpectExec(restoreSQL).WithArgs("app.totals", definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
++		expectRestore(mock, totals).WillReturnResult(sqlmock.NewResult(0, 1))
 +		mock.ExpectCommit()
 +
 +		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(string) (*sql.DB, error) { return shop, nil })
@@ -725,23 +753,42 @@ index 0000000..d042b08
 +		Expect(recordExists()).To(BeFalse())
 +		Expect(recLog.entries).To(HaveLen(2))
 +		Expect(recLog.entries[0].level).To(Equal("error"))
-+		Expect(recLog.entries[0].msg).To(Equal(`Could not restore pg_ivm view app.gone in database "shop" after the major upgrade: ` +
-+			`relation "app.gone" does not exist. It keeps its contents but no longer follows its tables. Recreate it: ` +
-+			`DROP TABLE app.gone; SELECT pgivm.create_immv('app.gone', 'SELECT ''it''''s'' AS note');`))
++		Expect(recLog.entries[0].msg).To(Equal(`Could not restore pg_ivm view app.changed in database "shop" after the major upgrade: ` +
++			`too many columns in table. It keeps its contents but no longer follows its tables. Recreate it as its owner: ` +
++			`DROP TABLE app.changed; SELECT pgivm.create_immv('app.changed', 'SELECT ''it''''s'' AS note');`))
++		Expect(recLog.entries[1].level).To(Equal("info"))
++	})
++
++	It("leaves a relation that is not the view alone, asks nobody to drop it, and restores the rest", func(ctx SpecContext) {
++		other, totals := viewIn("shop", "app.other", true), viewIn("shop", "app.totals", true)
++		Expect(immv.Write(pgData, []immv.View{other, totals})).To(Succeed())
++		shop, mock := newMockDB()
++		expectView(mock, other, false)
++		mock.ExpectRollback()
++		expectRestore(mock, totals).WillReturnResult(sqlmock.NewResult(0, 1))
++		mock.ExpectCommit()
++
++		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(string) (*sql.DB, error) { return shop, nil })
++
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++		Expect(recordExists()).To(BeFalse())
++		Expect(recLog.entries).To(HaveLen(2))
++		Expect(recLog.entries[0].level).To(Equal("error"))
++		Expect(recLog.entries[0].msg).To(Equal(`Could not restore pg_ivm view app.other in database "shop" after the major upgrade: ` +
++			immv.ErrNotTheView.Error() + `. Nothing was changed. If the view is still wanted, ` +
++			`its owner makes it again with pgivm.create_immv`))
 +		Expect(recLog.entries[1].level).To(Equal("info"))
 +	})
 +
 +	It("logs a view whose database has no pg_ivm of its own, calls nothing there, and restores the rest", func(ctx SpecContext) {
-+		Expect(immv.Write(pgData, []immv.View{
-+			{Database: "own", Name: "app.totals", Definition: "SELECT 1 AS one", Populated: true},
-+			{Database: "shop", Name: "app.totals", Definition: definition, Populated: true},
-+		})).To(Succeed())
++		ownTotals, totals := viewIn("own", "app.totals", true), viewIn("shop", "app.totals", true)
++		ownTotals.Definition = "SELECT 1 AS one"
++		Expect(immv.Write(pgData, []immv.View{ownTotals, totals})).To(Succeed())
 +		own, ownMock := newMockDB()
 +		expectBegin(ownMock, 0)
 +		ownMock.ExpectRollback()
 +		shop, shopMock := newMockDB()
-+		expectBegin(shopMock, 4)
-+		shopMock.ExpectExec(restoreSQL).WithArgs("app.totals", definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
++		expectRestore(shopMock, totals).WillReturnResult(sqlmock.NewResult(0, 1))
 +		shopMock.ExpectCommit()
 +
 +		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(name string) (*sql.DB, error) {
@@ -754,14 +801,13 @@ index 0000000..d042b08
 +		Expect(recLog.entries).To(HaveLen(2))
 +		Expect(recLog.entries[0].level).To(Equal("error"))
 +		Expect(recLog.entries[0].msg).To(Equal(`Could not restore pg_ivm view app.totals in database "own" after the major upgrade: ` +
-+			immv.ErrNotPgIvm.Error() + `. It keeps its contents but no longer follows its tables. Recreate it: ` +
++			immv.ErrNotPgIvm.Error() + `. It keeps its contents but no longer follows its tables. Recreate it as its owner: ` +
 +			`DROP TABLE app.totals; SELECT pgivm.create_immv('app.totals', 'SELECT 1 AS one');`))
 +		Expect(recLog.entries[1].level).To(Equal("info"))
 +	})
 +
 +	It("keeps the record for the next pass when a database cannot be reached", func(ctx SpecContext) {
-+		Expect(immv.Write(pgData, []immv.View{{Database: "shop", Name: "app.totals", Definition: definition, Populated: true}})).
-+			To(Succeed())
++		Expect(immv.Write(pgData, []immv.View{viewIn("shop", "app.totals", true)})).To(Succeed())
 +		reconcilePostUpgradeIMMVs(ctx, recLog, pgData, func(string) (*sql.DB, error) {
 +			return nil, errors.New("the database system is starting up")
 +		})
@@ -799,10 +845,10 @@ index 6147d99..29058dc 100644
  }
 diff --git a/internal/management/immv/immv.go b/internal/management/immv/immv.go
 new file mode 100644
-index 0000000..bbd1389
+index 0000000..9a8b504
 --- /dev/null
 +++ b/internal/management/immv/immv.go
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,339 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -833,7 +879,9 @@ index 0000000..bbd1389
 +// no longer follows its tables. pg_ivm documents the procedure that keeps it
 +// maintained (pg_ivm_dump_metadata --pg-upgrade, v1.17): read each definition
 +// as SQL on the old server, then re-register it on the new one with
-+// pgivm.restore_immv(..., replace => true), as a superuser.
++// pgivm.restore_immv(..., replace => true), as a superuser. Only the removal of
++// the old catalog row, which replace adds, needs the superuser, so Restore
++// removes the row itself and makes the call as the view's owner.
 +package immv
 +
 +import (
@@ -845,6 +893,7 @@ index 0000000..bbd1389
 +	"os"
 +	"path/filepath"
 +
++	"github.com/cloudnative-pg/machinery/pkg/log"
 +	"github.com/lib/pq"
 +)
 +
@@ -856,8 +905,12 @@ index 0000000..bbd1389
 +type View struct {
 +	// Database is the database the IMMV lives in.
 +	Database string `json:"database"`
++	// OID is the IMMV's relation, which pg_upgrade keeps.
++	OID uint32 `json:"oid"`
 +	// Name is the IMMV's schema-qualified name, quoted where needed.
 +	Name string `json:"name"`
++	// Owner is the role the IMMV belongs to, which is not a superuser.
++	Owner string `json:"owner"`
 +	// Definition is the IMMV's query, deparsed by pgivm.get_immv_def.
 +	Definition string `json:"definition"`
 +	// Populated is false for an IMMV refreshed WITH NO DATA.
@@ -869,6 +922,10 @@ index 0000000..bbd1389
 +var ErrNotPgIvm = errors.New("schema pgivm does not hold extension pg_ivm's own objects; " +
 +	"drop the schema unless pg_ivm made it, then install or update pg_ivm")
 +
++// ErrNotTheView is returned, and nothing is changed, when the relation a view's
++// name resolves to is not that view, or has another owner.
++var ErrNotTheView = errors.New("the relation of that name is not the view the old server had, with the same owner")
++
 +// The functions of pg_ivm this package calls, as regprocedure prints them
 +// under an empty search_path.
 +const (
@@ -878,6 +935,11 @@ index 0000000..bbd1389
 +)
 +
 +const (
++	// readCommittedSQL has each statement see what others committed before it,
++	// and lets the transaction write, whatever the database sets. It precedes
++	// every query of its transaction.
++	readCommittedSQL = `SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE`
++
 +	// emptySearchPathSQL empties the transaction's search_path, whatever the
 +	// connection, the database or a role sets. No statement below resolves a
 +	// name through it: every relation and function they name is
@@ -906,17 +968,45 @@ index 0000000..bbd1389
 +JOIN pg_catalog.pg_roles r ON r.oid OPERATOR(pg_catalog.=) COALESCE(n.nspowner, c.relowner, p.proowner)
 +WHERE e.extname OPERATOR(pg_catalog.=) 'pg_ivm' AND r.rolsuper`
 +
-+	listSQL = `SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), pgivm.get_immv_def(i.immvrelid), i.ispopulated
++	listSQL = `SELECT pg_catalog.format('%I.%I', n.nspname, c.relname), c.oid, r.rolname, r.rolsuper,
++  pgivm.get_immv_def(i.immvrelid), i.ispopulated
 +FROM pgivm.pg_ivm_immv i
 +JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.immvrelid
 +JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
++JOIN pg_catalog.pg_roles r ON r.oid OPERATOR(pg_catalog.=) c.relowner
 +ORDER BY 1`
++
++	// lockViewSQL holds the relation a view's name resolves to, in the mode
++	// pg_ivm takes, so nobody drops, renames or alters it until the
++	// transaction ends. The name is quoted already (View.Name).
++	lockViewSQL = `LOCK TABLE ONLY %s IN ACCESS EXCLUSIVE MODE`
++
++	// isViewSQL says whether the name $1 is still the IMMV with OID $2 that
++	// belongs to role $3: a view in pg_ivm's catalog, of a role that is not a
++	// superuser, and no extension's.
++	isViewSQL = `SELECT EXISTS (SELECT FROM pg_catalog.pg_class c
++JOIN pg_catalog.pg_roles r ON r.oid OPERATOR(pg_catalog.=) c.relowner
++JOIN pgivm.pg_ivm_immv i ON i.immvrelid OPERATOR(pg_catalog.=) c.oid
++WHERE c.oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass($1)
++  AND c.oid OPERATOR(pg_catalog.=) $2::pg_catalog.oid
++  AND r.rolname OPERATOR(pg_catalog.=) $3::pg_catalog.name
++  AND NOT r.rolsuper
++  AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
++    WHERE d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
++      AND d.objid OPERATOR(pg_catalog.=) c.oid AND d.deptype OPERATOR(pg_catalog.=) 'e'))`
++
++	// forgetSQL removes the old major's unreadable catalog row, as
++	// restore_immv's replace option does for a superuser.
++	forgetSQL = `DELETE FROM pgivm.pg_ivm_immv WHERE immvrelid OPERATOR(pg_catalog.=) $1::pg_catalog.oid`
++
++	// becomeSQL is SET LOCAL ROLE: the rest of the transaction runs as role $1.
++	becomeSQL = `SELECT pg_catalog.set_config('role', $1, true)`
 +
 +	// restoreSQL re-registers an IMMV whose table pg_upgrade kept: its
 +	// metadata, triggers and index. populate regenerates the contents, so
 +	// writes made between the upgraded server's start and the restore are
-+	// counted; replace overwrites the old major's unreadable catalog row.
-+	restoreSQL = `SELECT pgivm.restore_immv($1, $2, $3, true)`
++	// counted.
++	restoreSQL = `SELECT pgivm.restore_immv($1, $2, $3, false)`
 +
 +	// unpopulateSQL returns an IMMV that was refreshed WITH NO DATA to that
 +	// state: restore_immv marks every IMMV it restores as populated.
@@ -956,8 +1046,25 @@ index 0000000..bbd1389
 +	return nil
 +}
 +
++// holdView locks view's relation until tx ends, and returns ErrNotTheView
++// unless it is still the one the old server had. It follows holdPgIvm in tx.
++func holdView(ctx context.Context, tx *sql.Tx, view View) error {
++	if _, err := tx.ExecContext(ctx, fmt.Sprintf(lockViewSQL, view.Name)); err != nil {
++		return err
++	}
++	var same bool
++	if err := tx.QueryRowContext(ctx, isViewSQL, view.Name, view.OID, view.Owner).Scan(&same); err != nil {
++		return err
++	}
++	if !same {
++		return ErrNotTheView
++	}
++	return nil
++}
++
 +// Capture lists the IMMVs in database, none when pg_ivm is not installed. It
-+// returns ErrNotPgIvm when it cannot use pg_ivm to read them.
++// returns ErrNotPgIvm when it cannot use pg_ivm to read them. It leaves out a
++// superuser's IMMV, which Restore would refuse, and logs its name.
 +func Capture(ctx context.Context, db *sql.DB, database string) ([]View, error) {
 +	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 +	if err != nil {
@@ -986,8 +1093,23 @@ index 0000000..bbd1389
 +	var views []View
 +	for rows.Next() {
 +		view := View{Database: database}
-+		if err := rows.Scan(&view.Name, &view.Definition, &view.Populated); err != nil {
++		var superuser bool
++		if err := rows.Scan(
++			&view.Name, &view.OID, &view.Owner, &superuser, &view.Definition, &view.Populated,
++		); err != nil {
 +			return nil, err
++		}
++		if superuser {
++			log.FromContext(ctx).Warning(
++				fmt.Sprintf(
++					"Not carrying pg_ivm view %s in database %q across the major upgrade: its owner %q is a superuser. "+
++						"It keeps its contents but no longer follows its tables until it is made again with pgivm.create_immv",
++					view.Name, database, view.Owner,
++				),
++				"database", database,
++				"immv", view.Name,
++			)
++			continue
 +		}
 +		views = append(views, view)
 +	}
@@ -995,10 +1117,10 @@ index 0000000..bbd1389
 +}
 +
 +// Restore re-registers view on the upgraded server, in one transaction. It
-+// returns ErrNotPgIvm, and leaves the view as it is, when the pg_ivm it would
-+// call is not there. The superuser makes the calls, and pg_ivm itself switches
-+// to the view's owner before it runs the view's query, its indexes or its
-+// triggers (RefreshImmvByOid).
++// returns ErrNotPgIvm when the pg_ivm it would call is not there, and
++// ErrNotTheView when the view is not, and leaves everything as it is. The
++// superuser removes only the view's old catalog row: every call into pg_ivm,
++// and so all of the view's own code, runs as the view's owner.
 +func Restore(ctx context.Context, db *sql.DB, view View) error {
 +	tx, err := db.BeginTx(ctx, nil)
 +	if err != nil {
@@ -1007,7 +1129,19 @@ index 0000000..bbd1389
 +	defer func() {
 +		_ = tx.Rollback()
 +	}()
++	if _, err := tx.ExecContext(ctx, readCommittedSQL); err != nil {
++		return err
++	}
 +	if err := holdPgIvm(ctx, tx, restoreView, refreshView); err != nil {
++		return err
++	}
++	if err := holdView(ctx, tx, view); err != nil {
++		return err
++	}
++	if _, err := tx.ExecContext(ctx, forgetSQL, view.OID); err != nil {
++		return err
++	}
++	if _, err := tx.ExecContext(ctx, becomeSQL, view.Owner); err != nil {
 +		return err
 +	}
 +	if _, err := tx.ExecContext(ctx, restoreSQL, view.Name, view.Definition, view.Populated); err != nil {
@@ -1056,10 +1190,10 @@ index 0000000..bbd1389
 +}
 diff --git a/internal/management/immv/immv_test.go b/internal/management/immv/immv_test.go
 new file mode 100644
-index 0000000..d77ef71
+index 0000000..ea9a7e1
 --- /dev/null
 +++ b/internal/management/immv/immv_test.go
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,311 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -1084,6 +1218,7 @@ index 0000000..d77ef71
 +import (
 +	"database/sql"
 +	"errors"
++	"fmt"
 +	"os"
 +	"path/filepath"
 +	"regexp"
@@ -1115,13 +1250,37 @@ index 0000000..d77ef71
 +		mock.ExpectExec(lockPgIvmSQL).WillReturnResult(sqlmock.NewResult(0, 0))
 +		expectOwn(mock, 2+len(functions), functions...)
 +	}
++	// viewColumns are listSQL's, and restored is a captured view.
++	viewColumns := []string{"name", "oid", "owner", "superuser", "def", "populated"}
++	restored := func(name string, populated bool) View {
++		return View{Database: "shop", OID: 16401, Name: name, Owner: "app", Definition: definition, Populated: populated}
++	}
++	expectRestoreHold := func(mock sqlmock.Sqlmock) {
++		mock.ExpectBegin()
++		mock.ExpectExec(readCommittedSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++		expectHold(mock, restoreView, refreshView)
++	}
++	expectView := func(mock sqlmock.Sqlmock, view View, same bool) {
++		mock.ExpectExec(fmt.Sprintf(lockViewSQL, view.Name)).WillReturnResult(sqlmock.NewResult(0, 0))
++		mock.ExpectQuery(isViewSQL).WithArgs(view.Name, view.OID, view.Owner).
++			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(same))
++	}
++	expectRestore := func(mock sqlmock.Sqlmock, view View) *sqlmock.ExpectedExec {
++		expectRestoreHold(mock)
++		expectView(mock, view, true)
++		mock.ExpectExec(forgetSQL).WithArgs(view.OID).WillReturnResult(sqlmock.NewResult(0, 1))
++		mock.ExpectExec(becomeSQL).WithArgs(view.Owner).WillReturnResult(sqlmock.NewResult(0, 1))
++		return mock.ExpectExec(restoreSQL).WithArgs(view.Name, view.Definition, view.Populated)
++	}
 +	expectInstalled := func(mock sqlmock.Sqlmock, installed bool) {
 +		mock.ExpectBegin()
 +		mock.ExpectQuery(hasPgIvmSQL).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(installed))
 +	}
 +
 +	It("names every object it reads or calls with its schema, and only pg_catalog's operators", func() {
-+		for _, query := range []string{hasPgIvmSQL, lockPgIvmSQL, ownObjectsSQL, listSQL, restoreSQL, unpopulateSQL} {
++		for _, query := range []string{
++			hasPgIvmSQL, lockPgIvmSQL, ownObjectsSQL, listSQL, isViewSQL, forgetSQL, becomeSQL, restoreSQL, unpopulateSQL,
++		} {
 +			Expect(searchPathNames(query)).To(BeEmpty(), "%s", query)
 +		}
 +		Expect(searchPathNames(`SELECT format('%I = %I', 1), c.oid = i.immvrelid FROM pg_class c ` +
@@ -1139,19 +1298,20 @@ index 0000000..d77ef71
 +		Expect(mock.ExpectationsWereMet()).To(Succeed())
 +	})
 +
-+	It("captures each IMMV's name, definition and populated state", func(ctx SpecContext) {
++	It("captures each IMMV's relation, owner, definition and populated state, but not a superuser's", func(ctx SpecContext) {
 +		db, mock := newMockDB()
 +		expectInstalled(mock, true)
 +		expectHold(mock, getDefinition)
-+		mock.ExpectQuery(listSQL).WillReturnRows(sqlmock.NewRows([]string{"name", "def", "populated"}).
-+			AddRow(`app."Totals"`, definition, true).
-+			AddRow("app.empty_totals", definition, false))
++		mock.ExpectQuery(listSQL).WillReturnRows(sqlmock.NewRows(viewColumns).
++			AddRow(`app."Totals"`, 16401, "app", false, definition, true).
++			AddRow("app.admin_totals", 16409, "postgres", true, definition, true).
++			AddRow("app.empty_totals", 4294967295, "reporting", false, definition, false))
 +		mock.ExpectRollback()
 +		views, err := Capture(ctx, db, "shop")
 +		Expect(err).ToNot(HaveOccurred())
 +		Expect(views).To(Equal([]View{
-+			{Database: "shop", Name: `app."Totals"`, Definition: definition, Populated: true},
-+			{Database: "shop", Name: "app.empty_totals", Definition: definition, Populated: false},
++			{Database: "shop", OID: 16401, Name: `app."Totals"`, Owner: "app", Definition: definition, Populated: true},
++			{Database: "shop", OID: 4294967295, Name: "app.empty_totals", Owner: "reporting", Definition: definition},
 +		}))
 +		Expect(mock.ExpectationsWereMet()).To(Succeed())
 +	})
@@ -1166,44 +1326,73 @@ index 0000000..d77ef71
 +		Expect(err).To(MatchError(ContainSubstring("get_immv_def")))
 +	})
 +
-+	It("restores a populated IMMV with its contents regenerated", func(ctx SpecContext) {
++	It("restores a populated IMMV as its owner, with its contents regenerated", func(ctx SpecContext) {
 +		db, mock := newMockDB()
-+		mock.ExpectBegin()
-+		expectHold(mock, restoreView, refreshView)
-+		mock.ExpectExec(restoreSQL).WithArgs(`app."Totals"`, definition, true).WillReturnResult(sqlmock.NewResult(0, 1))
++		view := restored(`app."Totals"`, true)
++		expectRestore(mock, view).WillReturnResult(sqlmock.NewResult(0, 1))
 +		mock.ExpectCommit()
-+		Expect(Restore(ctx, db, View{Database: "shop", Name: `app."Totals"`, Definition: definition, Populated: true})).
-+			To(Succeed())
++		Expect(Restore(ctx, db, view)).To(Succeed())
 +		Expect(mock.ExpectationsWereMet()).To(Succeed())
 +	})
 +
 +	It("returns an IMMV refreshed WITH NO DATA to that state", func(ctx SpecContext) {
 +		db, mock := newMockDB()
-+		mock.ExpectBegin()
-+		expectHold(mock, restoreView, refreshView)
-+		mock.ExpectExec(restoreSQL).WithArgs("app.empty_totals", definition, false).WillReturnResult(sqlmock.NewResult(0, 1))
++		view := restored("app.empty_totals", false)
++		expectRestore(mock, view).WillReturnResult(sqlmock.NewResult(0, 1))
 +		mock.ExpectExec(unpopulateSQL).WithArgs("app.empty_totals").WillReturnResult(sqlmock.NewResult(0, 1))
 +		mock.ExpectCommit()
-+		Expect(Restore(ctx, db, View{Database: "shop", Name: "app.empty_totals", Definition: definition})).To(Succeed())
++		Expect(Restore(ctx, db, view)).To(Succeed())
 +		Expect(mock.ExpectationsWereMet()).To(Succeed())
 +	})
 +
 +	It("rolls a failed restore back", func(ctx SpecContext) {
 +		db, mock := newMockDB()
-+		mock.ExpectBegin()
-+		expectHold(mock, restoreView, refreshView)
-+		mock.ExpectExec(restoreSQL).WithArgs("app.totals", definition, true).
++		view := restored("app.totals", true)
++		expectRestore(mock, view).WillReturnError(errors.New("table definition mismatch with view definition"))
++		mock.ExpectRollback()
++		Expect(Restore(ctx, db, view)).To(MatchError(ContainSubstring("definition mismatch")))
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++	})
++
++	// Which relations isViewSQL refuses is checked on the real servers, by
++	// deploy/pg-operand/check.sh in bex's repository.
++	It("changes nothing when the relation of that name is not the view", func(ctx SpecContext) {
++		db, mock := newMockDB()
++		view := restored("app.totals", true)
++		expectRestoreHold(mock)
++		expectView(mock, view, false)
++		mock.ExpectRollback()
++		Expect(Restore(ctx, db, view)).To(MatchError(ErrNotTheView))
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++	})
++
++	It("changes nothing when the view is gone", func(ctx SpecContext) {
++		db, mock := newMockDB()
++		view := restored("app.totals", true)
++		expectRestoreHold(mock)
++		mock.ExpectExec("LOCK TABLE ONLY app.totals IN ACCESS EXCLUSIVE MODE").
 +			WillReturnError(errors.New(`relation "app.totals" does not exist`))
 +		mock.ExpectRollback()
-+		err := Restore(ctx, db, View{Database: "shop", Name: "app.totals", Definition: definition, Populated: true})
-+		Expect(err).To(MatchError(ContainSubstring("does not exist")))
++		Expect(Restore(ctx, db, view)).To(MatchError(ContainSubstring("does not exist")))
++		Expect(mock.ExpectationsWereMet()).To(Succeed())
++	})
++
++	It("does not call pg_ivm when it cannot become the view's owner", func(ctx SpecContext) {
++		db, mock := newMockDB()
++		view := restored("app.totals", true)
++		expectRestoreHold(mock)
++		expectView(mock, view, true)
++		mock.ExpectExec(forgetSQL).WithArgs(view.OID).WillReturnResult(sqlmock.NewResult(0, 1))
++		mock.ExpectExec(becomeSQL).WithArgs("app").WillReturnError(errors.New(`role "app" does not exist`))
++		mock.ExpectRollback()
++		Expect(Restore(ctx, db, view)).To(MatchError(ContainSubstring("does not exist")))
 +		Expect(mock.ExpectationsWereMet()).To(Succeed())
 +	})
 +
 +	// sqlmock refuses any statement these specs do not expect, so each one
 +	// also says that nothing in schema pgivm was called.
 +	Describe("when schema pgivm does not hold pg_ivm's own objects", func() {
-+		view := View{Database: "shop", Name: "app.totals", Definition: definition}
++		view := restored("app.totals", false)
 +
 +		It("captures nothing", func(ctx SpecContext) {
 +			db, mock := newMockDB()
@@ -1233,6 +1422,7 @@ index 0000000..d77ef71
 +		It("restores nothing", func(ctx SpecContext) {
 +			db, mock := newMockDB()
 +			mock.ExpectBegin()
++			mock.ExpectExec(readCommittedSQL).WillReturnResult(sqlmock.NewResult(0, 0))
 +			mock.ExpectExec(emptySearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
 +			expectOwn(mock, 3, restoreView, refreshView)
 +			mock.ExpectRollback()
@@ -1243,6 +1433,7 @@ index 0000000..d77ef71
 +		It("restores nothing when only the check under the lock says so", func(ctx SpecContext) {
 +			db, mock := newMockDB()
 +			mock.ExpectBegin()
++			mock.ExpectExec(readCommittedSQL).WillReturnResult(sqlmock.NewResult(0, 0))
 +			mock.ExpectExec(emptySearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
 +			expectOwn(mock, 4, restoreView, refreshView)
 +			mock.ExpectExec(lockPgIvmSQL).WillReturnResult(sqlmock.NewResult(0, 0))
@@ -1256,11 +1447,12 @@ index 0000000..d77ef71
 +	It("restores nothing when the lock is refused", func(ctx SpecContext) {
 +		db, mock := newMockDB()
 +		mock.ExpectBegin()
++		mock.ExpectExec(readCommittedSQL).WillReturnResult(sqlmock.NewResult(0, 0))
 +		mock.ExpectExec(emptySearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
 +		expectOwn(mock, 4, restoreView, refreshView)
 +		mock.ExpectExec(lockPgIvmSQL).WillReturnError(errors.New(`relation "pgivm.pg_ivm_immv" does not exist`))
 +		mock.ExpectRollback()
-+		err := Restore(ctx, db, View{Database: "shop", Name: "app.totals", Definition: definition, Populated: true})
++		err := Restore(ctx, db, restored("app.totals", true))
 +		Expect(err).To(MatchError(ContainSubstring("does not exist")))
 +		Expect(mock.ExpectationsWereMet()).To(Succeed())
 +	})
@@ -1271,7 +1463,7 @@ index 0000000..d77ef71
 +		_, err := Read(pgData)
 +		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
 +
-+		views := []View{{Database: "shop", Name: "app.totals", Definition: definition, Populated: true}}
++		views := []View{restored("app.totals", true)}
 +		Expect(Write(pgData, views)).To(Succeed())
 +		info, err := os.Stat(filepath.Join(pgData, RestoreFileName))
 +		Expect(err).ToNot(HaveOccurred())

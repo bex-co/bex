@@ -28,6 +28,8 @@
 # Both call only what belongs to extension pg_ivm: in the same transaction,
 # each first locks and checks schema pgivm, and it calls nothing in a database
 # where that schema is not pg_ivm's own.
+# The primary also locks and checks the view's relation, restores only the view
+# the Job read, and calls pg_ivm as that view's owner.
 #
 # patches/0004-controller-read-role-binding-and-primary-lease-before-creating.patch
 # reads each Cluster's RoleBinding and primary Lease from the manager's cache
