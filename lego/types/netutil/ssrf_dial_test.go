@@ -39,13 +39,13 @@ func TestSafeDialFuncTriesNextCheckedAddress(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listen on 127.0.0.2: %v", err)
 		}
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		accepted := make(chan struct{}, 1)
 		go func() {
 			conn, err := ln.Accept()
 			if err == nil {
 				accepted <- struct{}{}
-				conn.Close()
+				_ = conn.Close()
 			}
 		}()
 		lookups := 0
@@ -59,7 +59,7 @@ func TestSafeDialFuncTriesNextCheckedAddress(t *testing.T) {
 		if err != nil {
 			t.Fatalf("dial = %v; want the connection the second checked address accepts", err)
 		}
-		conn.Close()
+		_ = conn.Close()
 		select {
 		case <-accepted:
 		case <-time.After(2 * time.Second):
