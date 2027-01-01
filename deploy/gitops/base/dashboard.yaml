@@ -21,7 +21,7 @@ spec:
     path: dashboard/deploy
     kustomize:
       images:
-        - dashboard=ghcr.io/bex-co/bex-dashboard@sha256:386da5b8e9c81c118b63da148179695d385f4513341ab2188e9af8ea18780500
+        - dashboard=ghcr.io/bex-co/bex-dashboard@sha256:8d80c3494d9ccf81f4b15687cc8bdd4ea0bc1f86541c5e0626e947262c922f55
   destination:
     server: https://kubernetes.default.svc
     namespace: dashboard
