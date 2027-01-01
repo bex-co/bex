@@ -112,6 +112,33 @@ func holdEdge(t *testing.T, app http.Handler, workspace string) *httptest.Server
 	return edge
 }
 
+// holdHTTP2 serves edge's route over HTTP/2.
+func holdHTTP2(t *testing.T, edge *httptest.Server) *httptest.Server {
+	t.Helper()
+	h2 := httptest.NewUnstartedServer(edge.Config.Handler)
+	h2.EnableHTTP2 = true
+	h2.StartTLS()
+	t.Cleanup(h2.Close)
+	return h2
+}
+
+// holdUpload is an upload of size bytes to the edge at url, its length
+// declared or not.
+func holdUpload(t *testing.T, url string, size int, sized bool) *http.Request {
+	t.Helper()
+	body := io.Reader(strings.NewReader(strings.Repeat("a", size)))
+	if !sized {
+		body = io.MultiReader(body) // no length the client can name
+	}
+	r, err := http.NewRequest(http.MethodPost, url, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Host = "probe.onbex.co"
+	r.Header.Set("X-Forwarded-Proto", "https")
+	return r
+}
+
 // holdSend writes pieces to edge with pause between them and returns the
 // answer's status line and body, and when the last piece started out.
 func holdSend(t *testing.T, edge *httptest.Server, pause time.Duration, pieces ...string) (string, string, time.Time) {
@@ -145,6 +172,23 @@ func holdHead(framing string) string {
 	return "POST /upload HTTP/1.1\r\nHost: probe.onbex.co\r\nX-Forwarded-Proto: https\r\nConnection: close\r\n" + framing + "\r\n\r\n"
 }
 
+// holdOpenFiles counts the body files the process has open. They are unlinked
+// once made, so only /proc still names them.
+func holdOpenFiles(t *testing.T) int {
+	t.Helper()
+	files, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skip("no /proc to count open files in")
+	}
+	open := 0
+	for _, file := range files {
+		if name, err := os.Readlink("/proc/self/fd/" + file.Name()); err == nil && strings.HasPrefix(name, holdLimit.dir+"/") {
+			open++
+		}
+	}
+	return open
+}
+
 func holdIdle(t *testing.T) {
 	t.Helper()
 	if m, d := holdMemory.held(), holdDisk.held(); m != 0 || d != 0 {
@@ -165,6 +209,7 @@ func TestHoldHandsTheAppAWholeBody(t *testing.T) {
 		{"in memory", 1 << 20, []string{holdHead("Content-Length: 6") + "ab", "cd", "ef"}, "abcdef"},
 		{"past memory, on disk", 1 << 10, []string{holdHead("Content-Length: 3000") + a, b, c}, a + b + c},
 		{"chunked", 1 << 20, []string{holdHead("Transfer-Encoding: chunked") + "2\r\nab\r\n", "2\r\ncd\r\n", "0\r\n\r\n"}, "abcd"},
+		{"chunked, empty", 1 << 20, []string{holdHead("Transfer-Encoding: chunked"), "0\r\n\r\n"}, ""},
 		{"chunked, on disk", 1 << 10, []string{holdHead("Transfer-Encoding: chunked") + "bb8\r\n" + a + b, c + "\r\n", "0\r\n\r\n"}, a + b + c},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -209,28 +254,169 @@ func TestHoldHasNo100WrittenOverHTTP2(t *testing.T) {
 }
 
 // A client that stops before its body is whole never reaches the app, from
-// memory or from disk.
+// memory, from disk or between the two.
 func TestHoldKeepsAnUnfinishedBodyFromTheApp(t *testing.T) {
-	holdRooms(t, 1<<10, 1<<20, 1, 1<<20)
-	app := &holdApp{}
-	edge := holdEdge(t, app, "tea-test")
-	for _, size := range []int{10, 3000} {
-		conn, err := net.Dial("tcp", edge.Listener.Addr().String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = io.WriteString(conn, holdHead("Content-Length: "+strconv.Itoa(size+1))+strings.Repeat("x", size))
-		time.Sleep(100 * time.Millisecond)
-		_ = conn.Close()
+	for _, tc := range []struct {
+		name   string
+		memory int64
+		size   int
+	}{{"in memory", 1 << 10, 10}, {"on disk", 1 << 10, 3000}, {"all memory holds", maxHeldBody, maxHeldBody}} {
+		t.Run(tc.name, func(t *testing.T) {
+			holdRooms(t, tc.memory, 1<<20, 1, holdMaxBody)
+			app := &holdApp{}
+			edge := holdEdge(t, app, "tea-test")
+			conn, err := net.Dial("tcp", edge.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.WriteString(conn, holdHead("Content-Length: "+strconv.Itoa(tc.size+1))+strings.Repeat("x", tc.size))
+			time.Sleep(100 * time.Millisecond)
+			_ = conn.Close()
+			time.Sleep(300 * time.Millisecond)
+			app.mu.Lock()
+			proxied := app.proxied
+			app.mu.Unlock()
+			if seen := app.requests(); len(seen) != 0 || proxied != 0 {
+				t.Errorf("the app saw %d unfinished requests, the proxy %d", len(seen), proxied)
+			}
+			holdIdle(t)
+		})
 	}
-	time.Sleep(300 * time.Millisecond)
-	app.mu.Lock()
-	proxied := app.proxied
-	app.mu.Unlock()
-	if seen := app.requests(); len(seen) != 0 || proxied != 0 {
-		t.Errorf("the app saw %d unfinished requests, the proxy %d", len(seen), proxied)
+}
+
+// Requests whose bodies find no room keep no file open while their app
+// answers.
+func TestHoldOpensNoFileWithoutRoom(t *testing.T) {
+	holdRooms(t, 1, 1, 1, 1<<20) // less than any body's first step
+	before := holdOpenFiles(t)
+	const requests = 20
+	arrived, end, done := make(chan bool, requests), make(chan struct{}), make(chan string, requests)
+	edge := holdEdge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- true
+		<-end
+		_, _ = io.Copy(io.Discard, r.Body)
+	}), "tea-test")
+	for i := 0; i < requests; i++ {
+		go func() {
+			status, _, _ := holdSend(t, edge, 0, holdHead("Content-Length: 1")+"a")
+			done <- status
+		}()
+	}
+	for i := 0; i < requests; i++ {
+		<-arrived
+	}
+	open := holdOpenFiles(t) - before
+	close(end)
+	for i := 0; i < requests; i++ {
+		if status := <-done; status != "200 OK" {
+			t.Errorf("answer %q", status)
+		}
+	}
+	if open != 0 {
+		t.Errorf("%d requests the app was answering kept %d files open; want none", requests, open)
 	}
 	holdIdle(t)
+}
+
+// A body of exactly what memory holds of one is held whole there, and keeps no
+// file open while its app answers, however its end is told: by a chunk, or by
+// the end of its HTTP/2 stream with or without a length ahead of it.
+func TestHoldOpensNoFileForABodyMemoryHolds(t *testing.T) {
+	holdRooms(t, maxHeldBodies, holdPodDisk, holdShare, holdMaxBody)
+	before := holdOpenFiles(t)
+	arrived, end := make(chan int64, 1), make(chan struct{})
+	edge := holdEdge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- r.ContentLength
+		<-end
+		_, _ = io.Copy(io.Discard, r.Body)
+	}), "tea-test")
+	h2 := holdHTTP2(t, edge)
+	for _, tc := range []struct {
+		name   string
+		server *httptest.Server
+		sized  bool
+	}{{"HTTP/1.1, chunked", edge, false}, {"HTTP/2, a length", h2, true}, {"HTTP/2, no length", h2, false}} {
+		r := holdUpload(t, tc.server.URL, maxHeldBody, tc.sized)
+		client, done := tc.server.Client(), make(chan string, 1)
+		go func() {
+			res, err := client.Do(r)
+			if err != nil {
+				done <- err.Error()
+				return
+			}
+			_ = res.Body.Close()
+			done <- res.Status
+		}()
+		length := <-arrived
+		open := holdOpenFiles(t) - before
+		end <- struct{}{}
+		if status := <-done; status != "200 OK" || length != maxHeldBody {
+			t.Errorf("%s: answer %q, the app read length %d; want %d", tc.name, status, length, maxHeldBody)
+		}
+		if open != 0 {
+			t.Errorf("%s: %d files open while the app answered; want none", tc.name, open)
+		}
+	}
+	holdIdle(t)
+}
+
+// A body that ends where the room in memory does is held whole with no file
+// left open: disk only told its end.
+func TestHoldKeepsNoFileABodyPutNothingIn(t *testing.T) {
+	holdRooms(t, holdFirstStep, 1<<20, 1, 1<<20)
+	r, release, ok := holdUnsized("tea-test", io.NopCloser(strings.NewReader(strings.Repeat("a", holdFirstStep))))
+	if !ok || r.ContentLength != holdFirstStep {
+		t.Fatalf("held %v, length %d; want %d", ok, r.ContentLength, holdFirstStep)
+	}
+	if open := holdOpenFiles(t); open != 0 {
+		t.Errorf("%d files open; want none", open)
+	}
+	release()
+	holdIdle(t)
+}
+
+// An unsized body that proves empty passes on as no body at all, with nothing
+// held for it, whether or not memory had room to read it in.
+func TestHoldPassesAnEmptyBodyOnAsNone(t *testing.T) {
+	for _, memory := range []int64{1 << 20, 1} {
+		holdRooms(t, memory, 1<<20, 1, 1<<20)
+		r, release, ok := holdUnsized("tea-test", io.NopCloser(strings.NewReader("")))
+		if !ok || r.ContentLength != 0 || r.Body != http.NoBody {
+			t.Errorf("%d B of memory: passed on %v with length %d and body %T; want http.NoBody", memory, ok, r.ContentLength, r.Body)
+		}
+		if open := holdOpenFiles(t); open != 0 {
+			t.Errorf("%d B of memory: %d files open; want none", memory, open)
+		}
+		holdIdle(t)
+		release()
+		holdIdle(t)
+	}
+}
+
+// Every byte of a body about as long as memory holds of one passes on in
+// order, whether the rest has room on disk or follows as it arrives.
+func TestHoldKeepsEveryByteAroundWhatMemoryHolds(t *testing.T) {
+	for _, disk := range []int64{holdPodDisk, 1} {
+		for _, size := range []int{maxHeldBody - 1, maxHeldBody, maxHeldBody + 1, maxHeldBody + 2, maxHeldBody + holdDiskStep} {
+			holdRooms(t, maxHeldBodies, disk, 1, holdMaxBody)
+			body := strings.Repeat("0123456789a", size/11+1)[:size]
+			r, release, ok := holdUnsized("tea-test", io.NopCloser(strings.NewReader(body)))
+			if !ok {
+				t.Fatalf("%d B with %d B of disk: the hold answered the request", size, disk)
+			}
+			want := int64(size)
+			if disk == 1 && size > maxHeldBody {
+				want = -1 // passed on before it was whole
+			}
+			got, err := io.ReadAll(r.Body)
+			if err != nil || string(got) != body || r.ContentLength != want {
+				t.Errorf("%d B with %d B of disk: %d B passed on with length %d, %v, the same %v; want all of them with length %d",
+					size, disk, len(got), r.ContentLength, err, string(got) == body, want)
+			}
+			release()
+			holdIdle(t)
+		}
+	}
 }
 
 // A body of the largest Render passes on reaches the app; one byte more,
@@ -319,22 +505,10 @@ func TestHoldRefusesAnUnsizedBodyPastTheLargestOnceItPassedOn(t *testing.T) {
 	})
 	edge := holdEdge(t, app, "tea-test")
 	client := edge.Client()
-	h2 := httptest.NewUnstartedServer(edge.Config.Handler)
-	h2.EnableHTTP2 = true
-	h2.StartTLS()
-	t.Cleanup(h2.Close)
+	h2 := holdHTTP2(t, edge)
 	post := func(url string, client *http.Client, size int, sized bool) (*http.Response, string) {
 		t.Helper()
-		body := io.Reader(strings.NewReader(strings.Repeat("a", size)))
-		if !sized {
-			body = io.MultiReader(body) // no length the client can name
-		}
-		r, err := http.NewRequest(http.MethodPost, url, body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.Host = "probe.onbex.co"
-		r.Header.Set("X-Forwarded-Proto", "https")
+		r := holdUpload(t, url, size, sized)
 		r.Header.Set("Cf-Ray", "0123456789abcdef-FRA")
 		res, err := client.Do(r)
 		if err != nil {
@@ -497,7 +671,8 @@ func TestHoldMakesRoomAsABodyArrives(t *testing.T) {
 		{"the first step", maxHeldBodies, 4 << 10, 8 << 10, 0},
 		{"20 KiB", maxHeldBodies, 20 << 10, 32 << 10, 0},
 		{"1 MiB", maxHeldBodies, 1 << 20, 1<<20 + 64<<10, 0},
-		{"past memory", maxHeldBodies, maxHeldBody, maxHeldBody, 1 << 20},
+		{"all memory holds of one", maxHeldBodies, maxHeldBody, maxHeldBody, 0},
+		{"past memory", maxHeldBodies, maxHeldBody + 1, maxHeldBody, 1 << 20},
 		{"a byte, on disk", 1, 1, 0, 64 << 10},
 		{"200 KiB, on disk", 1, 200 << 10, 0, 256 << 10},
 		{"3 MiB, on disk", 1, 3 << 20, 0, 4 << 20},

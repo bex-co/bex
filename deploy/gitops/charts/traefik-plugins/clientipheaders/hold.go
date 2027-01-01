@@ -302,13 +302,30 @@ func holdBody(w http.ResponseWriter, r *http.Request, workspace string) (answer 
 		n, err := fill(r.Body, buf)
 		holdMemory.give(workspace, size-int64(n))
 		b.memory += int64(n)
-		parts = append(parts, bytes.NewReader(buf[:n]), read)
+		if n > 0 {
+			parts = append(parts, bytes.NewReader(buf[:n]), read)
+		}
 		held += int64(n)
 		ended = err == io.EOF
 		if err != nil && !ended {
 			b.release()
 			unarrived(w, r)
 			return nil, nil, false
+		}
+	}
+	if !ended && held == maxHeldBody {
+		// Only a byte more tells a body that goes on from one that ends here,
+		// which needs no room on disk.
+		next := make([]byte, 1)
+		n, err := fill(r.Body, next)
+		if err != nil && err != io.EOF {
+			b.release()
+			unarrived(w, r)
+			return nil, nil, false
+		}
+		ended = n == 0
+		if !ended {
+			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(next), r.Body))
 		}
 	}
 	if !ended {
@@ -335,7 +352,11 @@ func holdBody(w http.ResponseWriter, r *http.Request, workspace string) (answer 
 			parts = append(parts, r.Body)
 		}
 	}
-	r.Body = io.NopCloser(io.MultiReader(parts...))
+	if ended && held == 0 {
+		r.Body = http.NoBody
+	} else {
+		r.Body = io.NopCloser(io.MultiReader(parts...))
+	}
 	stampRequestStart(r)
 	return answer, b.release, true
 }
@@ -410,17 +431,10 @@ func (w *overflowWriter) Write(b []byte) (int, error) {
 // after the held parts. It returns the parts to pass on and their length,
 // whether the body ended in them, and whether it answered r itself instead.
 // When the room or the volume runs out first, the parts are what is held,
-// and the rest of the body follows them as it arrives.
+// and the rest of the body follows them as it arrives. The file is made once
+// there is room for it, and stays open only while it holds some of the body.
 func holdOnDisk(w http.ResponseWriter, r *http.Request, b *heldBody, parts []io.Reader, held int64) ([]io.Reader, int64, bool, bool) {
 	l := holdLimit
-	file, err := os.CreateTemp(l.dir, "body-")
-	if err != nil {
-		return parts, held, false, false
-	}
-	// Unlinked at once: its space comes back when it closes, even if
-	// Traefik stops first.
-	_ = os.Remove(file.Name())
-	b.file = file
 	var onDisk int64
 	ended := false
 	for !ended {
@@ -431,7 +445,18 @@ func holdOnDisk(w http.ResponseWriter, r *http.Request, b *heldBody, parts []io.
 		if !holdDisk.take(b.workspace, size, l.share) {
 			break
 		}
-		n, err := io.CopyN(file, r.Body, size)
+		if b.file == nil {
+			file, err := os.CreateTemp(l.dir, "body-")
+			if err != nil {
+				holdDisk.give(b.workspace, size)
+				break
+			}
+			// Unlinked at once: its space comes back when it closes, even if
+			// Traefik stops first.
+			_ = os.Remove(file.Name())
+			b.file = file
+		}
+		n, err := io.CopyN(b.file, r.Body, size)
 		holdDisk.give(b.workspace, size-n)
 		b.disk += n
 		held += n
@@ -452,14 +477,16 @@ func holdOnDisk(w http.ResponseWriter, r *http.Request, b *heldBody, parts []io.
 			return nil, 0, false, true
 		}
 	}
-	if onDisk > 0 {
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			w.Header().Set("Content-Length", "0")
-			w.WriteHeader(http.StatusBadGateway)
-			return nil, 0, false, true
-		}
-		parts = append(parts, io.LimitReader(file, onDisk), &partRead{body: b, disk: true})
+	if onDisk == 0 {
+		b.give(0, true)
+		return parts, held, ended, false
 	}
+	if _, err := b.file.Seek(0, io.SeekStart); err != nil {
+		w.Header().Set("Content-Length", "0")
+		w.WriteHeader(http.StatusBadGateway)
+		return nil, 0, false, true
+	}
+	parts = append(parts, io.LimitReader(b.file, onDisk), &partRead{body: b, disk: true})
 	return parts, held, ended, false
 }
 
