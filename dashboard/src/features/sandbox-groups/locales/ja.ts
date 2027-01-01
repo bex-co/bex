@@ -183,6 +183,7 @@ const jaSandboxGroups: Record<string, string> = {
   "sandboxGroups.credNoVersions": "保持されているバージョンはありません。",
   "sandboxGroups.credVersion": "バージョン {version}",
   "sandboxGroups.credVersionCurrent": "バージョン {version} (現在)",
+  "sandboxGroups.credVersionAuthorUnknown": "不明",
   "sandboxGroups.credRestoreVersion": "バージョン {version} を復元",
   "sandboxGroups.credFingerprint": "フィンガープリント: {fingerprint}",
   "sandboxGroups.credRestoredFrom": "バージョン {version} から復元",

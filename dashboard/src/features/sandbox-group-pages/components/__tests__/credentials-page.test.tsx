@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "@/i18n/init";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
 import {
@@ -48,6 +49,15 @@ vi.mock(
     useSandboxGroupCredentialMutations: () => writes,
   }),
 );
+
+// The member list that names a version's author.
+const roster = vi.hoisted(() => ({
+  members: [] as { userId: string; email: string }[],
+  loading: false,
+}));
+vi.mock("@/common/hooks/use-workspace-roster", () => ({
+  useWorkspaceRoster: () => roster,
+}));
 
 import { SandboxGroupCredentialsPage } from "@/features/sandbox-group-pages/components/credentials-page";
 import { SandboxGroupCredentialsPageSkeleton } from "@/features/sandbox-group-pages/components/group-page-skeletons";
@@ -132,6 +142,8 @@ beforeEach(() => {
   versions.versions = VERSIONS;
   versions.loading = false;
   versions.error = undefined;
+  roster.members = [{ userId: "usr-admin", email: "ada@example.com" }];
+  roster.loading = false;
   writes.createCredential = vi.fn().mockResolvedValue(null);
   writes.updateCredential = vi.fn().mockResolvedValue(null);
   writes.deleteCredential = vi.fn().mockResolvedValue(null);
@@ -1034,6 +1046,11 @@ describe("SandboxGroupCredentialsPage: version history and restore (w6/m1161 t00
     return screen.getByRole("dialog", { name: "History for anthropic" });
   }
 
+  const authoredBy = (...authors: string[]) =>
+    authors.map((updatedBy, i) => ({ ...VERSIONS[1], id: i + 1, updatedBy }));
+  const lineOf = (sheet: HTMLElement, version: number) =>
+    sheet.querySelector(`[data-version="${version}"] p`);
+
   it("lists the versions with Render's words and restores one after Restore version N?", async () => {
     const user = userEvent.setup();
     list.credentials = [rule("anthropic", { paths: ["/v1/**", "/v2"] })];
@@ -1087,6 +1104,38 @@ describe("SandboxGroupCredentialsPage: version history and restore (w6/m1161 t00
     );
     expect(list.refetch).toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("names a version's author by email, and one who has left by id (w3-routine/374)", async () => {
+    versions.versions = authoredBy("usr-admin", "usr-gone");
+    renderPage();
+    const sheet = await openHistory(userEvent.setup());
+    expect(lineOf(sheet, 1)).toHaveTextContent(/2026.* · ada@example\.com$/);
+    expect(lineOf(sheet, 2)).toHaveTextContent(/2026.* · usr-gone$/);
+    expect(sheet).not.toHaveTextContent("usr-admin");
+  });
+
+  it("holds the author's place while the member list loads", async () => {
+    roster.members = [];
+    roster.loading = true;
+    renderPage();
+    const sheet = await openHistory(userEvent.setup());
+    expect(lineOf(sheet, 1)).toHaveTextContent(/2026.* · …$/);
+  });
+
+  it("says in the reader's language that the author is not known", async () => {
+    versions.versions = authoredBy("unknown");
+    // Not a question for the member list: it reads so from first paint.
+    roster.loading = true;
+    renderPage();
+    const sheet = await openHistory(userEvent.setup());
+    expect(lineOf(sheet, 1)).toHaveTextContent(/2026.* · Unknown$/);
+    await act(() => i18n.changeLanguage("zh"));
+    try {
+      expect(lineOf(sheet, 1)).toHaveTextContent(/2026.* · 未知$/);
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
   });
 
   it("reads All methods and All paths for a rule with neither", async () => {

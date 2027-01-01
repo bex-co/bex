@@ -12,6 +12,7 @@ import { Button } from "@/common/components/ui/button";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { LocalDateTime } from "@/common/components/local-time";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
 import {
   useSandboxGroupCredentialVersions,
   type SandboxGroupCredential,
@@ -37,6 +38,21 @@ export interface CredentialHistorySheetProps {
     credentialId: string,
     versionId: number,
   ) => Promise<string | null>;
+}
+
+/** What bex-api answers for an author it cannot name. */
+const UNKNOWN_AUTHOR = "unknown";
+
+/** Who saved a version: a member's email, or the id of one who has left. */
+function VersionAuthor({ subject }: { subject: string }) {
+  const { t } = useTranslations();
+  const author = useWorkspaceSubjectLabel(
+    subject,
+    subject === UNKNOWN_AUTHOR
+      ? t("sandboxGroups.credVersionAuthorUnknown")
+      : null,
+  );
+  return <>{author}</>;
 }
 
 /**
@@ -183,11 +199,16 @@ export function CredentialHistorySheet({
                         </Button>
                       ) : null}
                     </div>
-                    <p>
+                    <p className="[overflow-wrap:anywhere]">
                       {v.updatedAt ? (
                         <LocalDateTime value={v.updatedAt} />
                       ) : null}
-                      {v.updatedBy ? ` · ${v.updatedBy}` : null}
+                      {v.updatedBy ? (
+                        <>
+                          {" · "}
+                          <VersionAuthor subject={v.updatedBy} />
+                        </>
+                      ) : null}
                     </p>
                     {v.fingerprint ? (
                       <p className="font-mono break-all">

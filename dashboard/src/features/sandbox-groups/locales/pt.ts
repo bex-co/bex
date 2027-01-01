@@ -186,6 +186,7 @@ const ptSandboxGroups: Record<string, string> = {
   "sandboxGroups.credNoVersions": "Nenhuma versão mantida.",
   "sandboxGroups.credVersion": "Versão {version}",
   "sandboxGroups.credVersionCurrent": "Versão {version} (atual)",
+  "sandboxGroups.credVersionAuthorUnknown": "Desconhecido",
   "sandboxGroups.credRestoreVersion": "Restaurar versão {version}",
   "sandboxGroups.credFingerprint": "Impressão digital: {fingerprint}",
   "sandboxGroups.credRestoredFrom": "Restaurada da versão {version}",

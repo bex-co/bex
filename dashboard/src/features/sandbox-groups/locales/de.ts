@@ -187,6 +187,7 @@ const deSandboxGroups: Record<string, string> = {
   "sandboxGroups.credNoVersions": "Keine aufbewahrten Versionen.",
   "sandboxGroups.credVersion": "Version {version}",
   "sandboxGroups.credVersionCurrent": "Version {version} (aktuell)",
+  "sandboxGroups.credVersionAuthorUnknown": "Unbekannt",
   "sandboxGroups.credRestoreVersion": "Version {version} wiederherstellen",
   "sandboxGroups.credFingerprint": "Fingerabdruck: {fingerprint}",
   "sandboxGroups.credRestoredFrom": "Wiederhergestellt aus Version {version}",

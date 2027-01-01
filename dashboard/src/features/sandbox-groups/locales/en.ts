@@ -633,6 +633,11 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
     message: "Version {version} (current)",
     description: "The version a credential is on",
   },
+  "sandboxGroups.credVersionAuthorUnknown": {
+    message: "Unknown",
+    description:
+      "After a version's time, in place of who saved it, when that is not known",
+  },
   "sandboxGroups.credRestoreVersion": {
     message: "Restore version {version}",
     description: "Button that restores a version",

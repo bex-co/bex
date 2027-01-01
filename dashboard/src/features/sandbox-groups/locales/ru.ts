@@ -184,6 +184,7 @@ const ruSandboxGroups: Record<string, string> = {
   "sandboxGroups.credNoVersions": "Нет сохранённых версий.",
   "sandboxGroups.credVersion": "Версия {version}",
   "sandboxGroups.credVersionCurrent": "Версия {version} (текущая)",
+  "sandboxGroups.credVersionAuthorUnknown": "Неизвестно",
   "sandboxGroups.credRestoreVersion": "Восстановить версию {version}",
   "sandboxGroups.credFingerprint": "Отпечаток: {fingerprint}",
   "sandboxGroups.credRestoredFrom": "Восстановлено из версии {version}",

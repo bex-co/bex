@@ -181,6 +181,7 @@ const koSandboxGroups: Record<string, string> = {
   "sandboxGroups.credNoVersions": "보존된 버전이 없습니다.",
   "sandboxGroups.credVersion": "버전 {version}",
   "sandboxGroups.credVersionCurrent": "버전 {version} (현재)",
+  "sandboxGroups.credVersionAuthorUnknown": "알 수 없음",
   "sandboxGroups.credRestoreVersion": "버전 {version} 복원",
   "sandboxGroups.credFingerprint": "지문: {fingerprint}",
   "sandboxGroups.credRestoredFrom": "버전 {version}에서 복원됨",

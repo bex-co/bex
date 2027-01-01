@@ -186,6 +186,7 @@ const esSandboxGroups: Record<string, string> = {
   "sandboxGroups.credNoVersions": "No hay versiones conservadas.",
   "sandboxGroups.credVersion": "Versión {version}",
   "sandboxGroups.credVersionCurrent": "Versión {version} (actual)",
+  "sandboxGroups.credVersionAuthorUnknown": "Desconocido",
   "sandboxGroups.credRestoreVersion": "Restaurar versión {version}",
   "sandboxGroups.credFingerprint": "Huella digital: {fingerprint}",
   "sandboxGroups.credRestoredFrom": "Restaurada desde la versión {version}",

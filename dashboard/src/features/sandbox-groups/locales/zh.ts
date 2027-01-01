@@ -159,6 +159,7 @@ const zhSandboxGroups: Record<string, string> = {
   "sandboxGroups.credNoVersions": "没有保留的版本。",
   "sandboxGroups.credVersion": "版本 {version}",
   "sandboxGroups.credVersionCurrent": "版本 {version}（当前）",
+  "sandboxGroups.credVersionAuthorUnknown": "未知",
   "sandboxGroups.credRestoreVersion": "恢复版本 {version}",
   "sandboxGroups.credFingerprint": "指纹：{fingerprint}",
   "sandboxGroups.credRestoredFrom": "从版本 {version} 恢复",
