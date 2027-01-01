@@ -62,12 +62,18 @@ func TestPlanFeesOwed(t *testing.T) {
 func date(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
 
 // planFeePeriods is a PlanFeeStore whose fees are live, for reads alone.
+// Its month is idle unless notIdle says otherwise.
 type planFeePeriods struct {
 	PlanFeeStore
 	periods []store.PlanFeePeriod
+	notIdle bool
 }
 
 func (planFeePeriods) PlanFeeLive(time.Time) bool { return true }
+
+func (p planFeePeriods) WorkspaceIdleInMonth(context.Context, string, time.Time) (bool, error) {
+	return !p.notIdle, nil
+}
 
 func (p planFeePeriods) PlanFeePeriods(context.Context, string, time.Time, time.Time) ([]store.PlanFeePeriod, error) {
 	return p.periods, nil
@@ -140,6 +146,7 @@ func TestPlanFeeAcrossAdapters(t *testing.T) {
 		period  time.Time
 		periods []store.PlanFeePeriod
 		rows    []store.HourlyRow
+		notIdle bool
 		fee     *PlanFee
 		waived  *PlanFeeWaived
 		total   string
@@ -156,6 +163,10 @@ func TestPlanFeeAcrossAdapters(t *testing.T) {
 			rows: []store.HourlyRow{recorded(store.UsageKindPlanFeeMicroUSD, lastHour(past), 1750), recorded(store.UsageKindPlanFeeWaivedMicroUSD, lastHour(past), 1750)},
 			fee:  fee(past), waived: &PlanFeeWaived{Month: past.Format(periodLayout), Plan: store.PlanPro, AmountUSD: "17.50"},
 			total: "0.00", lines: []string{"plan_fee_microusd pro 17.50", "plan_fee_waived_microusd pro -17.50"}},
+		{name: "settled while idle, active since", period: past, periods: pro(past), notIdle: true,
+			rows:  []store.HourlyRow{recorded(store.UsageKindPlanFeeMicroUSD, lastHour(past), 875), recorded(store.UsageKindPlanFeeWaivedMicroUSD, lastHour(past), 875)},
+			fee:   fee(past),
+			total: "17.50", lines: []string{"plan_fee_microusd pro 26.25", "plan_fee_waived_microusd pro -8.75"}},
 		{name: "left the plan", period: month, periods: []store.PlanFeePeriod{{WorkspaceID: "tea-fee", Plan: store.PlanPro, StartedAt: past, ChargedFrom: past, EndedAt: month}}, total: "0.00"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -166,7 +177,7 @@ func TestPlanFeeAcrossAdapters(t *testing.T) {
 				}
 			}
 			svc := svcWithTenant(st, "tea-fee")
-			svc.PlanFees = planFeePeriods{periods: tc.periods}
+			svc.PlanFees = planFeePeriods{periods: tc.periods, notIdle: tc.notIdle}
 			answers, fields := planFeeAnswers(t, svc, tc.period.Format(periodLayout))
 			for surface, got := range answers {
 				if !reflect.DeepEqual(got.PlanFee, tc.fee) || !reflect.DeepEqual(got.PlanFeeWaived, tc.waived) {

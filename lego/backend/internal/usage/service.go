@@ -425,7 +425,7 @@ func (s *Service) readSummary(ctx context.Context, ownerID, period string, now t
 	if err != nil {
 		return Summary{}, fmt.Errorf("usage: %w", err)
 	}
-	accrued, planFee, err := s.planFeeUsage(ctx, tenantID, rows, now)
+	accrued, planFee, waived, err := s.planFeeUsage(ctx, tenantID, rows, now)
 	if err != nil {
 		return Summary{}, fmt.Errorf("usage plan fee: %w", err)
 	}
@@ -440,7 +440,7 @@ func (s *Service) readSummary(ctx context.Context, ownerID, period string, now t
 		s.resolveServiceNames(ctx, tenantID, sum.Services, sandboxes)
 	}
 	sum.Period = now.Format(periodLayout)
-	sum.PlanFee, sum.PlanFeeWaived = planFee, planFeeWaived(rows, sum.Period)
+	sum.PlanFee, sum.PlanFeeWaived = planFee, waived
 	sum.FreeInstanceHours = s.freeInstanceHours(rows)
 	var plan string
 	var planned bool
