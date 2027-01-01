@@ -18,6 +18,7 @@ import (
 	"github.com/bex-co/bex/lego/cli/internal/bridge"
 	"github.com/bex-co/bex/lego/cli/internal/desktop"
 	"github.com/bex-co/bex/lego/cli/internal/disclosure"
+	"github.com/bex-co/bex/lego/cli/internal/output"
 	"github.com/bex-co/bex/lego/cli/internal/pgtrust"
 	"github.com/bex-co/bex/lego/cli/internal/s3"
 	"github.com/bex-co/bex/lego/cli/internal/skills"
@@ -135,13 +136,15 @@ func main() {
 // nativeCommands are bex's own commands: self-update, `bex edit`, Cloud Agents
 // and `bex s3`, a native client of bex object storage (ADR112 D3) whose
 // commands return through Cobra, so upstream's post-run hook reports each of
-// them. A wrong command line of any of them exits 2 (w8/368). `skills`, which
-// takes the place of upstream's command, is not among them: it keeps the
-// Render CLI's codes.
+// them. A wrong command line of any of them exits 2 (w8/368), and output that
+// could not be written exits 1 (w8-routine/624). `skills`, which takes the
+// place of upstream's command, is not among them: it keeps the Render CLI's
+// codes, and returns its own write errors.
 func nativeCommands(bexVersion string) []*cobra.Command {
 	commands := append(s3.Commands(), upgrade.Command(bexVersion), desktop.Command(), agent.Command())
 	for _, c := range commands {
 		usage.Guard(c)
+		output.Guard(c)
 	}
 	return commands
 }

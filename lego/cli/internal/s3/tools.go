@@ -17,16 +17,20 @@ limitations under the License.
 package s3
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -205,20 +209,10 @@ func keysCreateCommand(d deps) *cobra.Command {
 			if err != nil {
 				return mintError(owner, err)
 			}
-			if f != formatText {
-				return writeRaw(c.OutOrStdout(), f, raw)
+			// The key exists by now. The error names it and never holds its secret.
+			if err := printNewKey(c.OutOrStdout(), f, owner, key, raw); err != nil {
+				return fmt.Errorf("S3 access key %s was created in workspace %s, but printing its secret failed: %w. bex cannot show the secret again: revoke the key with `bex s3 keys revoke %s`, then create another", key.ID, owner, err, key.ID)
 			}
-			kind := "persistent"
-			if key.ExpiresAt != nil {
-				kind = "ephemeral, expires " + timeText(key.ExpiresAt)
-			}
-			out := c.OutOrStdout()
-			_, _ = fmt.Fprintf(out, "Created %s S3 access key %s (%s) for workspace %s.\n\n", kind, key.ID, key.Permission, owner)
-			t := newTable(out)
-			t.row("Access key ID", key.ID)
-			t.row("Secret access key", key.Secret)
-			_ = t.Flush()
-			_, _ = fmt.Fprintf(out, "\nThe secret is shown once; bex cannot show it again. `bex s3` uses it when %s and %s are set to these; `bex s3 env` prints the settings for other tools.\n", accessKeyEnv, secretKeyEnv)
 			return nil
 		},
 	}
@@ -226,6 +220,34 @@ func keysCreateCommand(d deps) *cobra.Command {
 	c.Flags().StringVar(&permission, "permission", "readwrite", "read (list and get) or readwrite")
 	c.Flags().DurationVar(&expiresIn, "expires-in", 0, "make an expiring key, at most 12h (default: the key does not expire)")
 	return c
+}
+
+// printNewKey prints a key that was just created, in one write, and reports
+// every way that can fail. A reader that went away is one of them here: the
+// runtime would end the process on SIGPIPE, and the person would never learn
+// that a key was made.
+func printNewKey(w io.Writer, f format, owner string, key accessKey, raw []byte) error {
+	var text bytes.Buffer
+	if f != formatText {
+		if err := writeRaw(&text, f, raw); err != nil {
+			return err
+		}
+	} else {
+		kind := "persistent"
+		if key.ExpiresAt != nil {
+			kind = "ephemeral, expires " + timeText(key.ExpiresAt)
+		}
+		_, _ = fmt.Fprintf(&text, "Created %s S3 access key %s (%s) for workspace %s.\n\n", kind, key.ID, key.Permission, owner)
+		t := newTable(&text)
+		t.row("Access key ID", key.ID)
+		t.row("Secret access key", key.Secret)
+		_ = t.Flush()
+		_, _ = fmt.Fprintf(&text, "\nThe secret is shown once; bex cannot show it again. `bex s3` uses it when %s and %s are set to these; `bex s3 env` prints the settings for other tools.\n", accessKeyEnv, secretKeyEnv)
+	}
+	signal.Ignore(syscall.SIGPIPE)
+	defer signal.Reset(syscall.SIGPIPE)
+	_, err := w.Write(text.Bytes())
+	return err
 }
 
 func keysListCommand(d deps) *cobra.Command {

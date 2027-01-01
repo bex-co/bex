@@ -221,6 +221,8 @@ For an export that must check whether the server finished searching, use `GET /v
 
 **A wrong command line exits `2`.** `bex upgrade`, `bex agent` and `bex s3` exit `2`, with nothing on stdout, for a word after a group that names none of its subcommands, arguments a command refuses, and a flag it does not have. The unknown word gets cobra's suggestions: `bex agent wiat ags-…` prints `unknown command "wiat" for "bex agent"` and `Did you mean this?` with `wait`. Without a word, a group prints its help and exits `0`. `bex edit` hands every argument to another program, so it refuses none. The imported Render commands keep the pinned Render CLI's codes, which differ: a refused argument or flag exits `1` (`bex pg get` with no id, `bex services --bogus`), a word `bex` itself does not know exits `1` (`bex frob`), and a word after a group that does nothing itself prints that group's help and exits `0` (`bex workspace frob`, `bex pg frob`). `bex skills` keeps Render's `skills` commands and flags, and exits `1` the same way (w8-routine/368).
 
+**Output that cannot be written exits `1`.** When standard output is a file on a full disk, for example, `bex upgrade`, `bex agent` and `bex s3` print `Error: write /dev/stdout: no space left on device` on stderr, as the imported Render commands do. A command that had already failed keeps its own message and exit code. A reader that leaves early (`bex s3 ls | head -1`) is no error (w8-routine/624).
+
 **Removed 2026-12-28: `bex glm`, `bex muse`, `bex kimi`, `bex deepseek` and `bex code`,** which started Claude Code on another provider's endpoint. Releases up to v0.11.0 still have them; in later ones each name is an unknown command. bex leaves what they saved, the provider keys and each provider's Claude Code settings and history, in `~/.bex/code` (or the directory you set as `BEX_CODE_HOME`). To delete all of it, run `rm -rf ~/.bex/code`.
 
 ### Open code in bex desktop: `bex edit` and `bex <path>`
@@ -498,7 +500,7 @@ bex s3 public photos enable                  # publish the bucket read-only (wor
 | `bex s3 lifecycle get\|set\|delete <bucket>` | A bucket's expiry rules, the same way (`{"Rules": [...]}`). |
 | `bex s3 info <bucket>` / `s3://bucket/key` | A bucket's region, public host, objects and bytes as of the last hourly count; or an object's size, ETag, time, content type and user metadata. |
 | `bex s3 env` | Prints the endpoint and the key as `export` lines for another S3 client (an AWS SDK program, boto3, rclone's `RCLONE_S3_*`, s5cmd's `S3_ENDPOINT_URL`) and the settings no variable carries. `eval "$(bex s3 env)"` loads them; `-o json` prints them as data. |
-| `bex s3 keys create [--name N] [--permission read\|readwrite] [--expires-in 12h]` | Creates a key. Without `--expires-in` it never expires (for CI, rclone, Terraform). The secret is printed once, never again; `-o json` prints the API's own answer. |
+| `bex s3 keys create [--name N] [--permission read\|readwrite] [--expires-in 12h]` | Creates a key. Without `--expires-in` it never expires (for CI, rclone, Terraform). The secret is printed once, never again; `-o json` prints the API's own answer. If that print fails (a full disk, a closed pipe), the key exists and its secret is lost: the error names the key, so revoke it with `bex s3 keys revoke` and create another. |
 | `bex s3 keys list` / `revoke <id>…` | Lists the workspace's keys (status, expiry, last use) and revokes some; a revoked key stops working within 30 seconds. |
 | `bex s3 public <bucket> enable\|disable\|status` | Publishes a bucket (below). |
 
