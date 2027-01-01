@@ -116,7 +116,7 @@ func TestTheImagePassIsBoundedAndYields(t *testing.T) {
 	}
 	for _, c := range append(slices.Clone(pod.InitContainers), pod.Containers...) {
 		for name, want := range map[corev1.ResourceName][2]string{
-			corev1.ResourceCPU: {"100m", variantsCPULimit}, corev1.ResourceMemory: {"128Mi", variantsMemoryLimit}, corev1.ResourceEphemeralStorage: {"1Gi", volumes.String()},
+			corev1.ResourceCPU: {"100m", variantsCPULimit}, corev1.ResourceMemory: {"128Mi", imagesMemoryLimit}, corev1.ResourceEphemeralStorage: {"1Gi", volumes.String()},
 		} {
 			req, limit := c.Resources.Requests[name], c.Resources.Limits[name]
 			if req.Cmp(resource.MustParse(want[0])) != 0 || limit.Cmp(resource.MustParse(want[1])) != 0 {

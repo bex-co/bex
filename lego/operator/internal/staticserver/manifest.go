@@ -76,8 +76,8 @@ var unlisted = missing
 
 // listed is what the manifest of site's revision says of name
 // (staticmanifest.Name): whether the store may hold it, and the size it lists,
-// -1 when there is no manifest to ask. A form of an image the publish did not
-// get to is listed by the late manifest, once there is one.
+// -1 when there is no manifest to ask. A form of an image left to the pass after
+// the deploy is listed by the late manifest, once there is one.
 func (h *Handler) listed(ctx context.Context, site Site, name string) (size int64, ok bool) {
 	first := h.manifestOf(ctx, site)
 	if first.manifest == nil {
@@ -158,20 +158,30 @@ func (h *Handler) readManifest(ctx context.Context, site Site, key string, budge
 }
 
 const (
-	// lateManifestEvery is how long the server takes a late manifest that is
-	// not there yet for missing before it asks for it again.
-	lateManifestEvery = 30 * time.Second
+	// lateManifestSoonest and lateManifestEvery bound how long the server takes
+	// a late manifest that is not there yet for missing before it asks for it
+	// again (lateManifestAgain).
+	lateManifestSoonest = 3 * time.Second
+	lateManifestEvery   = 30 * time.Second
 	// lateManifestWait is the longest a request waits for that answer: the
 	// image it is for is served without it, and may be in the cache already.
 	lateManifestWait = time.Second
 )
 
+// lateManifestAgain is how long after a request found no late manifest the
+// server asks for it again, for a revision published age ago: a quarter of that.
+// Most passes end seconds after their deploy, and a long one is found late by a
+// part of the time it took.
+func lateManifestAgain(age time.Duration) time.Duration {
+	return min(max(age/4, lateManifestSoonest), lateManifestEvery)
+}
+
 // lateManifestOf is the late manifest of the revision site serves
-// (w8-routine/m1003, ADR029 § Images left), or nil: the forms of the images its
-// publish did not get to, which its manifest, in first, lists as left. It is
-// asked for only for such an image, at most once every lateManifestEvery by all
-// requests together, a store that fails or takes too long counted as one that
-// has none, and once more when no pass that makes it can still be running
+// (w8-routine/m1003, ADR029 § Images left), or nil: the forms of the images left
+// to the pass after the deploy, which its manifest, in first, lists. It is asked
+// for only for such an image, by all requests together at most once every
+// lateManifestAgain, or lateManifestEvery where the store failed or took too
+// long, and once more when no pass that makes it can still be running
 // (staticmanifest.LateWindow). Once read it stays, as first does, and the two
 // share one manifest's budget.
 //
@@ -179,8 +189,9 @@ const (
 // entry it always finds room, so a full cache does not have every request ask.
 func (h *Handler) lateManifestOf(ctx context.Context, site Site, first Object) *staticmanifest.Index {
 	none := Object{manifest: &staticmanifest.Index{}}
-	if now := time.Now(); now.Sub(first.LastModified) < staticmanifest.LateWindow {
-		none.expires = now.Add(lateManifestEvery)
+	now := time.Now()
+	if age := now.Sub(first.LastModified); age < staticmanifest.LateWindow {
+		none.expires = now.Add(lateManifestAgain(age))
 	}
 	key := identity.StaticLateManifestKey(site.revisionPrefix())
 	waiting, cancel := context.WithTimeout(ctx, lateManifestWait)

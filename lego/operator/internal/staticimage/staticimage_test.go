@@ -459,11 +459,11 @@ func TestALargeImageGetsWhatFitsTheMemory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Slow() {
-			t.Errorf("%s is slow with room for noise", name)
+		if m.Memory() >= m.limit {
+			t.Errorf("%s is taken alone with room for noise", name)
 		}
 		m.give(m.pixels()*(room/tc.pixels) + m.size)
-		if !m.Slow() || m.Memory() != m.limit {
+		if m.Memory() != m.limit {
 			t.Errorf("%s is not taken alone, with %d bytes of %d", name, m.Memory(), m.limit)
 		}
 		f, err := m.Encode(false)
@@ -502,7 +502,7 @@ func TestAnImageTakenAloneMayHoldMore(t *testing.T) {
 		if m, err = Open(bytes.NewReader(file), m.size, m.decoded(), tc.alone); err != nil {
 			t.Fatal(err)
 		}
-		if !m.Slow() || m.Memory() != m.decoded() {
+		if m.Memory() != m.decoded() {
 			t.Errorf("the image takes %d of %d bytes, want all", m.Memory(), m.decoded())
 		}
 		if f, err := m.Encode(false); err != nil || (f.WebP != nil) != tc.webp || f.Own == nil {
@@ -968,8 +968,11 @@ func FuzzEncode(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, file []byte) {
 		m, err := Open(bytes.NewReader(file), int64(len(file)), 64<<20, 64<<20)
-		if err != nil || m.Slow() {
+		if err != nil || m.tight() {
 			return
+		}
+		if a := m.animation; a != nil && int64(len(a.frames))*area(a.size) > 1<<20 {
+			return // it would take seconds
 		}
 		forms, err := m.Encode(false)
 		if err != nil {

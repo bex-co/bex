@@ -46,10 +46,9 @@ import (
 
 // The image pass (w8-routine/m1002, docs/ADR029-static-sites.md § Images)
 // decodes files a customer published, so it runs in a process of its own,
-// which the step ends after its time and the kernel when it outgrows its
-// memory. Whatever ends it, the forms it has put in place are whole, and the
-// step knows which images it was done with (progress): it lists the rest in the
-// manifest, and the pass after the deploy makes theirs (late.go).
+// which the step (late.go) ends after its time and the kernel when it outgrows
+// its memory. Whatever ends it, the forms it has put in place are whole, and
+// the step knows which images it was done with (progress).
 
 // imagesMode is the first argument of the process that runs the pass.
 const imagesMode = "images"
@@ -69,8 +68,8 @@ const (
 	aloneImageMemory = 608 << 20
 	// imageDataLimit is the memory the kernel lets the process map, for what
 	// Memory does not foresee and what the runtime has yet to give back. It
-	// is under the container's limit (publish.variantsMemoryLimit), past which
-	// the kernel would end the step, and the publish, instead.
+	// is under the container's limit (publish.imagesMemoryLimit), past which
+	// the kernel would end the step, and every form it has made, instead.
 	imageDataLimit = 960 << 20
 )
 
@@ -79,9 +78,6 @@ const (
 type images struct {
 	files                               []siteFile
 	siteDir, outDir, stagingDir, prefix string
-	// slow is whether the pass takes the images that are too slow for a
-	// deploy to wait for (staticimage.Image.Slow), or leaves them.
-	slow bool
 	// ownOnly is whether the pass leaves out the WebP (staticimage.Image.Encode).
 	ownOnly bool
 }
@@ -102,11 +98,8 @@ func (i images) encode(b *budget, deadline time.Time) (*progress, error) {
 		return p, err
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
-	// The encoders of the large files have left their memory to this process.
-	debug.FreeOSMemory()
 	cmd := exec.CommandContext(ctx, self, imagesMode, "-site", i.siteDir, "-out", i.outDir, "-staging", staging,
-		"-prefix", i.prefix, "-max-bytes", strconv.FormatInt(b.remaining(), 10), "-slow="+strconv.FormatBool(i.slow),
-		"-own-only="+strconv.FormatBool(i.ownOnly))
+		"-prefix", i.prefix, "-max-bytes", strconv.FormatInt(b.remaining(), 10), "-own-only="+strconv.FormatBool(i.ownOnly))
 	var names strings.Builder
 	for _, f := range i.files {
 		names.WriteString(f.rel + "\x00")
@@ -181,25 +174,24 @@ func (p *progress) Write(b []byte) (int, error) {
 	return n, nil
 }
 
-// only is the files of i the pass got to one of stages with.
-func (i images) only(p *progress, stages ...stage) images {
+// only is the files of i the pass got to stage s with.
+func (i images) only(p *progress, s stage) images {
 	files := i.files
 	i.files = nil
 	for _, f := range files {
-		if slices.Contains(stages, p.at[f.rel]) {
+		if p.at[f.rel] == s {
 			i.files = append(i.files, f)
 		}
 	}
 	return i
 }
 
-// eachForm calls do with every form of i's files that is in outDir, one of
-// staticmanifest.ImageForms, its image and its size.
-func (i images) eachForm(do func(form, rel string, size int64)) {
+// charge takes what the forms of i's files in outDir weigh from b.
+func (i images) charge(b *budget) {
 	for _, f := range i.files {
 		for _, form := range staticmanifest.ImageForms {
 			if info, err := os.Stat(variantFile(i.outDir, form, f.rel)); err == nil {
-				do(form, f.rel, info.Size())
+				b.take(info.Size())
 			}
 		}
 	}
@@ -215,7 +207,6 @@ func imagePass(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	staging := flags.String("staging", "", "directory a form is written in until it is complete, outside -out")
 	prefix := flags.String("prefix", "", "the revision's key prefix the upload stores the site under, ending in /")
 	maxBytes := flags.Int64("max-bytes", 0, "bytes to write in all")
-	slow := flags.Bool("slow", false, "take the images no deploy should wait for too")
 	ownOnly := flags.Bool("own-only", false, "make no WebP")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -248,11 +239,9 @@ func imagePass(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		wg.Go(func() {
 			for rel := range files {
 				report(stdout, rel, stageBegun)
-				// Any other error leaves the image as published, for good.
-				err := writeForms(site, rel, variantPrefix, *out, *staging, b, memory, *slow, *ownOnly)
-				if !errors.Is(err, errLeft) {
-					report(stdout, rel, stageDone)
-				}
+				// An error leaves the image as published, or without one form.
+				_ = writeForms(site, rel, variantPrefix, *out, *staging, b, memory, *ownOnly)
+				report(stdout, rel, stageDone)
 			}
 		})
 	}
@@ -281,14 +270,10 @@ func inOrder(files []siteFile) []siteFile {
 	return files
 }
 
-// errLeft is an image another pass may make the forms of: this one had no room
-// for them, or no time for such an image.
-var errLeft = errors.New("the image is left")
-
 // writeForms writes the forms of the image rel that are worth storing, once
 // memory has room for it.
 func writeForms(site *os.Root, rel, variantPrefix, outDir, stagingDir string, b *budget,
-	memory *semaphore.Weighted, slow, ownOnly bool) (err error) {
+	memory *semaphore.Weighted, ownOnly bool) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%s: %v", rel, r)
@@ -306,9 +291,6 @@ func writeForms(site *os.Root, rel, variantPrefix, outDir, stagingDir string, b 
 	img, err := staticimage.Open(src, listed.Size(), maxImageMemory, aloneImageMemory)
 	if err != nil {
 		return err
-	}
-	if img.Slow() && !slow {
-		return errLeft
 	}
 	if err := memory.Acquire(context.Background(), img.Memory()); err != nil {
 		return err
@@ -332,7 +314,7 @@ func writeForms(site *os.Root, rel, variantPrefix, outDir, stagingDir string, b 
 			return err
 		})
 		if err != nil {
-			return fmt.Errorf("%w: %w", errLeft, err)
+			return err
 		}
 	}
 	return nil

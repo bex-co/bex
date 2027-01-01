@@ -18,12 +18,13 @@ package main
 
 import (
 	"bytes"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 )
 
 // runLate runs the step of the pass after a deploy and returns what it printed.
@@ -38,22 +39,22 @@ func (d dirs) runLate(t *testing.T, extra ...string) string {
 	return stderr.String()
 }
 
-// Each image gets the forms a publish would have given it, and one that gets
-// none costs no other its own: the corrupt, the oversized, and one that ends
-// the process each time it is begun. One whose WebP does gets its other form.
+// Each image gets its forms, and one that gets none costs no other its own: the
+// corrupt, the oversized, and one that ends the process each time it is begun.
+// One whose WebP does gets its other form.
 func TestTheLatePassMakesTheFormsLeft(t *testing.T) {
 	photo := pngFile(t, picture(240, 180, 12))
 	files := map[string][]byte{
 		"a/photo.jpg": jpegFile(t, picture(240, 180, 12)), "b.png": photo, "c.png": photo, "d.png": photo, "e.png": photo,
 		"cut.png": photo[:len(photo)/2], "large.png": claiming(photo, 12000, 12000), "text.png": []byte("no image"),
 	}
-	published := newDirs(t)
-	published.writeSite(t, files)
-	published.runStep(t)
-	all := published.written(t)
-	if len(all) != 10 {
-		t.Fatalf("a publish makes %q", all)
+	all := make([]string, 0, 10)
+	for _, form := range staticmanifest.ImageForms {
+		for _, rel := range []string{"a/photo.jpg", "b.png", "c.png", "d.png", "e.png"} {
+			all = append(all, staticmanifest.VariantPath(form, rel))
+		}
 	}
+	slices.Sort(all)
 
 	t.Run("all", func(t *testing.T) {
 		d := newDirs(t)
@@ -62,11 +63,7 @@ func TestTheLatePassMakesTheFormsLeft(t *testing.T) {
 			t.Errorf("printed %q", printed)
 		}
 		if got := d.written(t); !slices.Equal(got, all) {
-			t.Errorf("forms = %q, want a publish's %q", got, all)
-		}
-		want := published.variantSizes(t, map[string]int64{})
-		if got := d.variantSizes(t, map[string]int64{}); !maps.Equal(got, want) {
-			t.Errorf("sizes = %v, want %v", got, want)
+			t.Errorf("forms = %q, want %q", got, all)
 		}
 		d.assertNoPartial(t)
 	})

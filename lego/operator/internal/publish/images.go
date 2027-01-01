@@ -31,9 +31,9 @@ import (
 )
 
 // The image pass after a deploy (w8-routine/m1003, docs/ADR029-static-sites.md
-// § Images left). A publish gives a site's images a few seconds, so that a deploy
-// takes no longer for them, and its manifest lists those it did not get to.
-// Once the revision is live the App reconciler starts one ImagesJob for them.
+// § Images left). No deploy waits for its site's images (w8-routine/611): the
+// publish's manifest lists them, and once the revision is live the App
+// reconciler starts one ImagesJob that makes their forms.
 
 // ImagesComponent is the execution component label of an image pass's Job and
 // pod. It is not Component: a pass is no publish, so nothing takes one for a
@@ -61,6 +61,10 @@ const (
 	imagesFormsLimit = "2560Mi"
 	// imagesDiskLimit is the two volumes together.
 	imagesDiskLimit = "4608Mi"
+	// imagesMemoryLimit is a step's. The one that encodes bounds the process it
+	// decodes the images in to less (cmd/static-variants, imageDataLimit), since
+	// a step the kernel ends for its memory takes the forms it made with it.
+	imagesMemoryLimit = "1Gi"
 )
 
 const (
@@ -130,11 +134,12 @@ func ImagesJob(o Options, now time.Time) *batchv1.Job {
 	}
 }
 
-// imagesResources are the variants step's, which encodes images under the same
-// limits, with the disk a pass takes. The request stays small: a pass uses
-// what no other pod asks for.
+// imagesResources are the variants step's, which has as many encoders, with the
+// memory and the disk a pass takes. The request stays small: a pass uses what
+// no other pod asks for.
 func imagesResources() corev1.ResourceRequirements {
 	r := variantsResources()
+	r.Limits[corev1.ResourceMemory] = resource.MustParse(imagesMemoryLimit)
 	r.Limits[corev1.ResourceEphemeralStorage] = resource.MustParse(imagesDiskLimit)
 	return r
 }

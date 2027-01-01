@@ -288,11 +288,10 @@ type oneSite struct{ staticserver.Site }
 
 func (s oneSite) Resolve(string) (staticserver.Site, bool) { return s.Site, true }
 
-// The whole way of an image a publish did not get to, by the command lines of
-// the Jobs' own steps, against one store: it goes out as published once the
-// publish is stored, and as a WebP once the image pass has run; a rollback to
-// that revision has it at once, and one made before the pass is told to run
-// its own.
+// The whole way of a site's image, by the command lines of the Jobs' own steps,
+// against one store: it goes out as published once the publish is stored, and
+// as a WebP once the image pass has run; a rollback to that revision has it at
+// once, and one made before the pass is told to run its own.
 func TestAnImageLeftGoesOutAsAWebPAfterItsPass(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "static-variants")
 	if out, err := exec.Command("go", "build", "-tags", "noasm", "-o", bin, "../../cmd/static-variants").CombinedOutput(); err != nil {
@@ -317,7 +316,7 @@ func TestAnImageLeftGoesOutAsAWebPAfterItsPass(t *testing.T) {
 	}
 	// runStep runs c with the pod's volumes at dirs, and returns its
 	// termination message.
-	runStep := func(c corev1.Container, dirs map[string]string, extra ...string) string {
+	runStep := func(c corev1.Container, dirs map[string]string) string {
 		t.Helper()
 		log := filepath.Join(t.TempDir(), "termination-log")
 		moves := map[string]string{"https://s3.example.invalid": server.URL, "/dev/termination-log": log}
@@ -329,7 +328,6 @@ func TestAnImageLeftGoesOutAsAWebPAfterItsPass(t *testing.T) {
 				}
 			}
 		}
-		args = append(args, extra...)
 		if c.Command[0] == publish.VariantsBinary {
 			if out, err := exec.Command(bin, args...).CombinedOutput(); err != nil {
 				t.Fatalf("%s: %v: %s", c.Name, err, out)
@@ -376,10 +374,9 @@ func TestAnImageLeftGoesOutAsAWebPAfterItsPass(t *testing.T) {
 		return runStep(publish.PublishJob(back).Spec.Template.Spec.Containers[0], nil)
 	}
 
-	// The publish, with no time for its images.
 	steps := publish.PublishJob(o).Spec.Template.Spec.Containers
 	volumes := map[string]string{"/out": site, "/variants": t.TempDir()}
-	if got := runStep(steps[0], volumes, "-max-image-duration", "1ns"); identity.ParseImagesLeftReport(got) != 1 {
+	if got := runStep(steps[0], volumes); identity.ParseImagesLeftReport(got) != 1 {
 		t.Fatalf("the publish reported %q, want one image left", got)
 	}
 	runStep(steps[1], volumes)

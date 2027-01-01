@@ -18,7 +18,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"hash/crc32"
 	"image"
@@ -28,8 +27,6 @@ import (
 	"image/png"
 	"maps"
 	"math/rand/v2"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -47,7 +44,6 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
 	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
-	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 )
 
 // The step runs its image pass as itself, which in a test is the test binary:
@@ -193,11 +189,10 @@ func (d dirs) writeSite(t *testing.T, files map[string][]byte) map[string]int64 
 	return sizes(files)
 }
 
-// A PNG and a JPEG get both forms, smaller than published and listed with
-// their sizes. Every other file is left as it is, and so is an image that is
-// corrupt, is something else, or claims more pixels than the pass decodes:
-// the step stays green and silent.
-func TestTheStepReencodesImages(t *testing.T) {
+// A PNG and a JPEG get both forms, smaller than published. Every other file is
+// left as it is, and so is an image that is corrupt, is something else, or
+// claims more pixels than the pass decodes: the step stays green and silent.
+func TestThePassReencodesImages(t *testing.T) {
 	d := newDirs(t)
 	photo := picture(240, 180, 12)
 	pngBody := pngFile(t, photo)
@@ -217,12 +212,11 @@ func TestTheStepReencodesImages(t *testing.T) {
 		"broken/large.png":    claiming(pngBody, 12000, 12000),
 		".git/objects/xx.png": pngBody,
 	}
-	listed := d.writeSite(t, files)
-	delete(listed, ".git/objects/xx.png")
-	if printed := d.runStep(t); printed != "" {
+	d.writeSite(t, files)
+	if printed := d.runLate(t); printed != "" {
 		t.Errorf("the step printed %q, want nothing", printed)
 	}
-	var want []string
+	want := make([]string, 0, 6)
 	for _, rel := range []string{"img/photo.jpg", "img/a photo é.jpeg", "logo.PNG"} {
 		for _, form := range staticmanifest.ImageForms {
 			want = append(want, staticmanifest.VariantPath(form, rel))
@@ -248,129 +242,89 @@ func TestTheStepReencodesImages(t *testing.T) {
 	if got := d.written(t); !slices.Equal(got, want) {
 		t.Errorf("forms written = %q, want %q", got, want)
 	}
-	if got, want := d.manifest(t), d.variantSizes(t, listed); !maps.Equal(got, want) {
-		t.Errorf("manifest = %v, want %v", got, want)
-	}
 	d.assertNoPartial(t)
 }
 
-// disk is an origin of what a publish of d stores.
-type disk struct{ dirs }
-
-func (d disk) Get(_ context.Context, key string) (staticserver.Object, error) {
-	path := filepath.Join(d.site, strings.TrimPrefix(key, testPrefix))
-	if rel, ok := strings.CutPrefix(key, identity.StaticVariantPrefix(testPrefix)); ok {
-		path = filepath.Join(d.out, rel)
+// No deploy waits for its site's images: the step that runs in a publish makes
+// none of their forms and starts no process for them. It lists every one as
+// left, whatever is in it, and tells the operator how many, or nothing where
+// the site has none.
+func TestAPublishLeavesEveryImageToThePass(t *testing.T) {
+	started := filepath.Join(t.TempDir(), "started")
+	t.Setenv(passStarted, started)
+	others := map[string][]byte{"index.html": []byte("hi"), "a.webp": []byte("RIFF"), "a.gif.txt": []byte("GIF89a"),
+		"over.png": make([]byte, 20<<20+1), ".git/objects/xx.png": []byte("x")}
+	images := map[string][]byte{"img/photo.jpg": jpegFile(t, picture(240, 180, 12)),
+		"logo.PNG": pngFile(t, picture(64, 64, 12)), "clip.gif": gifFile(t, 6, 160, 120), "broken.jpeg": []byte("no image")}
+	for name, left := range map[string]map[string][]byte{"some": images, "none": nil} {
+		t.Run(name, func(t *testing.T) {
+			d := newDirs(t)
+			listed := d.writeSite(t, others)
+			delete(listed, ".git/objects/xx.png")
+			for rel, size := range d.writeSite(t, left) {
+				listed[rel], listed["/left/"+rel] = size, size
+			}
+			report := filepath.Join(t.TempDir(), "termination-log")
+			if printed := d.runStep(t, "-termination-log", report); printed != "" {
+				t.Errorf("the step printed %q, want nothing", printed)
+			}
+			if got := d.written(t); len(got) != 0 {
+				t.Errorf("forms = %q, want none", got)
+			}
+			if got := d.manifest(t); !maps.Equal(got, listed) {
+				t.Errorf("manifest = %v, want %v", got, listed)
+			}
+			b, err := os.ReadFile(report)
+			if identity.ParseImagesLeftReport(string(b)) != len(left) || (err == nil) != (len(left) > 0) {
+				t.Errorf("reported %q (%v), want %d images left", b, err, len(left))
+			}
+		})
 	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return staticserver.Object{}, staticserver.ErrNotFound
+	if _, err := os.Stat(started); err == nil {
+		t.Error("the image pass started in a publish")
 	}
-	return staticserver.Object{Body: b}, nil
 }
 
-func (disk) Resolve(string) (staticserver.Site, bool) {
-	return staticserver.Site{AppID: "web", Revision: "rev-1", Prefix: testPrefix}, true
-}
-
-// A GIF a publish has made forms of goes out as a WebP to a browser and as a
-// smaller GIF to any other client, and one that got none, or only the GIF, as
-// that. One too slow for a deploy to wait for goes out as published, is left
-// to the pass after the deploy, and gets its forms there.
-func TestAPublishedGIFGoesOutInItsForms(t *testing.T) {
+// A GIF gets its forms, however many pixels its frames have. One that is cut, is
+// something else, or is no smaller in any form gets none.
+func TestAGIFGetsItsForms(t *testing.T) {
 	files := map[string][]byte{
 		"clip.gif": gifFile(t, 6, 160, 120), "slow.gif": gifFile(t, 14, 320, 240),
-		"photo.png": pngFile(t, picture(240, 180, 12)),
-		"cut.gif":   gifFile(t, 6, 160, 120)[:3000], "text.gif": []byte("no image"), "dot.gif": gifFile(t, 1, 8, 8)[:820],
+		"cut.gif": gifFile(t, 6, 160, 120)[:3000], "text.gif": []byte("no image"), "dot.gif": gifFile(t, 1, 8, 8)[:820],
 	}
 	d := newDirs(t)
 	d.writeSite(t, files)
-	if printed := d.runStep(t); printed != "" {
+	if printed := d.runLate(t); printed != "" {
 		t.Errorf("the step printed %q", printed)
 	}
-	if left := d.imagesLeft(t); !slices.Equal(left, []string{"slow.gif"}) {
-		t.Errorf("images left = %q, want the slow one", left)
-	}
-	form := func(d dirs, name, rel string) []byte {
-		b, err := os.ReadFile(variantFile(d.out, name, rel))
-		if err != nil || len(b) >= len(files[rel]) {
-			t.Fatalf("the %s form of %s has %d bytes, the file %d (%v)", name, rel, len(b), len(files[rel]), err)
-		}
-		return b
-	}
-	server := staticserver.New(disk{d}, disk{d}, 1<<20).UseManifests()
-	assertSent := func(rel, accept, wantType string, want []byte) {
-		t.Helper()
-		r := httptest.NewRequest(http.MethodGet, "http://web.example/"+rel, nil)
-		r.Header.Set("Accept", accept)
-		rec := httptest.NewRecorder()
-		server.ServeHTTP(rec, r)
-		gotType := rec.Header().Get("Content-Type")
-		if rec.Code != http.StatusOK || gotType != wantType || !bytes.Equal(rec.Body.Bytes(), want) {
-			t.Errorf("%s for %q = %d, %d bytes of %s, want %d of %s",
-				rel, accept, rec.Code, rec.Body.Len(), gotType, len(want), wantType)
-		}
-	}
-	const browser = "image/avif,image/webp,*/*;q=0.8"
-	assertSent("clip.gif", browser, "image/webp", form(d, staticmanifest.ImageWebP, "clip.gif"))
-	assertSent("clip.gif", "*/*", "image/gif", form(d, staticmanifest.ImageSmaller, "clip.gif"))
-	assertSent("photo.png", browser, "image/webp", form(d, staticmanifest.ImageWebP, "photo.png"))
-	for _, rel := range []string{"slow.gif", "cut.gif", "text.gif", "dot.gif"} {
-		assertSent(rel, browser, "image/gif", files[rel])
-		assertSent(rel, "*/*", "image/gif", files[rel])
-	}
-	late := newDirs(t)
-	late.writeSite(t, map[string][]byte{"slow.gif": files["slow.gif"]})
-	late.runLate(t)
-	form(late, staticmanifest.ImageWebP, "slow.gif")
-	form(late, staticmanifest.ImageSmaller, "slow.gif")
-}
-
-// Nor does an image that may need all the memory hold up a deploy: it gets its
-// forms after it. So does one that only the memory of an image taken alone is
-// enough to decode, if it is an image.
-func TestALargeImageIsLeftToThePassAfterTheDeploy(t *testing.T) {
-	large := picture(4000, 3100, 1) // over 12.2 million pixels, with no grain
-	files := map[string][]byte{"large.jpg": jpegFile(t, large), "small.jpg": jpegFile(t, picture(240, 180, 12)),
-		"larger.png": claiming(pngFile(t, picture(240, 180, 12)), 9000, 9000)}
-	d := newDirs(t)
-	d.writeSite(t, files)
-	d.runStep(t)
-	if left := d.imagesLeft(t); !slices.Equal(left, []string{"large.jpg", "larger.png"}) {
-		t.Errorf("images left = %q, want the large ones", left)
-	}
-	if got, want := d.written(t), []string{"smaller/small.jpg", "webp/small.jpg"}; !slices.Equal(got, want) {
+	want := []string{"smaller/clip.gif", "smaller/slow.gif", "webp/clip.gif", "webp/slow.gif"}
+	if got := d.written(t); !slices.Equal(got, want) {
 		t.Errorf("forms = %q, want %q", got, want)
 	}
-	d = newDirs(t)
-	d.writeSite(t, files)
+	for form, size := range d.variantSizes(t, map[string]int64{}) {
+		if published := len(files[filepath.Base(form)]); size >= int64(published) {
+			t.Errorf("%s has %d bytes, the file %d", form, size, published)
+		}
+	}
+}
+
+// An image that may need all the memory for images in hand together gets its
+// forms too. One that is more than it says costs no other its own.
+func TestALargeImageGetsItsForms(t *testing.T) {
+	d := newDirs(t)
+	d.writeSite(t, map[string][]byte{
+		"large.jpg":  jpegFile(t, picture(4000, 3100, 1)), // over 12.2 million pixels, with no grain
+		"small.jpg":  jpegFile(t, picture(240, 180, 12)),
+		"larger.png": claiming(pngFile(t, picture(240, 180, 12)), 9000, 9000)})
 	d.runLate(t)
 	want := []string{"smaller/large.jpg", "smaller/small.jpg", "webp/large.jpg", "webp/small.jpg"}
 	if got := d.written(t); !slices.Equal(got, want) {
-		t.Errorf("forms after the deploy = %q, want %q", got, want)
-	}
-}
-
-// A site with no image starts no process for one, so it publishes in the
-// time it did, and one with an image does.
-func TestASiteWithNoImageStartsNoImagePass(t *testing.T) {
-	started := filepath.Join(t.TempDir(), "started")
-	t.Setenv(passStarted, started)
-	d := newDirs(t)
-	d.writeSite(t, map[string][]byte{"index.html": []byte("hi"), "a.webp": []byte("RIFF"), "a.gif.txt": []byte("GIF89a")})
-	d.runStep(t)
-	if _, err := os.Stat(started); err == nil {
-		t.Error("the image pass started for a site with no image")
-	}
-	writeFile(t, d.site, "a.png", []byte("x"))
-	d.runStep(t)
-	if _, err := os.Stat(started); err != nil {
-		t.Errorf("the image pass did not start for a site with a PNG: %v", err)
+		t.Errorf("forms = %q, want %q", got, want)
 	}
 }
 
 // Whatever ends the image pass early, its time or its memory, the step ends
-// then, exits 0, keeps and lists the forms in place, and says why.
+// then, exits 0, keeps the forms in place, and says why.
 func TestTheStepOutlivesItsImagePass(t *testing.T) {
 	for ends, reason := range map[string]string{"stuck": "time budget for images", "outgrown": "image pass"} {
 		t.Run(ends, func(t *testing.T) {
@@ -379,46 +333,25 @@ func TestTheStepOutlivesItsImagePass(t *testing.T) {
 			}
 			t.Setenv(passEnds, ends)
 			d := newDirs(t)
-			listed := d.writeSite(t, map[string][]byte{"a.png": pngFile(t, picture(240, 180, 12)), "index.html": []byte("hi")})
-			var stderr bytes.Buffer
+			d.writeSite(t, map[string][]byte{"a.png": pngFile(t, picture(240, 180, 12))})
 			start := time.Now()
-			code := variants([]string{"-site", d.site, "-out", d.out, "-staging", d.staging, "-prefix", testPrefix,
-				"-max-image-duration", "3s"}, &stderr)
-			if took := time.Since(start); code != 0 || took > 8*time.Second {
-				t.Errorf("the step exited %d after %v, want 0 within its time", code, took)
+			printed := d.runLate(t, "-max-duration", "3s")
+			if took := time.Since(start); took > 8*time.Second {
+				t.Errorf("the step took %v, want its time", took)
 			}
-			if !strings.Contains(stderr.String(), reason) || strings.Count(stderr.String(), "\n") > 5 {
-				t.Errorf("the step printed %q, want a line or two with %q", stderr.String(), reason)
+			if !strings.Contains(printed, reason) || strings.Count(printed, "\n") > 5 {
+				t.Errorf("the step printed %q, want a line or two with %q", printed, reason)
 			}
 			if got := d.written(t); len(got) != 2 {
 				t.Errorf("forms kept = %q, want both", got)
-			}
-			if got, want := d.manifest(t), d.variantSizes(t, listed); !maps.Equal(got, want) {
-				t.Errorf("manifest = %v, want %v", got, want)
 			}
 			d.assertNoPartial(t)
 		})
 	}
 }
 
-// With no time left the images go out as published, and nothing half-written
-// stays behind.
-func TestTheStepSkipsImagesPastItsTime(t *testing.T) {
-	d := newDirs(t)
-	listed := d.writeSite(t, map[string][]byte{"a.png": pngFile(t, picture(900, 900, 40))})
-	printed := d.runStep(t, "-max-image-duration", "30ms")
-	if got := d.written(t); len(got) != 0 || !strings.Contains(printed, "time budget for images") {
-		t.Errorf("wrote %q and printed %q, want nothing written and the time named", got, printed)
-	}
-	listed["/left/a.png"] = listed["a.png"]
-	if got := d.manifest(t); !maps.Equal(got, listed) {
-		t.Errorf("manifest = %v, want %v", got, listed)
-	}
-	d.assertNoPartial(t)
-}
-
-// Images share what the large files left of the byte budget: a form that does
-// not fit is left out, and a smaller one after it is kept.
+// A form that does not fit what is left of the byte budget is left out, and a
+// smaller one after it is kept.
 func TestImagesKeepToTheByteBudget(t *testing.T) {
 	d := newDirs(t)
 	d.writeSite(t, map[string][]byte{
@@ -426,13 +359,10 @@ func TestImagesKeepToTheByteBudget(t *testing.T) {
 		"small.png": pngFile(t, picture(40, 40, 12)),
 	})
 	const budget = 8 << 10
-	d.runStep(t, "-max-bytes", "8192")
+	d.runLate(t, "-max-bytes", "8192")
 	var total int64
 	for _, size := range d.variantSizes(t, map[string]int64{}) {
 		total += size
-	}
-	if left := d.imagesLeft(t); !slices.Equal(left, []string{"large.png"}) {
-		t.Errorf("images left = %q, want the one the budget kept from its forms", left)
 	}
 	got := d.written(t)
 	if total > budget || !slices.Contains(got, "webp/small.png") || slices.Contains(got, "webp/large.png") {
@@ -483,7 +413,7 @@ func TestAnImageWaitsForItsMemory(t *testing.T) {
 	}
 	done := make(chan error)
 	go func() {
-		done <- writeForms(site, "a.png", testPrefix, d.out, d.staging, &budget{left: 1 << 30}, memory, false, false)
+		done <- writeForms(site, "a.png", testPrefix, d.out, d.staging, &budget{left: 1 << 30}, memory, false)
 	}()
 	select {
 	case err := <-done:
@@ -502,15 +432,13 @@ func TestAnImageWaitsForItsMemory(t *testing.T) {
 	}
 }
 
-// The pass outgrows its own limit before the container's, whose end would be
-// the publish's: what is left between them is the step's.
+// The pass outgrows its own limit before the container's, whose end would take
+// every form made with it: what is left between them is the step's.
 func TestTheImagePassFitsTheStepsContainer(t *testing.T) {
-	job := publish.PublishJob(publish.Options{
-		Image: "site", PublishPath: "dist", AppID: "web", Revision: "rev-1", HelperImage: "bex",
-		Store: publish.Store{Bucket: "b", Endpoint: "https://s3", Secret: "s"},
-	})
-	for _, c := range job.Spec.Template.Spec.Containers {
-		if c.Name != "variants" {
+	job := publish.ImagesJob(publish.Options{AppID: "web", Revision: "rev-1", HelperImage: "bex",
+		Store: publish.Store{Bucket: "b", Endpoint: "https://s3", Secret: "s"}}, time.Now())
+	for _, c := range job.Spec.Template.Spec.InitContainers {
+		if !slices.Contains(c.Command, lateMode) {
 			continue
 		}
 		if limit := c.Resources.Limits.Memory().Value(); limit < imageDataLimit+64<<20 {
@@ -518,7 +446,7 @@ func TestTheImagePassFitsTheStepsContainer(t *testing.T) {
 		}
 		return
 	}
-	t.Error("the publish Job has no variants step")
+	t.Error("the Job has no step that encodes")
 }
 
 // A form whose own key the store cannot name is not written.
@@ -528,85 +456,10 @@ func TestAFormTheStoreCannotNameIsLeftOut(t *testing.T) {
 	dir := strings.Repeat(strings.Repeat("d", 200)+"/", 4)
 	rel := dir + strings.Repeat("n", 1024-len(testPrefix)-len(dir)-len(".png")) + ".png"
 	d.writeSite(t, map[string][]byte{rel: pngFile(t, picture(64, 64, 12))})
-	d.runStep(t)
+	d.runLate(t)
 	if got := d.written(t); len(got) != 0 {
 		t.Errorf("wrote %q", got)
 	}
-}
-
-// imagesLeft is every image the step's manifest lists as left.
-func (d dirs) imagesLeft(t *testing.T) []string {
-	t.Helper()
-	gz, err := os.ReadFile(filepath.Join(d.out, identity.StaticManifestName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := staticmanifest.Parse(gz, staticmanifest.MaxBytes, func(int64) bool { return true })
-	if err != nil {
-		t.Fatal(err)
-	}
-	var left []string
-	for rel, size := range m.ImagesLeft() {
-		if published, ok := m.Size(rel); !ok || published != size {
-			t.Errorf("%s is left at %d bytes, published at %d", rel, size, published)
-		}
-		left = append(left, rel)
-	}
-	return left
-}
-
-// A pass the step ends for its time, or that dies, leaves exactly the images
-// it was not done with: those it had in hand and those after them. The step
-// tells the operator how many, and an image that gets no form is not one.
-func TestTheManifestListsTheImagesAPassLeft(t *testing.T) {
-	files := map[string][]byte{"index.html": []byte("hi"), "broken.png": bytes.Repeat([]byte("no image"), 1<<17)}
-	for i, name := range []string{"1.png", "2.png", "3.png", "4.png", "5.png"} {
-		files[name] = pngFile(t, picture(200-10*i, 180, 12))
-	}
-	files["6.gif"] = gifFile(t, 6, 160, 120)
-	for name, env := range map[string]map[string]string{
-		"its time": {passHolds: "2.png,4.png"},
-		"a crash":  {passHolds: "2.png,4.png", passKilled: "2"},
-		"a GIF":    {passHolds: "6.gif"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			for k, v := range env {
-				t.Setenv(k, v)
-			}
-			d := newDirs(t)
-			d.writeSite(t, files)
-			report := filepath.Join(t.TempDir(), "termination-log")
-			d.runStep(t, "-max-image-duration", "3s", "-termination-log", report)
-			left := []string{"2.png", "4.png", "5.png", "6.gif"}
-			forms := []string{"smaller/1.png", "smaller/3.png", "webp/1.png", "webp/3.png"}
-			if name == "a GIF" { // it comes last, so every other is done
-				left = left[3:]
-				forms = []string{"smaller/1.png", "smaller/2.png", "smaller/3.png", "smaller/4.png", "smaller/5.png",
-					"webp/1.png", "webp/2.png", "webp/3.png", "webp/4.png", "webp/5.png"}
-			}
-			if got := d.imagesLeft(t); !slices.Equal(got, left) {
-				t.Errorf("images left = %q, want %q", got, left)
-			}
-			if got := d.written(t); !slices.Equal(got, forms) {
-				t.Errorf("forms = %q, want %q", got, forms)
-			}
-			if b, _ := os.ReadFile(report); identity.ParseImagesLeftReport(string(b)) != len(left) {
-				t.Errorf("reported %q, want %d images left", b, len(left))
-			}
-		})
-	}
-	t.Run("nothing", func(t *testing.T) {
-		d := newDirs(t)
-		d.writeSite(t, files)
-		report := filepath.Join(t.TempDir(), "termination-log")
-		d.runStep(t, "-termination-log", report)
-		if got := d.imagesLeft(t); len(got) != 0 {
-			t.Errorf("images left = %q, want none", got)
-		}
-		if _, err := os.Stat(report); err == nil {
-			t.Error("a run with no image left reported some")
-		}
-	})
 }
 
 // The pass decodes a customer's files, so what it says of an image it was not

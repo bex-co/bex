@@ -61,4 +61,4 @@ The gate cleared by itself: production runs pin `6a7307d2dd9f`, which carries `a
 - **Why now:** the publish step, the pass after a deploy and the serving rules are on `main` for PNG and JPEG, so a new kind needs only its own reader, writer and bounds.
 - **Severity:** minor. Every image shows.
 - **Render parity is included:** a tenant's site is what visitors see. REST, GraphQL, MCP, the CLI and the dashboard do not change.
-- **Not in this milestone:** points 4 and 5 of the note, which are the user's to sign off ([w8-routine/614](../../blocked/614.md)) and hold nothing here, and how long a deploy may wait for images ([w8-routine/611](../../611.md)).
+- **Not in this milestone:** points 4 and 5 of the note, which are the user's to sign off ([w8-routine/614](../../blocked/614.md)) and hold nothing here, and how long a deploy may wait for images ([w8-routine/611](../611.md)).

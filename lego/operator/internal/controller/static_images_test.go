@@ -56,7 +56,12 @@ func imagesApp(name string, published time.Time) *appv1alpha1.App {
 
 // imagesPass is an image pass's Job and pod of the App named app, uid, for rev.
 func imagesPass(app, uid, rev string, phase corev1.PodPhase) (*batchv1.Job, *corev1.Pod) {
-	job := publish.ImagesJob(publish.Options{AppID: app, AppUID: uid, Workspace: "tea-x", AppNamespace: "tea-x", Namespace: imagesNS, Revision: rev}, time.Now())
+	return workspaceImagesPass("tea-x", app, uid, rev, phase)
+}
+
+// workspaceImagesPass is imagesPass for an App of the workspace.
+func workspaceImagesPass(workspace, app, uid, rev string, phase corev1.PodPhase) (*batchv1.Job, *corev1.Pod) {
+	job := publish.ImagesJob(publish.Options{AppID: app, AppUID: uid, Workspace: workspace, AppNamespace: workspace, Namespace: imagesNS, Revision: rev}, time.Now())
 	if phase == corev1.PodSucceeded {
 		job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
 	}
@@ -219,25 +224,49 @@ func TestANewRevisionReplacesTheImagePass(t *testing.T) {
 	h.wantJobs(otherJob.Name)
 }
 
-// Only so many passes run at once over all sites, those that have ended aside.
-// The next waits, and starts when one ends.
+// Only so many passes run at once over all sites, and fewer over one workspace's,
+// those that have ended aside. The next waits, and starts when one ends.
 func TestImagePassesWaitTheirTurn(t *testing.T) {
-	held := make([]client.Object, 0, 2*maxStaticImagePasses)
-	for i := range maxStaticImagePasses {
-		job, _ := imagesPass(fmt.Sprintf("site-%d", i), fmt.Sprintf("uid-%d", i), "rev-1", corev1.PodRunning)
-		ended, _ := imagesPass(fmt.Sprintf("ended-%d", i), fmt.Sprintf("uid-e%d", i), "rev-1", corev1.PodSucceeded)
-		held = append(held, job, ended)
+	for name, tc := range map[string]struct {
+		workspace string
+		running   int
+	}{
+		"all sites":       {"tea-other", maxStaticImagePasses},
+		"one workspace's": {"tea-x", maxWorkspaceImagePasses},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var held []client.Object
+			for i := range tc.running {
+				job, _ := workspaceImagesPass(tc.workspace, fmt.Sprintf("site-%d", i), fmt.Sprintf("uid-%d", i), "rev-1", corev1.PodRunning)
+				ended, _ := workspaceImagesPass(tc.workspace, fmt.Sprintf("ended-%d", i), fmt.Sprintf("uid-e%d", i), "rev-1", corev1.PodSucceeded)
+				held = append(held, job, ended)
+			}
+			h := newImagesHarness(t, imagesApp("web", time.Now()), held...)
+			if again := h.follow(true); again != staticImagesRequeue || slices.Contains(h.jobs(), publish.ImagesJobName("web", "rev-7")) {
+				t.Fatalf("a pass past the cap: %q, again in %v", h.jobs(), again)
+			}
+			if sooner := h.r.followWithStaticImages(t.Context(), h.app, "rev-7", false, ctrl.Result{RequeueAfter: time.Second}).RequeueAfter; sooner != time.Second {
+				t.Errorf("a pass that waits put the next one off to %v", sooner)
+			}
+			h.must(h.r.Delete(t.Context(), held[0]))
+			if again := h.follow(false); again != 0 || !slices.Contains(h.jobs(), publish.ImagesJobName("web", "rev-7")) {
+				t.Errorf("after one ended: %q, again in %v", h.jobs(), again)
+			}
+		})
+	}
+}
+
+// A workspace whose sites have as many passes as they may leaves a place for
+// another's.
+func TestOneWorkspaceLeavesAPlaceForAnothersImages(t *testing.T) {
+	held := make([]client.Object, 0, maxWorkspaceImagePasses)
+	for i := range maxWorkspaceImagePasses {
+		job, _ := workspaceImagesPass("tea-other", fmt.Sprintf("site-%d", i), fmt.Sprintf("uid-%d", i), "rev-1", corev1.PodRunning)
+		held = append(held, job)
 	}
 	h := newImagesHarness(t, imagesApp("web", time.Now()), held...)
-	if again := h.follow(true); again != staticImagesRequeue || slices.Contains(h.jobs(), publish.ImagesJobName("web", "rev-7")) {
-		t.Fatalf("a pass past the cap: %q, again in %v", h.jobs(), again)
-	}
-	if sooner := h.r.followWithStaticImages(t.Context(), h.app, "rev-7", false, ctrl.Result{RequeueAfter: time.Second}).RequeueAfter; sooner != time.Second {
-		t.Errorf("a pass that waits put the next one off to %v", sooner)
-	}
-	h.must(h.r.Delete(t.Context(), held[0]))
-	if again := h.follow(false); again != 0 || !slices.Contains(h.jobs(), publish.ImagesJobName("web", "rev-7")) {
-		t.Errorf("after one ended: %q, again in %v", h.jobs(), again)
+	if again := h.follow(true); again != 0 || !slices.Contains(h.jobs(), publish.ImagesJobName("web", "rev-7")) {
+		t.Errorf("image passes = %q, again in %v", h.jobs(), again)
 	}
 }
 

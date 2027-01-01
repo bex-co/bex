@@ -210,32 +210,35 @@ Edge rules live on the App CR (`spec.routes`/`spec.headers`) and the static-serv
 
 ### Images (w8-routine/m1002)
 
-Render's static sites send a PNG, a JPEG or a GIF re-encoded smaller: as WebP to a client whose `Accept` names it, in its own format to any other ([capture](render-artifacts/static-site-images.md)). Eight images of public sites weighed 3.7 MB on bex and 0.57 MB there. bex makes both forms in the publish, or in a pass after it, and its static server picks one. § Animations has what is particular to a GIF.
+Render's static sites send a PNG, a JPEG or a GIF re-encoded smaller: as WebP to a client whose `Accept` names it, in its own format to any other ([capture](render-artifacts/static-site-images.md)). Eight images of public sites weighed 3.7 MB on bex and 0.57 MB there. bex makes both forms in a pass after the deploy (§ Images left), and its static server picks one. § Animations has what is particular to a GIF.
 
-- **Where the images are decoded.** In the publish Job's `variants` step, which already reads the tenant's files and holds no store credential, and in the `images` step of the pass after it (§ Images left), which holds none either. In both it is a process of its own (`static-variants images`), started only for a site with a PNG, a JPEG or a GIF. The static server decodes nothing.
-- **The bounds.** An image is tenant input, so nothing about it can fail or hold up a publish:
+- **Where the images are decoded.** In the `images` step of that pass, which holds no store credential, and there in a process of its own (`static-variants images`). The publish and the static server decode nothing.
+- **The bounds.** An image is tenant input, so nothing about it can fail the pass for the others, and no publish opens one:
 
   | What | Bound | Past it |
   | --- | --- | --- |
-  | time | 5 s for all images, inside the step's 2 minutes; the step kills the process | the images not reached go out as published until the pass after the deploy |
-  | memory | 432 MiB of images in hand by what each may take, or one alone of up to 608 (§ A large image), a limit of 960 MiB on what the process maps, and 1 GiB on the container (its request is unchanged) | the image waits its turn; an outgrown process ends alone |
-  | pixels | by that memory: 12.2 million for a JPEG, 10.7 for an opaque PNG, 4.7 for a transparent one, which is what fits were it noise | the pass after the deploy takes the image alone (§ A large image) |
+  | time | 15 min for all images of a site (§ Images left); the step kills the process | the images not reached go out as published until the next deploy |
+  | memory | 432 MiB of images in hand by what each may take, or one alone of up to 608 (§ A large image), a limit of 960 MiB on what the process maps, and 1 GiB on the container (its request is 128 MiB) | the image waits its turn; an outgrown process ends alone |
+  | pixels | by that memory: 12.2 million for a JPEG, 10.7 for an opaque PNG, 4.7 for a transparent one, which is what fits were it noise | the pass takes the image alone (§ A large image) |
   | a side | 16,383 pixels, the longest a WebP has | left as published |
   | a GIF | § Animations | left as published |
   | file size | 20 MiB, what Cloudflare documents for Polish | left as published |
   | at once | two images, the step's two encoders and cores |  |
-  | bytes written | what the large files left of the step's 512 MiB | the form is left out |
+  | bytes written | 2 GiB for all forms of a site | the form is left out |
 
-- **Why five seconds.** That is the most a deploy waits for its images. The forms are made beside the `upload` container, but a site of a few megabytes is stored long before its images are encoded, so on production most of that time shows. The largest files come first, as they save the most, and the rest get their forms once the deploy is live (§ Images left). Whether a deploy should wait at all is [w8-routine/611](../.pm/w8-routine/611.md).
+- **No deploy waits for them** (w8-routine/611, 2027-01-01). Render re-encodes an image at its edge once someone has asked for it, so its deploys take no longer for images, and the first answer after one is the published file. Until w8-routine/611 a publish gave the largest images up to five seconds. On production nearly all of that showed, because a site of a few megabytes is stored long before its images are encoded:
 
-  | Images | On production, two cores of an AMD EPYC Rome | On an ARM64 workstation, two cores |
-  | --- | --- | --- |
-  | 19, 4.3 MB | 4.1 s more from build to live than the same files under names that are no image's (8.1 s and 4.0 s, medians of six deploys) | 2.3 s |
-  | 80 photos of 0.84 MB | 6 to 8 reached in the five seconds | 14 reached |
-  | 18 of public pages, 5.9 MB | not read | 0.9 s on fast cores, 1.7 s on slow ones |
-  | 200 grainy photos of 1.1 MB | 10 reached, on pin `6a7307d2dd9f` | 34 and 20 reached |
+  | Images | From `Build successful` to live, on production |
+  | --- | --- |
+  | none, 4.4 MB of other files | 4.0 s (median of six deploys, pin `1c55e0776e65`) |
+  | 19, 4.3 MB | 8.1 s (median of six) |
+  | 14 photos of 11.8 megapixels, 2.7 MB | 7.7 s (pin `6a7307d2dd9f`, as the next) |
+  | 24 photos of 1.1 MB | 9.6 s |
 
-  Production, read on pin `1c55e0776e65` on 2026-12-31 ([w8-routine/m1002/t006](../.pm/w8-routine/done/m1002/done/t006.md)), takes 1.8 times as long as that workstation.
+  - **What the five seconds bought:** 6 to 8 photos of 0.84 MB, or 10 of 1.1 MB, in their smaller forms from the first answer on. The pass after the deploy has a small site's whole set there 6 to 7 s after it is live, and 200 photos of 1.1 MB in about a minute. Render takes 1 to 20 s from an image's first request for most, and minutes for the largest ([capture](render-artifacts/static-site-images.md#the-form)).
+  - **What it costs:** whoever comes in those seconds loads the published files, as on Render. And a site whose pass has not ended has no smaller form at all, where its publish had made those of its largest few: that is a site of several hundred large photos for some minutes after each deploy ([w8-routine/620](../.pm/w8-routine/620.md)).
+  - **Not chosen:** a second or two for the largest images. A deploy would still wait for what Render's does not, for the sake of the first visitors in the next few seconds.
+  - **Measured on an ARM64 workstation, two cores:** the publish's step takes 0.02 s over 19 images of 3.4 MB and over 64 of 33 MB, where it took 2.1 s and its whole 5.0 s. Production's cores take 1.8 times as long as that workstation's ([w8-routine/m1002/t006](../.pm/w8-routine/done/m1002/done/t006.md)).
 
 - **The forms.** `webp/<path>` is a lossy WebP, its transparency lossless, and `smaller/<path>` the image in its own format: a PNG with the same pixels, or a JPEG at quality 85. Each is stored under the revision's variant prefix, as the Brotli forms are, only if it is smaller than what it stands in for, and the revision's manifest lists it. So a rollback copies the forms, a purge removes them, and a revision published before them, or with no manifest, goes out as published.
 - **What is left as published:** an animated PNG, a CMYK JPEG, a PNG with a gamma or primaries far from sRGB's, and anything that does not decode. A PNG of 16 bits a channel comes with 8, each rounded, as on Render. An ICC profile goes with both forms, and a camera's orientation is turned into the pixels, since a decoder drops both. Of a JPEG's Exif the copyright stays in both forms, as on Render, and nothing else does.
@@ -259,7 +262,7 @@ Render's static sites send a PNG, a JPEG or a GIF re-encoded smaller: as WebP to
 
 #### A large image (w8-routine/m1005)
 
-Render re-encodes images far larger than those that fit whatever is in them: a JPEG of 33 million pixels, a transparent PNG of 26. Most hold far less than noise does, so the pass after the deploy takes such an image alone, with up to 608 MiB (432 until w8-routine/618), and does as much as its content leaves room for. `Open` refuses one that would not fit even while it is decoded, and `planes.needs` says, once the pixels are there, what the WebP takes. Each was measured on generated noise, gradients and edges, and on 32 images of public sites.
+Render re-encodes images far larger than those that fit whatever is in them: a JPEG of 33 million pixels, a transparent PNG of 26. Most hold far less than noise does, so the pass takes such an image alone, with up to 608 MiB (432 until w8-routine/618), and does as much as its content leaves room for. `Open` refuses one that would not fit even while it is decoded, and `planes.needs` says, once the pixels are there, what the WebP takes. Each was measured on generated noise, gradients and edges, and on 32 images of public sites.
 
 | Step | Bytes a pixel | What fits in 608 MiB |
 | --- | --- | --- |
@@ -320,7 +323,7 @@ A GIF gets an animated WebP and a smaller GIF, each only where it is smaller tha
 - **The WebP** holds each frame lossless, with what does not change left out, or lossy and whole, whichever is smaller. Where one of the two is under 0.8 times the other, the next frames get that alone, and both again every eighth frame, which takes half the time.
 - **Frames that change nothing** are one with the frame before, for the time of both. A frame of 0 or 10 ms is never joined: a browser shows one for 100.
 - **Read back.** Go's GIF decoder and the Go project's WebP decoder read each file back whole before it is stored, the WebP a frame at a time, since that decoder knows no animation. After every frame the canvas is compared with the published one: to the pixel for the GIF, and as closely as a still for the WebP. Chrome's own decoders showed the same for 29 GIFs on 2026-12-31.
-- **When.** A GIF whose frames have at most a million pixels in all, each counted as large as the canvas, gets its forms in the publish, after the other images. Every other is left to the pass after the deploy, which takes GIFs last too, so no GIF holds up a deploy or takes an encoder from the photos.
+- **When.** The pass takes GIFs last, as one takes the time of many stills, so none holds up the photos.
 
 23 GIFs of public sites, against Render ([each kind](render-artifacts/static-site-images.md#a-gif)):
 
@@ -349,20 +352,20 @@ Generated GIFs, on one core of an ARM64 workstation:
 | the canvas | 24 bytes a pixel and twice the file in 432 MiB: 18.6 million pixels | 152 MiB resident at 18 million |
 | a frame in the WebP | what is left of the 432 MiB: 96 bytes a pixel for both ways, 42 for lossy alone | past it, the GIF form alone |
 
-**Read on production** on 2027-01-01, pin `6a7307d2dd9f` ([w8-routine/m1005/t006](../.pm/w8-routine/done/m1005/done/t006.md)), with 16 generated GIFs: 12 went to a browser as WebP and one as a smaller GIF, and a broken one and two past a bound went out as published. By Pillow and by Chrome 152's own decoder each form shows the published pictures at the same times and as often. The nine GIFs of up to a million pixels had their forms when the site went live, and the four larger ones, of 1.6 to 10 million, were there 65 s later, with four stills of 14 to 33 million.
+**Read on production** on 2027-01-01, pin `6a7307d2dd9f` ([w8-routine/m1005/t006](../.pm/w8-routine/done/m1005/done/t006.md)), with 16 generated GIFs: 12 went to a browser as WebP and one as a smaller GIF, and a broken one and two past a bound went out as published. By Pillow and by Chrome 152's own decoder each form shows the published pictures at the same times and as often. That pin's publish still made the forms of the nine GIFs of up to a million pixels. Those of the four larger ones, of 1.6 to 10 million, and of four stills of 14 to 33 million came from the pass, and were there 65 s after the site was live.
 
-**All bounds at once** (w8-routine/m1005/t008): under its container's limits, two cores and 1 GiB, the pass after the deploy took 57 to 74 s and at most 601 MiB over 20 files as large as each bound lets in, noise, GIFs and a PNG that claims 268 million pixels among them. In one run of three, and in one of three publishes of them, the kernel refused the process more than the 960 MiB it may map, with 12 million pixels of noise in hand. The pass started it again and every other image got its forms; a publish leaves what it had not done to the pass.
+**All bounds at once** (w8-routine/m1005/t008): under its container's limits, two cores and 1 GiB, the pass took 57 to 74 s and at most 601 MiB over 20 files as large as each bound lets in, noise, GIFs and a PNG that claims 268 million pixels among them. In one run of three the kernel refused the process more than the 960 MiB it may map, with 12 million pixels of noise in hand. The pass started it again and every other image got its forms.
 
 ### Images left (w8-routine/m1003)
 
-A publish stops at its five seconds, so a deploy takes no longer for its images. The ones it did not get to get their forms after the deploy is live, in a Job of their own: seconds later for a few images, minutes later for hundreds.
+A publish leaves every image as it is, and they get their forms after the deploy is live, in a Job of their own: seconds later for a few images, minutes later for hundreds. Until w8-routine/611 that Job made only what the publish had not got to in five seconds.
 
-- **What the publish says.** The process that encodes names each image as it begins it and again once it is done with it, so the step knows how far it got even when it was killed. An image that is corrupt, over a bound or no smaller in any form is done. Every other is left, one too large or too long for a deploy to wait for among them: the manifest lists it a second time, as `/left/<path>`, a name no request asks for, so an older server reads the manifest as before. Listing them never costs the manifest: an image is left out of the list where the manifest, or the late one after it, has no room for it. The step reports how many it listed as its termination message, and the operator reads a number from it and nothing else.
-- **The pass** (`publish.ImagesJob`, `img-<app>-<revision>`) runs three containers in turn: `fetch` reads the listed images from the store into a volume, `images` encodes them into another with the publish's own process and memory limits, and `store` stores the forms. The first and the last hold the store's credential, and the one that decodes has none and runs while neither does. Nobody waits for a pass, so its steps need not run beside each other as the publish's do, which leaves out that pod's FIFOs and locks. `fetch` refuses a path or a size the manifest does not list for a file.
+- **What the publish says.** The manifest lists each PNG, JPEG and GIF of up to 20 MiB a second time, as `/left/<path>`, a name no request asks for, so an older server reads the manifest as before. The publish opens none, so one that is corrupt is listed too, and the pass finds out. Listing them never costs the manifest: an image is left out of the list where the manifest, or the late one after it, has no room for it. The step reports how many it listed as its termination message, and the operator reads a number from it and nothing else.
+- **The pass** (`publish.ImagesJob`, `img-<app>-<revision>`) runs three containers in turn: `fetch` reads the listed images from the store into a volume, `images` encodes them into another under the limits of § Images, and `store` stores the forms. The first and the last hold the store's credential, and the one that decodes has none and runs while neither does. Nobody waits for a pass, so its steps need not run beside each other as the publish's do, which leaves out that pod's FIFOs and locks. `fetch` refuses a path or a size the manifest does not list for a file.
 - **The late manifest.** `store` ends by storing `<prefix>.encoded/late.gz`, in the first manifest's format, which lists the forms it stored. It is written from what was stored and after all of it, so it names no form that is not there, and a pod killed at any step leaves none. A pass that made no form stores an empty one: nothing more will come.
-- **Serving.** Where the first manifest lists the requested image as left, the server asks for the late one: at once, then at most every 30 seconds for all requests of a replica together, then once more an hour after the publish, when no pass can still be running. Then it asks no more. A replica that starts later asks once. A visitor waits at most a second for that answer, and a store that fails counts as one that has none. Once read the late manifest is kept as the first is, and the two share one manifest's budget. Its image forms go out as if the publish had made them, `Vary` and `cf-polished` with them, under the same `ETag`. A revision with no image left costs the server no request.
+- **Serving.** Where the first manifest lists the requested image as left, the server asks for the late one: at once, then again after a quarter of the time since the publish, 3 seconds at least and 30 at most, for all requests of a replica together, then once more an hour after the publish, when no pass can still be running. Then it asks no more. A replica that starts later asks once. So the visitors of a small site find its forms within 3 seconds of their being stored, for some ten requests more a deploy and replica than one every 30 seconds, as it was until w8-routine/611. A visitor waits at most a second for that answer, and a store that fails counts as one that has none. Once read the late manifest is kept as the first is, and the two share one manifest's budget. From then on the forms go out, `Vary` and `cf-polished` with them, under the same `ETag`. A revision with no image left costs the server no request.
 - **Starting it.** The reconcile that sees the publish succeed writes `app.bex.co/static-images-left: <revision> <time>` on the App. Once the status says the revision is live, the operator creates the Job and removes the annotation, so a restart loses nothing and a pass never starts twice, though its Job is removed after an hour. Nothing about a pass reaches the App's phase, its conditions or its deploy.
-- **What it may cost customers.** The pod asks for 0.1 core and 128 MiB, as a publish step does, and uses more only where it is free. It runs under the PriorityClass `bex-background` (-20, `preemptionPolicy: Never`): the scheduler takes its room for any pod that has none, it takes no pod's, and the cluster autoscaler adds no node for it. Losing its room does not count as a failure. At most four passes run at once over all sites, and the next wait.
+- **What it may cost customers.** The pod asks for 0.1 core and 128 MiB, as a publish step does, and uses more only where it is free. It runs under the PriorityClass `bex-background` (-20, `preemptionPolicy: Never`): the scheduler takes its room for any pod that has none, it takes no pod's, and the cluster autoscaler adds no node for it. Losing its room does not count as a failure. At most four passes run at once over all sites, three of them for one workspace, so that a customer whose sites are full of large photos leaves a place for the others. The next wait.
 
 | What | Bound | What it rests on |
 | --- | --- | --- |
@@ -372,8 +375,8 @@ A publish stops at its five seconds, so a deploy takes no longer for its images.
 | time to encode | 15 min on two cores, and never past 22 min from the Job's creation | those took 200 s on two cores of an ARM64 workstation, and 160 of 200 such photos 18 s; production is below |
 | the whole Job | 25 min, its wait for a node included, and one more try | reading 2 GiB took 1 s and storing 1.7 GB 2 s against a store on the same machine, and the last step has at least 3 min |
 | start | within 30 min of the publish | so that a pass ends inside the server's hour |
-| memory | the publish's: 432 MiB of images in hand, 960 MiB mapped, 1 GiB for the container; and 608 MiB for an image taken alone | 20 images at the bounds of § Images took 601 MiB, the 1,738 photos 178 MiB, and those of § A large image at most 675 |
-| at once | four passes, one a site | eight of the tenant pool's 64 cores at most |
+| memory | 432 MiB of images in hand, 960 MiB mapped, 1 GiB for the container; and 608 MiB for an image taken alone | 20 images at the bounds of § Images took 601 MiB, the 1,738 photos 178 MiB, and those of § A large image at most 675 |
+| at once | four passes, three a workspace and one a site | eight of the tenant pool's 64 cores at most |
 
 An image past a bound stays as published, and the pass still ends with a late manifest of what it made.
 
@@ -393,6 +396,7 @@ The pass encodes a photo of 11.8 megapixels alone, because two do not fit the 43
 | A deploy is still building, or fails | the serving revision's pass goes on |
 | A rollback to a revision whose pass had ended | the copy brings the late manifest and its forms, and no pass starts |
 | A rollback to one whose pass was running, stopped or failed | the copy finds no late manifest and reports how many images are left, and the new revision gets a pass of its own |
+| A rollback to one published before w8-routine/611 | the forms its publish had made go out at once, and its late ones as above |
 | The pod is evicted, or gives up its room | the Job starts another, which stores the same thing |
 | The pass fails twice, or its Job cannot be created within 30 min | the site stays live and those images as published, until its next deploy |
 | An image crashes the process | the step starts it again without that image, then over each one that was in hand alone, so the others get their forms. One that crashes it alone is tried once more without its WebP |
@@ -401,7 +405,9 @@ The pass encodes a photo of 11.8 megapixels alone, because two do not fit the 43
 | The operator is older than the static server | nothing is listed as left, and nothing asked for |
 | The static server is older than the operator | it does not know the names, and serves those images as published until it is rolled |
 
-A site published before this has no image listed as left, and gets the pass at its next deploy. A deploy makes every form again: nothing is carried over from the last publication, so a site deployed more often than its pass takes keeps only the forms its publishes make.
+**A cache in front of the static server** ([w4/742](../.pm/w4/742.md)) has to be cleared for a site when its pass ends, as well as when it deploys. Until then it holds the published images.
+
+A site published before this has no image listed as left, and gets the pass at its next deploy. A deploy makes every form again: nothing is carried over from the last publication, so a site deployed more often than its pass takes has its images as published.
 
 ## Trust boundaries
 

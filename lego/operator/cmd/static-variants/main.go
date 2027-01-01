@@ -24,20 +24,11 @@ limitations under the License.
 // file (staticserver.Precompressed) once per deploy, and the upload stores
 // them beside the revision (identity.StaticVariantPrefix).
 //
-// After those files it re-encodes the site's PNG, JPEG and GIF images smaller,
-// as WebP and in their own format (staticserver.Reencoded,
-// staticmanifest.ImageForms, w8-routine/m1002, w8-routine/m1005), in a process
-// of its own (images.go).
-//
 // Beside them it writes the revision's manifest (staticmanifest.Manifest,
 // w37/m1137): every file the upload stores, and every variant this run
 // wrote, with their sizes, so the server answers a path the site has no file
 // for without asking the store. It lists every file even once the budgets
-// stop the variants, and only the variants actually written. An image the pass
-// did not get to in its time, or that is too slow for a deploy to wait for, is
-// listed as left too, for the pass that follows the deploy to make its forms
-// (late.go, this program's other mode,
-// w8-routine/m1003), and -termination-log says how many are. Git metadata,
+// stop the variants, and only the variants actually written. Git metadata,
 // which the server never serves, gets neither. A file whose key under the
 // revision prefix -prefix the store cannot name (identity.StaticKeyFault),
 // which the upload leaves out, gets neither too, and a file gets no variant
@@ -46,9 +37,14 @@ limitations under the License.
 // the manifest's bound, gets no manifest, and is served as a revision
 // published before it.
 //
+// Render also sends a PNG, a JPEG or a GIF re-encoded smaller, and no deploy
+// waits for that (w8-routine/611). So this step opens no image
+// (staticserver.Reencoded): the manifest lists each as left to the pass that
+// follows the deploy, this program's other mode (late.go, w8-routine/m1003),
+// and -termination-log says how many are.
+//
 // Usage: static-variants -site <dir> -out <dir> -staging <dir> -prefix <revision prefix>
-// [-running <file>] [-staged <fifo>] [-max-bytes N] [-max-duration D] [-max-image-duration D]
-// [-termination-log <file>]
+// [-running <file>] [-staged <fifo>] [-max-bytes N] [-max-duration D] [-termination-log <file>]
 //
 // The step runs in a container of its own beside the publish pod's upload,
 // not before it (w37/045): the kubelet takes about a second to start each
@@ -132,10 +128,9 @@ func variants(args []string, stderr io.Writer) int {
 	prefix := flags.String("prefix", "", "the revision's key prefix the upload stores the site under, ending in /")
 	maxBytes := flags.Int64("max-bytes", 512<<20, "variant bytes to write in all")
 	maxDuration := flags.Duration("max-duration", 2*time.Minute, "time to spend encoding")
-	maxImageDuration := flags.Duration("max-image-duration", 5*time.Second, "time of it to spend on images")
 	running := flags.String("running", "", "a file, outside -out, the step holds locked until it ends")
 	staged := flags.String("staged", "", "the FIFO to make and wait on for the staging step beside this one")
-	terminationLog := flags.String("termination-log", "", "where the number of images the run did not get to is written")
+	terminationLog := flags.String("termination-log", "", "where the number of images left is written")
 	if err := flags.Parse(args); err != nil {
 		return 0
 	}
@@ -160,7 +155,7 @@ func variants(args []string, stderr io.Writer) int {
 		}
 	}
 	b := &budget{left: *maxBytes, deadline: time.Now().Add(*maxDuration)}
-	left, err := run(*site, *out, *staging, *prefix, b, *maxImageDuration)
+	left, err := run(*site, *out, *staging, *prefix, b)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "static-variants: stopped: %v\n", err)
 	}
@@ -239,10 +234,9 @@ func (b *budget) remaining() int64 {
 
 // run writes the variants of every file under siteDir that gets them into
 // outDir, and the revision's manifest, for the revision stored under prefix.
-// It returns how many images the manifest lists as left for a pass after the
-// publish, and the error that stopped the variants early, if any.
-func run(siteDir, outDir, stagingDir, prefix string, b *budget,
-	maxImageDuration time.Duration) (left int, stopped error) {
+// It returns how many images the manifest lists as left for the pass after the
+// deploy, and the error that stopped the variants early, if any.
+func run(siteDir, outDir, stagingDir, prefix string, b *budget) (left int, stopped error) {
 	site, err := openSite(siteDir, outDir, stagingDir)
 	if err != nil {
 		return 0, err
@@ -261,20 +255,10 @@ func run(siteDir, outDir, stagingDir, prefix string, b *budget,
 		}
 	}
 	stopped = encodeAll(site, large, identity.StaticVariantPrefix(prefix), outDir, stagingDir, b, &manifest)
-	if len(reencoded) > 0 {
-		all := images{files: inOrder(reencoded),
-			siteDir: siteDir, outDir: outDir, stagingDir: stagingDir, prefix: prefix}
-		deadline := time.Now().Add(maxImageDuration)
-		if deadline.After(b.deadline) {
-			deadline = b.deadline
-		}
-		done, err := all.encode(b, deadline)
-		stopped = errors.Join(stopped, err)
-		all.eachForm(manifest.AddVariant)
-		for _, f := range all.only(done, stageWaiting, stageBegun).files {
-			if manifest.AddImageLeft(f.rel, f.listed.Size()) {
-				left++
-			}
+	// Where the manifest has no room for all, the first are listed.
+	for _, f := range inOrder(reencoded) {
+		if manifest.AddImageLeft(f.rel, f.listed.Size()) {
+			left++
 		}
 	}
 	if !listed {

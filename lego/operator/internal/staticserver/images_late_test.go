@@ -91,17 +91,17 @@ func assertLateForms(t *testing.T, h *Handler, path string) {
 	assertImageAnswer(t, h, http.MethodGet, path, accept("*/*"), smallerImage, "image/png", vary, polished)
 }
 
-// An image the publish did not get to goes out as published, and in its forms
-// within lateManifestEvery of a pass that has made them, on a server that
-// runs on: its Vary and Cf-Polished change with it, and its tag does not.
+// An image goes out as published until the pass after the deploy has made its
+// forms, and in them soon after, on a server that runs on: its Vary and
+// Cf-Polished change with it, and its tag does not.
 func TestAnImageLeftGoesOutInItsLateForms(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, origin := lateHandler(t, leftObjects(t, time.Now(), "a/left.png"))
 		assertPublished(t, h, "/a/left.png")
-		time.Sleep(10 * time.Second)
+		time.Sleep(lateManifestSoonest / 2)
 		storeLate(t, origin, "a/left.png")
 		assertPublished(t, h, "/a/left.png")
-		time.Sleep(lateManifestEvery - 10*time.Second)
+		time.Sleep(lateManifestSoonest / 2)
 		assertLateForms(t, h, "/a/left.png")
 		assertPublished(t, h, "/done.png")
 		time.Sleep(48 * time.Hour)
@@ -113,10 +113,40 @@ func TestAnImageLeftGoesOutInItsLateForms(t *testing.T) {
 	})
 }
 
+// However often visitors come, they meet the forms within three seconds of a
+// short pass's end, and of a longer one within a quarter of the time since the
+// publish, and half a minute.
+func TestLateFormsAreFoundInAPartOfTheTimeTheyTook(t *testing.T) {
+	for _, tc := range []struct{ took, within time.Duration }{
+		{time.Second, 3 * time.Second}, {10 * time.Second, 3 * time.Second}, {time.Minute, 15 * time.Second},
+		{5 * time.Minute, 30 * time.Second}, {50 * time.Minute, 30 * time.Second},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			h, origin := lateHandler(t, leftObjects(t, time.Now(), "left.png"))
+			sent := func() bool {
+				return doWith(h, http.MethodGet, "/left.png", accept(browserAccept)).Header().Get("Content-Type") == webpType
+			}
+			for start := time.Now(); time.Since(start) < tc.took; time.Sleep(100 * time.Millisecond) {
+				if sent() {
+					t.Fatal("a form was sent before there was one")
+				}
+			}
+			storeLate(t, origin, "left.png")
+			stored := time.Now()
+			for !sent() && time.Since(stored) <= tc.within {
+				time.Sleep(100 * time.Millisecond)
+			}
+			if late := time.Since(stored); late > tc.within {
+				t.Errorf("forms stored %v after the publish were not sent %v later, want them within %v", tc.took, late, tc.within)
+			}
+		})
+	}
+}
+
 // What asking costs the store: nothing for a revision with no image left, or
-// for its other images; one request every lateManifestEvery for one that has
-// one, however many requests come; one more at the end of the time a pass may
-// take, and none after it.
+// for its other images; for one that has one a known number of requests in the
+// time a pass may take, however many visitors come; one more at the end of it,
+// and none after that.
 func TestTheLateManifestIsAskedForAtAKnownCost(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, origin := lateHandler(t, leftObjects(t, time.Now(), "left.png"))
@@ -132,9 +162,9 @@ func TestTheLateManifestIsAskedForAtAKnownCost(t *testing.T) {
 			visit("/left.png")
 			time.Sleep(time.Second)
 		}
-		want := int(staticmanifest.LateWindow / lateManifestEvery)
-		if got := storeGets(origin)[testLateKey]; got != want {
-			t.Errorf("asked %d times in the time a pass may take, want %d", got, want)
+		want := storeGets(origin)[testLateKey]
+		if every := int(staticmanifest.LateWindow / lateManifestEvery); want < every || want > every+15 {
+			t.Errorf("asked %d times in the time a pass may take, want %d and a few more", want, every)
 		}
 		for range 1000 {
 			visit("/left.png")
@@ -298,9 +328,9 @@ func TestALateManifestThatCannotBeRead(t *testing.T) {
 	})
 }
 
-// A pass may end with images it did not get to either, and may find a form of
-// one the publish had made: each image goes out in the forms the two manifests
-// list for it, and nothing more is asked once the pass has ended.
+// A pass may end with images it did not get to, and a publish of an earlier
+// bex may have made a form of one: each image goes out in the forms the two
+// manifests list for it, and nothing more is asked once the pass has ended.
 func TestTheTwoManifestsListAnImagesFormsTogether(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		objs := leftObjects(t, time.Now(), "left.png", "never.png")

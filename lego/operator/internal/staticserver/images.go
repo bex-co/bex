@@ -30,8 +30,8 @@ import (
 // of Render's static sites, sends a PNG, a JPEG or a GIF re-encoded smaller: as
 // WebP to a client whose Accept names it, in the image's own format to any
 // other.
-// A publish stores both forms beside the revision (variants.go), so this
-// server encodes nothing: it picks one.
+// The pass after a deploy stores both forms beside the revision (variants.go),
+// so this server encodes nothing: it picks one.
 
 const (
 	// webpType is the media type a client names to be sent WebP.
@@ -40,7 +40,7 @@ const (
 	polishedKey = "Cf-Polished"
 )
 
-// imageForms is which forms of the image being served its publish stored.
+// imageForms is which forms of the image being served the store has.
 type imageForms struct{ webp, smaller bool }
 
 // imageForms is which forms of the file served from servedPath can be sent in
@@ -95,10 +95,10 @@ func (f imageForms) pick(header http.Header) string {
 	return ""
 }
 
-// imageBody is the body of an image sent in form: the one its publish stored,
-// read and leased as a stored coding is, or obj, the published file, when the
-// store cannot give it. A Range addresses either, under the one strong tag of
-// the published file, as on Render.
+// imageBody is the body of an image sent in form: the stored one, read and
+// leased as a stored coding is, or obj, the published file, when the store
+// cannot give it. A Range addresses either, under the one strong tag of the
+// published file, as on Render.
 func (h *Handler) imageBody(r *http.Request, hdr http.Header, site Site, servedPath string, obj Object, form string) (out Object, release func()) {
 	release = func() {}
 	out, ok := h.storedVariant(r.Context(), site, servedPath, form)

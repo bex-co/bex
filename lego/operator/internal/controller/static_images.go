@@ -39,9 +39,9 @@ import (
 
 // The image pass that follows a static site's deploy (w8-routine/m1003,
 // docs/ADR029-static-sites.md § Images left, publish.ImagesJob): it makes the
-// smaller forms of the images the publish did not get to. The deploy is live
-// without it, so nothing here touches the App's phase, its conditions or its
-// deploy, whatever becomes of the pass.
+// smaller forms of the site's images. The deploy is live without it, so nothing
+// here touches the App's phase, its conditions or its deploy, whatever becomes
+// of the pass.
 
 // annotStaticImagesLeft names the revision whose publish left images, and when
 // that publish was seen to succeed: "<revision> <RFC 3339 time>". The reconcile
@@ -59,6 +59,10 @@ const (
 	// maxStaticImagePasses bounds the passes of all sites together, two cores
 	// each at most. A pass past it waits its turn.
 	maxStaticImagePasses = 4
+	// maxWorkspaceImagePasses bounds those of one workspace's sites. Every
+	// image of every site waits for a pass, so one customer's sites full of
+	// large photos leave a place for the others'.
+	maxWorkspaceImagePasses = maxStaticImagePasses - 1
 	// staticImagesRequeue is how soon a pass that waits its turn, or whose Job
 	// could not be created, is tried again.
 	staticImagesRequeue = 30 * time.Second
@@ -99,13 +103,13 @@ func (r *AppReconciler) followWithStaticImages(ctx context.Context, app *appv1al
 	if !published && !wanted {
 		return next
 	}
-	others, stopping, err := r.stopOlderStaticImages(ctx, app, publish.ImagesJobName(app.Name, rev))
+	full, stopping, err := r.stopOlderStaticImages(ctx, app, publish.ImagesJobName(app.Name, rev))
 	var again time.Duration
 	switch {
 	case err != nil || !wanted:
 	case stopping:
 		again = settleRequeue
-	case others >= maxStaticImagePasses:
+	case full:
 		again = staticImagesRequeue
 	default:
 		err = r.startStaticImages(ctx, app, rev)
@@ -121,16 +125,17 @@ func (r *AppReconciler) followWithStaticImages(ctx context.Context, app *appv1al
 }
 
 // stopOlderStaticImages stops every image pass of app but the one of the Job
-// called current. It returns whether one of those has yet to end, and how many
-// passes other Apps have running.
-func (r *AppReconciler) stopOlderStaticImages(ctx context.Context, app *appv1alpha1.App, current string) (others int, stopping bool, err error) {
+// called current. It returns whether one of those has yet to end, and whether
+// other Apps' passes leave app's no place.
+func (r *AppReconciler) stopOlderStaticImages(ctx context.Context, app *appv1alpha1.App, current string) (full, stopping bool, err error) {
 	cl, owned := r.buildPlaneClient(), artifactIdentity(app)
 	passes := []client.ListOption{client.InNamespace(r.buildNamespace(app.Namespace)),
 		client.MatchingLabels{execution.LabelComponent: publish.ImagesComponent}}
 	var jobs batchv1.JobList
 	if err := cl.List(ctx, &jobs, passes...); err != nil {
-		return 0, false, fmt.Errorf("list image passes: %w", err)
+		return false, false, fmt.Errorf("list image passes: %w", err)
 	}
+	var others, siblings int
 	var errs []error
 	for i := range jobs.Items {
 		job := &jobs.Items[i]
@@ -141,6 +146,9 @@ func (r *AppReconciler) stopOlderStaticImages(ctx context.Context, app *appv1alp
 			errs = append(errs, build.StopJob(ctx, cl, job))
 		default:
 			others++
+			if job.Labels[execution.LabelWorkspace] == app.Labels[labelWorkspace] {
+				siblings++
+			}
 		}
 	}
 	// A stopped Job's pod runs on until its containers have ended.
@@ -152,7 +160,7 @@ func (r *AppReconciler) stopOlderStaticImages(ctx context.Context, app *appv1alp
 		pod := &pods.Items[i]
 		stopping = stopping || owned.Owns(pod) && pod.Labels[batchv1.JobNameLabel] != current && !podEnded(pod)
 	}
-	return others, stopping, errors.Join(errs...)
+	return others >= maxStaticImagePasses || siblings >= maxWorkspaceImagePasses, stopping, errors.Join(errs...)
 }
 
 // startStaticImages creates rev's image pass, and then forgets that it was

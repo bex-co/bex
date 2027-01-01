@@ -53,9 +53,6 @@ const (
 	largeMethod = 2
 	// jpegQuality is the one Render's edge names (cf-bgj: imgq:85).
 	jpegQuality = 85
-	// quickPixels is what an animation's frames may have together, each as
-	// large as the canvas, to take well under a second.
-	quickPixels = 1 << 20
 	// maxWebPSide is the longest side a WebP can have.
 	maxWebPSide = 1<<14 - 1
 )
@@ -170,13 +167,6 @@ func (m *Image) decoded() int64 {
 // bytes: what noise of its size holds, or all of it where that is less. One that
 // takes all of it may hold as much as Open's alone.
 func (m *Image) Memory() int64 { return min(m.most(), m.limit) }
-
-// Slow reports whether the image is one to take when no deploy waits for it: it
-// may need all the memory, or its frames have over quickPixels.
-func (m *Image) Slow() bool {
-	a := m.animation
-	return m.tight() || a != nil && int64(len(a.frames))*area(a.size) > quickPixels
-}
 
 // tight reports whether the image would not fit its limit were it noise.
 func (m *Image) tight() bool { return m.most() > m.limit }

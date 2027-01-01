@@ -1,8 +1,7 @@
 # bex-background — the PriorityClass of bex's own work that nobody waits for: a
-# static site's image pass, which makes the smaller forms of the images its
-# publish did not get to once the deploy is live (w8-routine/m1003,
-# docs/ADR029-static-sites.md § Images left). lego/operator/internal/publish
-# BackgroundPriorityClass names it.
+# static site's image pass, which makes the smaller forms of the site's images
+# once its deploy is live (w8-routine/m1003, docs/ADR029-static-sites.md §
+# Images left). lego/operator/internal/publish BackgroundPriorityClass names it.
 #
 # Such a Pod runs on the tenant pool beside customers' services, builds and
 # publishes, and must cost them no room:

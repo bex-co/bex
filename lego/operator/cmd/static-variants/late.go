@@ -26,12 +26,11 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 )
 
-// The images a publish left (w8-routine/m1003, docs/ADR029-static-sites.md §
-// Images left) get their forms after the deploy is live, in a pod of their own
-// (publish.ImagesJob): one step reads them from the store into -site, this one
-// encodes them, and a third stores what is in -out. This one holds no store
-// credential, as the publish's does not, and the images are decoded in the
-// same process under the same memory limits (images.go).
+// A site's images get their forms after its deploy is live (w8-routine/m1003,
+// w8-routine/611, docs/ADR029-static-sites.md § Images left), in a pod of their
+// own (publish.ImagesJob): one step reads them from the store into -site, this
+// one encodes them, and a third stores what is in -out. This one holds no store
+// credential.
 //
 // Usage: static-variants late -site <dir> -out <dir> -staging <dir> -prefix <revision prefix>
 // [-max-bytes N] [-max-duration D] [-until T]
@@ -72,7 +71,7 @@ func late(args []string, stderr io.Writer) int {
 			left = append(left, f)
 		}
 	}
-	all := images{files: inOrder(left), siteDir: *siteDir, outDir: *out, stagingDir: *staging, prefix: *prefix, slow: true}
+	all := images{files: inOrder(left), siteDir: *siteDir, outDir: *out, stagingDir: *staging, prefix: *prefix}
 	deadline := time.Now().Add(*maxDuration)
 	if !until.IsZero() && until.Before(deadline) {
 		deadline = until
@@ -97,7 +96,7 @@ func (i images) encodeThrough(b *budget, deadline time.Time) error {
 			continue
 		}
 		done, err := batch.encode(b, deadline)
-		batch.eachForm(func(_, _ string, size int64) { b.take(size) })
+		batch.charge(b)
 		if err == nil {
 			continue
 		}

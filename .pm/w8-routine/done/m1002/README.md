@@ -69,7 +69,7 @@ The eight images of public sites weigh 3,733,490 bytes on bex and 566,756 on Ren
 
 The gate cleared by itself: production runs pin `1c55e0776e65`, which carries `5f4c021231`. Every line of the definition of done holds there ([t006](done/t006.md)), on every way to publish and to reach a site ([t007](done/t007.md)).
 
-- **On production the images add their whole time to a deploy:** 4.1 s for 19 images of 4.3 MB, where the note this milestone shipped with expected under two. It stays within the five seconds, and ADR029 § Images has the figures. [w8-routine/611](../../611.md) asks whether a deploy should wait for images at all.
+- **On production the images add their whole time to a deploy:** 4.1 s for 19 images of 4.3 MB, where the note this milestone shipped with expected under two. It stays within the five seconds, and ADR029 § Images has the figures. [w8-routine/611](../611.md) asks whether a deploy should wait for images at all.
 - **Seen on the way:** two of this walk's builds failed because Docker Hub refused the platform's own base images: [w8-routine/610](../610.md).
 
 ## Unverified

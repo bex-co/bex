@@ -457,12 +457,6 @@ func TestAGIFPastABoundIsLeftAsPublished(t *testing.T) {
 			}
 		}
 	}
-	// Up to a million pixels in all frames are quick enough for a deploy.
-	for n, slow := range map[int]bool{16: false, 17: true} {
-		if m, err := open(onScreen(256, 256, strings.Repeat(one, n))); err != nil || m.Slow() != slow {
-			t.Errorf("%d frames on 256 x 256 pixels are slow: %t (%v), want %t", n, !slow, err, slow)
-		}
-	}
 	// What needs more memory than is there is refused, or gets the GIF alone.
 	photo := gifOf(t, clip(2, 400, 300))
 	need := (&animation{size: image.Pt(400, 300)}).canvases() + 2*int64(len(photo))

@@ -36,7 +36,7 @@ import (
 	"unicode/utf8"
 )
 
-// The forms of an image a publish stores beside its codings (w8-routine/m1002,
+// The forms of an image stored beside a revision's codings (w8-routine/m1002,
 // ADR029 § Images). Each is there only if it is smaller than what it is sent
 // in place of, so the manifest says which bodies a request can get: the WebP
 // is smaller than the other form and the published file, and the other form,
@@ -46,12 +46,13 @@ const (
 	ImageSmaller = "smaller"
 )
 
-// ImageForms are the forms of an image a publish may store.
+// ImageForms are the forms of an image that may be stored.
 var ImageForms = []string{ImageWebP, ImageSmaller}
 
-// imageLeft names, as a coding does, an image the publish did not get to
-// (w8-routine/m1003): the revision's late manifest (identity.StaticLateManifestKey)
-// lists its forms, once there is one. Nothing is stored under it.
+// imageLeft names, as a coding does, an image left to the pass after the deploy
+// (w8-routine/m1003), which is every one a publish lists since w8-routine/611:
+// the revision's late manifest (identity.StaticLateManifestKey) lists its forms,
+// once there is one. Nothing is stored under it.
 const imageLeft = "left"
 
 // MaxBytes bounds what a manifest costs the server to hold: its decompressed
@@ -129,9 +130,9 @@ func (m *Manifest) AddVariant(coding, sitePath string, size int64) {
 	m.add(Name(coding, sitePath), size)
 }
 
-// AddImageLeft lists the image at sitePath, size bytes published, as one the
-// publish did not get to, and reports whether it did. An image there is no room
-// for stays unlisted, and the manifest stays whole: the server holds a
+// AddImageLeft lists the image at sitePath, size bytes published, as one left
+// to the pass after the deploy, and reports whether it did. An image there is
+// no room for stays unlisted, and the manifest stays whole: the server holds a
 // revision's two manifests within MaxBytes together, so there has to be room
 // for the image's forms in the late one too, about 30,000 images in all.
 func (m *Manifest) AddImageLeft(sitePath string, size int64) bool {
