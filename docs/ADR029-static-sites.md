@@ -349,6 +349,8 @@ Generated GIFs, on one core of an ARM64 workstation:
 | the canvas | 24 bytes a pixel and twice the file in 432 MiB: 18.6 million pixels | 152 MiB resident at 18 million |
 | a frame in the WebP | what is left of the 432 MiB: 96 bytes a pixel for both ways, 42 for lossy alone | past it, the GIF form alone |
 
+**Read on production** on 2027-01-01, pin `6a7307d2dd9f` ([w8-routine/m1005/t006](../.pm/w8-routine/done/m1005/done/t006.md)), with 16 generated GIFs: 12 went to a browser as WebP and one as a smaller GIF, and a broken one and two past a bound went out as published. By Pillow and by Chrome 152's own decoder each form shows the published pictures at the same times and as often. The nine GIFs of up to a million pixels had their forms when the site went live, and the four larger ones, of 1.6 to 10 million, were there 65 s later, with four stills of 14 to 33 million.
+
 **All bounds at once** (w8-routine/m1005/t008): under its container's limits, two cores and 1 GiB, the pass after the deploy took 57 to 74 s and at most 601 MiB over 20 files as large as each bound lets in, noise, GIFs and a PNG that claims 268 million pixels among them. In one run of three, and in one of three publishes of them, the kernel refused the process more than the 960 MiB it may map, with 12 million pixels of noise in hand. The pass started it again and every other image got its forms; a publish leaves what it had not done to the pass.
 
 ### Images left (w8-routine/m1003)

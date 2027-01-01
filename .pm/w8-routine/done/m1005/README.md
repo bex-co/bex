@@ -1,6 +1,6 @@
 # w8-routine · m1005 — A static site's GIFs go out smaller, and the images nobody has read on Render go out as Render sends them
 
-**Worker:** worker8 **Goal:** every kind of image a static site publishes weighs on bex what it weighs on Render, or the ledger says why not. **Status:** blocked (all but the production walk, t006, and the closeout done in `a740d78b3d`; pin must carry `a740d78b3d`)
+**Worker:** worker8 **Goal:** every kind of image a static site publishes weighs on bex what it weighs on Render, or the ledger says why not. **Status:** done 2027-01-01 (walked on production pin `6a7307d2dd9f`)
 
 ## Tasks (in order)
 
@@ -11,10 +11,10 @@
 | [t003](done/t003.md) | A GIF gets a smaller GIF and a WebP, each frame checked, within bounds that count every frame — **DONE** | 2h | t002 |
 | [t004](done/t004.md) | The other kinds Render re-encodes get their smaller forms — **DONE** | 1h30m | t001 |
 | [t005](done/t005.md) | A publish, the pass after it and the static server take a GIF — **DONE** | 45m | t003 |
-| [t006](t006.md) | Render parity, with a production walk | 45m | t004, t005 |
+| [t006](done/t006.md) | Render parity, with a production walk — **DONE** | 45m | t004, t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, about 8h30m**.
 
@@ -46,6 +46,13 @@ Total: **9 tasks, about 8h30m**.
 - **One GIF can take the pass's time from the rest.** The pass takes the largest files first, two at a time, and what is in hand when it is stopped is lost. The clip and the recording went in at 7 and 19 million pixels a second, and production took 1.8 times as long as this workstation ([w8-routine/m1002/t006](../../done/m1002/done/t006.md)).
 - **What Cloudflare documents** ([configure Polish](https://developers.cloudflare.com/images/polish/configure-polish/), [troubleshooting](https://developers.cloudflare.com/images/polish/troubleshooting-polish/), read 2026-12-31): it compresses "JPEG, PNG, and eligible GIF images", converts a GIF to WebP and never to AVIF, leaves a published WebP alone, and asks for an image under 20 MB and under 4,000 pixels in any dimension. A phone's photo of 4,032 × 3,024 is past that, and bex re-encodes one today. It also says that "sometimes animations with little motion are more efficient as GIF than animated WebP" ([when WebP is skipped](https://developers.cloudflare.com/images/polish/no-webp/)).
 
+## Unblocked and walked (2027-01-01)
+
+The gate cleared by itself: production runs pin `6a7307d2dd9f`, which carries `a740d78b3d` (`git merge-base --is-ancestor`). The definition of done holds there ([t006](done/t006.md)), read on one Free site of 30 generated images, with one build.
+
+- **Every GIF plays as published,** by Pillow and by Chrome's own decoder, and every kind of [t004](done/t004.md) came re-encoded.
+- **Left to owners:** the kinds nobody has read on Render ([w8-routine/615](../../blocked/615.md)), the color profile ([w8-routine/617](../../blocked/617.md)) and the most detailed large photos ([w8-routine/619](../../blocked/619.md)).
+
 ## Source + Goal linkage
 
 - **Source:** points 1 to 3 of [w8-routine/609](../../done/609.md), promoted on 2026-12-31 by `/loopx w8-routine`. The note came from [w8-routine/m1002](../../done/m1002/README.md).
@@ -54,4 +61,4 @@ Total: **9 tasks, about 8h30m**.
 - **Why now:** the publish step, the pass after a deploy and the serving rules are on `main` for PNG and JPEG, so a new kind needs only its own reader, writer and bounds.
 - **Severity:** minor. Every image shows.
 - **Render parity is included:** a tenant's site is what visitors see. REST, GraphQL, MCP, the CLI and the dashboard do not change.
-- **Not in this milestone:** points 4 and 5 of the note, which are the user's to sign off ([w8-routine/614](../614.md)) and hold nothing here, and how long a deploy may wait for images ([w8-routine/611](../../611.md)).
+- **Not in this milestone:** points 4 and 5 of the note, which are the user's to sign off ([w8-routine/614](../../blocked/614.md)) and hold nothing here, and how long a deploy may wait for images ([w8-routine/611](../../611.md)).
