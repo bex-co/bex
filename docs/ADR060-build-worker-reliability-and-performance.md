@@ -600,6 +600,17 @@ A cached build also downloaded 1.0 to 1.1 GB, 7 to 8 s, most of it the platform'
 
 The cached rows measure this amendment and the next one together. Node's slowest build had 0.8 s to spare. None of the nine ran on a `bex-tenant-burst` node. On 2026-12-31, 12 builds on held toolchains did, and their buildkit phase reached the command in 2.4 to 4.3 s, as on `bex-tenant-lg`. [w33/m984](../.pm/w33/done/m984/README.md) has each build.
 
+**The runtimes added on 2027-01-01 meet it too (the same day, pin `88f25c15bf4a`).** Two deploys each of four of Render's public example repositories in `bex-canary`, one build at a time, all on `bex-tenant-lg`'s node. All eight were on a held toolchain: nothing pulled or unpacked, and no layer cache stored. In seconds:
+
+| Build | first | second, same commit | of them in the buildkit phase | before | budget |
+| --- | --- | --- | --- | --- | --- |
+| Go (`go-web-server`) | 6.5 | 9.7 | 2.0, 3.5 | 26 to 54 | 20 |
+| Ruby 3.3 (`sidekiq`) | 6.5 | 8.3 | 2.0, 2.8 | not measured | 20 |
+| Node 20 (`express-hello-world`) | 6.5 | 8.5 | 2.0, 3.0 | 46, then 26 | 20 |
+| Python 3.13 with uv (`fastapi-uv`) | 6.7 | 8.5 | 2.1, 3.1 | not measured | 20 |
+
+A second deploy takes 2 to 3 s more because it fetches the service's own cache first, 2 to 22 MB here. These repositories are small. Node's rows above build from the whole bex checkout, 345 MB, so the two tables do not compare runtimes. [w33/049](../.pm/w33/done/049.md) has each build.
+
 #### D3 amendment (w33/m1200) — a build the ready copy serves keeps no layer cache
 
 A cached native build fetched its App's whole layer cache before BuildKit started: 1.0 to 1.1 GB, 7 to 8 s on production between the checkout and the build command. By digest, 967 MB of the 1,127 MB a Node build stores are layers the ready copy holds unpacked on the build's own node. The rest is the service's source, 158 MB, which no later build uses: its archive carries the checkout's times, so `ADD source.tar .` misses on every checkout, and every release runs its build command ([w32/046](#d3-amendment-w32046--every-release-runs-a-native-build-command)). For a build that starts from the copy, the layer cache served the toolchain's steps and nothing else, and the copy serves those.
