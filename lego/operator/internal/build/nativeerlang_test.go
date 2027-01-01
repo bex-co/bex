@@ -189,6 +189,16 @@ func TestExactErlangBuildsOnTheRequestedOTP(t *testing.T) {
 	}
 }
 
+// unlistedMajor is a registry that fails to list a whole Erlang/OTP major.
+type unlistedMajor struct{ *fakeExact }
+
+func (f unlistedMajor) ListTags(ctx context.Context, repo, prefix string) ([]string, error) {
+	if strings.Count(prefix, ".") == 1 {
+		return nil, errors.New("registry answered 500")
+	}
+	return f.fakeExact.ListTags(ctx, repo, prefix)
+}
+
 // w8/197: an OTP release or an Elixir no image carries fails the build by name,
 // and a registry failure fails it too, rather than building on another one.
 func TestExactErlangUnavailableFailsByName(t *testing.T) {
@@ -197,10 +207,14 @@ func TestExactErlangUnavailableFailsByName(t *testing.T) {
 		erlangTags []string
 		want       string
 	}{
-		"no such OTP": {map[string]string{"ELIXIR_VERSION": "1.19.5", "ERLANG_VERSION": "28.9"}, []string{"28.3.3.0"},
-			"ERLANG_VERSION=28.9 is not available: no published image carries Erlang/OTP 28.9; set ERLANG_VERSION to another OTP 28 release (or 28 for the line's own)"},
-		"no official erlang image": {map[string]string{"ELIXIR_VERSION": "1.20.5", "ERLANG_VERSION": "28.4.3"}, []string{"28.4.2.0"},
-			"ERLANG_VERSION=28.4.3 is not available: no published image carries Erlang/OTP 28.4.3; set ERLANG_VERSION to another OTP 28 release"},
+		"no such OTP": {map[string]string{"ELIXIR_VERSION": "1.19.5", "ERLANG_VERSION": "28.9"}, []string{"28.3.3.0", "28.5.0.9", "28.5.0.11", "29.0.0.0"},
+			"ERLANG_VERSION=28.9 is not available: no published image carries Erlang/OTP 28.9; set ERLANG_VERSION to 28.5.0.11, the newest OTP 28 release available (or 28 for the line's own)"},
+		// w8-routine/633: the refusal names the release to take in its place. For
+		// the last patch of a minor that is another minor's first.
+		"no official erlang image": {map[string]string{"ELIXIR_VERSION": "1.20.5", "ERLANG_VERSION": "28.4.3"}, []string{"28.4.2.0", "28.5.0.0-slim", "28.5.0.11", "28.5.0.0", "28.10.0.0"},
+			"ERLANG_VERSION=28.4.3 is not available: no published image carries Erlang/OTP 28.4.3; set ERLANG_VERSION to 28.5, the next release available"},
+		"no official erlang image, a later patch has one": {map[string]string{"ELIXIR_VERSION": "1.18.4", "ERLANG_VERSION": "27.3.4.4"}, []string{"27.3.4.10", "27.3.4.6", "27.3.4.3"},
+			"no published image carries Erlang/OTP 27.3.4.4; set ERLANG_VERSION to 27.3.4.6, the next release available"},
 		"no such Elixir on that OTP": {map[string]string{"ELIXIR_VERSION": "1.19.99", "ERLANG_VERSION": "28.3"}, []string{"28.3.3.0"},
 			"ELIXIR_VERSION=1.19.99, ERLANG_VERSION=28.3 is not available: no published image carries Elixir 1.19.99 on Erlang/OTP 28; set ELIXIR_VERSION to a published Elixir release, or ERLANG_VERSION to another compatible release"},
 		// w8/373: an Elixir no line carries never builds on another Elixir.
@@ -233,6 +247,16 @@ func TestExactErlangUnavailableFailsByName(t *testing.T) {
 			}
 		})
 	}
+
+	// What to take instead is a hint: the refusal does not wait on it.
+	t.Run("no list of the other releases", func(t *testing.T) {
+		_, err := pinErlangVersion(t.Context(), unlistedMajor{erlangFake("28.5.0.0")}, NativeChoice{Exact: "1.20.5", erlang: "28.4.3", unreviewed: true})
+		var unsupported *UnsupportedVersionError
+		want := "ERLANG_VERSION=28.4.3 is not available: no published image carries Erlang/OTP 28.4.3; set ERLANG_VERSION to another OTP 28 release"
+		if !errors.As(err, &unsupported) || err.Error() != want {
+			t.Fatalf("err = %v, want the refusal %q", err, want)
+		}
+	})
 
 	t.Run("registry failure", func(t *testing.T) {
 		o := nativeOptions()

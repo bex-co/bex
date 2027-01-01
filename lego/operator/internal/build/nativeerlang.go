@@ -70,8 +70,8 @@ func pinErlangVersion(ctx context.Context, exact ExactImageResolver, choice Nati
 			hint = fmt.Sprintf(" (or %d for the line's own)", major)
 		}
 		return NativeChoice{}, &UnsupportedVersionError{Msg: fmt.Sprintf(
-			"ERLANG_VERSION=%[1]s is not available: no published image carries Erlang/OTP %[1]s; set ERLANG_VERSION to another OTP %[2]d release%[3]s",
-			request, major, hint)}
+			"ERLANG_VERSION=%[1]s is not available: no published image carries Erlang/OTP %[1]s; set ERLANG_VERSION to %[2]s%[3]s",
+			request, insteadOfErlang(ctx, exact, request), hint)}
 	}
 	elixirImage, err := hexpmElixir(ctx, exact, elixir, major)
 	if err != nil {
@@ -103,15 +103,15 @@ func officialErlang(ctx context.Context, exact ExactImageResolver, request strin
 		release = newestShippedErlang(request)
 	}
 	if release == "" {
-		tags, err := exact.ListTags(ctx, erlangRepo, otpName(request)+".")
+		releases, err := erlangReleases(ctx, exact, otpName(request)+".")
 		if err != nil {
 			return "", "", err
 		}
-		tags = slices.DeleteFunc(tags, func(tag string) bool { return !otpFourPart.MatchString(tag) || !otpMatches(tag, request) })
-		if len(tags) == 0 {
+		releases = slices.DeleteFunc(releases, func(release string) bool { return !otpMatches(release, request) })
+		if len(releases) == 0 {
 			return "", "", nil
 		}
-		release = slices.MaxFunc(tags, compareOTP)
+		release = releases[len(releases)-1]
 	}
 	tag := otpTag(release)
 	digest, found, err := exact.ResolveTag(ctx, erlangRepo, tag)
@@ -119,6 +119,36 @@ func officialErlang(ctx context.Context, exact ExactImageResolver, request strin
 		return "", "", err
 	}
 	return erlangRepo + ":" + tag + "@" + digest, otpName(release), nil
+}
+
+// erlangReleases is the Erlang/OTP releases with an official image whose
+// four-part tags begin with prefix, oldest first.
+func erlangReleases(ctx context.Context, exact ExactImageResolver, prefix string) ([]string, error) {
+	tags, err := exact.ListTags(ctx, erlangRepo, prefix)
+	if err != nil {
+		return nil, err
+	}
+	releases := slices.DeleteFunc(tags, func(tag string) bool { return !otpFourPart.MatchString(tag) })
+	slices.SortFunc(releases, compareOTP)
+	return releases, nil
+}
+
+// insteadOfErlang is what a refusal says to set in place of a release that has
+// no official image, as 32 of the 166 from Render's minimum to 29.2.1 have none
+// (w8-routine/633): the next release of the major that has one, which for the
+// last of a minor (28.4.3) is another minor's, or the newest when none follows.
+// The refusal stands without it, so a listing that fails only leaves it unnamed.
+func insteadOfErlang(ctx context.Context, exact ExactImageResolver, request string) string {
+	major := otpParts(request)[0]
+	releases, err := erlangReleases(ctx, exact, strconv.Itoa(major)+".")
+	if err != nil || len(releases) == 0 {
+		return fmt.Sprintf("another OTP %d release", major)
+	}
+	next := slices.IndexFunc(releases, func(release string) bool { return compareOTP(release, request) > 0 })
+	if next < 0 {
+		return fmt.Sprintf("%s, the newest OTP %d release available", otpName(releases[len(releases)-1]), major)
+	}
+	return otpName(releases[next]) + ", the next release available"
 }
 
 // hexpmElixir is an image of hexpm's with Elixir's build for an Erlang/OTP
