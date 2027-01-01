@@ -59,6 +59,12 @@ hydra:
         # stays off so a confidential client is held to the consent route's rule
         # alone.
         enforced_for_public_clients: true
+    serve:
+      cookies:
+        # Hydra's cookies, like Kratos's (kratos.values.yaml), go only with
+        # bex's own pages and with a visit to the address itself. Hydra's own
+        # default depends on the issuer's scheme: Lax for http, None for https.
+        same_site_mode: Lax
     urls:
       self:
         issuer: https://oauth.bex.co # must match the public host (t005/ingress)
