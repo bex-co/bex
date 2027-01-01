@@ -40,7 +40,7 @@ import (
 //
 // When. As the cron job minimum: once no meter can write the month's last hour
 // any more, or earlier when the workspace's balance is settled before it is
-// deleted (SettlePlanFee). What is written is what is owed less what is
+// deleted (PlanFeeSettlement). What is written is what is owed less what is
 // already written, so a second pass, a second replica or a settle whose
 // deletion was refused charges nothing twice.
 
@@ -121,12 +121,19 @@ func (s *Service) chargePlanFees(ctx context.Context, now time.Time) {
 	})
 }
 
+// PlanFeeSettlement is billing's settle of a workspace's plan fee. Like
+// workspaces.AccountTeardown it is not a Service verb: only billing.Settler gets
+// it, from the composition root, and whoever asked for the settle was authorized
+// before it.
+type PlanFeeSettlement struct{ Service *Service }
+
 // SettlePlanFee writes one workspace's plan fee not written yet, for its
 // balance to be settled now: each closed month's, and the current month's so
 // far. The current month's goes in its last closed hour, which the settle's
 // export sends; in a month's first hour there is none, and what is owed then is
 // cents. If the workspace stays, the month's close charges the rest.
-func (s *Service) SettlePlanFee(ctx context.Context, workspaceID string) error {
+func (p PlanFeeSettlement) SettlePlanFee(ctx context.Context, workspaceID string) error {
+	s := p.Service
 	now := s.Now().UTC()
 	if !s.planFeesLive(now) {
 		return nil

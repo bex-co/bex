@@ -222,7 +222,7 @@ func TestPlanFeesNotLive(t *testing.T) {
 			f.st.PlanFeeStart = start
 			id := f.workspace("pro", store.PlanPro, feeMonth.AddDate(0, -2, 0))
 			f.svc.chargePlanFees(f.ctx, feeClose)
-			if err := f.svc.SettlePlanFee(f.ctx, id); err != nil {
+			if err := (PlanFeeSettlement{f.svc}).SettlePlanFee(f.ctx, id); err != nil {
 				t.Fatal(err)
 			}
 			f.want()
@@ -369,7 +369,7 @@ func TestSettlePlanFeeThenClose(t *testing.T) {
 	}
 	// February's close has not run, so it is settled too: idle, so waived.
 	for range 2 {
-		if err := f.svc.SettlePlanFee(f.ctx, id); err != nil {
+		if err := (PlanFeeSettlement{f.svc}).SettlePlanFee(f.ctx, id); err != nil {
 			t.Fatal(err)
 		}
 	}

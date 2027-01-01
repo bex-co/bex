@@ -127,7 +127,7 @@ type Settler struct {
 }
 
 // PlanFeeSettler writes a workspace's plan fee not written yet as usage rows;
-// *usage.Service satisfies it.
+// usage.PlanFeeSettlement satisfies it.
 type PlanFeeSettler interface {
 	SettlePlanFee(ctx context.Context, workspaceID string) error
 }

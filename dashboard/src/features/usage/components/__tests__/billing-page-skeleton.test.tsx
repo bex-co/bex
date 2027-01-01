@@ -125,7 +125,7 @@ function ReadyBilling({ domains }: { domains: CustomDomainsUsage }) {
   return (
     <>
       <section id="plan">
-        <PlanCard />
+        <PlanCard fee={null} />
       </section>
       <section id="payment-method">
         <PaymentMethodCardView

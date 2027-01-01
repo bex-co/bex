@@ -41,6 +41,7 @@ var toolLikeValues = map[string]bool{
 	"deploy_only":         true, // deployMode
 	"deploy_started":      true, // eventTypes
 	"invite_only":         true, // privacy
+	"plan_fee_microusd":   true, // a usage line
 	"sandbox_credentials": true, // an API key permission
 	"sandbox_lost":        true, // retentionCause
 }
