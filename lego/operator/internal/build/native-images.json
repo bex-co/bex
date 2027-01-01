@@ -86,6 +86,35 @@
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.11-bookworm@sha256:1a6742b6879cbe3b07ce13b1dd274581f628de2ab1a3120fe86be75cedc7a0d5"
   },
   {
+    "image": "elixir:1.19.4@sha256:d3c050c253b4bd06f30e5eec22b29d368e22766a1937ea622f9c0fd15538c18d",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.19.4-d3c050c253b4@sha256:d3c050c253b4bd06f30e5eec22b29d368e22766a1937ea622f9c0fd15538c18d",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=28.3.1",
+      "REBAR3_VERSION=3.26.0",
+      "REBAR_VERSION=2.6.4",
+      "ELIXIR_VERSION=v1.19.4",
+      "LANG=C.UTF-8"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1768176000'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=28.3.1 REBAR3_VERSION=3.26.0",
+      "LABEL org.opencontainers.image.version=28.3.1",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"faf7293df4aaf13ae297508597d3f758353b952dcc99dd88483993cd0548ea12\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"a151dc4a07805490e9f217a099e597ac9774814875f55da2c66545c333fdff64\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit",
+      "ENV ELIXIR_VERSION=v1.19.4 LANG=C.UTF-8",
+      "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"a2df9d5411fc53d97ec17c069765c8fb781f8dc36c4e06ec1cd4b189340d364b\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
+      "CMD [\"iex\"]"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.3.1-bookworm@sha256:efa82a41cb83eb314c9af2a0440f38d752adcb95b215530140134f85ad8ce000"
+  },
+  {
     "image": "elixir:1.19.5@sha256:d170fadffd75b36146ff40b6e8d5cc881c59d136ae5a2c34a1b394ec33b6cffa",
     "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.19.5-d170fadffd75@sha256:d170fadffd75b36146ff40b6e8d5cc881c59d136ae5a2c34a1b394ec33b6cffa",
     "env": [
@@ -115,6 +144,35 @@
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.6-bookworm@sha256:5b3ba2e022c9b9b8a1dc238a5d96fc6fbf512f0ed4972edb9a66bf96dfb5e36e"
   },
   {
+    "image": "elixir:1.19.6@sha256:8f40275227054af01252a5a84c725ad2a34e971f8a5343cb132509fc37b61842",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.19.6-8f4027522705@sha256:8f40275227054af01252a5a84c725ad2a34e971f8a5343cb132509fc37b61842",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=28.5.0.8",
+      "REBAR3_VERSION=3.27.0",
+      "REBAR_VERSION=2.6.4",
+      "ELIXIR_VERSION=v1.19.6",
+      "LANG=C.UTF-8"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1793059200'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=28.5.0.8 REBAR3_VERSION=3.27.0",
+      "LABEL org.opencontainers.image.version=28.5.0.8",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"8a696e15bcbe5d57197b1f4c03c92d415f9fd9af70f9222a05911c8a5463cba6\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit",
+      "ENV ELIXIR_VERSION=v1.19.6 LANG=C.UTF-8",
+      "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"9c27c00eb9e88666ce7a3c576c1b2160875a56db10e80a49a24a8568c864d071\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
+      "CMD [\"iex\"]"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.8-bookworm@sha256:59770082127ed1d868db23e941abb5b02b3402a177c841bef0e425b030acdbb1"
+  },
+  {
     "image": "elixir:1.19@sha256:e251147697977aba16f633a32c46f9b34c9f473d583c5ba16ee926b77520f1f5",
     "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.19-e25114769797@sha256:e251147697977aba16f633a32c46f9b34c9f473d583c5ba16ee926b77520f1f5",
     "env": [
@@ -142,6 +200,151 @@
       "CMD [\"iex\"]"
     ],
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.11-bookworm@sha256:1a6742b6879cbe3b07ce13b1dd274581f628de2ab1a3120fe86be75cedc7a0d5"
+  },
+  {
+    "image": "elixir:1.20.0@sha256:a931fadd86d6909589a6165abe8ac3b07fed014ccd40a751f7de868bc6c4f35b",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20.0-a931fadd86d6@sha256:a931fadd86d6909589a6165abe8ac3b07fed014ccd40a751f7de868bc6c4f35b",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=29.0.1",
+      "REBAR3_VERSION=3.27.0",
+      "REBAR_VERSION=2.6.4",
+      "ELIXIR_VERSION=v1.20.0",
+      "LANG=C.UTF-8"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1781049600'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=29.0.1 REBAR3_VERSION=3.27.0",
+      "LABEL org.opencontainers.image.version=29.0.1",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"42299cd4674a898d354ccfcd16651a7940e0125af59ee3733f7bd5f4a0dd50cf\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit",
+      "ENV ELIXIR_VERSION=v1.20.0 LANG=C.UTF-8",
+      "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"70f6cb721f238fa5dd33eb29aa5b19e5ccc3807e41cd5f9b65d5c715b669438c\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
+      "CMD [\"iex\"]"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.1-bookworm@sha256:041b004a48a6efbb29126e17dbc1748fab1bd205b504c13ec909a92c32e6a2e3"
+  },
+  {
+    "image": "elixir:1.20.1@sha256:19ee088049ac64d76779c7789745a3a119e49abd70bbc74b0e3b95ab4a14842b",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20.1-19ee088049ac@sha256:19ee088049ac64d76779c7789745a3a119e49abd70bbc74b0e3b95ab4a14842b",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=29.0.3",
+      "REBAR3_VERSION=3.27.0",
+      "REBAR_VERSION=2.6.4",
+      "ELIXIR_VERSION=v1.20.1",
+      "LANG=C.UTF-8"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1783900800'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=29.0.3 REBAR3_VERSION=3.27.0",
+      "LABEL org.opencontainers.image.version=29.0.3",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"f920c660b16794bcb7270d1cbf680f7747c719650bcd6ac449508a32c2a8972a\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit",
+      "ENV ELIXIR_VERSION=v1.20.1 LANG=C.UTF-8",
+      "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"baed8756da722c1b8d71613655c7223ab952051bc391a965cd79e320a93aaf77\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
+      "CMD [\"iex\"]"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.3-bookworm@sha256:a8c6f3122b49e1dcdeb0d4964a2729c1f1797855aef0a583b3b76027f3ffcc5d"
+  },
+  {
+    "image": "elixir:1.20.2@sha256:c915d900894e1d664cd8ed72fd2c38fce72b612cc1757d57f86a0cc62e62dd79",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20.2-c915d900894e@sha256:c915d900894e1d664cd8ed72fd2c38fce72b612cc1757d57f86a0cc62e62dd79",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=29.0.5",
+      "REBAR3_VERSION=3.27.0",
+      "REBAR_VERSION=2.6.4",
+      "ELIXIR_VERSION=v1.20.2",
+      "LANG=C.UTF-8"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1785715200'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=29.0.5 REBAR3_VERSION=3.27.0",
+      "LABEL org.opencontainers.image.version=29.0.5",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"86f6f40d4638852b0383235b02a70d8450184e441e83a06a108bf8e5bf1b2e04\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit",
+      "ENV ELIXIR_VERSION=v1.20.2 LANG=C.UTF-8",
+      "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"1a25bbf9a9016651fc332eecc02bb9681d0b8e722c2e256e73ddb88fbce6e6b0\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
+      "CMD [\"iex\"]"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.5-bookworm@sha256:bfae68b93538b198555ff940e05df0f19fc2cfda8f2a20a56e6b34073c73c0a7"
+  },
+  {
+    "image": "elixir:1.20.3@sha256:5159e0bdb2c43dbb0fabc9385c20a236e2e1ad88c32d1b6cc6985e3008739be3",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20.3-5159e0bdb2c4@sha256:5159e0bdb2c43dbb0fabc9385c20a236e2e1ad88c32d1b6cc6985e3008739be3",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=29.0.5",
+      "REBAR3_VERSION=3.27.0",
+      "REBAR_VERSION=2.6.4",
+      "ELIXIR_VERSION=v1.20.3",
+      "LANG=C.UTF-8"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1787529600'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=29.0.5 REBAR3_VERSION=3.27.0",
+      "LABEL org.opencontainers.image.version=29.0.5",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"86f6f40d4638852b0383235b02a70d8450184e441e83a06a108bf8e5bf1b2e04\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit",
+      "ENV ELIXIR_VERSION=v1.20.3 LANG=C.UTF-8",
+      "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"ff22a894b130631443db1a193b4e8cb4762f697128566e43da848fd16c3777bd\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
+      "CMD [\"iex\"]"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.5-bookworm@sha256:bfae68b93538b198555ff940e05df0f19fc2cfda8f2a20a56e6b34073c73c0a7"
+  },
+  {
+    "image": "elixir:1.20.4@sha256:c904ce753c35768c76a3be6f16428a83f8237ca0c402355b49bac99d74da2beb",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20.4-c904ce753c35@sha256:c904ce753c35768c76a3be6f16428a83f8237ca0c402355b49bac99d74da2beb",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=29.1.2",
+      "REBAR3_VERSION=3.27.0",
+      "REBAR_VERSION=2.6.4",
+      "ELIXIR_VERSION=v1.20.4",
+      "LANG=C.UTF-8"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1793059200'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=29.1.2 REBAR3_VERSION=3.27.0",
+      "LABEL org.opencontainers.image.version=29.1.2",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"c79966661e35fe4aff8ec003db63682e3b33b10b672220d51bf93c0a9244b049\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit",
+      "ENV ELIXIR_VERSION=v1.20.4 LANG=C.UTF-8",
+      "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"2f87be1702583ecbeee82c0ad4d6353de96463cfa0fa6e7557e05f68d90da869\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
+      "CMD [\"iex\"]"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.1.2-bookworm@sha256:26e118b1425267ec5928bfd160faabc43166c9fb4eb1bfb1678a850b20b7c65b"
   },
   {
     "image": "elixir:1.20@sha256:236299437b11381a951b01fb245507e3cd183e387b06096184aef3ded823b854",
@@ -218,6 +421,150 @@
       "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"a151dc4a07805490e9f217a099e597ac9774814875f55da2c66545c333fdff64\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
     ],
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.3.3-bookworm@sha256:a52e8959759593ac17a4db7527c51576f3a8ded0f2a3b8c9df84956fcd41c8af"
+  },
+  {
+    "image": "erlang:28.4.2.0@sha256:a7864977a31ae25fa54d0365162b0cd473744c10be4849ec53748d2530aa68d2",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:erlang-28.4.2.0-a7864977a31a@sha256:a7864977a31ae25fa54d0365162b0cd473744c10be4849ec53748d2530aa68d2",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=28.4.2",
+      "REBAR3_VERSION=3.26.0",
+      "REBAR_VERSION=2.6.4"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1776729600'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=28.4.2 REBAR3_VERSION=3.26.0",
+      "LABEL org.opencontainers.image.version=28.4.2",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"0c44346dd939f9d264860e5bdf4df8cd35e165b628a838d5d104c3b4cf65b9b0\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"a151dc4a07805490e9f217a099e597ac9774814875f55da2c66545c333fdff64\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.4.2-bookworm@sha256:7abebaee467b24c7a3d02b68aa0e4d99ecb0e1bea778f8f16fa731ad0965f401"
+  },
+  {
+    "image": "erlang:28.5.0.2@sha256:dc7e60b050b1c8f5ac25cef3f15cac0a7bec200b51158634c259e8a371118aae",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:erlang-28.5.0.2-dc7e60b050b1@sha256:dc7e60b050b1c8f5ac25cef3f15cac0a7bec200b51158634c259e8a371118aae",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=28.5.0.2",
+      "REBAR3_VERSION=3.26.0",
+      "REBAR_VERSION=2.6.4"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1782172800'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=28.5.0.2 REBAR3_VERSION=3.26.0",
+      "LABEL org.opencontainers.image.version=28.5.0.2",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"70d000de601c1cf695b551bab5209226555363ad3cb810639810a3fc6c5306eb\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"a151dc4a07805490e9f217a099e597ac9774814875f55da2c66545c333fdff64\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.2-bookworm@sha256:9556d6f7749d750c7c1819747c32726ffd4a3feb65ff273d91cd26646a14c49c"
+  },
+  {
+    "image": "erlang:28.5.0.5@sha256:5fe486804957b12efa1e423d8c2ae0b7edbfa45a1d2b80e45656d6ad26754d43",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:erlang-28.5.0.5-5fe486804957@sha256:5fe486804957b12efa1e423d8c2ae0b7edbfa45a1d2b80e45656d6ad26754d43",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=28.5.0.5",
+      "REBAR3_VERSION=3.27.0",
+      "REBAR_VERSION=2.6.4"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1787529600'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=28.5.0.5 REBAR3_VERSION=3.27.0",
+      "LABEL org.opencontainers.image.version=28.5.0.5",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"5231ba18f31f8041c2d6514cc8842e46954d3b39a53f1617f03f2abe6fea59c7\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.5-bookworm@sha256:2c92d97f8e07bc56d16b72ad3c9d1eb391d9e7bce9922be25f93275e91c84080"
+  },
+  {
+    "image": "erlang:29.0.2.0@sha256:2cf1f5e44b567cb88fe904d23f159dd2edee4420530d0074f00c73c3691140ac",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:erlang-29.0.2.0-2cf1f5e44b56@sha256:2cf1f5e44b567cb88fe904d23f159dd2edee4420530d0074f00c73c3691140ac",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=29.0.2",
+      "REBAR3_VERSION=3.27.0",
+      "REBAR_VERSION=2.6.4"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1782172800'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=29.0.2 REBAR3_VERSION=3.27.0",
+      "LABEL org.opencontainers.image.version=29.0.2",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"b9a7714fdd282c4a7113651b1e2728a58799e60ffe20e545f5cc94c621527b15\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.2-bookworm@sha256:88bb1365c5c7dcb522c72cff0afa02518a01ed38f73c70200d0151c359a51558"
+  },
+  {
+    "image": "erlang:29.0.6.0@sha256:7163f61868f00bd5523f122708abbeba3b495bcb7fb53611dcb5ad5ee7e7e743",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:erlang-29.0.6.0-7163f61868f0@sha256:7163f61868f00bd5523f122708abbeba3b495bcb7fb53611dcb5ad5ee7e7e743",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=29.0.6",
+      "REBAR3_VERSION=3.27.0",
+      "REBAR_VERSION=2.6.4"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1787529600'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=29.0.6 REBAR3_VERSION=3.27.0",
+      "LABEL org.opencontainers.image.version=29.0.6",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"36c89ffdac9d7531c19be0cee34355b167ea95188625d32bee61ebf49ac82afa\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.6-bookworm@sha256:39f515978732ba5e99ead7e4423424d05eb9d525f43ea62f230de74983170d23"
+  },
+  {
+    "image": "erlang:29.1.3.0@sha256:f495329a673a3d1a29b34f086afc71eb0188d32d0b4603af735a734206039616",
+    "copy": "ghcr.io/bex-co/bex-cnb-run:erlang-29.1.3.0-f495329a673a@sha256:f495329a673a3d1a29b34f086afc71eb0188d32d0b4603af735a734206039616",
+    "env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "OTP_VERSION=29.1.3",
+      "REBAR3_VERSION=3.27.0",
+      "REBAR_VERSION=2.6.4"
+    ],
+    "history": [
+      "# debian.sh --arch 'amd64' out/ 'trixie' '@1795392000'",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tcurl \t\tgnupg \t\tnetbase \t\tsq \t\twget \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tgit \t\tmercurial \t\topenssh-client \t\tsubversion \t\t\t\tprocps \t; \tapt-get dist-clean # buildkit",
+      "RUN /bin/sh -c set -ex; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tautoconf \t\tautomake \t\tbzip2 \t\tdefault-libmysqlclient-dev \t\tdpkg-dev \t\tfile \t\tg++ \t\tgcc \t\timagemagick \t\tlibbz2-dev \t\tlibc6-dev \t\tlibcrypt-dev \t\tlibcurl4-openssl-dev \t\tlibdb-dev \t\tlibevent-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tlibglib2.0-dev \t\tlibgmp-dev \t\tlibjpeg-dev \t\tlibkrb5-dev \t\tliblzma-dev \t\tlibmagickcore-dev \t\tlibmagickwand-dev \t\tlibmaxminddb-dev \t\tlibncurses5-dev \t\tlibncursesw5-dev \t\tlibpng-dev \t\tlibpq-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tlibtool \t\tlibwebp-dev \t\tlibxml2-dev \t\tlibxslt-dev \t\tlibyaml-dev \t\tmake \t\tpatch \t\tunzip \t\txz-utils \t\tzlib1g-dev \t; \tapt-get dist-clean # buildkit",
+      "ENV OTP_VERSION=29.1.3 REBAR3_VERSION=3.27.0",
+      "LABEL org.opencontainers.image.version=29.1.3",
+      "RUN /bin/sh -c set -xe   && OTP_DOWNLOAD_URL=\"https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz\" \t&& OTP_DOWNLOAD_SHA256=\"44d8ee7f0964537ddb328fe2f6307d3338c3fdd1b2826938d490907771ba70d2\" \t&& runtimeDeps='libodbc2 \t\t\tlibsctp1 \t\t\tlibwxgtk3.2 \t\t\tlibwxgtk-webview3.2-dev  ' \t&& buildDeps='unixodbc-dev \t\t\tlibsctp-dev ' \t&& apt-get update \t&& apt-get install -y --no-install-recommends $runtimeDeps \t&& apt-get install -y --no-install-recommends $buildDeps \t&& curl -fSL -o otp-src.tar.gz \"$OTP_DOWNLOAD_URL\" \t&& echo \"$OTP_DOWNLOAD_SHA256  otp-src.tar.gz\" | sha256sum -c - \t&& export ERL_TOP=\"/usr/src/otp_src_${OTP_VERSION%%@*}\" \t&& mkdir -vp $ERL_TOP \t&& tar -xzf otp-src.tar.gz -C $ERL_TOP --strip-components=1 \t&& rm otp-src.tar.gz \t&& ( cd $ERL_TOP \t  && ./otp_build autoconf \t  && gnuArch=\"$(dpkg-architecture --query DEB_HOST_GNU_TYPE)\" \t  && ./configure --build=\"$gnuArch\" \t  && make -j$(nproc) \t  && make -j$(nproc) docs DOC_TARGETS=chunks \t  && make install install-docs DOC_TARGETS=chunks ) \t&& find /usr/local -name examples | xargs rm -rf \t&& apt-get purge -y --auto-remove $buildDeps \t&& rm -rf $ERL_TOP /var/lib/apt/lists/* # buildkit",
+      "CMD [\"erl\"]",
+      "ENV REBAR_VERSION=2.6.4",
+      "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
+      "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
+    ],
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.1.3-bookworm@sha256:221d7a9e0cf29a81d5b133b6752c358fb4d118fc6ca184c48d841d877e2ac497"
   },
   {
     "image": "golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e",

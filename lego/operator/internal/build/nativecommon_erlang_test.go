@@ -29,6 +29,10 @@ func commonOTPSyntheticHistory(suite string) []string {
 	return []string{"# debian.sh --arch 'amd64' out/ '" + suite + "' '@1793059200'", `RUN /bin/sh -c set -xe && OTP_DOWNLOAD_URL="https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz" && OTP_DOWNLOAD_SHA256="` + strings.Repeat("a", 64) + `" && curl -fSL -o otp-src.tar.gz "$OTP_DOWNLOAD_URL"`}
 }
 
+// uncompiledOTP is an Erlang/OTP release that bex has not compiled and never
+// will, because the Erlang project has no such release.
+const uncompiledOTP = "29.99.1"
+
 // An Erlang/OTP release bex has not compiled is compiled in the build, from the
 // source its official image was compiled from, and the log says so first
 // (w8-routine/m1007). Nothing else of the selection changes.
@@ -36,7 +40,7 @@ func TestCommonElixirKeepsExactOTPAndFullRuntimeFeatures(t *testing.T) {
 	original := nativeCommonBase
 	t.Cleanup(func() { nativeCommonBase = original })
 	nativeCommonBase = commonFixtureImage
-	for _, tc := range []struct{ line, elixir, otp string }{{"1.19", "1.19.4", "28.3.1"}, {"1.20", "1.20.0", "29.0.1"}} {
+	for _, tc := range []struct{ line, elixir, otp string }{{"1.19", "1.19.99", "28.99"}, {"1.20", "1.20.99", uncompiledOTP}} {
 		t.Run(tc.elixir+"/"+tc.otp, func(t *testing.T) {
 			env := map[string]string{"ELIXIR_VERSION": tc.line}
 			reviewed, err := ResolveNativeVersion(nativeElixirRuntime, env, files(nil))
@@ -88,45 +92,70 @@ func assertElixirAssemblyOrder(t *testing.T, recipe, primary string) {
 	}
 }
 
-// No service on a reviewed Elixir line, on the pair of Render's version page or
-// on one of the exact releases bex has prepared compiles Erlang in its build
-// (w8-routine/m1007, w8-routine/626): what an official image cannot give the
-// common base, bex has compiled. A line that moves to another Erlang/OTP release
-// has to bring its own.
+// preparedElixirs are the exact Elixir releases whose own official image is on
+// Debian 13 and that no line is on any more, with the Erlang/OTP of that image:
+// every one Docker Hub has (w8-routine/626, w8-routine/628).
+var preparedElixirs = map[string]string{
+	"1.18.4": "28.5.0.8",
+	"1.19.4": "28.3.1", "1.19.5": "28.5.0.6", "1.19.6": "28.5.0.8",
+	"1.20.0": "29.0.1", "1.20.1": "29.0.3", "1.20.2": "29.0.5", "1.20.3": "29.0.5", "1.20.4": "29.1.2",
+}
+
+// preparedErlangs are the releases that an ERLANG_VERSION of a minor selects
+// from 28.3 on, the form of Render's version page: the newest release that hexpm
+// has built the service's Elixir on. These are all there are over every exact
+// Elixir release, with one Elixir for each (read on Docker Hub 2027-01-01,
+// w8-routine/628).
+var preparedErlangs = []struct{ elixir, minor, otp string }{
+	{"1.19.5", "28.3", "28.3.3"}, {"1.19.5", "28.4", "28.4.2"}, {"1.18.4", "28.5", "28.5.0.2"}, {"1.19.5", "28.5", "28.5.0.5"},
+	{"1.20.4", "28.5", "28.5.0.8"}, {"1.20.5", "28.5", "28.5.0.11"}, {"1.20.1", "29.0", "29.0.2"}, {"1.20.3", "29.0", "29.0.5"},
+	{"1.20.5", "29.0", "29.0.6"}, {"1.20.4", "29.1", "29.1.2"}, {"1.20.5", "29.1", "29.1.3"}, {"1.20.5", "29.2", "29.2.1"},
+}
+
+// No service on a reviewed Elixir line, on an exact Elixir release or on a minor
+// of Erlang/OTP compiles Erlang in its build (w8-routine/m1007, w8-routine/626,
+// w8-routine/628): what an official image cannot give the common base, bex has
+// compiled. A line that moves to another Erlang/OTP release has to bring its own.
 func TestReviewedElixirNeverCompilesErlang(t *testing.T) {
-	pair := map[string]string{"ELIXIR_VERSION": "1.19.5", "ERLANG_VERSION": "28.3"}
-	requests := map[string]map[string]string{"Render's page": pair}
+	type request struct {
+		env map[string]string
+		otp string // "" for a line, whose image says it
+	}
+	requests := map[string]request{}
 	for _, line := range nativeToolchains[nativeElixirRuntime].lines {
 		env, _ := nativeLineSignal(nativeElixirRuntime, line.line)
-		requests[line.line] = env
+		requests[line.line] = request{env: env}
 	}
-	hexpm := hexpmElixirRepo + ":1.19.5-erlang-28.3.3-debian-trixie-20260824"
-	digests := map[string]string{hexpm: otherDigest}
-	pin := func(ref string) { _, digests[ref], _ = strings.Cut(shippedImageOf(t, ref).Image, "@") }
-	pin("erlang:28.3.3.0")
+	fake := &fakeExact{digests: map[string]string{}, envByImage: map[string]fakeExactMetadata{}}
+	for _, image := range nativeImages().byDigest {
+		fake.envByImage[image.Image] = fakeExactMetadata{image.Env, image.History}
+	}
 	// An exact release runs on its own official image, with the Erlang/OTP of
-	// its day: Render's default and the example of its page, each named alone.
-	for _, version := range []string{"1.18.4", "1.19.5"} {
-		pin("elixir:" + version)
-		requests[version] = map[string]string{"ELIXIR_VERSION": version}
+	// its day.
+	for version, otp := range preparedElixirs {
+		_, fake.digests["elixir:"+version], _ = strings.Cut(shippedImageOf(t, "elixir:"+version).Image, "@")
+		requests[version] = request{map[string]string{"ELIXIR_VERSION": version}, otp}
 	}
-	for name, env := range requests {
+	// A minor of Erlang/OTP runs on the official image of its release.
+	for _, tc := range preparedErlangs {
+		image := "erlang:" + otpTag(tc.otp)
+		fake.digests[image], fake.digests[hexpmElixirRepo+":"+tc.elixir+"-erlang-"+tc.otp+"-debian-trixie-20261218"] = exactDigest, otherDigest
+		fake.envByImage[image+"@"+exactDigest] = fakeExactMetadata{[]string{"OTP_VERSION=" + tc.otp, "PATH=/usr/local/bin:/usr/bin"}, commonOTPSyntheticHistory("trixie")}
+		requests[tc.elixir+" on "+tc.minor] = request{map[string]string{"ELIXIR_VERSION": tc.elixir, "ERLANG_VERSION": tc.minor}, tc.otp}
+	}
+	for name, request := range requests {
 		t.Run(name, func(t *testing.T) {
-			fake := &fakeExact{digests: digests, envByImage: map[string]fakeExactMetadata{}}
-			for _, image := range nativeImages().byDigest {
-				fake.envByImage[image.Image] = fakeExactMetadata{image.Env, image.History}
-			}
-			choices, recipe := resolveExact(t, fake, nativeElixirRuntime, env, nil)
+			choices, recipe := resolveExact(t, fake, nativeElixirRuntime, request.env, nil)
 			if strings.Contains(recipe, "build-otp") || strings.Contains(recipe, "Installing Erlang") {
-				t.Fatalf("the build compiles Erlang/OTP %s: run `gh workflow run native-image-copies.yml -f image=%s`, then "+
-					"`python3 scripts/lib/toolchain-freshness.py native-images`:\n%s", choices[0].commonOTP, choices[0].Image, recipe)
+				ref, _, _ := strings.Cut(choices[0].Image, "@")
+				t.Fatalf("the build compiles Erlang/OTP %s: run `gh workflow run native-image-copies.yml -f image=%s@<its digest>`, pin it in "+
+					"toolchain-freshness.json, then run `python3 scripts/lib/toolchain-freshness.py native-images`:\n%s", choices[0].commonOTP, ref, recipe)
 			}
-			held, _ := shippedImage(choices[0].Image[strings.Index(choices[0].Image, "@")+1:])
-			suite, err := nativeDebianSuite(held.History)
+			suite, err := nativeDebianSuite(fake.envByImage[choices[0].Image].history)
 			must(t, err)
 			primary := choices[0].Image
 			if suite != "bookworm" {
-				primary = held.Erlang
+				primary = shippedErlang(choices[0].commonOTP)
 				if !strings.HasPrefix(primary, "ghcr.io/bex-co/bex-cnb-run:otp-"+choices[0].commonOTP+"-bookworm@") {
 					t.Fatalf("%s is on Debian %s, and its Erlang/OTP %s is %q", choices[0].Image, suite, choices[0].commonOTP, primary)
 				}
@@ -134,6 +163,9 @@ func TestReviewedElixirNeverCompilesErlang(t *testing.T) {
 				if !strings.Contains(recipe, `"`+choices[0].commonOTP+`"=string:trim(`) {
 					t.Errorf("the recipe no longer checks the release it runs on:\n%s", recipe)
 				}
+			}
+			if request.otp != "" && choices[0].commonOTP != request.otp {
+				t.Errorf("runs on Erlang/OTP %s, want %s", choices[0].commonOTP, request.otp)
 			}
 			for _, want := range []string{"COPY --link --from=" + primary + " /usr/lib/os-release /opt/bex-primary-os-release\n",
 				"COPY --link --from=" + primary + " /usr/local/ /usr/local/\n"} {
@@ -159,8 +191,8 @@ func shippedImageOf(t *testing.T, ref string) nativeImage {
 // compiles its own.
 func TestCompiledErlangIsLinuxAMD64Alone(t *testing.T) {
 	t.Cleanup(func() { registry.SetHostingPlatform(registry.DefaultPlatform) })
-	if shippedErlang("28.3.3") == "" || shippedErlang("28.3.2") != "" {
-		t.Fatalf("28.3.3 is %q and 28.3.2 %q", shippedErlang("28.3.3"), shippedErlang("28.3.2"))
+	if shippedErlang("28.3.3") == "" || shippedErlang(uncompiledOTP) != "" {
+		t.Fatalf("28.3.3 is %q and %s %q", shippedErlang("28.3.3"), uncompiledOTP, shippedErlang(uncompiledOTP))
 	}
 	registry.SetHostingPlatform(registry.Platform{OS: "linux", Architecture: "arm64"})
 	if got := shippedErlang("28.3.3"); got != "" {

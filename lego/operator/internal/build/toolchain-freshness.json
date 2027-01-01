@@ -933,6 +933,149 @@
       "files": [
         "lego/operator/internal/build/native-images.json"
       ]
+    },
+    {
+      "id": "native-elixir-1-19-4-official",
+      "kind": "native-base",
+      "upstream": "docker.io/library/elixir:1.19.4",
+      "committed": "elixir:1.19.4@sha256:d3c050c253b4bd06f30e5eec22b29d368e22766a1937ea622f9c0fd15538c18d",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub elixir:1.19.4, the digest the tag has on 2027-01-01, when its line is on a later patch (w8-routine/628): the release named alone, on its image's Erlang/OTP 28.3.1. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-elixir-1-19-6-official",
+      "kind": "native-base",
+      "upstream": "docker.io/library/elixir:1.19.6",
+      "committed": "elixir:1.19.6@sha256:8f40275227054af01252a5a84c725ad2a34e971f8a5343cb132509fc37b61842",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub elixir:1.19.6, the digest the tag has on 2027-01-01, when its line is on a later patch (w8-routine/628): the release named alone, on its image's Erlang/OTP 28.5.0.8. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-elixir-1-20-0-official",
+      "kind": "native-base",
+      "upstream": "docker.io/library/elixir:1.20.0",
+      "committed": "elixir:1.20.0@sha256:a931fadd86d6909589a6165abe8ac3b07fed014ccd40a751f7de868bc6c4f35b",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub elixir:1.20.0, the digest the tag has on 2027-01-01, when its line is on a later patch (w8-routine/628): the release named alone, on its image's Erlang/OTP 29.0.1. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-elixir-1-20-1-official",
+      "kind": "native-base",
+      "upstream": "docker.io/library/elixir:1.20.1",
+      "committed": "elixir:1.20.1@sha256:19ee088049ac64d76779c7789745a3a119e49abd70bbc74b0e3b95ab4a14842b",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub elixir:1.20.1, the digest the tag has on 2027-01-01, when its line is on a later patch (w8-routine/628): the release named alone, on its image's Erlang/OTP 29.0.3. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-elixir-1-20-2-official",
+      "kind": "native-base",
+      "upstream": "docker.io/library/elixir:1.20.2",
+      "committed": "elixir:1.20.2@sha256:c915d900894e1d664cd8ed72fd2c38fce72b612cc1757d57f86a0cc62e62dd79",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub elixir:1.20.2, the digest the tag has on 2027-01-01, when its line is on a later patch (w8-routine/628): the release named alone, on its image's Erlang/OTP 29.0.5. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-elixir-1-20-3-official",
+      "kind": "native-base",
+      "upstream": "docker.io/library/elixir:1.20.3",
+      "committed": "elixir:1.20.3@sha256:5159e0bdb2c43dbb0fabc9385c20a236e2e1ad88c32d1b6cc6985e3008739be3",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub elixir:1.20.3, the digest the tag has on 2027-01-01, when its line is on a later patch (w8-routine/628): the release named alone, on its image's Erlang/OTP 29.0.5. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-elixir-1-20-4-official",
+      "kind": "native-base",
+      "upstream": "docker.io/library/elixir:1.20.4",
+      "committed": "elixir:1.20.4@sha256:c904ce753c35768c76a3be6f16428a83f8237ca0c402355b49bac99d74da2beb",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub elixir:1.20.4, the digest the tag has on 2027-01-01, when its line is on a later patch (w8-routine/628): the release named alone, on its image's Erlang/OTP 29.1.2. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-erlang-28-4-2",
+      "kind": "native-base",
+      "upstream": "docker.io/library/erlang:28.4.2.0",
+      "committed": "erlang:28.4.2.0@sha256:a7864977a31ae25fa54d0365162b0cd473744c10be4849ec53748d2530aa68d2",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub erlang:28.4.2.0, the digest the tag has on 2027-01-01 (w8-routine/628): the release that ERLANG_VERSION=28.4 selects with Elixir 1.19.5, the newest of 28.4 that hexpm has built it on. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-erlang-28-5-0-2",
+      "kind": "native-base",
+      "upstream": "docker.io/library/erlang:28.5.0.2",
+      "committed": "erlang:28.5.0.2@sha256:dc7e60b050b1c8f5ac25cef3f15cac0a7bec200b51158634c259e8a371118aae",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub erlang:28.5.0.2, the digest the tag has on 2027-01-01 (w8-routine/628): the release that ERLANG_VERSION=28.5 selects with Elixir 1.18.4, the newest of 28.5 that hexpm has built it on. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-erlang-28-5-0-5",
+      "kind": "native-base",
+      "upstream": "docker.io/library/erlang:28.5.0.5",
+      "committed": "erlang:28.5.0.5@sha256:5fe486804957b12efa1e423d8c2ae0b7edbfa45a1d2b80e45656d6ad26754d43",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub erlang:28.5.0.5, the digest the tag has on 2027-01-01 (w8-routine/628): the release that ERLANG_VERSION=28.5 selects with Elixir 1.19.5, the newest of 28.5 that hexpm has built it on. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-erlang-29-0-2",
+      "kind": "native-base",
+      "upstream": "docker.io/library/erlang:29.0.2.0",
+      "committed": "erlang:29.0.2.0@sha256:2cf1f5e44b567cb88fe904d23f159dd2edee4420530d0074f00c73c3691140ac",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub erlang:29.0.2.0, the digest the tag has on 2027-01-01 (w8-routine/628): the release that ERLANG_VERSION=29.0 selects with Elixir 1.20.1, the newest of 29.0 that hexpm has built it on. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-erlang-29-0-6",
+      "kind": "native-base",
+      "upstream": "docker.io/library/erlang:29.0.6.0",
+      "committed": "erlang:29.0.6.0@sha256:7163f61868f00bd5523f122708abbeba3b495bcb7fb53611dcb5ad5ee7e7e743",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub erlang:29.0.6.0, the digest the tag has on 2027-01-01 (w8-routine/628): the release that ERLANG_VERSION=29.0 selects with Elixir 1.20.5, the newest of 29.0 that hexpm has built it on. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-erlang-29-1-3",
+      "kind": "native-base",
+      "upstream": "docker.io/library/erlang:29.1.3.0",
+      "committed": "erlang:29.1.3.0@sha256:f495329a673a3d1a29b34f086afc71eb0188d32d0b4603af735a734206039616",
+      "resolved_at": "2027-01-01T14:45:00Z",
+      "source": "Docker Hub erlang:29.1.3.0, the digest the tag has on 2027-01-01 (w8-routine/628): the release that ERLANG_VERSION=29.1 selects with Elixir 1.20.5, the newest of 29.1 that hexpm has built it on. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
     }
   ]
 }

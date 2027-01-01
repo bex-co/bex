@@ -36,10 +36,11 @@ func commonElixirCases() []commonElixirCase {
 	for _, line := range nativeToolchains[nativeElixirRuntime].lines {
 		cases = append(cases, commonElixirCase{name: "elixir-" + line.line, version: line.line, elixir: line.version})
 	}
-	// bex has compiled the Erlang of every line that needs one. 1.20.0's own
-	// image has a release it has not, so the common base's build-otp compiles it.
+	// bex has compiled the Erlang of every line that needs one and of every
+	// minor's newest release. 29.2 is the newest it has not (w8-routine/628), so
+	// the common base's build-otp compiles it. 29.2.0 names it: 29.2 is 29.2.1.
 	return append(cases, commonElixirCase{name: "elixir-exact-otp280", version: "1.18.4", elixir: "1.18.4", otp: "28.0"},
-		commonElixirCase{name: "elixir-compiled-otp", version: "1.20.0", elixir: "1.20.0"})
+		commonElixirCase{name: "elixir-compiled-otp", version: "1.20.5", elixir: "1.20.5", otp: "29.2.0"})
 }
 
 func commonElixirEnvironment(tc commonElixirCase) map[string]string {
@@ -274,15 +275,12 @@ func TestCommonElixirQualificationCanonicalRecipes(t *testing.T) {
 			for _, image := range nativeImages().byDigest {
 				fake.envByImage[image.Image] = fakeExactMetadata{env: image.Env, history: image.History}
 			}
-			if tc.otp != "" {
-				tag := tc.elixir + "-erlang-28.0-debian-bookworm-20260610"
-				fake.digests["erlang:28.0.0.0"], fake.digests[hexpmElixirRepo+":"+tag] = exactDigest, otherDigest
-				fake.envByImage["erlang:28.0.0.0@"+exactDigest] = fakeExactMetadata{env: []string{"OTP_VERSION=28.0", "REBAR_VERSION=2.6.4", "REBAR3_VERSION=3.27.0"}, history: commonOTPSyntheticHistory("bookworm")}
-			}
 			compiles := tc.name == "elixir-compiled-otp"
-			if compiles {
-				fake.digests["elixir:"+tc.elixir] = exactDigest
-				fake.envByImage["elixir:"+tc.elixir+"@"+exactDigest] = fakeExactMetadata{env: []string{"OTP_VERSION=29.0.1", "ELIXIR_VERSION=v" + tc.elixir, "REBAR_VERSION=2.6.4", "REBAR3_VERSION=3.27.0"}, history: commonOTPSyntheticHistory("trixie")}
+			if tc.otp != "" {
+				otp, suite := otpName(tc.otp), map[bool]string{false: "bookworm", true: "trixie"}[compiles]
+				image := "erlang:" + otpTag(tc.otp)
+				fake.digests[image], fake.digests[hexpmElixirRepo+":"+tc.elixir+"-erlang-"+otp+"-debian-"+suite+"-20260610"] = exactDigest, otherDigest
+				fake.envByImage[image+"@"+exactDigest] = fakeExactMetadata{env: []string{"OTP_VERSION=" + otp, "REBAR_VERSION=2.6.4", "REBAR3_VERSION=3.27.0"}, history: commonOTPSyntheticHistory(suite)}
 			}
 			o := nativeOptions()
 			o.Runtime, o.BuildCommand, o.StartCommand = nativeElixirRuntime, "/usr/bin/python3 check.py build", "/usr/bin/python3 check.py runtime"

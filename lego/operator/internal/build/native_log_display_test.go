@@ -827,7 +827,7 @@ func TestNativeBuildLogSaysThatErlangIsBeingCompiled(t *testing.T) {
 	const command = "mix deps.get"
 	fake := &fakeExact{envByImage: map[string]fakeExactMetadata{}}
 	line, _ := nativeToolchains[nativeElixirRuntime].find("1.20")
-	fake.envByImage[line.image] = fakeExactMetadata{[]string{"OTP_VERSION=29.0.1", "ELIXIR_VERSION=v1.20.0"}, commonOTPSyntheticHistory("trixie")}
+	fake.envByImage[line.image] = fakeExactMetadata{[]string{"OTP_VERSION=" + uncompiledOTP, "ELIXIR_VERSION=v1.20.99"}, commonOTPSyntheticHistory("trixie")}
 	_, recipe := resolveExact(t, fake, nativeElixirRuntime, map[string]string{"ELIXIR_VERSION": "1.20"}, nil)
 	_, step, found := strings.Cut(recipe, "\nRUN --mount=type=bind,from="+line.image)
 	step, _, _ = strings.Cut(step, "\n")
@@ -846,7 +846,7 @@ func TestNativeBuildLogSaysThatErlangIsBeingCompiled(t *testing.T) {
 				nativeTranscript(command, ""), 0)
 			want := rest
 			if name == "compiled" {
-				want = "==> Installing Erlang version 29.0.1 from source, which takes about 5 minutes...\n" + rest
+				want = "==> Installing Erlang version " + uncompiledOTP + " from source, which takes about 5 minutes...\n" + rest
 			}
 			if exit != 0 || log != want {
 				t.Errorf("%s: exit %d, log:\n%q\nwant:\n%q", name, exit, log, want)

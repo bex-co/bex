@@ -126,7 +126,7 @@ func TestReviewedLinesResolveWhileDockerHubRefuses(t *testing.T) {
 	}
 	// So do the exact Elixir releases bex has prepared, each on its own image
 	// and that image's Erlang/OTP (w8-routine/626).
-	for version, otp := range map[string]string{"1.18.4": "28.5.0.8", "1.19.5": "28.5.0.6"} {
+	for version, otp := range preparedElixirs {
 		t.Run("elixir "+version, func(t *testing.T) {
 			o := nativeOptions()
 			o.Runtime = nativeElixirRuntime
