@@ -28,7 +28,9 @@ server:
       # Service — without it service_registration alone never peers them and
       # they stay uninitialized forever.
       config: |
-        ui = true
+        # No web UI at /ui/: the ops scripts use the bao CLI through kubectl
+        # port-forward (scripts/gitops-checks/openbao-serves-no-web-ui.sh).
+        ui = false
         listener "tcp" {
           tls_disable = 1
           address = "[::]:8200"

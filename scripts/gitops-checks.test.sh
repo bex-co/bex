@@ -642,6 +642,22 @@ refuses_file $fits TERRAFORM_MAIN $terraform "should record 'no exception'" 's/"
 refuses_file $fits TERRAFORM_MAIN $terraform "at half of lb31's limit, it is 'bex:edge_open_connections > 20000'" 's/"lb11"/"lb31"/'
 refuses_file $fits TERRAFORM_MAIN $terraform "knows no connection limit for the edge's load_balancer_type 'lb12'" 's/"lb11"/"lb12"/'
 
+ui=openbao-serves-no-web-ui
+bao='(select(.kind == "ArgoChartValues" and .metadata.name == "openbao") | .spec.values.server)'
+# A yq edit of production's OpenBao server values, and the ui settings the check then names.
+while IFS='~' read -r edit settings; do
+  refuses $ui "production's values: the config the OpenBao chart takes sets '$settings'" "$bao |= ($edit)" argo-sources
+done <<'CASES'
+.ha.raft.config |= sub("ui = false"; "ui = true")~ui=true
+.ha.raft.config |= sub("ui = false"; "ui = false\nui = true")~ui=false ui=true
+.ha.raft.config |= sub("ui = false"; "# ui = false")~no ui
+.ha.raft.enabled = false~ui=true
+.dev.enabled = "true"~ui=true
+CASES
+refuses $ui "renders no ArgoChartValues openbao" 'select(.kind != "ArgoChartValues" or .metadata.name != "openbao")' argo-sources
+refuses_file $ui OPENBAO_BASE_VALUES deploy/gitops/base/values/openbao.values.yaml \
+  "file: the config the OpenBao chart takes sets 'ui=true'" 's/ui = false/ui = true/'
+
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"
   if GITOPS_RENDERS="$tmp/empty" bash "$check" >/dev/null 2>&1; then fail "$check passes without its render"; fi

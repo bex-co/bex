@@ -199,6 +199,7 @@ independent bash scripts/gitops-checks/client-side-applied-objects-fit-annotatio
 independent bash scripts/gitops-checks/control-plane-ports-refuse-edge-monitoring.sh
 independent bash scripts/gitops-checks/monitoring-admits-its-callers.sh
 independent bash scripts/gitops-checks/openbao-admits-its-callers.sh
+independent bash scripts/gitops-checks/openbao-serves-no-web-ui.sh
 independent bash scripts/gitops-checks/edge-admits-its-callers.sh
 independent bash scripts/gitops-checks/sandbox-snapshot-jobs-admission-knows-its-nodes.sh
 independent bash scripts/gitops-checks/snapshot-push-secret-belongs-to-the-operator.sh
