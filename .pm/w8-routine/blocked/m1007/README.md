@@ -1,6 +1,6 @@
 # w8-routine · m1007 — An Elixir service that names its versions no longer compiles Erlang in its first build
 
-**Worker:** worker8 **Goal:** a first build of an Elixir service on any version bex has reviewed reaches the customer's build command in about the time the default version takes, as on Render. **Status:** blocked (t001, t002, t003, t006 and t007 done; pin must carry `a9d32d5efe`)
+**Worker:** worker8 **Goal:** a first build of an Elixir service on any version bex has reviewed reaches the customer's build command in about the time the default version takes, as on Render. **Status:** blocked (t001, t002, t003, t006 and t007 done; pin must carry `a9d32d5efe`, `7f6454a1f4`)
 
 ## Tasks (in order)
 
