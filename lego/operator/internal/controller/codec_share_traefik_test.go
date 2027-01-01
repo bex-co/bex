@@ -42,12 +42,38 @@ import (
 // workspace's share is taken its next answer passes on in the app's coding,
 // while the other's is decoded and gzipped, the first's with gzip or none is
 // read as ever, and once its answers end so is its next one. Nothing the edge
-// keeps for itself reaches the app or the client. An image without
-// traefik-patches/0013 fails it. Opt-in: needs Docker.
+// keeps for itself reaches the app or the client. It is so on a static site's
+// route too, which has no compress middleware. An image without
+// traefik-patches/0013 fails it, and its static sites one without 0031.
+// Opt-in: needs Docker.
 func TestCodecShareOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the codec shares of the deployed Traefik build")
 	}
+	t.Run("web services", func(t *testing.T) { testCodecShare(t, appv1alpha1.TypeWebService, "gzip") })
+	t.Run("static sites", func(t *testing.T) { testCodecShare(t, appv1alpha1.TypeStaticSite, "") })
+}
+
+// serviceChain is the chain of the route of workspace's service of appType,
+// named as the workspace, and its middlewares.
+func serviceChain(workspace, appType string) (chain []string, middlewares map[string]any) {
+	app := &appv1alpha1.App{}
+	app.Name, app.Namespace, app.Spec.Type = workspace, workspace, appType
+	names, specs := []string{workspace + "-static-site"}, []map[string]any{staticSiteSpec}
+	if appType == appv1alpha1.TypeWebService {
+		names, specs = edgeCompressionMiddlewares(app)
+	}
+	middlewares = map[string]any{httpsRedirectName(app): httpsRedirectSpecFor(app)}
+	for i, name := range names {
+		middlewares[name] = specs[i]
+	}
+	return slices.Concat([]string{httpsRedirectName(app)}, names), middlewares
+}
+
+// testCodecShare reads the codec shares of two services of appType, whose
+// routes send an answer the edge decodes, or the app did not encode, in zipped
+// to a client that takes gzip.
+func testCodecShare(t *testing.T, appType, zipped string) {
 	doc := bytes.Repeat([]byte("bex codec share probe line\n"), 4000)
 	// The app sends half of the page, which decodes by itself, and the rest
 	// at once, or on an /open path once the test ends the open answers.
@@ -93,22 +119,12 @@ func TestCodecShareOnTheDeployedTraefik(t *testing.T) {
 		}
 		_, _ = rw.Write(doc)
 	})
-	service := func(workspace string) (chain []string, middlewares map[string]any) {
-		app := &appv1alpha1.App{}
-		app.Name, app.Namespace = workspace, workspace
-		names, specs := edgeCompressionMiddlewares(app)
-		middlewares = map[string]any{httpsRedirectName(app): httpsRedirectSpecFor(app)}
-		for i, name := range names {
-			middlewares[name] = specs[i]
-		}
-		return slices.Concat([]string{httpsRedirectName(app)}, names), middlewares
-	}
-	chain, middlewares := service("tea-one")
-	other, more := service("tea-two")
+	chain, middlewares := serviceChain("tea-one", appType)
+	other, more := serviceChain("tea-two", appType)
 	maps.Copy(middlewares, more)
 	dockerArgs, traefikArgs := tenantEdgeArgs(t)
 	_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
-		label: "codec-share", chain: chain, other: other, middlewares: tenantEdgeMiddlewares(middlewares),
+		label: "codec-share-" + appType, chain: chain, other: other, middlewares: tenantEdgeMiddlewares(middlewares),
 		tls: true, readyPath: "/", readyStatus: http.StatusMovedPermanently,
 		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
 	})
@@ -162,23 +178,27 @@ func TestCodecShareOnTheDeployedTraefik(t *testing.T) {
 		}
 	}
 
-	read("probe", "/br", "gzip", "gzip")
+	read("probe", "/br", "gzip", zipped)
 	// Four decoders of brotli's usual 4 MiB window are what fits half of a
 	// workspace's 64 MiB.
 	open := make([]*http.Response, 4)
 	for i := range open {
-		open[i] = get("probe", "/br/open", "gzip", "gzip")
+		open[i] = get("probe", "/br/open", "gzip", zipped)
 	}
 	read("probe", "/br", "gzip", "br")
 	read("probe", "/gzip", "", "")
-	read("probe", "/plain", "gzip", "gzip")
-	read("other", "/br", "gzip", "gzip")
+	read("probe", "/plain", "gzip", zipped)
+	read("other", "/br", "gzip", zipped)
 	end()
 	for _, resp := range open {
-		if body, err := io.ReadAll(resp.Body); err != nil || !bytes.Equal(gunzipBytes(t, body), doc) {
+		body, err := io.ReadAll(resp.Body)
+		if err == nil && zipped == "gzip" {
+			body = gunzipBytes(t, body)
+		}
+		if err != nil || !bytes.Equal(body, doc) {
 			t.Errorf("an open answer ends in %d bytes, %v", len(body), err)
 		}
 		_ = resp.Body.Close()
 	}
-	read("probe", "/br", "gzip", "gzip")
+	read("probe", "/br", "gzip", zipped)
 }

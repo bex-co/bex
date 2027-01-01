@@ -330,14 +330,15 @@ image:
   # rewrite's answer reads Vary (w8-routine/597), and a Location that names no
   # path from the root first over HTTP/2 (w8-routine/599), and a page's preload
   # links go out in a 103 Early Hints while the app works, those the app gave
-  # one visitor alone left out (w8-routine/m1006)
+  # one visitor alone left out (w8-routine/m1006), and what the edge decodes is
+  # paced, by workspace and for the pod (traefik-patches/0031)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.73-5c0790bfe3c8. The chart uses the version before
+  # traefik-3.7.17-bex.74-035d0fea6493. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:323405c72198fa54bb56bfb47b88739e6752809bfee3854389a3b29ba4de72ec
+  tag: v3.7.17@sha256:5cb9e047a76a3a3226ef32fd4f0e8d674b5f025b039cd68c2a6273f15e7ec68e
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution
