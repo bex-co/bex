@@ -18,7 +18,7 @@
 
 ## Gate
 
-Blocked on the user's leave for a worker to send write requests to Render, `/unblock w1`: A, a disposable Render test workspace's key in this checkout's `.env` as `RENDER_API_KEY`, with leave to use it for w1/m1204, w1/m1205, w1/m1206 and w1/317 on Free resources that are deleted afterwards; or B, leave to use the reference account's login, which is for read-only checks, only on ids that exist nowhere. The user put such a key in another checkout's `.env` for w37's items on 2026-12-25 (w37/001); this checkout's `.env` has none, and that leave names w37's items only.
+Blocked on the user's leave for a worker to send write requests to Render, `/unblock w1`: A, a disposable Render test workspace's key in this checkout's `.env` as `RENDER_API_KEY`, with leave to use it for w1/m1204, w1/m1205, w1/m1206 and w1/317 on Free resources that are deleted afterwards; or B, leave to use the reference account's login, which is for read-only checks, only on ids that exist nowhere. The key the user put in another checkout's `.env` on 2026-12-25 (w37/001) is not such a key: its workspace also holds real services (w33/023), and that leave names w37's items only. This checkout's `.env` has none.
 
 B is enough for this milestone: every request goes to an id that exists nowhere.
 

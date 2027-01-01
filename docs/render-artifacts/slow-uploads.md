@@ -1,6 +1,6 @@
 # Slow uploads: Render's edge against bex's (w37/001, 2026-12-26)
 
-Measured on 2026-12-26 for [w37/001](../../.pm/w37/done/001.md). One Free web service ran in the disposable Render test workspace (its ids left out) and the same service ran on bex in `bex-canary` (`srv-dcnlub007rvc73b53s00`, (disposable)). The same client uploaded to both. Both services were deleted afterwards, and each answered `404`. This settles the upload-phase limit that [ADR018 § Services & lifecycle](../ADR018/services-lifecycle.md#services--lifecycle)'s `Request duration / upload timeout` row recorded as unmeasured.
+Measured on 2026-12-26 for [w37/001](../../.pm/w37/done/001.md). One Free web service ran in a Render workspace that also holds real services (its ids left out) and the same service ran on bex in `bex-canary` (`srv-dcnlub007rvc73b53s00`, (disposable)). The same client uploaded to both. Both services were deleted afterwards, and each answered `404`. This settles the upload-phase limit that [ADR018 § Services & lifecycle](../ADR018/services-lifecycle.md#services--lifecycle)'s `Request duration / upload timeout` row recorded as unmeasured.
 
 ## Method
 
@@ -64,7 +64,7 @@ Render's edge ends a request whose client sends nothing for 15 s. That holds mid
 
 ## What the build copies (w37/m1148)
 
-Measured on 2026-12-26 for [w37/m1148](../../.pm/w37/blocked/m1148/README.md)'s first task, with a second Free web service in the disposable Render test workspace (`qa-20261226-m1148-upload`, (disposable), its ids left out), the same image, script and Docker Command as above. The script also records the framing headers the origin got. The client is the HTTP/1.1 one above, which now notes how the connection ended (`close_notify`, an end without it, or a reset), and a minimal HTTP/2 client that reads every frame while it waits, answering `SETTINGS` and `PING`. A poller read `GET /status` every 60 s.
+Measured on 2026-12-26 for [w37/m1148](../../.pm/w37/blocked/m1148/README.md)'s first task, with a second Free web service in the same Render workspace (`qa-20261226-m1148-upload`, (disposable), its ids left out), the same image, script and Docker Command as above. The script also records the framing headers the origin got. The client is the HTTP/1.1 one above, which now notes how the connection ended (`close_notify`, an end without it, or a reset), and a minimal HTTP/2 client that reads every frame while it waits, answering `SETTINGS` and `PING`. A poller read `GET /status` every 60 s.
 
 ### The largest body
 
@@ -169,7 +169,7 @@ So Render's edge ends an HTTP/1.1 request it cuts at 15 s with no TLS close once
 
 ## The wait for an answer (w37/063)
 
-Measured on 2026-12-27 for [w37/063](../../.pm/w37/blocked/063.md), with a Free web service in the disposable Render test workspace (`qa-20261227-w37-063-answer-wait`, (disposable), Oregon, its ids left out), w37/001's image and Docker Command, and a script that records when each request arrived and when its connection ended. `GET /hang` reads the request and never answers. `GET /late` answers after the seconds it is given. `GET /stall` sends its header and a first chunk at once and then nothing. `GET /drip` sends a chunk every 60 s. Each request went out at 09:49:56Z, unless the table says otherwise, on its own connection, with `GET /status` every 60 s on another, which also kept the instance awake. Clients waited at most 7,300 s.
+Measured on 2026-12-27 for [w37/063](../../.pm/w37/blocked/063.md), with a Free web service in the same Render workspace (`qa-20261227-w37-063-answer-wait`, (disposable), Oregon, its ids left out), w37/001's image and Docker Command, and a script that records when each request arrived and when its connection ended. `GET /hang` reads the request and never answers. `GET /late` answers after the seconds it is given. `GET /stall` sends its header and a first chunk at once and then nothing. `GET /drip` sends a chunk every 60 s. Each request went out at 09:49:56Z, unless the table says otherwise, on its own connection, with `GET /status` every 60 s on another, which also kept the instance awake. Clients waited at most 7,300 s.
 
 | Request | Render |
 | --- | --- |
@@ -227,7 +227,7 @@ So the edge waits as Render's does, and the Hetzner load balancer in front of it
 
 ## An answer that goes silent (w37/071)
 
-Measured on 2026-12-29 for [w37/071](../../.pm/w37/blocked/071.md) with a Free web service in the disposable Render test workspace (`qa-20261229-w37-071-answer-gap`, (disposable), Oregon, its ids left out), w37/001's image and Docker Command, and a script that records when each request arrived, what it sent and when its connection ended. `GET /stall` sends its header and 6 bytes at once and then nothing; `/stalllen` does the same with `Content-Length: 1000`; `/dripstall?n=` sends a chunk every 60 s, n times, and then nothing; `/ws` answers a WebSocket upgrade and then sends nothing, or a frame every 60 s. The clients read over TLS with Python's `ssl` told to report an end with no TLS close (`suppress_ragged_eofs=False`, [§ How a cut ends](#how-a-cut-ends-w8-routine543)), HTTP/1.1 with no `Connection` field and HTTP/2 frame by frame. The requests went out at 07:02:56Z and 07:20:40Z, each on its own connection, with `GET /status` every 60 s, which read `200` and one process start throughout. Clients waited at most 7,000 s.
+Measured on 2026-12-29 for [w37/071](../../.pm/w37/blocked/071.md) with a Free web service in the same Render workspace (`qa-20261229-w37-071-answer-gap`, (disposable), Oregon, its ids left out), w37/001's image and Docker Command, and a script that records when each request arrived, what it sent and when its connection ended. `GET /stall` sends its header and 6 bytes at once and then nothing; `/stalllen` does the same with `Content-Length: 1000`; `/dripstall?n=` sends a chunk every 60 s, n times, and then nothing; `/ws` answers a WebSocket upgrade and then sends nothing, or a frame every 60 s. The clients read over TLS with Python's `ssl` told to report an end with no TLS close (`suppress_ragged_eofs=False`, [§ How a cut ends](#how-a-cut-ends-w8-routine543)), HTTP/1.1 with no `Connection` field and HTTP/2 frame by frame. The requests went out at 07:02:56Z and 07:20:40Z, each on its own connection, with `GET /status` every 60 s, which read `200` and one process start throughout. Clients waited at most 7,000 s.
 
 | Request | Render |
 | --- | --- |

@@ -94,7 +94,7 @@ Image-backed services (no build phase) emit no `build_*`; services with no pre-d
 
 ### Terminal outcomes, read live on Render (w37/m890, 2026-12-26)
 
-**Captured** on 2026-12-26 from 05:04 to 05:09 UTC through Render's public API, with the API key of a disposable Render test workspace. One disposable Starter web service (Node, Oregon, `autoDeploy: no`, built from the public `render-examples/express-hello-world` repository) was created for the capture, deployed six times and deleted 4 minutes 35 seconds after it was created. `GET /v1/services/<service>` then answered 404 `not found: service: <service>`. Billed by the second at Starter's $7 a month, it cost under one cent. Nothing else in the workspace was changed.
+**Captured** on 2026-12-26 from 05:04 to 05:09 UTC through Render's public API, with the API key of a Render workspace that also holds real services. One disposable Starter web service (Node, Oregon, `autoDeploy: no`, built from the public `render-examples/express-hello-world` repository) was created for the capture, deployed six times and deleted 4 minutes 35 seconds after it was created. `GET /v1/services/<service>` then answered 404 `not found: service: <service>`. Billed by the second at Starter's $7 a month, it cost under one cent. Nothing else in the workspace was changed.
 
 | Deploy | Settings | Deploy status |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ Each deploy's window was read with `GET /v1/services/<service>/events?startTime=
 
 ### Rollout exits, read live on Render (w37/058, 2026-12-27)
 
-**Captured** on 2026-12-27 from 07:54 to 07:56 UTC through Render's public API, with the API key of the same disposable Render test workspace. One disposable Free web service (Node, Oregon, `autoDeploy: no`, built with `yarn` from the public `render-examples/express-hello-world` repository) was created for the capture, deployed twice and deleted 1 minute 57 seconds after it was created. `GET /v1/services/<service>` then answered 404 `not found: service: <service>`. A Free service costs nothing, and nothing else in the workspace was changed.
+**Captured** on 2026-12-27 from 07:54 to 07:56 UTC through Render's public API, with the API key of the same Render workspace. One disposable Free web service (Node, Oregon, `autoDeploy: no`, built with `yarn` from the public `render-examples/express-hello-world` repository) was created for the capture, deployed twice and deleted 1 minute 57 seconds after it was created. `GET /v1/services/<service>` then answered 404 `not found: service: <service>`. A Free service costs nothing, and nothing else in the workspace was changed.
 
 | Deploy | Start command | Deploy status | `deploy_ended`'s `details.reason` |
 | --- | --- | --- | --- |
@@ -147,7 +147,7 @@ The service's events were read with `GET /v1/services/<service>/events?startTime
 
 ### Started events' `trigger`, read live on Render (w37/060, 2026-12-27)
 
-**Captured** on 2026-12-27 from 09:14 to 09:18 UTC through Render's public API, with the API key of the same disposable Render test workspace. One disposable Free web service (Node, Oregon, `autoDeploy: no`, built with `yarn` and started with `node app.js` from the public `render-examples/express-hello-world` repository) was created for the capture, deployed nine times and deleted 4 minutes 2 seconds after it was created. `GET /v1/services/<service>` then answered 404 `not found: service: <service>`. A Free service costs nothing, and nothing else in the workspace was changed. Deploys 4 to 6 repeat the failed start, the failed build and the cancel while building of w37/m890's capture, whose started events sent no `trigger`.
+**Captured** on 2026-12-27 from 09:14 to 09:18 UTC through Render's public API, with the API key of the same Render workspace. One disposable Free web service (Node, Oregon, `autoDeploy: no`, built with `yarn` and started with `node app.js` from the public `render-examples/express-hello-world` repository) was created for the capture, deployed nine times and deleted 4 minutes 2 seconds after it was created. `GET /v1/services/<service>` then answered 404 `not found: service: <service>`. A Free service costs nothing, and nothing else in the workspace was changed. Deploys 4 to 6 repeat the failed start, the failed build and the cancel while building of w37/m890's capture, whose started events sent no `trigger`.
 
 | Deploy | Started with | The deploy's `trigger` | Started events | Their `details.trigger` |
 | --- | --- | --- | --- | --- |
@@ -172,7 +172,7 @@ The six flags are `firstBuild`, `envUpdated`, `manual`, `deployedByRender`, `cle
 
 ### Build and pre-deploy timestamps, read live on Render (w37/069, 2026-12-29)
 
-**Captured** on 2026-12-29 from 04:19 to 04:22 UTC through Render's public API, with the API key of the same disposable Render test workspace. One disposable Starter web service (Node, Oregon, `autoDeploy: no`, built with `yarn`, started with `node app.js` and given the pre-deploy command `echo predeploy-ok`, from the public `render-examples/express-hello-world` repository) was created for the capture, deployed six times and deleted 2 minutes 48 seconds after it was created. `GET /v1/services/<service>` then answered 404 `not found: service: <service>`. Billed by the second at Starter's $7 a month, it cost under one cent. Nothing else in the workspace was changed.
+**Captured** on 2026-12-29 from 04:19 to 04:22 UTC through Render's public API, with the API key of the same Render workspace. One disposable Starter web service (Node, Oregon, `autoDeploy: no`, built with `yarn`, started with `node app.js` and given the pre-deploy command `echo predeploy-ok`, from the public `render-examples/express-hello-world` repository) was created for the capture, deployed six times and deleted 2 minutes 48 seconds after it was created. `GET /v1/services/<service>` then answered 404 `not found: service: <service>`. Billed by the second at Starter's $7 a month, it cost under one cent. Nothing else in the workspace was changed.
 
 | Deploy | Started with | Deploy status |
 | --- | --- | --- |
