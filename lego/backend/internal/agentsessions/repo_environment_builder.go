@@ -405,7 +405,8 @@ func (w *RepoEnvironmentBuilder) build(ctx context.Context, claimed store.Claime
 		if _, err := s.RepoBuilds.FailAgentRepoEnvironmentBuild(settleCtx, b.ID, f.code, f.reason, f.steps); err != nil {
 			log.Printf("agent repo environment builds: record failure (build=%s): %v", b.ID, err)
 		}
-		log.Printf("agent repo environment builds: failed build=%s code=%s reason=%q", b.ID, f.code, f.reason)
+		// Not the reason, which can be the builder's own text: the build keeps it.
+		log.Printf("agent repo environment builds: failed build=%s code=%s", b.ID, f.code)
 		s.retainBuilds(settleCtx, b)
 	}
 	sb, err := s.startBuilder(alive, claimed)

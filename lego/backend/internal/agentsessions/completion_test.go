@@ -17,10 +17,12 @@ limitations under the License.
 package agentsessions
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"reflect"
 	"strconv"
 	"strings"
@@ -482,6 +484,69 @@ func TestCompleterFailedTurnRecordsReason(t *testing.T) {
 	c.Reconcile(context.Background())
 	if st.rows[id].Phase != PhaseFailed || st.rows[id].FailureReason != "agent crashed" || lc.canceled != 1 {
 		t.Fatalf("failed row = %+v", st.rows[id])
+	}
+}
+
+// captureLog sends the standard logger to a buffer for the rest of the test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logged bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	return &logged
+}
+
+// unwritableStore cannot record how a turn ended.
+type unwritableStore struct{ *fakeStore }
+
+func (unwritableStore) FinalizeAgentSession(context.Context, string, int, string, string, string, string) (store.AgentSession, store.TerminalTurnFact, error) {
+	return store.AgentSession{}, store.TerminalTurnFact{}, errors.New("store down")
+}
+
+// What a sandbox's status says in its own words is kept on the session, for
+// its reader, and is in no log line.
+func TestASandboxesOwnWordsAreNotLogged(t *testing.T) {
+	const words = "the sandbox's own words"
+	said := func(state string) string {
+		raw, _ := json.Marshal(statusReport{State: state, Error: words, Code: words, Cause: words})
+		return string(raw)
+	}
+	for name, tc := range map[string]struct {
+		settle func(t *testing.T) (id string)
+		want   string
+	}{
+		"a failed turn": {func(t *testing.T) string {
+			c, st, _, id := completerFixture(said(driverStateFailed), nil)
+			c.Reconcile(context.Background())
+			if row := st.rows[id]; row.Phase != PhaseFailed || row.FailureReason != words {
+				t.Errorf("row = %s %q, want it failed with the sandbox's reason", row.Phase, row.FailureReason)
+			}
+			return id
+		}, "failed session="},
+		"a failed turn that could not be recorded": {func(_ *testing.T) string {
+			c, st, _, id := completerFixture(said(driverStateFailed), nil)
+			c.Store = unwritableStore{st}
+			c.Reconcile(context.Background())
+			return id
+		}, "finalize failed-state write errored (session="},
+		"an editor's checkout": {func(t *testing.T) string {
+			svc, st, lc, id := closedFixture(t)
+			if _, err := svc.Resume(caller("alice"), id); err != nil {
+				t.Fatal(err)
+			}
+			lc.status = said(words)
+			(&Completer{Store: st, Sandbox: lc, IdleTTL: DefaultIdleTimeout, Now: func() time.Time { return st.now }}).Reconcile(context.Background())
+			return id
+		}, "the editor's checkout did not report ready (session="},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logged := captureLog(t)
+			id := tc.settle(t)
+			if line := logged.String(); !strings.Contains(line, tc.want+id) || strings.Contains(line, words) {
+				t.Errorf("log %q, want %q and none of the sandbox's words", line, tc.want+id)
+			}
+		})
 	}
 }
 

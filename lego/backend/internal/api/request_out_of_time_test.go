@@ -17,11 +17,14 @@ limitations under the License.
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -115,6 +118,95 @@ func TestABodyThatNeverArrivesIsAnsweredThroughTheEdge(t *testing.T) {
 	if line := logged.String(); !strings.Contains(line, `out of time: rndr-id="stalled-body" POST /graphql`) ||
 		!strings.Contains(line, "its body stopped arriving after 9 bytes") {
 		t.Errorf("log %q does not name the stalled body", line)
+	}
+}
+
+// serveStalledBody sends target to h through a real server, with a body that
+// stops after one byte and the server's readTimeout, and returns the answer's
+// status, or 0 when none came within limit.
+func serveStalledBody(t *testing.T, h http.Handler, method, target string, readTimeout, limit time.Duration) int {
+	t.Helper()
+	ts := httptest.NewUnstartedServer(h)
+	ts.Config.ReadTimeout = readTimeout
+	ts.Start()
+	t.Cleanup(ts.Close)
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() }) // before the server closes
+	if _, err := fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: api.example.test\r\nAuthorization: Bearer %s\r\n"+
+		"Content-Type: application/json\r\nRndr-Id: stalled\r\nContent-Length: 50\r\n\r\n{", method, target, testToken); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(limit))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		return 0
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+// A request no route matches is answered its 404 at once: nothing waits for a
+// body that no handler would read, so none of it runs out of time.
+func TestAnUnmatchedRouteIsAnsweredWithoutItsBody(t *testing.T) {
+	for name, maxBody := range map[string]int64{"body limit": 2 << 20, "no body limit": 0} {
+		t.Run(name, func(t *testing.T) {
+			logged := captureLog(t)
+			_, srv := serverWith(t, &core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+			srv.MaxBodyBytes = maxBody
+			if code := serveStalledBody(t, buildHandler(t, srv), http.MethodPost, "/v1/no-such-route", 20*time.Second, 5*time.Second); code != http.StatusNotFound {
+				t.Errorf("answer %d within 5s, want 404 (0 is none)", code)
+			}
+			if line := logged.String(); strings.Contains(line, "out of time") {
+				t.Errorf("log %q, want no request out of time", line)
+			}
+		})
+	}
+}
+
+// A log line names a request by its method and the route it matched. The path
+// is the caller's text, whatever it holds, and one request is one line.
+func TestALogLineNamesTheRouteNotThePath(t *testing.T) {
+	const sent = "given%0Aby-the-caller"
+	t.Run("out of time", func(t *testing.T) {
+		for route, target := range map[string]string{
+			"PATCH /v1/services/{id}":                     "/v1/services/" + sent,
+			"PUT /v1/objects/{ownerId}/{region}/{key...}": "/v1/objects/tea-a/oregon/" + sent,
+		} {
+			logged := captureLog(t)
+			h, _ := serverWith(t, &core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+			method, _, _ := strings.Cut(route, " ")
+			if code := serveStalledBody(t, h, method, target, 300*time.Millisecond, 5*time.Second); code == 0 {
+				t.Errorf("%s: no answer within 5s", route)
+			}
+			assertOneLine(t, logged.String(), `out of time: rndr-id="stalled" `+route+" after ")
+		}
+	})
+	t.Run("gate failure", func(t *testing.T) {
+		srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{Onboard: failingOnboard{errStoreReset}})
+		srv.HydraAdminURL, srv.KratosURL = fakeHydraURL(t), fakeKratos(t).URL
+		h := buildHandler(t, srv)
+		for target, route := range map[string]string{
+			"/v1/services/" + sent:      "GET /v1/services/{id}",
+			"/v1/no-such-route/" + sent: "GET <unmatched>",
+		} {
+			logged := captureLog(t)
+			if w := request(h, http.MethodGet, target, "", map[string]string{"X-Session-Token": "live-session"}); w.Code != http.StatusServiceUnavailable {
+				t.Errorf("%s = %d, want the gate's 503", route, w.Code)
+			}
+			assertOneLine(t, logged.String(), "tenant onboarding unavailable: rndr-id=\"-\" "+route+" credential=")
+		}
+	})
+}
+
+// assertOneLine fails unless logged is one line that holds want and nothing
+// by-the-caller.
+func assertOneLine(t *testing.T, logged, want string) {
+	t.Helper()
+	if strings.Count(logged, "\n") != 1 || !strings.Contains(logged, want) || strings.Contains(logged, "by-the-caller") {
+		t.Errorf("log %q, want one line with %q and nothing of the path", logged, want)
 	}
 }
 

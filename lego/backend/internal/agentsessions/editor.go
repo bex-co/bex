@@ -361,7 +361,8 @@ func (c *Completer) settleEditorStart(ctx context.Context, record store.AgentSes
 		return
 	case err == nil && json.Unmarshal([]byte(strings.TrimSpace(raw)), &report) == nil && report.State != "":
 		if report.State != driverStateReady {
-			log.Printf("agent-session completer: the editor's checkout reported %s (session=%s): %s", report.State, record.ID, boundedText(report.Error, maxDeliveryReasonRunes))
+			// Not the state or the error it reports, which are the sandbox's text.
+			log.Printf("agent-session completer: the editor's checkout did not report ready (session=%s)", record.ID)
 		}
 	case waited < turnCeiling(c.TurnTimeout):
 		return // still checking out, or a read to retry

@@ -2313,8 +2313,11 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// the gate's own dependency calls end inside the write timeout too (w3/176).
 	// core.AnswerHangUps is outermost, holding the request's own context, so an
 	// error that is its caller hanging up is answered 499 and not logged
-	// (w37/078).
-	gatedREST := core.AnswerHangUps(withPathAsSent(restMux, rest.contract, withRenderNotFound(restMux, withRenderErrorCodes(restMux, rest.contract, s.withRequestBudget(auth(restRL(restBodyLimit(s.MaxBodyBytes)(s.withRESTGates(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, rest)))))))))))
+	// (w37/078). withRoutes is in front of the budget and the gate, which log
+	// the route of a request that never reaches the mux, and
+	// withUnmatchedBodyUnread in front of the body limit, the first to read a
+	// body.
+	gatedREST := core.AnswerHangUps(withPathAsSent(restMux, rest.contract, withRenderNotFound(restMux, withRenderErrorCodes(restMux, rest.contract, withRoutes(restMux, s.withRequestBudget(auth(restRL(withUnmatchedBodyUnread(restMux, restBodyLimit(s.MaxBodyBytes)(s.withRESTGates(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, rest)))))))))))))
 	mux.Handle(restMountPattern, gatedREST)
 	// A signed-out invitee's sign-up page previews the emailed invite with
 	// no credential, as Render's reads teamInvite(code) (w10/m1207,

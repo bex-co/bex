@@ -810,6 +810,7 @@ def main():
                 "role": "pod", "namespaces": {"names": ["monitoring"]},
             }], "Alloy discovery must remain scoped to monitoring pods"
             assert alloy["scrape_interval"] == "30s", "Observe short-lived log evidence promptly"
+            assert alloy["sample_limit"] > 0, "One collector's metrics must not fill Prometheus"
             # The chart's config-reloader is a second container; keeping the
             # named Alloy port avoids duplicate samples from per-port discovery.
             assert any(rule.get("action") == "keep" and rule.get("regex") == "alloy;log-shipper;alloy;http-metrics"
@@ -823,8 +824,8 @@ def main():
             # so at most 256 values and never the path (w35/018).
             # kind/platform: of a reported crash, three values each, taken
             # from fixed lists by the shipper, never what a report says.
-            # policy: the bex-* admission policy that a platform controller's log
-            # says refused it, from admission_refusal_metrics alone.
+            # policy: the admission policy that a platform controller's log says
+            # refused it, one of the names admission_refusal_metrics lists.
             assert set(kept_labels) == {
                 "__name__", "job", "instance", "node", "pod", "service", "reason", "status_code", "health_type",
                 "label_name", "label_value", "file_hash", "kind", "platform", "policy",

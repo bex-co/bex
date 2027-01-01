@@ -205,9 +205,10 @@ func (b *watchedBody) Read(p []byte) (int, error) {
 }
 
 // logOutOfTime writes one line for a request that ran out of time, naming the
-// route, the GraphQL operation or MCP tool when one ran out, and the edge's
-// request id (Rndr-Id), so a slow or stalled request can be traced from the
-// edge log to its cause. A request that finished in time writes nothing.
+// route (loggedRoute), the GraphQL operation or MCP tool when one ran out, and
+// the edge's request id (Rndr-Id), so a slow or stalled request can be traced
+// from the edge log to its cause. A request that finished in time writes
+// nothing.
 func logOutOfTime(r *http.Request, took, budget time.Duration, ctxErr error, body *watchedBody, report *outOfTimeReport) {
 	operation, cause := report.noted()
 	switch {
@@ -221,5 +222,5 @@ func logOutOfTime(r *http.Request, took, budget time.Duration, ctxErr error, bod
 	if operation != "" {
 		operation = " (" + operation + ")"
 	}
-	log.Printf("bex-api: out of time: rndr-id=%q %s %s%s after %s: %s", edgeRequestID(r), r.Method, r.URL.Path, operation, took.Round(time.Millisecond), cause)
+	log.Printf("bex-api: out of time: rndr-id=%q %s%s after %s: %s", edgeRequestID(r), loggedRoute(r), operation, took.Round(time.Millisecond), cause)
 }

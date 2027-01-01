@@ -1731,6 +1731,9 @@ class AdmissionRefusalMetricsTest(unittest.TestCase):
             line('admission webhook "validate.kpack.io" denied the request: no'),
             line('secrets "s3" is forbidden: User "system:serviceaccount:bex-system:bex-controller-manager" cannot get resource "secrets"'),
             line(refusal("another-policy")),
+            line(refusal("bex-unlisted")),  # a label takes only a deployed policy's name
+            line(refusal(workloads).replace("is forbidden: ", "")),
+            line(refusal(workloads).replace("denied request", "warned")),
             line("the ValidatingAdmissionPolicy 'bex-operator-workloads' is not there yet"),
         ]
         replayed = line(refusal(workloads), age=3600)

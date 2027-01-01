@@ -552,6 +552,11 @@ refuses $platform_hosts 'status.onbex.co' \
   '(select(.kind == "Ingress" and .metadata.name == "bex-platform-host-fallback") | .spec.rules[0].host) = "status.onbex.co"'
 refuses $platform_hosts 'has no servedHost' "${platform_host/platformHost/servedHost} = \"\"" prod-apps
 refuses $platform_hosts '*.kv.bex.co' "${platform_host/platformHost/servedHost} |= sub(\"kv\|\", \"\")" prod-apps
+refusals=admission-refusals-count-every-policy
+refuses $refusals "missing: bex-new-policy" \
+  '(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-tenant-pods") | .metadata.name) = "bex-new-policy"' prod-apps
+refuses $refusals "extra:   bex-tenant-pods" \
+  'del(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-tenant-pods"))' prod-apps
 external_ips=no-service-takes-external-ips
 external_ips_binding='select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-service-external-ips")'
 external_ips_policy='select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-service-external-ips")'

@@ -219,22 +219,49 @@ func TestFailureNoticeEmailNeverCarriesTheExactDestination(t *testing.T) {
 	}
 }
 
-// Without an SMTP relay a failure notice is logged, never dropped in silence.
-func TestFailureNoticeWithoutAMailerIsLogged(t *testing.T) {
-	w, _, clock := failingEndpointWorker(t, newFakeWorkerStore())
-	w.Mailer = nil
-	var logged bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logged)
-	defer log.SetOutput(previous)
-	for range emailAfterFailures {
-		if err := w.send(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		*clock = clock.Add(2 * time.Second)
-	}
-	if got := strings.Count(logged.String(), "notice not emailed"); got != 1 {
-		t.Errorf("logged %d notices, want the 3rd failure's:\n%s", got, logged.String())
+type refusingMailer struct{}
+
+func (refusingMailer) Send(context.Context, string, string, string, string) error {
+	return errors.New("relay down")
+}
+
+// A notice that cannot be emailed is logged, never dropped in silence: the 3rd
+// failure's and the one after the last retry. The line names the endpoint by
+// its id, never by its name, which is the customer's text.
+func TestANoticeThatIsNotEmailedIsLogged(t *testing.T) {
+	const name = "the customer's text"
+	for why, tc := range map[string]struct {
+		configure func(*Worker)
+		want      string
+	}{
+		"no relay":   {func(w *Worker) { w.Mailer = nil }, "notice not emailed (endpoint=whk-1)"},
+		"no address": {func(w *Worker) { w.Emails = fakeEmails{} }, "notice not emailed to user-1 (endpoint=whk-1)"},
+		"relay down": {func(w *Worker) { w.Mailer = refusingMailer{} }, "notice (endpoint=whk-1): relay down"},
+	} {
+		t.Run(why, func(t *testing.T) {
+			st := newFakeWorkerStore()
+			w, _, clock := failingEndpointWorker(t, st)
+			st.endpoints[0].Name = name
+			tc.configure(w)
+			var logged bytes.Buffer
+			previous := log.Writer()
+			log.SetOutput(&logged)
+			defer log.SetOutput(previous)
+			for range len(w.Backoff) + 1 {
+				if err := w.send(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				*clock = clock.Add(2 * time.Second)
+			}
+			for _, notice := range []string{"failure ", "disabled "} {
+				if got := strings.Count(logged.String(), notice+tc.want); got != 1 {
+					t.Errorf("logged %q %d times, want once:\n%s", notice+tc.want, got, logged.String())
+				}
+			}
+			if strings.Contains(logged.String(), name) {
+				t.Errorf("the log repeats the endpoint's name:\n%s", logged.String())
+			}
+		})
 	}
 }
 

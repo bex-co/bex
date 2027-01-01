@@ -65,6 +65,7 @@ func serveGate(t *testing.T, s *Server, configure func(*http.Request)) *httptest
 
 func serveWith(gate *oryAuth, configure func(*http.Request)) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodGet, "/v1/services", nil)
+	r.Pattern = "GET /v1/services" // as a mux in front of the gate sets it
 	configure(r)
 	w := httptest.NewRecorder()
 	gate.middleware(echoIdentity).ServeHTTP(w, r)

@@ -572,6 +572,7 @@ func TestRepoEnvironmentBuildFailures(t *testing.T) {
 			b := e.builder()
 			b.StatusReadFailureTTL = 3 * time.Minute
 			b.BuildTimeout = 50 * time.Millisecond
+			logged := captureLog(t)
 			if err := b.RunOnce(context.Background()); err != nil {
 				t.Fatal(err)
 			}
@@ -581,6 +582,9 @@ func TestRepoEnvironmentBuildFailures(t *testing.T) {
 			got := e.builds(repo)[0]
 			if got.Status != store.AgentRepoEnvironmentBuildFailed || got.FailureCode != tc.code || !strings.HasPrefix(got.FailureReason, tc.reason) || got.ImageDigest != "" {
 				t.Fatalf("build = %+v, want failed %s %q", got, tc.code, tc.reason)
+			}
+			if line := logged.String(); !strings.Contains(line, "failed build="+got.ID+" code="+tc.code+"\n") || strings.Contains(line, got.FailureReason) {
+				t.Fatalf("log %q, want the build and its code without the reason", line)
 			}
 			if tc.withStep && string(e.build(got.ID).Steps) == "[]" {
 				t.Fatalf("the failed build kept no log")

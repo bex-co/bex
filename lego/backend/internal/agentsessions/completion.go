@@ -1036,7 +1036,9 @@ func (c *Completer) settleFailed(ctx context.Context, record store.AgentSession,
 	}
 	c.Metrics.observeTerminalTurn(turnOutcomeFailed, fact)
 	c.Metrics.observeBoot(report.Boot)
-	log.Printf("agent-session completer: failed session=%s code=%q cause=%q reason=%q", record.ID, code, cause, reason)
+	// Not the reason: it can be the sandbox's own text, which no log line
+	// repeats. The session keeps it (failure_reason).
+	log.Printf("agent-session completer: failed session=%s code=%q cause=%q", record.ID, code, cause)
 	return final, true
 }
 
@@ -1125,7 +1127,7 @@ func (c *Completer) finalizeFailure(ctx context.Context, record store.AgentSessi
 	final, fact, err := c.Store.FinalizeAgentSession(ctx, record.ID, record.Turns, PhaseFailed, "", "", reason)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
-			log.Printf("agent-session completer: finalize failed-state write errored (session=%s reason=%q): %v", record.ID, reason, err)
+			log.Printf("agent-session completer: finalize failed-state write errored (session=%s): %v", record.ID, err)
 		}
 		return store.AgentSession{}, store.TerminalTurnFact{}, false
 	}

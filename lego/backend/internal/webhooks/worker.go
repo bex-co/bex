@@ -802,7 +802,8 @@ func readResponseEvidence(r io.Reader) (string, error) {
 // disabled (final=true). Best-effort and suppressed per endpoint for
 // emailSuppression, except that the final disable notice always goes out.
 // With no mailer, no lookup, or no resolvable address it logs instead — the
-// notifications feature's degrade-quietly convention.
+// notifications feature's degrade-quietly convention. A log line names the
+// endpoint by its id, never by its name, which is the customer's text.
 //
 // Round-14 #6 tightened two properties of the channel: the body never carries
 // the exact destination (email is an unauthenticated channel, and the URL may
@@ -841,7 +842,7 @@ func (w *Worker) notifyFailure(ctx context.Context, d store.DueWebhookAttempt, f
 			return
 		}
 	}
-	subject := fmt.Sprintf("[bex] webhook %q is failing to deliver", d.EndpointName)
+	notice, subject := "failure notice", fmt.Sprintf("[bex] webhook %q is failing to deliver", d.EndpointName)
 	// Never the exact destination in the body (round-14 #6): the redacted
 	// origin + the endpoint's name/id is enough to act on from an email, and
 	// the exact URL stays behind the authenticated admin surface.
@@ -855,7 +856,7 @@ func (w *Worker) notifyFailure(ctx context.Context, d store.DueWebhookAttempt, f
 		},
 	}
 	if final {
-		subject = fmt.Sprintf("[bex] webhook %q was disabled after repeated failures", d.EndpointName)
+		notice, subject = "disabled notice", fmt.Sprintf("[bex] webhook %q was disabled after repeated failures", d.EndpointName)
 		msg = email.Message{
 			Title: "Webhook disabled",
 			Paragraphs: []string{
@@ -865,7 +866,7 @@ func (w *Worker) notifyFailure(ctx context.Context, d store.DueWebhookAttempt, f
 		}
 	}
 	if w.Mailer == nil || w.Emails == nil {
-		log.Printf("webhooks: %s (no SMTP relay or identity lookup configured; notice not emailed)", subject)
+		log.Printf("webhooks: %s not emailed (endpoint=%s): no SMTP relay or identity lookup configured", notice, d.EndpointID)
 		return
 	}
 	var to []string
@@ -874,7 +875,7 @@ func (w *Worker) notifyFailure(ctx context.Context, d store.DueWebhookAttempt, f
 		if creator := emails[recipient]; creator != "" {
 			to = append(to, creator)
 		} else {
-			log.Printf("webhooks: %s (no email address for %s: %v; notice not emailed to them)", subject, recipient, err)
+			log.Printf("webhooks: %s not emailed to %s (endpoint=%s): no email address: %v", notice, recipient, d.EndpointID, err)
 		}
 	}
 	if own != "" && !slices.ContainsFunc(to, func(a string) bool { return strings.EqualFold(a, own) }) {
@@ -882,7 +883,7 @@ func (w *Worker) notifyFailure(ctx context.Context, d store.DueWebhookAttempt, f
 	}
 	for _, address := range to {
 		if err := w.Mailer.Send(ctx, address, subject, msg.Text(), msg.HTML()); err != nil {
-			log.Printf("webhooks: emailing %s: %v", subject, err)
+			log.Printf("webhooks: emailing the %s (endpoint=%s): %v", notice, d.EndpointID, err)
 		}
 	}
 }

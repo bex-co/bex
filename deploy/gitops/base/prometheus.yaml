@@ -566,6 +566,10 @@ spec:
               # port so the config-reloader sidecar cannot duplicate targets.
               - job_name: alloy
                 scrape_interval: 30s
+                # What the relabeling below may keep of one collector: production's
+                # fullest scrape kept 49 samples in the 14 days to 2027-01-01. Past
+                # the limit the scrape fails, and LogDeliveryCollectorMissing fires.
+                sample_limit: 2000
                 kubernetes_sd_configs:
                   - role: pod
                     namespaces:

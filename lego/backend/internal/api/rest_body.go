@@ -63,6 +63,23 @@ var restPublicJSONRoutes = map[string]string{
 	"POST /deploy/":            "the same deploy hook on its short path",
 }
 
+// withUnmatchedBodyUnread answers a request that no route of rest matches
+// without waiting for its body, which no handler would read: the gates behind
+// it see none, and the connection closes after the answer, since net/http
+// otherwise reads what is left of a body before it answers.
+func withUnmatchedBodyUnread(rest *http.ServeMux, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody {
+			if _, pattern := rest.Handler(r); pattern == "" {
+				w.Header().Set("Connection", "close")
+				r = r.WithContext(r.Context())
+				r.Body = http.NoBody
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func withRESTJSONBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, lenient := restLenientJSONRoutes[r.Method+" "+r.URL.Path]; !lenient {

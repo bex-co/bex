@@ -840,8 +840,46 @@ spec:
                   action              = "drop"
                   drop_counter_reason = "not_a_controller"
                 }
+                // The API server's whole sentence, and only a policy bex deploys: the
+                // names are spelled out, so a line never chooses a label's value.
+                // admission-refusals-count-every-policy.sh (scripts/gitops-checks) holds
+                // them to the policies in deploy/gitops.
+                stage.regex {
+                  expression = "is forbidden: ValidatingAdmissionPolicy '(?P<policy>" + string.join([
+                    "bex-activator-writes",
+                    "bex-api-app-namespaces",
+                    "bex-api-sandbox-egress",
+                    "bex-api-session-egress",
+                    "bex-api-tenant-namespace-objects",
+                    "bex-api-tenant-namespaces",
+                    "bex-build-job-shape",
+                    "bex-build-pods",
+                    "bex-drain-guard-writes",
+                    "bex-kpack-build-pods",
+                    "bex-node-fence-writes",
+                    "bex-operator-daemonsets",
+                    "bex-operator-daytoday-workloads",
+                    "bex-operator-exec-namespaces",
+                    "bex-operator-object-namespaces",
+                    "bex-operator-platform-aliases",
+                    "bex-operator-platform-hosts",
+                    "bex-operator-pod-labels",
+                    "bex-operator-render-v1-user-namespace",
+                    "bex-operator-service-exposure",
+                    "bex-operator-service-namespaces",
+                    "bex-operator-workloads",
+                    "bex-sandbox-claims",
+                    "bex-sandbox-pods",
+                    "bex-sandbox-snapshot-jobs",
+                    "bex-service-external-ips",
+                    "bex-tenant-pods",
+                  ], "|") + ")' with binding '[a-z0-9-]+' denied request: "
+                }
+                stage.labels {
+                  values = { policy = "" }
+                }
                 stage.match {
-                  selector            = "{service=~\".+\"} !~ \"ValidatingAdmissionPolicy 'bex-[a-z0-9-]+' with binding '[a-z0-9-]+' denied request\""
+                  selector            = "{service=~\".+\", policy=\"\"}"
                   action              = "drop"
                   drop_counter_reason = "not_an_admission_refusal"
                 }
@@ -849,16 +887,12 @@ spec:
                   older_than          = "5m"
                   drop_counter_reason = "admission_refusal_metrics_replay"
                 }
-                stage.regex {
-                  expression = "ValidatingAdmissionPolicy '(?P<policy>bex-[a-z0-9-]+)' with binding"
-                }
-                stage.labels {
-                  values = { policy = "policy" }
-                }
                 stage.label_keep {
                   values = ["service", "policy"]
                 }
-                // Kept while the collector runs, as dashboard_policy_metrics' is.
+                // Kept while the collector runs, as dashboard_policy_metrics' is: to
+                // AdmissionPolicyRefusals, a counter that expired and came back at 1
+                // shows no new refusal for 25h.
                 stage.metrics {
                   metric.counter {
                     name              = "admission_refusals_total"

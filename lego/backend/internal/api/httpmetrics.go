@@ -535,6 +535,29 @@ func recordRoutePattern(mux *http.ServeMux, next http.Handler) http.Handler {
 	})
 }
 
+type routesKey struct{}
+
+// withRoutes lets loggedRoute name the route mux gives a request, in front of
+// mux too, where the request carries only the pattern of the mount.
+func withRoutes(mux *http.ServeMux, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), routesKey{}, mux)))
+	})
+}
+
+// loggedRoute is how a log line names a request: its method and the pattern it
+// matched, both from closed lists. Never its path, which is the caller's text.
+func loggedRoute(r *http.Request) string {
+	pattern := r.Pattern
+	if mux, ok := r.Context().Value(routesKey{}).(*http.ServeMux); ok {
+		_, pattern = mux.Handler(r)
+	}
+	if _, path, ok := strings.Cut(pattern, " "); ok {
+		pattern = path
+	}
+	return requestMethod(r.Method) + " " + cmp.Or(pattern, "<unmatched>")
+}
+
 // statusWriter captures the status code and whether the response streamed, and
 // forwards every optional ResponseWriter capability the handlers below it rely
 // on — Flusher (SSE per-event flush), Hijacker (WebSocket upgrade), ReaderFrom

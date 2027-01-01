@@ -543,10 +543,10 @@ func (a *oryAuth) unverified(id core.Identity) bool {
 
 // logGateFailure records the cause of a 503 the gate answers, with the edge's
 // request id (Rndr-Id, which the caller also gets back) so one failed call can
-// be traced to its line (w32/m446). It names the route and the kind of
-// credential, never the credential, the person or their email.
+// be traced to its line (w32/m446). It names the route (loggedRoute) and the
+// kind of credential, never the credential, the person or their email.
 func logGateFailure(r *http.Request, answer, credentialKind string, err error) {
-	log.Printf("auth: %s: rndr-id=%q %s %s credential=%s: %v", answer, edgeRequestID(r), r.Method, r.URL.Path, credentialKind, err)
+	log.Printf("auth: %s: rndr-id=%q %s credential=%s: %v", answer, edgeRequestID(r), loggedRoute(r), credentialKind, err)
 }
 
 // edgeRequestID is the edge's request id (Rndr-Id) for a log line, "-" when
