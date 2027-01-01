@@ -258,3 +258,116 @@ tests:
               summary: Zot garbage-collection log evidence is unavailable
               description: 'No fresh Zot log observation from a successfully scraped Alloy collector for 10m (freshness limit 5m). Zero observed GC failures is not healthy evidence while collection is unknown. Check the Zot pod/node, node-scoped platform log discovery, Alloy configuration and the private alloy scrape before diagnosing GC. Runbook: docs/ADR060-build-worker-reliability-and-performance.md#registry-gc-recurrence'
     promql_expr_test: []
+  - name: a sweep every 3h never reads as stopped, in the long gap between two either
+    interval: 1m
+    input_series:
+      - series: up{job="alloy",instance="alloy-a:12345"}
+        values: 1x370
+      - series: bex_zot_log_last_observed_timestamp_seconds{job="alloy",instance="alloy-a:12345",service="zot"}
+        values: 0+60x370
+      - series: bex_zot_gc_completed_last_observed_timestamp_seconds{job="alloy",instance="alloy-a:12345",service="zot"}
+        values: 0+60x17 1020x5 _x160 11040+60x17 12060x5 _x160
+    alert_rule_test:
+      - eval_time: 183m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts: []
+      - eval_time: 366m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts: []
+    promql_expr_test: []
+  - name: a GC lost in the middle of a sweep is named 4h after the last finished repository, and a new sweep clears it
+    interval: 1m
+    input_series:
+      - series: up{job="alloy",instance="alloy-a:12345"}
+        values: 1x265
+      - series: bex_zot_log_last_observed_timestamp_seconds{job="alloy",instance="alloy-a:12345",service="zot"}
+        values: 0+60x265
+      - series: bex_zot_gc_completed_last_observed_timestamp_seconds{job="alloy",instance="alloy-a:12345",service="zot"}
+        values: 0+60x5 300x5 _x249 15660+60x4
+    alert_rule_test:
+      - eval_time: 250m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts: []
+      - eval_time: 256m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: bex-registry
+              service: zot
+            exp_annotations:
+              summary: Zot has collected no garbage for over 4h
+              description: "Zot's log is collected and shows no repository's garbage collection finished for over 4h, though a sweep begins every 3h. Deleted and replaced images stay on the registry's disk until it runs again. Restarting Zot starts a sweep and refuses pushes and pulls for a few seconds. Runbook: docs/ADR060-build-worker-reliability-and-performance.md#registry-gc-stopped"
+      - eval_time: 260m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: bex-registry
+              service: zot
+            exp_annotations:
+              summary: Zot has collected no garbage for over 4h
+              description: "Zot's log is collected and shows no repository's garbage collection finished for over 4h, though a sweep begins every 3h. Deleted and replaced images stay on the registry's disk until it runs again. Restarting Zot starts a sweep and refuses pushes and pulls for a few seconds. Runbook: docs/ADR060-build-worker-reliability-and-performance.md#registry-gc-stopped"
+      - eval_time: 262m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts: []
+    promql_expr_test: []
+  - name: no finished GC was ever seen, as after this rule's first roll, and the 4h still count from the log's collection
+    interval: 1m
+    input_series:
+      - series: up{job="alloy",instance="alloy-a:12345"}
+        values: 1x245
+      - series: bex_zot_log_last_observed_timestamp_seconds{job="alloy",instance="alloy-a:12345",service="zot"}
+        values: 0+60x245
+    alert_rule_test:
+      - eval_time: 239m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts: []
+      - eval_time: 241m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: bex-registry
+              service: zot
+            exp_annotations:
+              summary: Zot has collected no garbage for over 4h
+              description: "Zot's log is collected and shows no repository's garbage collection finished for over 4h, though a sweep begins every 3h. Deleted and replaced images stay on the registry's disk until it runs again. Restarting Zot starts a sweep and refuses pushes and pulls for a few seconds. Runbook: docs/ADR060-build-worker-reliability-and-performance.md#registry-gc-stopped"
+    promql_expr_test: []
+  - name: a gap of 10m in the log's collection does not start the 4h again
+    interval: 1m
+    input_series:
+      - series: up{job="alloy",instance="alloy-a:12345"}
+        values: 1x245
+      - series: bex_zot_log_last_observed_timestamp_seconds{job="alloy",instance="alloy-a:12345",service="zot"}
+        values: 0+60x100 6000x10 6660+60x134
+    alert_rule_test:
+      - eval_time: 239m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts: []
+      - eval_time: 241m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: bex-registry
+              service: zot
+            exp_annotations:
+              summary: Zot has collected no garbage for over 4h
+              description: "Zot's log is collected and shows no repository's garbage collection finished for over 4h, though a sweep begins every 3h. Deleted and replaced images stay on the registry's disk until it runs again. Restarting Zot starts a sweep and refuses pushes and pulls for a few seconds. Runbook: docs/ADR060-build-worker-reliability-and-performance.md#registry-gc-stopped"
+    promql_expr_test: []
+  - name: an hour without Zot's log is the telemetry alert's to report, and the 4h start after it
+    interval: 1m
+    input_series:
+      - series: up{job="alloy",instance="alloy-a:12345"}
+        values: 1x300
+      - series: bex_zot_log_last_observed_timestamp_seconds{job="alloy",instance="alloy-a:12345",service="zot"}
+        values: 0+60x100 6000x60 9660+60x139
+    alert_rule_test:
+      - eval_time: 250m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts: []
+      - eval_time: 300m
+        alertname: ZotGarbageCollectionStopped
+        exp_alerts: []
+    promql_expr_test: []

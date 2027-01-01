@@ -688,6 +688,14 @@ For UNKNOWN collection, inspect `kubectl -n bex-registry get pods -o wide`, then
 
 Confirm the missing-repository-metadata mechanism and inspect the repository's current manifests and owning App before following D4's bounded artifact push/delete repair above. Verify recovery with successful collection and eventual repository removal in the retained logs; alert clearance alone proves neither repair nor reclaimed bytes. This detection remains in place after the upstream correction shipped in w7/m158. It never automatically pushes repair artifacts, deletes registry content or changes retention.
 
+#### Registry GC stopped
+
+`ZotGarbageCollectionStopped` warns when Zot's log is collected and has shown no `gc successfully completed for …` for over 4h. A sweep begins every 3h (`zotGCInterval`), goes through the repositories one at a time and logs that line for each. So 4h without one is a missed sweep: every deleted or replaced image stays on the disk until GC runs again.
+
+1. Find the last sweep in the retained logs: `{namespace="bex-registry", service="zot", type="platform"} |= "gc successfully completed for"`. A last line in the middle of the repositories, with no error after it, is the lost generator of Zot v2.1.22 (w8-routine/627), which v2.1.24 fixes. On a newer Zot, read the log around it and file what you find.
+2. Restart Zot when no build is pushing: `kubectl -n bex-registry rollout restart statefulset/zot`. Its GC lives in the process, so a restart begins a new sweep within a minute. Pushes and pulls are refused meanwhile, 33 s on production on 2027-01-01. A push that outlasts skopeo's three tries fails its attempt, and the build's Job runs it again.
+3. The alert clears with the first repository the new sweep finishes. A sweep waits up to 30 s before each repository.
+
 ### D5 — Build-plane SLIs, emitted by the operator
 
 The "required operational signals" ADR034 listed become real Prometheus series on the manager's existing metrics endpoint:

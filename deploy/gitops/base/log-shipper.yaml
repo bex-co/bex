@@ -718,10 +718,11 @@ spec:
                 stage.json {
                   expressions = {
                     gc_failure = "level == 'error' && module == 'gc' && message == 'failed to get repoMeta' && error == 'repo metadata not found for given repo name'",
+                    gc_completed = "level == 'info' && module == 'gc' && starts_with(message, 'gc successfully completed for ')",
                   }
                 }
                 stage.labels {
-                  values = {gc_failure = "gc_failure"}
+                  values = {gc_failure = "gc_failure", gc_completed = "gc_completed"}
                 }
                 stage.match {
                   selector = "{service=\"zot\",gc_failure=\"true\"}"
@@ -733,6 +734,26 @@ spec:
                       name              = "zot_gc_failure_last_observed_timestamp_seconds"
                       prefix            = "bex_"
                       description       = "Last fresh known Zot GC metadata failure observed by this collector."
+                      source            = "observed_at"
+                      action            = "set"
+                      max_idle_duration = "5m"
+                    }
+                  }
+                }
+                // One line for each repository a sweep has collected. Zot's
+                // scheduler can lose its GC without an error
+                // (w8-routine/627), so ZotGarbageCollectionStopped reads the
+                // absence of this one.
+                stage.match {
+                  selector = "{service=\"zot\",gc_completed=\"true\"}"
+                  stage.label_keep {
+                    values = ["service"]
+                  }
+                  stage.metrics {
+                    metric.gauge {
+                      name              = "zot_gc_completed_last_observed_timestamp_seconds"
+                      prefix            = "bex_"
+                      description       = "Last fresh finished GC of a Zot repository observed by this collector."
                       source            = "observed_at"
                       action            = "set"
                       max_idle_duration = "5m"

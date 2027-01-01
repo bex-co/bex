@@ -6,9 +6,9 @@
 # or drops it once an upstream release holds the change. BEX_REVISION counts
 # bex builds of one upstream version. ZOT_EXTENSIONS is the release image's
 # flavor, the binary-type `zot --version` reports.
-ZOT_VERSION=2.1.22
-ZOT_COMMIT=6bbc7e56db2b7a64eee589324efe5813245e3a28
+ZOT_VERSION=2.1.24
+ZOT_COMMIT=03c9d02098a5a632d6a022bc4efb631bdf271bd4
 ZOT_EXTENSIONS=events,imagetrust,lint,metrics,mgmt,profile,scrub,search,sync,ui,userprefs
-ZUI_VERSION=commit-8e8457d
-ZUI_SHA256=5221a4fa7749fb1ac925c840b2e68865b5e15967fdc9c58f0a7b65433c98a0dc
+ZUI_VERSION=commit-4496ae6
+ZUI_SHA256=8b23ed53887ddd8ac93382861da9d142efd6fc0d864648cd11bcd37035ca599b
 BEX_REVISION=1

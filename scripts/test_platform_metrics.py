@@ -137,7 +137,8 @@ def verify_log_metric_filtering(alloy, loki):
         assert retained(alloy, dict(labels, controller_path="/nested")) is None
     marker = dict(identity, __name__="alloy_config_last_load_successful")
     assert retained(alloy, marker) == marker
-    for name in ("bex_zot_gc_failure_last_observed_timestamp_seconds", "bex_zot_log_last_observed_timestamp_seconds"):
+    for name in ("bex_zot_gc_completed_last_observed_timestamp_seconds", "bex_zot_gc_failure_last_observed_timestamp_seconds",
+                 "bex_zot_log_last_observed_timestamp_seconds"):
         # Native stage.metrics identity, verified against the pinned image and
         # deployed endpoint; omitting these labels would miss a scrape regression.
         labels = dict(identity, __name__=name, component_id="loki.process.zot_gc_metrics",

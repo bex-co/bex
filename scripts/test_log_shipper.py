@@ -1338,6 +1338,10 @@ class ZotGCMetricsTest(unittest.TestCase):
     def test_fresh_failure_replay_reload_and_idle_expiry(self):
         heartbeat = "bex_zot_log_last_observed_timestamp_seconds"
         failure = "bex_zot_gc_failure_last_observed_timestamp_seconds"
+        completed = "bex_zot_gc_completed_last_observed_timestamp_seconds"
+        # The line Zot logs for each repository a sweep has finished.
+        finished = {"level": "info", "module": "gc",
+                    "message": "gc successfully completed for /var/lib/registry/fixture/repository"}
         signature = {"level": "error", "module": "gc", "message": "failed to get repoMeta",
                      "error": "repo metadata not found for given repo name",
                      "repository": "fixture/repository"}
@@ -1347,7 +1351,7 @@ class ZotGCMetricsTest(unittest.TestCase):
             platform = re.search(r'^loki\.process "platform_logs" \{\n.*?^\}', config, re.M | re.S).group()
             metrics = re.search(r'^loki\.process "zot_gc_metrics" \{\n.*?^\}', config, re.M | re.S).group()
             fanout = fan_out(config, "platform_pods", "platform_logs", "zot_gc_metrics")
-            self.assertEqual(metrics.count('max_idle_duration = "5m"'), 2)
+            self.assertEqual(metrics.count('max_idle_duration = "5m"'), 3)
             # Shorten only idle expiry in the isolated fixture. The same locked
             # binary's expiry/reload behavior runs without a five-minute CI wait.
             metrics = metrics.replace('max_idle_duration = "5m"', 'max_idle_duration = "5s"')
@@ -1458,6 +1462,22 @@ loki.source.file "test" {
                 self.assertEqual(scrape()[failure], observed[failure], "old replay refreshed the failure")
                 emit(signature, age=120)
                 self.assertGreaterEqual(scrape()[failure], observed[failure])
+
+                # A finished GC is its own gauge. A GC that failed, one only
+                # begun, another service's line and a replay are not one.
+                begun = dict(finished, message="executing gc of orphaned blobs for /var/lib/registry/fixture/repository")
+                failed = dict(finished, message="gc unsuccessfully completed for /var/lib/registry/fixture/repository")
+                for control in [begun, failed, dict(finished, module="http"), {"level": "info", "module": "gc"}]:
+                    emit(control)
+                emit(finished, other=True)
+                emit(finished, age=3600)
+                emit(healthy)
+                self.assertNotIn(completed, scrape())
+                before = int(time.time())
+                emit(finished)
+                observed = scrape()
+                self.assertEqual(set(observed), {heartbeat, failure, completed})
+                self.assertGreaterEqual(observed[completed], before)
 
                 # A real component update resets custom gauges. Fresh entries
                 # recreate the first sample; no synthetic initial zero exists.

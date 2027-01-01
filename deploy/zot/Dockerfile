@@ -67,8 +67,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
 
 # The release image of UPSTREAM's ZOT_VERSION, by index digest. Its entrypoint
 # is /usr/local/bin/zot-linux-<arch>.
-FROM ghcr.io/project-zot/zot:v2.1.22@sha256:96cda11459ce6f8c60da3b03f03e9f67fd11b3ae2d82c4c04c92b3c608996080
+FROM ghcr.io/project-zot/zot:v2.1.24@sha256:d8e106547699efc16c0267d7ff29efd7b17d93ecfc8c3b4d76437c2a690d9030
 ARG TARGETARCH
 COPY --from=builder --chmod=0755 /out/zot /usr/local/bin/zot-linux-${TARGETARCH}
 LABEL org.opencontainers.image.source="https://github.com/bex-co/bex" \
-      org.opencontainers.image.base.name="ghcr.io/project-zot/zot:v2.1.22@sha256:96cda11459ce6f8c60da3b03f03e9f67fd11b3ae2d82c4c04c92b3c608996080"
+      org.opencontainers.image.base.name="ghcr.io/project-zot/zot:v2.1.24@sha256:d8e106547699efc16c0267d7ff29efd7b17d93ecfc8c3b4d76437c2a690d9030"

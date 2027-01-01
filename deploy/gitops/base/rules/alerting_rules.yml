@@ -1068,6 +1068,27 @@ groups:
           summary: "Zot garbage-collection log evidence is unavailable"
           description: "No fresh Zot log observation from a successfully scraped Alloy collector for 10m (freshness limit 5m). Zero observed GC failures is not healthy evidence while collection is unknown. Check the Zot pod/node, node-scoped platform log discovery, Alloy configuration and the private alloy scrape before diagnosing GC. Runbook: docs/ADR060-build-worker-reliability-and-performance.md#registry-gc-recurrence"
 
+      # Zot's GC can stop without an error: v2.1.22's scheduler could
+      # drop its generator for good (w8-routine/627), and every deleted
+      # image then stays on the disk until a restart. A sweep logs each
+      # repository it finishes and begins every 3h (zotGCInterval,
+      # lego/operator/internal/registry/zotconfig.go), so 4h without one
+      # is a missed sweep. Only time with Zot's log collected counts; a
+      # gap of under 15m in the collection does not start it again.
+      - alert: ZotGarbageCollectionStopped
+        expr: |
+          (max_over_time(bex:zot_log_collection_healthy[15m]) == 1)
+          unless on ()
+          (time() - max(max_over_time(bex_zot_gc_completed_last_observed_timestamp_seconds{job="alloy",service="zot"}[10m])) < 600)
+        for: 4h
+        labels:
+          severity: warning
+          namespace: bex-registry
+          service: zot
+        annotations:
+          summary: "Zot has collected no garbage for over 4h"
+          description: "Zot's log is collected and shows no repository's garbage collection finished for over 4h, though a sweep begins every 3h. Deleted and replaced images stay on the registry's disk until it runs again. Restarting Zot starts a sweep and refuses pushes and pulls for a few seconds. Runbook: docs/ADR060-build-worker-reliability-and-performance.md#registry-gc-stopped"
+
       # dashboard.bex.co linked a stylesheet that answered 404 for six hours
       # on 2026-12-21 and nothing said so (w35/018). Critical, because a
       # warning that clears before 08:00 is never emailed.
