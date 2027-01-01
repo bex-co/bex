@@ -586,11 +586,18 @@ class RemoteFixture(unittest.TestCase):
         return env
 
     def run_guard(self, *args: str, timeout: float = 30, session: str | None = None, payload: dict | None = None):
-        return subprocess.run(
-            [sys.executable, str(GUARD), *args], capture_output=True, text=True,
-            input=json.dumps(payload) if payload is not None else "",
-            env=self.guard_env(session), timeout=timeout, check=False,
+        proc = subprocess.Popen(
+            [sys.executable, str(GUARD), *args], text=True, env=self.guard_env(session), start_new_session=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
+        try:
+            out, err = proc.communicate(json.dumps(payload) if payload is not None else "", timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # With the gh or git it was running, which would go on writing into
+            # the temp dir while the cleanup deletes it.
+            reap(proc)
+            raise
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
     def stop(self, session: str, **payload: object) -> dict:
         result = self.run_guard(payload={"session_id": session, "hook_event_name": "Stop", **payload})
