@@ -51,7 +51,7 @@ Total: **8 tasks, about 8h05m**. Estimates are not measured.
 - **The switch cools no cache made here.** `identity.BuildCacheRoot` gives the same root under either key.
 - **w22/m1174's last walk may need another fixture.** It reads that `Build successful` comes before the cache's export ends. t001 picked direction 2, so a native build whose toolchain the copy holds exports no layer cache, and `Build successful` has nothing to come before. That walk needs a runtime the copy does not hold: Ruby, or Node with `NODE_VERSION=20`.
 
-[w33/m867](../../blocked/m867/README.md) (the `$XDG_CACHE_HOME` archive's compression) is a separate object and is not touched here.
+[w33/m867](../m867/README.md) (the `$XDG_CACHE_HOME` archive's compression) is a separate object and is not touched here.
 
 ## Triage (2026-12-29, `/loopx w33`, `main` at `59d18cdcd0`)
 
