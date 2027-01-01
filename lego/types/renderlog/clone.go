@@ -107,16 +107,18 @@ func CloneURL(repo string) string {
 	switch strings.ToLower(scheme) {
 	case "https", "http":
 	case "ssh", "git":
-		authority, _, _ = strings.Cut(authority, ":")
+		authority = stripPort(authority)
 	case "":
-		host, first, scp := strings.Cut(authority, ":")
+		host, first, scp := cutSCP(authority)
 		if !scp {
 			return trimRepo(authority + "/" + path)
 		}
 		authority = host
-		if path == "" {
+		switch {
+		case first == "":
+		case path == "":
 			path = first
-		} else {
+		default:
 			path = first + "/" + path
 		}
 	default:
@@ -127,4 +129,32 @@ func CloneURL(repo string) string {
 
 func trimRepo(s string) string {
 	return strings.TrimSuffix(strings.TrimRight(s, "/"), ".git")
+}
+
+// stripPort drops an authority's port. A bracketed IPv6 literal keeps its
+// brackets whole: the colons inside it are the address, not a port, so
+// cutting at the first colon would name a host of "[2001".
+func stripPort(authority string) string {
+	if strings.HasPrefix(authority, "[") {
+		if end := strings.Index(authority, "]"); end >= 0 {
+			return authority[:end+1]
+		}
+		return authority
+	}
+	host, _, _ := strings.Cut(authority, ":")
+	return host
+}
+
+// cutSCP splits an scp-style authority at the colon between the host and the
+// first path segment. A bracketed IPv6 host carries its own colons, so its
+// split is the colon after the closing bracket.
+func cutSCP(authority string) (host, first string, ok bool) {
+	if strings.HasPrefix(authority, "[") {
+		end := strings.Index(authority, "]:")
+		if end < 0 {
+			return "", "", false
+		}
+		return authority[:end+1], authority[end+2:], true
+	}
+	return strings.Cut(authority, ":")
 }
