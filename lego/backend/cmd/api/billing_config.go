@@ -33,14 +33,26 @@ func stripeBillingGate(getenv func(string) string, now time.Time) (secret string
 		return "", time.Time{}, false, nil
 	}
 	epoch = now.UTC().Add(-billing.BackfillHorizon)
-	if value := getenv("BEX_STRIPE_EPOCH"); value != "" {
-		parsed, parseErr := time.Parse(time.RFC3339, value)
-		if parseErr != nil {
-			return "", time.Time{}, false, fmt.Errorf("bad BEX_STRIPE_EPOCH %q (want RFC3339, e.g. 2026-07-01T00:00:00Z): %w", value, parseErr)
-		}
-		epoch = parsed.UTC()
+	if set, err := stripeInstant(getenv, "BEX_STRIPE_EPOCH"); err != nil {
+		return "", time.Time{}, false, err
+	} else if !set.IsZero() {
+		epoch = set
 	}
 	return secret, epoch, true, nil
+}
+
+// stripeInstant parses the RFC 3339 setting name; unset is zero. A typo refuses
+// startup rather than run as if the setting were unset.
+func stripeInstant(getenv func(string) string, name string) (time.Time, error) {
+	value := getenv(name)
+	if value == "" {
+		return time.Time{}, nil
+	}
+	at, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("bad %s %q (want RFC3339, e.g. 2026-07-01T00:00:00Z): %w", name, value, err)
+	}
+	return at.UTC(), nil
 }
 
 // dunningGate decides whether the Stripe dunning lifecycle runs for the

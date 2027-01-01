@@ -2959,6 +2959,12 @@ type PipelineSettings {
   workspaceId: String!
 }
 
+type PlanFeeWaived {
+  amountUsd: String!
+  month: String!
+  plan: String!
+}
+
 type PostgresAdminApp {
   diskMonthlyUsd: String
   diskSizeGB: Int
@@ -4257,6 +4263,8 @@ type UsageSummary {
   freeInstanceHours: FreeInstanceHours!
   includedBandwidth: IncludedBandwidth!
   period: String
+  planFee: WorkspacePlanFee
+  planFeeWaived: PlanFeeWaived
   services: [ServiceUsage]
   totals: [UsageTotal!]!
   workspaceId: String
@@ -4443,6 +4451,7 @@ type WorkspacePlan {
   auditLogs: Boolean
   customDomainPriceUsd: String
   environmentsPerProject: Int
+  feeCharged: Boolean
   id: String!
   includedCustomDomains: Int
   keptBuilds: Int
@@ -4463,6 +4472,12 @@ type WorkspacePlanChangeEffect {
   items: [String!]!
   kind: String!
   to: Int
+}
+
+type WorkspacePlanFee {
+  chargedFrom: String!
+  plan: String!
+  usdPerMonth: String!
 }
 
 type WorkspaceSeatUsage {

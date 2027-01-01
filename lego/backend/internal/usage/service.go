@@ -103,7 +103,7 @@ type UsageStore interface {
 	// since a deleted one's apps row is gone when its month is charged.
 	RecordActiveCronJobs(ctx context.Context, month time.Time) error
 	CronJobMonths(ctx context.Context, month time.Time) ([]store.CronJobMonth, error)
-	InsertCronMinimum(ctx context.Context, row store.HourlyRow) error
+	InsertFinalUsageRows(ctx context.Context, rows []store.HourlyRow) error
 	UsageMonthToDate(ctx context.Context, workspaceID string, now time.Time) ([]store.UsageSummaryRow, error)
 	AgentModelEstimates(ctx context.Context, workspaceID string, now time.Time) (map[string]store.AgentModelEstimate, error)
 	CompactUsage(ctx context.Context, before time.Time) (store.UsageCompaction, error)
@@ -127,7 +127,10 @@ type UsageStore interface {
 // backing; nil means the store isn't wired and usage verbs report unavailable.
 type Service struct {
 	*core.Base
-	Store    UsageStore
+	Store UsageStore
+	// PlanFees is the plan fees' store (w4/m689); nil, or a store whose fees
+	// are not live yet, charges and shows none.
+	PlanFees PlanFeeStore
 	PromBase string // BEX_PROM_URL, empty means no Prometheus
 	// RetentionMonths is the hot window: how many calendar months (current
 	// month included) stay at hourly granularity before compaction folds them
@@ -225,6 +228,11 @@ type Summary struct {
 	// prices the domain-seconds above it. nil for a past period (the count is
 	// the present inventory, not a period total) and where no plan applies.
 	CustomDomains *CustomDomains
+	// PlanFee is the monthly fee of the plan the workspace is on, and
+	// PlanFeeWaived what of it a month with no services and no activity was not
+	// charged (w4/m689, docs/ADR030 §2, §19); each nil where there is none.
+	PlanFee       *PlanFee
+	PlanFeeWaived *PlanFeeWaived
 	// AgentModel is the period's platform-route agent model spend by model
 	// and token kind (ADR091 D6).
 	AgentModel AgentModelSummary
@@ -344,12 +352,17 @@ const objectStorageResourceName = "Object storage"
 // test holds equal to this constant).
 const customDomainsResourceName = "Custom domains"
 
+// workspacePlanResourceName is the same kind of placeholder for a workspace's
+// plan, which its monthly fee is charged for (w4/m689).
+const workspacePlanResourceName = "Workspace plan"
+
 // workspaceResourceNames is the placeholder name of each resource a workspace
 // has exactly one of, keyed by the workspace id with no name of its own:
-// object storage (ADR112 D8) and the custom domain line.
+// object storage (ADR112 D8), the custom domain line and the workspace plan.
 var workspaceResourceNames = map[string]string{
 	store.ResourceKindObjectStorage: objectStorageResourceName,
 	store.ResourceKindCustomDomains: customDomainsResourceName,
+	store.ResourceKindWorkspacePlan: workspacePlanResourceName,
 }
 
 // monthToDateAt is readSummary with every part, as REST and MCP serve it.
@@ -412,6 +425,11 @@ func (s *Service) readSummary(ctx context.Context, ownerID, period string, now t
 	if err != nil {
 		return Summary{}, fmt.Errorf("usage: %w", err)
 	}
+	accrued, planFee, err := s.planFeeUsage(ctx, tenantID, rows, now)
+	if err != nil {
+		return Summary{}, fmt.Errorf("usage plan fee: %w", err)
+	}
+	rows = append(rows, accrued...)
 	var sandboxes map[string]store.SandboxUsageMetadata
 	if parts.names || parts.sandboxPlans || parts.cost {
 		sandboxes = s.sandboxUsageMetadata(ctx, tenantID, sandboxIDs(rows))
@@ -422,6 +440,7 @@ func (s *Service) readSummary(ctx context.Context, ownerID, period string, now t
 		s.resolveServiceNames(ctx, tenantID, sum.Services, sandboxes)
 	}
 	sum.Period = now.Format(periodLayout)
+	sum.PlanFee, sum.PlanFeeWaived = planFee, planFeeWaived(rows, sum.Period)
 	sum.FreeInstanceHours = s.freeInstanceHours(rows)
 	var plan string
 	var planned bool
@@ -1195,6 +1214,7 @@ func (s *Service) meterPass(ctx context.Context, now time.Time, label string) (a
 	s.catchUpDisksThrough(ctx, last)
 	s.catchUpCustomDomainsThrough(ctx, last)
 	s.chargeCronMinimums(ctx, now)
+	s.chargePlanFees(ctx, now)
 	if s.PromBase == "" {
 		return 0, 0, false
 	}

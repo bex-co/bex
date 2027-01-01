@@ -67,7 +67,9 @@ Run log (2026-11-18, `w2/058`): the nine Subscriptions swapped to the catalog Pr
 
 Run log (2026-11-19, `w5/180`): live only. Ten Subscriptions carried the retired `instance_seconds.key_value.{starter,standard}` items. Each one's 2026-11-16 cycle invoice was finalized, and neither meter had usage after the boundary. Each Subscription lost both items in one update with `proration_behavior=none`, and the update added `key_value_cost_microusd` where an item for it was missing. No invoice was issued. Both Prices are archived with their lookup keys released, and both meters are inactive. Test mode is still pending a test-mode Stripe CLI login.
 
-Workspace plan fees (`pricing.yaml` `workspace.usdPerMonth`: Hobby $0, Pro $17.50, Scale $349.30) are licensed monthly SKUs, not usage meters. This script does not create Stripe Prices for them; the dashboard reads the same YAML via the Go sheet / locale lockstep. Attaching those SKUs to a Customer Subscription is a billing follow-up.
+Workspace plan fees (`pricing.yaml` `workspace.usdPerMonth`: Hobby $0, Pro $17.50, Scale $349.30) are monthly amounts, not usage meters. This script creates no Stripe Price for them, and none is needed: bex-api bills each calendar month's fee in arrears as an invoice item on the workspace's Subscription ([ADR030 §2](../ADR030-pricing.md#2-discount-policy)).
+
+`BEX_STRIPE_PLAN_FEE_START` turns the fees on. It is an RFC 3339 instant in `lego/operator/config/api/deployment.yaml`, read only when Stripe is enabled, and it is not set today. From that instant bex-api emails every workspace already on Pro or Scale and charges it from 30 days later, and charges a new upgrade at once, so set it only as w4/m689/t012 says. An instant in the past counts as now: nothing before the notice or the upgrade is ever charged. Removing it stops the notices, the charges of months not closed yet and every mention of the fee; rows already written still go to Stripe.
 
 ### Optional Stripe Tax gate
 

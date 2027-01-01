@@ -208,6 +208,15 @@ export interface CustomDomainsUsage {
   unlimited: boolean;
 }
 
+/** The monthly fee of the plan the workspace is on (w4/m689). */
+export interface PlanFee {
+  plan: string;
+  /** The plan's listed price, "17.50". */
+  usdPerMonth: string;
+  /** RFC3339; in the future while the workspace has notice of the fee. */
+  chargedFrom: string;
+}
+
 /** One model's share of the period's agent model spend (ADR091 D6). */
 export interface AgentModelBreakdown {
   model: string;
@@ -240,6 +249,8 @@ export interface UsageSummary {
   includedBandwidth: IncludedBandwidth;
   /** null for a past period (the count is the present one) and where no plan applies. */
   customDomains: CustomDomainsUsage | null;
+  /** null where no fee applies, and for a past period without one. */
+  planFee: PlanFee | null;
   agentModel: AgentModelUsage | null;
   estimatedCost: EstimatedCost | null;
   billing: Billing | null;
@@ -311,6 +322,13 @@ export function useUsage(
                   used: raw.customDomains.used,
                   included: raw.customDomains.included,
                   unlimited: raw.customDomains.unlimited,
+                }
+              : null,
+            planFee: raw.planFee
+              ? {
+                  plan: raw.planFee.plan,
+                  usdPerMonth: raw.planFee.usdPerMonth,
+                  chargedFrom: raw.planFee.chargedFrom,
                 }
               : null,
             agentModel: raw.agentModel

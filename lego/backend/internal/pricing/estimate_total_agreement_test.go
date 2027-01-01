@@ -91,6 +91,8 @@ func TestEstimateTotalEqualsSumOfResourcesProperty(t *testing.T) {
 		{store.UsageKindDiskGBSeconds, "", store.ResourceKindService, 100 * MonthSeconds},
 		{store.UsageKindAgentModelCostMicroUSD, "", store.ResourceKindAgentSession, 2000000},
 		{store.UsageKindCronMinimumMicroUSD, "", store.ResourceKindService, 2000000},
+		{store.UsageKindPlanFeeMicroUSD, store.PlanPro, store.ResourceKindWorkspacePlan, 17500000},
+		{store.UsageKindPlanFeeWaivedMicroUSD, store.PlanPro, store.ResourceKindWorkspacePlan, 17500000},
 		{store.UsageKindCustomDomainSeconds, "", store.ResourceKindCustomDomains, 3 * MonthSeconds},
 	}
 	allowance := Included{
@@ -140,6 +142,8 @@ func TestEstimateMetersEqualTotalProperty(t *testing.T) {
 		{store.UsageKindDiskGBSeconds, "", store.ResourceKindService, 100 * MonthSeconds},
 		{store.UsageKindAgentModelCostMicroUSD, "", store.ResourceKindAgentSession, 2000000},
 		{store.UsageKindCronMinimumMicroUSD, "", store.ResourceKindService, 2000000},
+		{store.UsageKindPlanFeeMicroUSD, store.PlanPro, store.ResourceKindWorkspacePlan, 17500000},
+		{store.UsageKindPlanFeeWaivedMicroUSD, store.PlanPro, store.ResourceKindWorkspacePlan, 17500000},
 		{store.UsageKindCustomDomainSeconds, "", store.ResourceKindCustomDomains, 3 * MonthSeconds},
 	}
 	allowance := Included{

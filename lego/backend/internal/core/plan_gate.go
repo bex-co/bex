@@ -224,16 +224,23 @@ func PlanDowngrade(from, to string) bool {
 	return fromIdx >= 0 && toIdx >= 0 && toIdx < fromIdx
 }
 
+// PlanTitle is a workspace plan as a customer reads it: "Pro" for "pro".
+func PlanTitle(plan string) string {
+	if plan == "" {
+		return ""
+	}
+	return strings.ToUpper(plan[:1]) + plan[1:]
+}
+
 // PlanFeatureMessage is the one refusal sentence for a feature the workspace
 // plan does not include.
 func PlanFeatureMessage(plan string, feature PlanFeature) string {
-	title := func(p string) string { return strings.ToUpper(p[:1]) + p[1:] }
 	gate := planFeatures[feature]
 	verb := "require"
 	if gate.singular {
 		verb = "requires"
 	}
-	return fmt.Sprintf("%s %s the %s plan or higher; this workspace is on %s", feature, verb, title(gate.minimum), title(plan))
+	return fmt.Sprintf("%s %s the %s plan or higher; this workspace is on %s", feature, verb, PlanTitle(gate.minimum), PlanTitle(plan))
 }
 
 // MaxEnvironmentsPerProject is Render's per-project environment cap for a plan:
@@ -848,7 +855,7 @@ func EnvironmentCapacityRefusal(plan string, existing int) error {
 	if limit := MaxEnvironmentsPerProject(plan); limit > 0 && existing >= limit {
 		return NewBadRequestError(PlanLimitCode,
 			fmt.Sprintf("%s: environments: a %s workspace is limited to %d environments per project; upgrade the plan to add more",
-				ErrBadRequest, strings.ToUpper(plan[:1])+plan[1:], limit),
+				ErrBadRequest, PlanTitle(plan), limit),
 			map[string]any{"plan": plan, "limit": limit, "field": "environments"})
 	}
 	return nil

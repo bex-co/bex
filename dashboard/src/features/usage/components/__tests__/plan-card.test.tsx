@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import {
   RouterProvider,
@@ -8,6 +8,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { PlanCard } from "@/features/usage/components/plan-card";
+import type { PlanFee } from "@/features/usage/hooks/use-usage";
 import type { WorkspaceView } from "@/features/workspaces/types";
 
 const workspaceState = vi.hoisted(() => ({
@@ -46,12 +47,12 @@ const SECONDARY: WorkspaceView = {
   privacy: "public",
 };
 
-async function renderCard() {
+async function renderCard(fee: PlanFee | null = null) {
   const rootRoute = createRootRoute();
   const route = createRoute({
     getParentRoute: () => rootRoute,
     path: "/billing",
-    component: PlanCard,
+    component: () => <PlanCard fee={fee} />,
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([route]),
@@ -109,5 +110,51 @@ describe("PlanCard", () => {
 
     expect(screen.getByTestId("organization-plan-note")).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  // w4/m689: 30 days' notice of the fee, then the fee.
+  describe("the plan's monthly fee", () => {
+    const fee: PlanFee = {
+      plan: "scale",
+      usdPerMonth: "349.30",
+      chargedFrom: "2027-02-01T00:00:00Z",
+    };
+    afterEach(() => vi.useRealTimers());
+    const at = (now: string) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(now));
+    };
+
+    it("says from which day it is charged until then", async () => {
+      at("2027-01-31T23:59:59Z");
+      await renderCard(fee);
+
+      expect(
+        screen.getByText(
+          "The plan’s fee, $349.30 per month, is charged from February 1, 2027 (UTC). Until then the plan costs nothing, and you can change it.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("says what it is once it is charged", async () => {
+      at("2027-02-01T00:00:00Z");
+      await renderCard(fee);
+
+      expect(
+        screen.getByText(
+          "$349.30 per month for the time on the plan, billed after each month. A month with no services and no activity is not charged.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("says nothing without a fee, or for the plan before a change", async () => {
+      at("2027-01-15T00:00:00Z");
+      const { unmount } = await renderCard();
+      expect(screen.queryByText(/per month/)).not.toBeInTheDocument();
+      unmount();
+
+      await renderCard({ ...fee, plan: "pro" });
+      expect(screen.queryByText(/per month/)).not.toBeInTheDocument();
+    });
   });
 });

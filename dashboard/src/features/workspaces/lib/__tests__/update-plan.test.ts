@@ -181,6 +181,7 @@ describe("the confirmation's plan comparison", () => {
     auditLogs: null,
     organization: null,
     customDomainPriceUsd: "0.175",
+    feeCharged: false,
     ...partial,
   });
   const catalog = new Map<string, WorkspacePlanFacts>([

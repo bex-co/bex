@@ -133,6 +133,12 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     message: "Plan selected",
     description: "Selected plan card action label",
   },
+  "workspaces.planFeeChargedNote": {
+    message:
+      "The {plan} plan’s monthly fee is charged for the time the workspace is on it, from the moment it moves to the plan, and billed after each month.",
+    description:
+      "Note under the plan cards and on the upgrade confirmation when the chosen plan's monthly fee starts with the change; plan is the plan's name (w4/m689)",
+  },
   "workspaces.planUsageBillingNote": {
     message:
       "Service and datastore usage is billed separately by resource tier.",

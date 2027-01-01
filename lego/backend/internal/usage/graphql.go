@@ -261,6 +261,27 @@ var includedBandwidthGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+var workspacePlanFeeGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name:        "WorkspacePlanFee",
+	Description: "The monthly fee of the plan a workspace is on.",
+	Fields: graphql.Fields{
+		"plan":        gqlutil.ReqStrField(func(f PlanFee) any { return f.Plan }),
+		"usdPerMonth": gqlutil.ReqStrField(func(f PlanFee) any { return f.USDPerMonth }),
+		// chargedFrom is in the future while the workspace has notice of the fee.
+		"chargedFrom": gqlutil.ReqStrField(func(f PlanFee) any { return f.ChargedFrom }),
+	},
+})
+
+var planFeeWaivedGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name:        "PlanFeeWaived",
+	Description: "The plan fee a month with no services and no activity was not charged.",
+	Fields: graphql.Fields{
+		"month":     gqlutil.ReqStrField(func(w PlanFeeWaived) any { return w.Month }),
+		"plan":      gqlutil.ReqStrField(func(w PlanFeeWaived) any { return w.Plan }),
+		"amountUsd": gqlutil.ReqStrField(func(w PlanFeeWaived) any { return w.AmountUSD }),
+	},
+})
+
 var includedCustomDomainsGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "IncludedCustomDomains",
 	Description: "The workspace's verified custom domains now against the count its plan includes: 2 on Hobby, 15 on Pro, 25 on Scale; unlimited on Enterprise. Each domain above it is charged per domain-month, prorated, as the custom_domain_seconds line of estimatedCost; a domain is never refused for the count.", // w7/m429
@@ -364,6 +385,21 @@ var usageSummaryGQLType = graphql.NewObject(graphql.ObjectConfig{
 				return nil
 			}
 			return *s.CustomDomains
+		}),
+		// planFee is the monthly fee of the plan the workspace is on, and
+		// planFeeWaived what of it an idle month was not charged (w4/m689);
+		// each null where there is none.
+		"planFee": gqlutil.Typed(workspacePlanFeeGQLType, func(s Summary) any {
+			if s.PlanFee == nil {
+				return nil
+			}
+			return *s.PlanFee
+		}),
+		"planFeeWaived": gqlutil.Typed(planFeeWaivedGQLType, func(s Summary) any {
+			if s.PlanFeeWaived == nil {
+				return nil
+			}
+			return *s.PlanFeeWaived
 		}),
 		// agentModel is the platform-route agent model spend (ADR091 D6).
 		"agentModel": planField(graphql.NewNonNull(agentModelSummaryGQLType), func(s Summary) any { return s.AgentModel }),

@@ -22,7 +22,11 @@ import {
   UpdatePlanSection,
   WorkspaceBillingRow,
 } from "@/features/workspaces/components/update-plan-frame";
-import { PlanPicker } from "@/features/workspaces/components/plan-picker";
+import { useWorkspacePlans } from "@/features/workspaces/hooks/use-workspace-plans";
+import {
+  PlanFeeChargedNote,
+  PlanPicker,
+} from "@/features/workspaces/components/plan-picker";
 import { PlanChangeBlockers } from "@/features/workspaces/components/plan-change-blockers";
 import { OrganizationPlanNote } from "@/features/workspaces/components/organization-plan-note";
 import {
@@ -34,6 +38,7 @@ import {
   isDowngrade,
   planFromSearch,
   planSearchValue,
+  startsPlanFee,
   type UpdatePlanSearch,
 } from "@/features/workspaces/lib/update-plan";
 import { isPaidWorkspacePlan as paidPlan } from "@/features/workspaces/lib/create-workspace-payment";
@@ -86,6 +91,7 @@ export function UpdatePlanPage({ search }: { search: UpdatePlanSearch }) {
     currentWorkspace?.id,
     changing ? selected : null,
   );
+  const { catalog } = useWorkspacePlans();
   const planName = usePlanName(selected);
   const needsCard = changing && cardMissing(selected, billing.readiness);
   const held = blockers.length > 0 || needsCard;
@@ -192,6 +198,9 @@ export function UpdatePlanPage({ search }: { search: UpdatePlanSearch }) {
             onSelect={setChosen}
             disabled={!canChange || change.busy}
           />
+          {canChange && startsPlanFee(current, selected, catalog) ? (
+            <PlanFeeChargedNote plan={selected} />
+          ) : null}
         </UpdatePlanSection>
         <UpdatePlanSection
           id="update-plan-payment"

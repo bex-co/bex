@@ -71,6 +71,8 @@ export const zh = {
     meters: {
       instance_seconds: "计算",
       cron_instance_seconds: "定时任务计算",
+      plan_fee_microusd: "套餐月费",
+      plan_fee_waived_microusd: "已免除的套餐月费（无服务且无活动）",
       cron_minimum_microusd: "定时任务最低收费",
       egress_bytes: "带宽",
       build_seconds: "构建时长",

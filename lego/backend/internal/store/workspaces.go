@@ -70,10 +70,12 @@ func (s *PGStore) CreateWorkspace(ctx context.Context, name, plan, ownerSubject 
 		).Scan(&t.CreatedAt); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx,
+		if _, err := tx.Exec(ctx,
 			`INSERT INTO tenant_members (tenant_id, subject, role) VALUES ($1, $2, 'admin')`,
-			t.ID, ownerSubject)
-		return err
+			t.ID, ownerSubject); err != nil {
+			return err
+		}
+		return s.startPlanFeeTx(ctx, tx, t.ID)
 	})
 	if err != nil {
 		return Tenant{}, classify("workspace", err)
@@ -340,7 +342,7 @@ func (s *PGStore) UpdateTenantPlan(ctx context.Context, id, plan string) (Tenant
 	var t Tenant
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		var err error
-		t, err = updateTenantPlanTx(ctx, tx, id, plan)
+		t, err = s.updateTenantPlanTx(ctx, tx, id, plan)
 		return err
 	})
 	if err != nil {
@@ -358,8 +360,9 @@ func (s *PGStore) UpdateTenantPlan(ctx context.Context, id, plan string) (Tenant
 // plan check, so leaving them set would strand a Pro-only requirement on the
 // new plan. An unknown plan keeps the flags (core.PlanAllows opens unknown
 // plans), so a plan the CHECK constraint would refuse anyway never destroys
-// settings.
-func updateTenantPlanTx(ctx context.Context, tx pgx.Tx, id, plan string) (Tenant, error) {
+// settings. An upgrade to a plan with a fee is charged from now once the plan
+// fees are live (startPlanFeeTx).
+func (s *PGStore) updateTenantPlanTx(ctx context.Context, tx pgx.Tx, id, plan string) (Tenant, error) {
 	var old string
 	var logsFrom, pitrFrom, auditFrom *time.Time
 	if err := tx.QueryRow(ctx, `SELECT plan, logs_visible_from, pitr_visible_from, audit_visible_from FROM tenants WHERE id = $1 FOR UPDATE`, id).Scan(&old, &logsFrom, &pitrFrom, &auditFrom); err != nil {
@@ -371,13 +374,17 @@ func updateTenantPlanTx(ctx context.Context, tx pgx.Tx, id, plan string) (Tenant
 	keptAudit := nullTime(core.AuditVisibleFromAfterPlanChange(old, plan, timeOrZero(auditFrom), now))
 	keepTwoFactor := core.PlanAllows(plan, core.FeatureTwoFactorEnforcement)
 	keepGoogleLogin := core.PlanAllows(plan, core.FeatureGoogleLoginEnforcement)
-	return scanTenant(tx.QueryRow(ctx,
+	t, err := scanTenant(tx.QueryRow(ctx,
 		`UPDATE tenants SET plan = $2, logs_visible_from = $3, pitr_visible_from = $4, audit_visible_from = $5,
 		 billing_email = CASE WHEN $2 = '`+PlanHobby+`' THEN '' ELSE billing_email END,
 		 require_two_factor = CASE WHEN $6 THEN require_two_factor ELSE false END,
 		 require_google_login = CASE WHEN $7 THEN require_google_login ELSE false END,
 		 updated_at = now() WHERE id = $1
 		 RETURNING `+tenantColumns, id, plan, keptLogs, keptPITR, keptAudit, keepTwoFactor, keepGoogleLogin))
+	if err == nil && core.PlanDowngrade(plan, old) {
+		err = s.startPlanFeeTx(ctx, tx, id)
+	}
+	return t, err
 }
 
 // WorkspaceBillingEmail is a workspace's plan and the billing email it stored

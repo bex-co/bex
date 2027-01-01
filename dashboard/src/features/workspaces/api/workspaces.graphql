@@ -197,6 +197,7 @@ query WorkspacePlans {
     auditLogs
     organization
     customDomainPriceUsd
+    feeCharged
   }
 }
 

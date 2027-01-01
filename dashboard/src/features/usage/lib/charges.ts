@@ -34,7 +34,15 @@ export function chargeRate(
   if (charge.kind === "cron_minimum_microusd") {
     return t("usage.chargeCronMinimumRate", { minimum: CRON_MINIMUM_USD });
   }
-  if (isAgentModelChargeLine(charge.kind)) return "—";
+  if (charge.kind === "plan_fee_microusd") {
+    return t("usage.chargePlanFeeRate");
+  }
+  if (
+    charge.kind === "plan_fee_waived_microusd" ||
+    isAgentModelChargeLine(charge.kind)
+  ) {
+    return "—";
+  }
   return charge.rateUsd === "0"
     ? t("usage.chargeFree")
     : `$${charge.rateUsd}/${charge.unit}`;
@@ -44,6 +52,7 @@ export function chargeRate(
 
 /** Fixed category order, so the tree does not reshuffle as usage appears. */
 export const CATEGORY_ORDER = [
+  "workspace_plan",
   "service",
   "postgres",
   "key_value",

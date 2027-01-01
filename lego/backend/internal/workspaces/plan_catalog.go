@@ -18,6 +18,7 @@ package workspaces
 
 import (
 	"context"
+	"time"
 
 	"github.com/graphql-go/graphql"
 
@@ -48,6 +49,10 @@ type WorkspacePlanFacts struct {
 	AuditLogs              bool
 	Organization           bool
 	CustomDomainPriceUsd   string
+	// FeeCharged says a workspace that moves to the plan now is charged its
+	// monthly fee from that moment (w4/m689); false while the fees are not live
+	// and for a plan with none.
+	FeeCharged bool
 }
 
 // WorkspacePlans lists every workspace plan's facts in ladder order. Any
@@ -58,6 +63,8 @@ func (s *Service) WorkspacePlans(ctx context.Context) ([]WorkspacePlanFacts, err
 		return nil, err
 	}
 	price := pricing.Default.CustomDomainMonthlyUSD()
+	fees, ok := s.Store.(interface{ PlanFeeLive(at time.Time) bool })
+	live := ok && fees.PlanFeeLive(s.Now())
 	out := make([]WorkspacePlanFacts, 0, len(store.WorkspacePlans))
 	for _, plan := range store.WorkspacePlans {
 		facts := WorkspacePlanFacts{
@@ -67,6 +74,7 @@ func (s *Service) WorkspacePlans(ctx context.Context) ([]WorkspacePlanFacts, err
 			AuditLogs:            core.PlanAllows(plan, core.FeatureAuditLogs),
 			Organization:         core.OrganizationPlan(plan),
 			CustomDomainPriceUsd: price,
+			FeeCharged:           live && pricing.Default.WorkspaceFeeCents(plan) > 0,
 		}
 		if n := store.LimitsFor(plan).MaxMembers; n > 0 {
 			facts.MaxMembers = &n
@@ -106,6 +114,7 @@ var workspacePlanGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"auditLogs":              gqlutil.BoolField(func(f WorkspacePlanFacts) any { return f.AuditLogs }),
 		"organization":           gqlutil.BoolField(func(f WorkspacePlanFacts) any { return f.Organization }),
 		"customDomainPriceUsd":   gqlutil.StrField(func(f WorkspacePlanFacts) any { return f.CustomDomainPriceUsd }),
+		"feeCharged":             gqlutil.BoolField(func(f WorkspacePlanFacts) any { return f.FeeCharged }),
 	},
 })
 

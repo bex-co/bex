@@ -44,6 +44,14 @@ const ptUsage: Record<string, string> = {
   "usage.customDomainsSpent":
     "Os domínios personalizados incluídos no seu plano estão em uso. Cada domínio verificado adicional é cobrado por mês.",
   "usage.categoryCustomDomains": "Domínios personalizados",
+  "usage.categoryWorkspacePlan": "Plano do workspace",
+  "usage.chargePlanFee": "Mensalidade",
+  "usage.chargePlanFeeWaived": "Mensalidade isenta: sem serviços nem atividade",
+  "usage.chargePlanFeeRate": "Pelo tempo no plano",
+  "usage.planFeeStarts":
+    "A mensalidade do plano, {price}, é cobrada a partir de {date} (UTC). Até lá, o plano não custa nada e você pode alterá-lo.",
+  "usage.planFeeCharged":
+    "{price} por mês pelo tempo no plano, cobrado após o fim de cada mês. Um mês sem serviços e sem atividade não é cobrado.",
   "usage.chargeCronMinimum": "Mínimo do Cron Job",
   "usage.chargeCronMinimumRate": "Mínimo de ${minimum}/mês",
   "usage.chargeCustomDomains": "Domínios personalizados além do plano",

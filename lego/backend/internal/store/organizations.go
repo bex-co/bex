@@ -376,7 +376,7 @@ func (s *PGStore) UpgradeToOrganization(ctx context.Context, workspaceID, plan s
 			return ErrInOrganization
 		}
 		var err error
-		if t, err = updateTenantPlanTx(ctx, tx, workspaceID, plan); err != nil {
+		if t, err = s.updateTenantPlanTx(ctx, tx, workspaceID, plan); err != nil {
 			return err
 		}
 		id := ids.New(ids.Organization)
@@ -452,7 +452,7 @@ func (s *PGStore) ChangeOrganizationPlan(ctx context.Context, orgID, plan string
 			return err
 		}
 		for _, w := range workspaces {
-			t, err := updateTenantPlanTx(ctx, tx, w.ID, plan)
+			t, err := s.updateTenantPlanTx(ctx, tx, w.ID, plan)
 			if err != nil {
 				return err
 			}
@@ -491,7 +491,7 @@ func (s *PGStore) DissolveOrganization(ctx context.Context, orgID, plan string) 
 		if _, err := tx.Exec(ctx, `UPDATE tenants SET privacy = $2 WHERE id = $1`, o.PrimaryWorkspaceID, PrivacyInviteOnly); err != nil {
 			return err
 		}
-		t, err = updateTenantPlanTx(ctx, tx, o.PrimaryWorkspaceID, plan)
+		t, err = s.updateTenantPlanTx(ctx, tx, o.PrimaryWorkspaceID, plan)
 		return err
 	})
 	if err != nil {
@@ -555,7 +555,7 @@ func (s *PGStore) AttachWorkspaceToOrganization(ctx context.Context, workspaceID
 		if current != nil {
 			return ErrInOrganization
 		}
-		if _, err := updateTenantPlanTx(ctx, tx, workspaceID, o.Plan); err != nil {
+		if _, err := s.updateTenantPlanTx(ctx, tx, workspaceID, o.Plan); err != nil {
 			return err
 		}
 		if t, err = scanTenant(tx.QueryRow(ctx, `UPDATE tenants SET organization_id = $2, privacy = $3, updated_at = now() WHERE id = $1 RETURNING `+tenantColumns,

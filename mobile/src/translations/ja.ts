@@ -70,6 +70,9 @@ export const ja = {
     meters: {
       instance_seconds: "コンピュート",
       cron_instance_seconds: "Cron Job コンピュート",
+      plan_fee_microusd: "プランの月額料金",
+      plan_fee_waived_microusd:
+        "免除されたプラン料金（サービスとアクティビティなし）",
       cron_minimum_microusd: "Cron Job の最低料金",
       egress_bytes: "帯域幅",
       build_seconds: "ビルド時間",

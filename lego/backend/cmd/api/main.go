@@ -633,6 +633,7 @@ func main() {
 	// Included outbound bandwidth (w6/m319): warn at 80%; out of it with no
 	// payment method, the workspace's services spin down until the month turns.
 	go srv.Bandwidth.Run(ctx)
+	go srv.PlanFeeNotices.Run(ctx)
 	// Crash-loop suspension (w2/m253): a service failing to start and become
 	// healthy for 24h is suspended (stuck_crashlooping) and its owners emailed.
 	go srv.CrashLoop.Run(ctx)
@@ -1471,6 +1472,9 @@ func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *c
 		thresholds.Stripe = stripeClient
 		go thresholds.Run(ctx)
 		usageSvc.Billing = stripeClient
+		// w4/m689: unset, no plan fee is charged, announced or shown.
+		st.PlanFeeStart = cfg.StripePlanFeeStart
+		usageSvc.PlanFees = st
 		deps.Billing = stripeClient
 		deps.BillingState = st
 		deps.BillingEligibility = st
@@ -1526,7 +1530,7 @@ func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *c
 		}
 		// ADR091 D10.4: workspace and account deletion settle the workspace's
 		// unbilled usage first and refuse on a declined charge.
-		settler := &billing.Settler{Emitter: emitter, Usage: st, Invoices: stripeClient}
+		settler := &billing.Settler{Emitter: emitter, Usage: st, Invoices: stripeClient, PlanFees: usageSvc}
 		deps.WorkspaceSettler = settler
 		deps.BillingRemoval = &billing.PaymentMethodRemoval{Store: st, Stripe: stripeClient, Settler: settler}
 		var lifecycle *billing.Lifecycle

@@ -48,7 +48,7 @@ func monthlyCents(t *testing.T, usd string) int64 {
 	if err != nil {
 		t.Fatalf("TotalUSD %q: %v", usd, err)
 	}
-	if dollars < 0 {
+	if strings.HasPrefix(usd, "-") { // "-0.52" parses to dollars 0
 		return dollars*100 - cents
 	}
 	return dollars*100 + cents

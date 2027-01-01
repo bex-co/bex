@@ -41,6 +41,14 @@ const koUsage: Record<string, string> = {
   "usage.customDomainsSpent":
     "플랜에 포함된 사용자 지정 도메인을 모두 사용 중입니다. 추가로 인증된 도메인은 도메인당 매월 청구됩니다.",
   "usage.categoryCustomDomains": "사용자 지정 도메인",
+  "usage.categoryWorkspacePlan": "워크스페이스 요금제",
+  "usage.chargePlanFee": "월 요금",
+  "usage.chargePlanFeeWaived": "요금 면제: 서비스 및 활동 없음",
+  "usage.chargePlanFeeRate": "요금제 사용 시간 기준",
+  "usage.planFeeStarts":
+    "요금제 요금(월 {price})은 {date}(UTC)부터 청구됩니다. 그때까지 요금제는 무료이며 변경할 수 있습니다.",
+  "usage.planFeeCharged":
+    "요금제 사용 시간에 대해 월 {price}이며, 매월이 끝난 후 청구됩니다. 서비스와 활동이 없는 달은 청구되지 않습니다.",
   "usage.chargeCronMinimum": "Cron Job 최소 요금",
   "usage.chargeCronMinimumRate": "월 최소 ${minimum}",
   "usage.chargeCustomDomains": "플랜 초과 사용자 지정 도메인",

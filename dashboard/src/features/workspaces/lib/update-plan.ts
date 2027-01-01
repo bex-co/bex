@@ -2,6 +2,7 @@ import { collapseSpaces } from "@/common/lib/sudo-command";
 import type { HistoryState } from "@tanstack/history";
 import { safeNext as sameOriginPath } from "@/common/lib/safe-next";
 import type { BillingReadiness } from "@/features/usage/hooks/use-billing-onboarding";
+import type { WorkspacePlanFacts } from "@/features/workspaces/lib/plan-comparison";
 import { isPaidWorkspacePlan } from "@/features/workspaces/lib/create-workspace-payment";
 import {
   WORKSPACE_PLAN_IDS,
@@ -178,6 +179,21 @@ export function isDowngrade(from: string, to: WorkspacePlanId): boolean {
   return (
     WORKSPACE_PLAN_IDS.indexOf(to) <
     WORKSPACE_PLAN_IDS.indexOf(from as WorkspacePlanId)
+  );
+}
+
+/** Whether the move starts the new plan's monthly fee (w4/m689): an upgrade to
+ *  a plan whose fee is charged. A lower paid plan keeps the date its
+ *  workspace's fee already has. */
+export function startsPlanFee(
+  from: string,
+  to: WorkspacePlanId,
+  catalog: ReadonlyMap<string, WorkspacePlanFacts>,
+): boolean {
+  return (
+    from !== to &&
+    !isDowngrade(from, to) &&
+    (catalog.get(to)?.feeCharged ?? false)
   );
 }
 

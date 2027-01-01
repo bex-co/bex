@@ -34,6 +34,8 @@ const ptWorkspaces: Record<string, string> = {
   "workspaces.planEnterpriseBulletSupport": "Suporte personalizado",
   "workspaces.planSelect": "Selecionar plano",
   "workspaces.planSelected": "Plano selecionado",
+  "workspaces.planFeeChargedNote":
+    "A mensalidade do plano {plan} é cobrada pelo tempo em que o workspace estiver nele, a partir do momento em que passa para o plano, e faturada após o fim de cada mês.",
   "workspaces.planUsageBillingNote":
     "O uso de serviços e datastores é cobrado separadamente por nível de recurso.",
   "workspaces.createTitle": "Criar um workspace",

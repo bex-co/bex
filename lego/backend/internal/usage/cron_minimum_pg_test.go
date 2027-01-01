@@ -135,12 +135,12 @@ func TestPGCronMinimum(t *testing.T) {
 
 	// October's last hour is still inside the rollup's rewrite window.
 	november := october.AddDate(0, 1, 0)
-	s.chargeCronMinimums(ctx, november.Add(cronMinimumDelay-time.Minute))
+	s.chargeCronMinimums(ctx, november.Add(monthCloseDelay-time.Minute))
 	if got := cronMinimums(t, ctx, pool); len(got) != 0 {
 		t.Fatalf("October charged while its run time could still change: %v", got)
 	}
 
-	s.chargeCronMinimums(ctx, november.Add(cronMinimumDelay))
+	s.chargeCronMinimums(ctx, november.Add(monthCloseDelay))
 	got := cronMinimums(t, ctx, pool)
 	cheapRun := cronMinimumTopUp(minimum, pricing.Default.ServiceInstanceMicroUSD("starter", 214_531))
 	if cheapRun <= 290_000 || cheapRun >= 310_000 {
@@ -164,7 +164,7 @@ func TestPGCronMinimum(t *testing.T) {
 	// Charging again, from a later tick or with the month re-read, adds nothing
 	// and never rewrites a row that may already be on its way to Stripe.
 	run(cheap, "starter", 1)
-	s.chargeCronMinimums(ctx, november.Add(cronMinimumDelay+time.Hour))
+	s.chargeCronMinimums(ctx, november.Add(monthCloseDelay+time.Hour))
 	if err := s.chargeCronMinimumMonth(ctx, october, minimum); err != nil {
 		t.Fatal(err)
 	}

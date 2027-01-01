@@ -71,6 +71,7 @@ function makeSummary(over: Partial<UsageSummary> = {}): UsageSummary {
     buildMinutes: { used: 0, included: 500 },
     includedBandwidth: { used: 0, included: 100 },
     customDomains: null,
+    planFee: null,
     agentModel: null,
     estimatedCost: {
       totalUsd: "25.00",
@@ -252,12 +253,7 @@ describe("InvoiceViewPage (w3/149)", () => {
     });
 
     await renderView(
-      <InvoiceViewPage
-        mode="pending"
-        month="November"
-        year="2026"
-        now={now}
-      />,
+      <InvoiceViewPage mode="pending" month="November" year="2026" now={now} />,
       "/pending-invoice/November/2026/view",
     );
 

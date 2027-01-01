@@ -20,6 +20,7 @@ import {
   PlanChangeEffects,
   PlanChangeEffectsSkeleton,
 } from "@/features/workspaces/components/plan-change-effects";
+import { PlanFeeChargedNote } from "@/features/workspaces/components/plan-picker";
 import { PlanComparisonCard } from "@/features/workspaces/components/plan-comparison-card";
 import {
   usePlanChangeEffects,
@@ -41,6 +42,7 @@ import {
   downgradeConfirmationPhrase,
   isDowngrade,
   removesOrganization,
+  startsPlanFee,
   type UpdatePlanSearch,
 } from "@/features/workspaces/lib/update-plan";
 import type { WorkspacePlanId } from "@/features/workspaces/types";
@@ -152,6 +154,9 @@ export function UpdatePlanConfirmPage({
             catalog={plansQuery.catalog}
             pending={plansQuery.loading}
           />
+          {startsPlanFee(currentWorkspace.plan, plan, plansQuery.catalog) ? (
+            <PlanFeeChargedNote plan={plan} />
+          ) : null}
           <WorkspaceBillingRow billing={billing} />
         </UpdatePlanSection>
         {downgrade ? (

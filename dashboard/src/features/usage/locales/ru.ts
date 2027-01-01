@@ -44,6 +44,14 @@ const ruUsage: Record<string, string> = {
   "usage.customDomainsSpent":
     "Все пользовательские домены, включённые в тариф, используются. Каждый следующий подтверждённый домен оплачивается помесячно.",
   "usage.categoryCustomDomains": "Пользовательские домены",
+  "usage.categoryWorkspacePlan": "Тариф рабочего пространства",
+  "usage.chargePlanFee": "Ежемесячная плата",
+  "usage.chargePlanFeeWaived": "Плата не взимается: нет сервисов и активности",
+  "usage.chargePlanFeeRate": "По времени на тарифе",
+  "usage.planFeeStarts":
+    "Плата за тариф, {price} в месяц, взимается с {date} (UTC). До этого тариф ничего не стоит, и его можно сменить.",
+  "usage.planFeeCharged":
+    "{price} в месяц за время на тарифе, счёт выставляется по окончании каждого месяца. Месяц без сервисов и без активности не оплачивается.",
   "usage.chargeCronMinimum": "Минимальная плата за Cron Job",
   "usage.chargeCronMinimumRate": "Минимум ${minimum}/мес.",
   "usage.chargeCustomDomains": "Пользовательские домены сверх тарифа",

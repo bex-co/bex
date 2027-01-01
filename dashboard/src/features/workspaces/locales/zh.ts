@@ -31,6 +31,8 @@ const zhWorkspaces: Record<string, string> = {
   "workspaces.planEnterpriseBulletSupport": "定制支持",
   "workspaces.planSelect": "选择套餐",
   "workspaces.planSelected": "已选择此套餐",
+  "workspaces.planFeeChargedNote":
+    "{plan} 套餐的月费自工作区转入该套餐起按使用时长收取，每月结束后出账。",
   "workspaces.planUsageBillingNote": "服务和数据存储用量按资源层级另行计费。",
   "workspaces.createTitle": "创建工作区",
   "workspaces.createDescription":

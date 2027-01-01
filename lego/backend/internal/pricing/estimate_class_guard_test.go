@@ -58,6 +58,8 @@ var pricedKinds = []string{
 	store.UsageKindDiskGBSeconds,
 	store.UsageKindCustomDomainSeconds,
 	store.UsageKindCronMinimumMicroUSD,
+	store.UsageKindPlanFeeMicroUSD,
+	store.UsageKindPlanFeeWaivedMicroUSD,
 	store.UsageKindAgentModelCostMicroUSD,
 	store.UsageKindAgentModelInputTokens,
 	store.UsageKindAgentModelOutputTokens,
@@ -103,6 +105,7 @@ func TestEveryRatedEstimateLinePricesFromExactBasis(t *testing.T) {
 		store.ResourceKindCustomDomains,
 		store.ResourceKindAgentSession,
 		store.ResourceKindObjectStorage,
+		store.ResourceKindWorkspacePlan,
 	}
 	ratedKinds := map[string]bool{}
 	cells, floatDivergent := 0, 0
@@ -110,17 +113,16 @@ func TestEveryRatedEstimateLinePricesFromExactBasis(t *testing.T) {
 		for _, tier := range guardTiers() {
 			for _, rk := range resourceKinds {
 				rate := Default.rateFor(kind, tier, rk)
-				if rate <= 0 {
+				if rate == 0 {
 					continue
 				}
 				cells++
 				ratedKinds[kind] = true
-				micro := kind == store.UsageKindCronMinimumMicroUSD ||
-					kind == store.UsageKindAgentModelCostMicroUSD
+				sign := MicroUSDSign(kind)
 				for _, qty := range guardQuantities {
 					var want int64
-					if micro {
-						want = MicroUSDLineCents(qty)
+					if sign != 0 {
+						want = MicroUSDLineCents(sign * qty)
 					} else {
 						exact, ok := Default.exactLineCents(kind, tier, rk, qty)
 						if !ok {
@@ -163,6 +165,7 @@ func TestEveryRatedEstimateLinePricesFromExactBasis(t *testing.T) {
 		store.UsageKindSandboxMemoryGBSeconds, store.UsageKindSandboxSnapshotGBSeconds,
 		store.UsageKindDiskGBSeconds, store.UsageKindCustomDomainSeconds,
 		store.UsageKindCronMinimumMicroUSD, store.UsageKindAgentModelCostMicroUSD,
+		store.UsageKindPlanFeeMicroUSD, store.UsageKindPlanFeeWaivedMicroUSD,
 	} {
 		if !ratedKinds[kind] {
 			t.Errorf("guard never rated kind %s: it has no exact-basis coverage", kind)

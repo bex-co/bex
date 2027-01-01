@@ -44,6 +44,15 @@ const deUsage: Record<string, string> = {
   "usage.customDomainsSpent":
     "Die in deinem Plan enthaltenen benutzerdefinierten Domains sind in Verwendung. Jede weitere verifizierte Domain wird pro Monat berechnet.",
   "usage.categoryCustomDomains": "Benutzerdefinierte Domains",
+  "usage.categoryWorkspacePlan": "Workspace-Tarif",
+  "usage.chargePlanFee": "Monatliche Gebühr",
+  "usage.chargePlanFeeWaived":
+    "Gebühr erlassen: keine Services, keine Aktivität",
+  "usage.chargePlanFeeRate": "Nach Zeit im Tarif",
+  "usage.planFeeStarts":
+    "Die Tarifgebühr von {price} pro Monat wird ab dem {date} (UTC) berechnet. Bis dahin kostet der Tarif nichts, und du kannst ihn ändern.",
+  "usage.planFeeCharged":
+    "{price} pro Monat für die Zeit im Tarif, abgerechnet nach jedem Monat. Ein Monat ohne Services und ohne Aktivität wird nicht berechnet.",
   "usage.chargeCronMinimum": "Cron-Job-Mindestbetrag",
   "usage.chargeCronMinimumRate": "Mindestens ${minimum}/Monat",
   "usage.chargeCustomDomains":

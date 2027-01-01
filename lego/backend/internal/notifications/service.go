@@ -321,6 +321,12 @@ func (s *Service) mailShared(ctx context.Context, what string, shared []sharedAd
 // the email in logs. A store, mailer or identity lookup that is not wired
 // logs and sends nothing; a workspace with neither is nothing to send.
 func (s *Service) mailBillingOwners(ctx context.Context, workspaceID, what string, compose func() (string, email.Message, error)) error {
+	return s.mailBillingOwnersMarking(ctx, workspaceID, what, compose, nil)
+}
+
+// mailBillingOwnersMarking is mailBillingOwners, calling mailed, when set, for
+// each owner and shared address the email went to.
+func (s *Service) mailBillingOwnersMarking(ctx context.Context, workspaceID, what string, compose func() (string, email.Message, error), mailed func(recipient string) error) error {
 	if s == nil {
 		return fmt.Errorf("%s: notifier unavailable", what)
 	}
@@ -341,8 +347,8 @@ func (s *Service) mailBillingOwners(ctx context.Context, workspaceID, what strin
 	if err != nil {
 		return err
 	}
-	return errors.Join(s.mailOwners(ctx, what, subjects, to, subject, msg, nil), addressErr,
-		s.mailShared(ctx, what, to.shared, subject, msg, nil))
+	return errors.Join(s.mailOwners(ctx, what, subjects, to, subject, msg, mailed), addressErr,
+		s.mailShared(ctx, what, to.shared, subject, msg, mailed))
 }
 
 // mailOwners sends one message to each owner, at the addresses to read in one

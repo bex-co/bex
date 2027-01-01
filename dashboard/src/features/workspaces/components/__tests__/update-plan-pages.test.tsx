@@ -1,6 +1,13 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -151,6 +158,7 @@ vi.mock("@/features/workspaces/hooks/use-plan-change-effects", () => ({
   },
 }));
 
+const planFees = vi.hoisted(() => ({ charged: false }));
 vi.mock("@/features/workspaces/hooks/use-workspace-plans", () => {
   const facts = (partial: Record<string, unknown>) => ({
     maxMembers: null,
@@ -162,6 +170,9 @@ vi.mock("@/features/workspaces/hooks/use-workspace-plans", () => {
     auditLogs: null,
     organization: null,
     customDomainPriceUsd: "0.175",
+    get feeCharged() {
+      return planFees.charged && partial.id !== "hobby";
+    },
     ...partial,
   });
   const catalog = new Map([
@@ -302,6 +313,7 @@ beforeEach(() => {
   effectState.failed = false;
   effectState.blockers = [];
   effectState.asked = [];
+  planFees.charged = false;
   mutate.mockReset();
   mutate.mockResolvedValue({ data: {} });
   refetch.mockReset();
@@ -369,6 +381,31 @@ describe("/billing/update-plan", () => {
       "/billing/update-plan?plan=professional",
     );
     expect(selectPlan()).toBeEnabled();
+  });
+
+  // w4/m689: the fee starts with an upgrade, so the page says so before it.
+  it("says an upgrade's monthly fee is charged from the change, once fees are", async () => {
+    const proNote =
+      "The Pro plan’s monthly fee is charged for the time the workspace is on it, from the moment it moves to the plan, and billed after each month.";
+    await renderAt("/billing/update-plan?plan=pro");
+    expect(await screen.findByRole("radio", { name: /Pro/ })).toBeChecked();
+    expect(screen.queryByTestId("plan-fee-note")).not.toBeInTheDocument();
+    cleanup();
+
+    planFees.charged = true;
+    await renderAt("/billing/update-plan?plan=pro");
+    expect(await screen.findByText(proNote)).toBeVisible();
+    cleanup();
+
+    await renderAt("/billing/update-plan-confirm?plan=pro");
+    expect(await screen.findByText(proNote)).toBeVisible();
+    cleanup();
+
+    // A lower paid plan keeps the date the fee already has.
+    workspaceState.current = { ...workspace, plan: "scale" };
+    await renderAt("/billing/update-plan?plan=pro");
+    expect(await screen.findByRole("radio", { name: /Pro/ })).toBeChecked();
+    expect(screen.queryByTestId("plan-fee-note")).not.toBeInTheDocument();
   });
 
   it("starts on the current plan, with Select plan held and no card notice for Hobby", async () => {

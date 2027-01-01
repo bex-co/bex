@@ -35,7 +35,7 @@ func (m *memUsageStore) CronJobMonths(context.Context, time.Time) ([]store.CronJ
 	return nil, nil
 }
 
-func (m *memUsageStore) InsertCronMinimum(context.Context, store.HourlyRow) error { return nil }
+func (m *memUsageStore) InsertFinalUsageRows(context.Context, []store.HourlyRow) error { return nil }
 
 // w9/m448: a cron job whose runs cost less than the minimum owes the
 // difference, rounded to the micro-USD; one whose runs reach it owes nothing.
@@ -123,7 +123,7 @@ func TestCronMinimumTopUpComplement(t *testing.T) {
 // A month is charged once its last hour is past the rollup's rewrite window,
 // never earlier: before then a late rollup could still add run time.
 func TestCronMinimumDelayCoversTheRewriteWindow(t *testing.T) {
-	if cronMinimumDelay <= CatchupWindow {
-		t.Fatalf("cronMinimumDelay %s must exceed the rollup's rewrite window %s", cronMinimumDelay, CatchupWindow)
+	if monthCloseDelay <= CatchupWindow {
+		t.Fatalf("monthCloseDelay %s must exceed the rollup's rewrite window %s", monthCloseDelay, CatchupWindow)
 	}
 }

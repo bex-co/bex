@@ -406,9 +406,10 @@ func (e *Emitter) emitRows(ctx context.Context, rows []store.HourlyRow, now time
 			event.Properties["value"] = strconv.FormatInt(billed, 10)
 		}
 		eventName, _, skip := stripeMeterEvent(event)
+		item, isItem := invoiceItemKinds[r.Kind]
 		switch {
-		case r.Kind == store.UsageKindCronMinimumMicroUSD:
-			eventName = cronMinimumEventName
+		case isItem:
+			eventName = item.eventName()
 		case skip:
 			eventName = "local_zero_rate"
 		}

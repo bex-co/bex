@@ -70,6 +70,8 @@ export const ko = {
     meters: {
       instance_seconds: "컴퓨팅",
       cron_instance_seconds: "Cron Job 컴퓨팅",
+      plan_fee_microusd: "요금제 월 요금",
+      plan_fee_waived_microusd: "면제된 요금제 요금(서비스 및 활동 없음)",
       cron_minimum_microusd: "Cron Job 최소 요금",
       egress_bytes: "대역폭",
       build_seconds: "빌드 시간",

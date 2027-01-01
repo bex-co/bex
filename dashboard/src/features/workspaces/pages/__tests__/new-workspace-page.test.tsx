@@ -41,6 +41,16 @@ vi.mock("@/features/workspaces/hooks/use-workspace-creation-billing", () => ({
   },
 }));
 
+const planFees = vi.hoisted(() => ({ charged: false }));
+vi.mock("@/features/workspaces/hooks/use-workspace-plans", () => ({
+  useWorkspacePlans: () => ({
+    catalog: new Map([
+      ["hobby", { id: "hobby", feeCharged: false }],
+      ["pro", { id: "pro", feeCharged: planFees.charged }],
+    ]),
+  }),
+}));
+
 const toastError = vi.fn();
 vi.mock("sonner", () => ({
   toast: { error: (...args: unknown[]) => toastError(...args) },
@@ -99,6 +109,7 @@ beforeEach(() => {
     providerAvailable: false,
   };
   creationState.attempt = null;
+  planFees.charged = false;
   prepare.mockResolvedValue({
     id: "wca-attempt",
     workspaceId: "tea-returned-id",
@@ -137,6 +148,20 @@ describe("NewWorkspacePage", () => {
     expect(
       screen.getByText(/A unique key for the CLI and API/),
     ).toBeInTheDocument();
+  });
+
+  // w4/m689: a new paid workspace is charged from its creation.
+  it("says a paid plan's monthly fee is charged from the start, once fees are", async () => {
+    planFees.charged = true;
+    const user = userEvent.setup();
+    renderPage();
+
+    const pro = await screen.findByRole("radio", { name: /Pro/ });
+    expect(screen.queryByTestId("plan-fee-note")).not.toBeInTheDocument();
+    await user.click(pro);
+    expect(screen.getByTestId("plan-fee-note")).toHaveTextContent(
+      "The Pro plan’s monthly fee is charged for the time the workspace is on it",
+    );
   });
 
   it("does not submit an invalid slug", async () => {

@@ -38,12 +38,12 @@
 
 version: "4"
 
-# Workspace plan fees (licensed monthly SKU, not a usage meter). Render's
+# Workspace plan fees (a monthly amount, not a usage meter). Render's
 # post-2026-04-23 flat workspace subscriptions × 0.70. Hobby stays free.
 # Enterprise is custom and has no catalog rate. These amounts are the
-# display/catalog source of truth (dashboard PlanPicker, ADR030). They are
-# not Stripe usage meters; attaching them as licensed subscription items
-# is a billing follow-up, not part of BillableMeterNames.
+# display/catalog source of truth (dashboard PlanPicker, ADR030) and what each
+# calendar month is charged, as a Stripe invoice item and not a Price, once
+# BEX_STRIPE_PLAN_FEE_START is set (w4/m689, ADR030 §2).
 #
 # per is what one fee covers. Scale (and Enterprise) workspaces belong to an
 # organization, whose one fee covers all its workspaces and is charged on the

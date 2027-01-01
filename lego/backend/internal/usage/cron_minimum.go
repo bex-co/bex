@@ -50,10 +50,10 @@ import (
 // is never rewritten, so a second pass, a second replica or a manual settle
 // charges nothing more.
 
-// cronMinimumDelay is how long after a month ends its cron minimums are
-// charged: past the rollup's catch-up window, after which no meter writes the
-// month's run time.
-const cronMinimumDelay = catchupLimit + time.Hour
+// monthCloseDelay is how long after a month ends its cron minimums and plan
+// fees are charged: past the rollup's catch-up window, after which no meter
+// writes the month's run time.
+const monthCloseDelay = catchupLimit + time.Hour
 
 // cronMinimumTopUp is what a cron job whose runs in a month cost run
 // micro-USD owes to reach minimum micro-USD; zero when the runs reach it.
@@ -80,27 +80,54 @@ func (s *Service) chargeCronMinimums(ctx context.Context, now time.Time) {
 	if minimum <= 0 {
 		return
 	}
-	last := store.MonthStartUTC(now.Add(-cronMinimumDelay)).AddDate(0, -1, 0)
-	month := last
-	cursor, ok, err := s.Store.UsageMeterCursor(ctx, store.UsageKindCronMinimumMicroUSD)
+	s.chargeClosedMonths(ctx, store.UsageKindCronMinimumMicroUSD, now, func(month time.Time) error {
+		return s.chargeCronMinimumMonth(ctx, month, minimum)
+	})
+}
+
+// chargeClosedMonths calls charge, oldest first, for every month that has
+// become final since the last one charged under kind's cursor, and advances the
+// cursor past each. A month that fails stops it, and the next pass tries again.
+func (s *Service) chargeClosedMonths(ctx context.Context, kind string, now time.Time, charge func(month time.Time) error) {
+	months, err := s.openMonths(ctx, kind, now.Add(-monthCloseDelay))
 	if err != nil {
-		log.Printf("usage: cron minimum cursor: %v", err)
+		log.Printf("usage: %s cursor: %v", kind, err)
 		return
 	}
-	if ok {
-		month = store.MonthStartUTC(cursor).AddDate(0, 1, 0)
-	}
-	for ; !month.After(last); month = month.AddDate(0, 1, 0) {
-		if err := s.chargeCronMinimumMonth(ctx, month, minimum); err != nil {
-			log.Printf("usage: cron minimum %s: %v", month.Format("2006-01"), err)
+	for _, month := range months {
+		if err := charge(month); err != nil {
+			log.Printf("usage: %s %s: %v", kind, month.Format(periodLayout), err)
 			return
 		}
-		if err := s.Store.AdvanceUsageMeterCursor(ctx, store.UsageKindCronMinimumMicroUSD, month); err != nil {
-			log.Printf("usage: cron minimum cursor %s: %v", month.Format("2006-01"), err)
+		if err := s.Store.AdvanceUsageMeterCursor(ctx, kind, month); err != nil {
+			log.Printf("usage: %s cursor %s: %v", kind, month.Format(periodLayout), err)
 			return
 		}
 	}
 }
+
+// openMonths are the months over at at that kind has not charged yet, oldest
+// first: every one since its cursor, or the last one when it has none.
+func (s *Service) openMonths(ctx context.Context, kind string, at time.Time) ([]time.Time, error) {
+	last := store.MonthStartUTC(at).AddDate(0, -1, 0)
+	month := last
+	cursor, ok, err := s.Store.UsageMeterCursor(ctx, kind)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		month = store.MonthStartUTC(cursor).AddDate(0, 1, 0)
+	}
+	var months []time.Time
+	for ; !month.After(last); month = month.AddDate(0, 1, 0) {
+		months = append(months, month)
+	}
+	return months, nil
+}
+
+// lastHour is the window of month's last hour, which a closed month's rows are
+// written in.
+func lastHour(month time.Time) time.Time { return month.AddDate(0, 1, 0).Add(-time.Hour) }
 
 // chargeCronMinimumMonth writes the top-up row of every cron job active in
 // month whose runs there cost less than minimum.
@@ -109,7 +136,6 @@ func (s *Service) chargeCronMinimumMonth(ctx context.Context, month time.Time, m
 	if err != nil {
 		return err
 	}
-	window := month.AddDate(0, 1, 0).Add(-time.Hour)
 	for _, job := range jobs {
 		// No plan applies to the default tenant, as for every plan charge.
 		if job.WorkspaceID == core.DefaultTenant {
@@ -126,14 +152,14 @@ func (s *Service) chargeCronMinimumMonth(ctx context.Context, month time.Time, m
 		if topUp == 0 {
 			continue
 		}
-		if err := s.Store.InsertCronMinimum(ctx, store.HourlyRow{
+		if err := s.Store.InsertFinalUsageRows(ctx, []store.HourlyRow{{
 			WorkspaceID:  job.WorkspaceID,
 			ServiceID:    job.ServiceID,
 			Kind:         store.UsageKindCronMinimumMicroUSD,
 			ResourceKind: store.ResourceKindService,
-			WindowStart:  window,
+			WindowStart:  lastHour(month),
 			Quantity:     topUp,
-		}); err != nil {
+		}}); err != nil {
 			return err
 		}
 	}

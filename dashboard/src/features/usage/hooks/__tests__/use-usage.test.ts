@@ -99,6 +99,8 @@ describe("useUsage", () => {
       includedBandwidth: { used: 0, included: 0 },
       // customDomains absent from the response ⇒ null: no count to show (w7/m429).
       customDomains: null,
+      // planFee absent ⇒ null: no plan fee applies (w4/m689).
+      planFee: null,
       estimatedCost: {
         totalUsd: "4.92",
         // When sandbox billing switched to use (w22/m314); "" when absent.

@@ -44,6 +44,14 @@ const jaUsage: Record<string, string> = {
   "usage.customDomainsSpent":
     "プランに含まれるカスタムドメインはすべて使用中です。追加で検証されたドメインは 1 件ごとに月単位で課金されます。",
   "usage.categoryCustomDomains": "カスタムドメイン",
+  "usage.categoryWorkspacePlan": "ワークスペースプラン",
+  "usage.chargePlanFee": "月額料金",
+  "usage.chargePlanFeeWaived": "料金免除：サービスとアクティビティなし",
+  "usage.chargePlanFeeRate": "プランの利用時間に応じて",
+  "usage.planFeeStarts":
+    "プラン料金（月額 {price}）は {date}（UTC）から請求されます。それまでプランは無料で、変更もできます。",
+  "usage.planFeeCharged":
+    "プランの利用時間に応じて月額 {price}。毎月の終了後に請求されます。サービスもアクティビティもない月は請求されません。",
   "usage.chargeCronMinimum": "Cron Job の最低料金",
   "usage.chargeCronMinimumRate": "月額最低 ${minimum}",
   "usage.chargeCustomDomains": "プラン超過分のカスタムドメイン",

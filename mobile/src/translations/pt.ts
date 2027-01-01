@@ -71,6 +71,9 @@ export const pt = {
     meters: {
       instance_seconds: "Computação",
       cron_instance_seconds: "Computação do Cron Job",
+      plan_fee_microusd: "Mensalidade do plano",
+      plan_fee_waived_microusd:
+        "Mensalidade isenta (sem serviços nem atividade)",
       cron_minimum_microusd: "Mínimo do Cron Job",
       egress_bytes: "Largura de banda",
       build_seconds: "Minutos de build",

@@ -41,7 +41,9 @@ vi.mock("@/features/usage/components/resource-caps", () => ({
 }));
 
 vi.mock("@/features/usage/components/plan-card", () => ({
-  PlanCard: () => <div data-testid="plan-card" />,
+  PlanCard: ({ fee }: { fee: { chargedFrom: string } | null }) => (
+    <div data-testid="plan-card">{fee?.chargedFrom}</div>
+  ),
 }));
 
 vi.mock("@/features/usage/components/payment-method-card", () => ({
@@ -115,6 +117,7 @@ function summary(over: Partial<UsageSummary> = {}): UsageSummary {
     buildMinutes: { used: 0, included: 500 },
     includedBandwidth: { used: 0, included: 5 },
     customDomains: null,
+    planFee: null,
     agentModel: { monthToDateUsd: "0.00", models: [] },
     estimatedCost: { totalUsd: "0.00", resources: [] },
     billing: null,
@@ -174,6 +177,17 @@ describe("UsagePage", () => {
     expect(
       screen.getByText("3 of 2 included custom domains in use"),
     ).toBeInTheDocument();
+  });
+
+  // w4/m689: the plan card says what the plan costs and from when.
+  it("hands the plan card the plan's monthly fee", () => {
+    const chargedFrom = "2027-02-01T00:00:00Z";
+    mockUseUsage.mockReturnValue(
+      state({ planFee: { plan: "pro", usdPerMonth: "17.50", chargedFrom } }),
+    );
+    render(<UsagePage />);
+
+    expect(screen.getByTestId("plan-card")).toHaveTextContent(chargedFrom);
   });
 
   it("no longer renders the four per-meter usage tables it replaced", () => {

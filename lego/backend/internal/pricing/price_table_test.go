@@ -392,7 +392,7 @@ var priceDispositions = map[string]planDisposition{
 
 	"faq: How am I billed for compute?": rule("pricing.yaml compute usdPerSecond: instance_seconds billed per second (ADR023), a cron job only while a run executes (ADR030 §7), a sandbox for the CPU it uses and its provisioned memory and no compute while suspended (ADR030 §15, §17)"),
 
-	"faq: My Pro or Scale workspace did not have any activity or services this month. Will I still be charged for the workspace subscription?": rule("ADR030 §19, w4/blocked/m689: bex charges no plan fee yet, so it has none to waive"),
+	"faq: My Pro or Scale workspace did not have any activity or services this month. Will I still be charged for the workspace subscription?": rule("ADR030 §19 (w4/m689): the month's plan fee is waived; fee and waiver are both off until BEX_STRIPE_PLAN_FEE_START is set"),
 
 	"faq: I run a large agency with developers on multiple teams. What does this mean for us?": rule("core.OrganizationPlan: a Scale or Enterprise organization holds any number of workspaces (ADR115)"),
 

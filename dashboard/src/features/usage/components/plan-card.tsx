@@ -22,6 +22,7 @@ import {
 import { Button } from "@/common/components/ui/button";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { formatDateLongUtc } from "@/common/lib/format/format-date-time";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { OrganizationPlanNote } from "@/features/workspaces/components/organization-plan-note";
 import {
@@ -29,6 +30,8 @@ import {
   organizationPlanOwner,
 } from "@/features/workspaces/types";
 import { AFTER_PLAN_UPDATE_BILLING } from "@/features/workspaces/lib/update-plan";
+import { money, usd } from "@/features/usage/lib/charges";
+import type { PlanFee } from "@/features/usage/hooks/use-usage";
 
 /**
  * The workspace's plan, first on the billing page — what everything below is
@@ -39,8 +42,11 @@ import { AFTER_PLAN_UPDATE_BILLING } from "@/features/workspaces/lib/update-plan
  * org's and offers no change: Render's "Your primary workspace manages the
  * billing for the organization", so its note links to the primary's Billing
  * page when the caller is in it.
+ *
+ * `fee` is the plan's monthly fee (w4/m689): the card says what it is, and,
+ * while the workspace has notice of it, from which day it is charged.
  */
-export function PlanCard() {
+export function PlanCard({ fee }: { fee: PlanFee | null }) {
   const { t } = useTranslations();
   const { currentWorkspace, workspaces, loading } = useWorkspace();
   const planOwner = organizationPlanOwner(currentWorkspace, workspaces);
@@ -72,6 +78,10 @@ export function PlanCard() {
                   {t(entry.descriptionKey)}
                 </p>
               )}
+              {/* A usage answer from before a plan change is about the old plan. */}
+              {fee?.plan === currentWorkspace.plan ? (
+                <PlanFeeNote fee={fee} />
+              ) : null}
               {planOwner ? (
                 <OrganizationPlanNote owner={planOwner} target="billing" />
               ) : null}
@@ -90,5 +100,22 @@ export function PlanCard() {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function PlanFeeNote({ fee }: { fee: PlanFee }) {
+  const { t, i18n } = useTranslations();
+  const price = money(usd(fee.usdPerMonth), i18n.language);
+  return (
+    // The server and the browser read the clock apart, and disagree only if the
+    // fee starts between the two; the charge tree's total does the same.
+    <p className="mt-2 text-sm" suppressHydrationWarning>
+      {new Date(fee.chargedFrom) > new Date()
+        ? t("usage.planFeeStarts", {
+            price,
+            date: formatDateLongUtc(fee.chargedFrom, i18n.language) ?? "",
+          })
+        : t("usage.planFeeCharged", { price })}
+    </p>
   );
 }

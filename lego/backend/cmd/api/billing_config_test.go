@@ -132,3 +132,19 @@ func TestDunningGateAcceptsBothModes(t *testing.T) {
 func envGetter(values map[string]string) func(string) string {
 	return func(key string) string { return values[key] }
 }
+
+// w4/m689: no start date charges no plan fee, and a typo refuses startup.
+func TestStripePlanFeeStart(t *testing.T) {
+	for value, want := range map[string]time.Time{
+		"":                          {},
+		"2027-02-01T00:00:00Z":      time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC),
+		"2027-02-01T02:00:00+02:00": time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		if got, err := stripeInstant(envGetter(map[string]string{"BEX_STRIPE_PLAN_FEE_START": value}), "BEX_STRIPE_PLAN_FEE_START"); err != nil || !got.Equal(want) {
+			t.Errorf("%q = %v, %v; want %v", value, got, err, want)
+		}
+	}
+	if _, err := stripeInstant(envGetter(map[string]string{"BEX_STRIPE_PLAN_FEE_START": "2027-02-01"}), "BEX_STRIPE_PLAN_FEE_START"); err == nil || !strings.Contains(err.Error(), "bad BEX_STRIPE_PLAN_FEE_START") {
+		t.Errorf("a date without a time = %v, want a refusal naming the setting", err)
+	}
+}

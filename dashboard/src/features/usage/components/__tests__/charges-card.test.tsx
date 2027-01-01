@@ -582,6 +582,81 @@ describe("ChargesCard", () => {
     }
   });
 
+  // w4/m689: an idle month carries the plan's fee and the line that takes it
+  // off, both on the workspace's plan.
+  it.each([
+    [
+      "en",
+      /Workspace plan/,
+      "Monthly fee",
+      "Fee waived: no services or activity",
+      "By time on the plan",
+    ],
+    [
+      "zh",
+      /工作区套餐/,
+      "月费",
+      "已免除月费：无服务且无活动",
+      "按套餐使用时长",
+    ],
+  ] as const)(
+    "shows the plan fee and its waiver (%s)",
+    async (lng, category, feeLabel, waivedLabel, rate) => {
+      await ensureLanguage(lng);
+      await i18n.changeLanguage(lng);
+      try {
+        const line = {
+          tier: "pro",
+          unit: "USD",
+          quantity: "17.50",
+        };
+        render(
+          <ChargesCard
+            estimatedCost={estimate(
+              [
+                resource({
+                  serviceId: "tea-acme",
+                  serviceName: "Workspace plan",
+                  resourceKind: "workspace_plan",
+                  costUsd: "0.00",
+                  charges: [
+                    {
+                      ...line,
+                      kind: "plan_fee_microusd",
+                      rateUsd: "0.000001",
+                      costUsd: "17.50",
+                    },
+                    {
+                      ...line,
+                      kind: "plan_fee_waived_microusd",
+                      rateUsd: "-0.000001",
+                      costUsd: "-17.50",
+                    },
+                  ],
+                }),
+              ],
+              "0.00",
+            )}
+            invoicedUsd={null}
+            loading={false}
+            period="2026-06"
+            now={MID_JULY}
+          />,
+        );
+        // The category opens straight onto its lines: the plan has no name.
+        fireEvent.click(screen.getByRole("button", { name: category }));
+        expect(screen.getByText(feeLabel)).toBeInTheDocument();
+        expect(screen.getByText(waivedLabel)).toBeInTheDocument();
+        expect(screen.getByText(rate)).toBeInTheDocument();
+        expect(screen.getAllByText("pro")).toHaveLength(2);
+        expect(screen.getByText(/^-.*17\.50$/)).toBeInTheDocument();
+        expect(screen.queryByText(/plan_fee|0\.000001/)).toBeNull();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    },
+  );
+
   // w4/m715: post-cutover cron runs bill as cron_instance_seconds in minutes
   // at Render's per-minute price × 0.70 and render localized beside the minimum.
   it.each([

@@ -87,6 +87,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/publichost"
 	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
+	"github.com/bex-co/bex/lego/backend/internal/planfee"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/projects"
@@ -176,6 +177,9 @@ type Server struct {
 	// Bandwidth spins down the services of a workspace out of included
 	// outbound bandwidth with no payment method (w6/m319); nil without billing.
 	Bandwidth *bandwidth.Sweeper
+	// PlanFeeNotices tells the workspaces already on a plan with a monthly fee
+	// before it is charged (w4/m689); nil without billing.
+	PlanFeeNotices *planfee.Noticer
 	// HighEgress suspends Free web services that send an uncommonly high
 	// volume of traffic to the public internet (w5/m777); nil without a
 	// meter. main.go starts it with the serve context.
@@ -1653,6 +1657,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		FreeHours:             newFreeHours(appsSvc, d, notificationsSvc),
 		BuildMinutes:          newBuildMinutes(appsSvc, d, notificationsSvc),
 		Bandwidth:             newBandwidth(appsSvc, d, notificationsSvc),
+		PlanFeeNotices:        newPlanFeeNoticer(base, d, notificationsSvc),
 		HighEgress:            newHighEgress(appsSvc, d),
 		CrashLoop:             newCrashLoop(appsSvc, d),
 		DiskUsageAlerts:       newDiskUsage(appsSvc, d),

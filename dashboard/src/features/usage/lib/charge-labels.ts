@@ -23,6 +23,7 @@
 
 /** A resource kind's category header in the charge tree. */
 export const CATEGORY_LABEL_KEYS: Record<string, string> = {
+  workspace_plan: "usage.categoryWorkspacePlan",
   service: "usage.categoryServices",
   postgres: "usage.categoryPostgres",
   key_value: "usage.categoryKeyValue",
@@ -34,6 +35,8 @@ export const CATEGORY_LABEL_KEYS: Record<string, string> = {
 
 /** Meter kinds read as charge names on a bill, not as raw meter identifiers. */
 export const CHARGE_LABEL_KEYS: Record<string, string> = {
+  plan_fee_microusd: "usage.chargePlanFee",
+  plan_fee_waived_microusd: "usage.chargePlanFeeWaived",
   instance_seconds: "usage.chargeCompute",
   cron_instance_seconds: "usage.chargeCronCompute",
   egress_bytes: "usage.chargeBandwidth",
@@ -89,15 +92,24 @@ export const OBJECT_STORAGE_PLACEHOLDER_NAME = "Object storage";
  */
 export const CUSTOM_DOMAINS_PLACEHOLDER_NAME = "Custom domains";
 
+/**
+ * What bex-api names a workspace's plan, which its monthly fee is charged for
+ * (w4/m689): one per workspace, keyed by the workspace id, so
+ * `usage/service.go` fills the name with this English placeholder
+ * (`workspacePlanResourceName`; `charge-labels.test.ts` keeps the two equal).
+ */
+export const WORKSPACE_PLAN_PLACEHOLDER_NAME = "Workspace plan";
+
 /** The placeholder name of each resource a workspace has exactly one of. */
 const WORKSPACE_RESOURCE_PLACEHOLDERS: Record<string, string> = {
   object_storage: OBJECT_STORAGE_PLACEHOLDER_NAME,
   custom_domains: CUSTOM_DOMAINS_PLACEHOLDER_NAME,
+  workspace_plan: WORKSPACE_PLAN_PLACEHOLDER_NAME,
 };
 
 /**
  * Whether a resource is one a workspace has exactly one of and that has no name
- * of its own (its object storage, its custom domain line), so its row reads as
+ * of its own (its object storage, its custom domain line, its plan), so its row reads as
  * the category's translated name and a category holding only it opens straight
  * onto its charge lines.
  */

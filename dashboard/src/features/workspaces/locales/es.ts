@@ -35,6 +35,8 @@ const esWorkspaces: Record<string, string> = {
   "workspaces.planEnterpriseBulletSupport": "Soporte personalizado",
   "workspaces.planSelect": "Seleccionar plan",
   "workspaces.planSelected": "Plan seleccionado",
+  "workspaces.planFeeChargedNote":
+    "La cuota mensual del plan {plan} se cobra por el tiempo que el espacio de trabajo esté en él, desde el momento en que pasa al plan, y se factura al terminar cada mes.",
   "workspaces.planUsageBillingNote":
     "El uso de servicios y almacenes de datos se factura por separado según el nivel de cada recurso.",
   "workspaces.createTitle": "Crear un espacio de trabajo",

@@ -71,6 +71,9 @@ export const ru = {
     meters: {
       instance_seconds: "Вычисления",
       cron_instance_seconds: "Вычисления Cron Job",
+      plan_fee_microusd: "Ежемесячная плата за тариф",
+      plan_fee_waived_microusd:
+        "Невзимаемая плата за тариф (нет сервисов и активности)",
       cron_minimum_microusd: "Минимальная плата за Cron Job",
       egress_bytes: "Трафик",
       build_seconds: "Минуты сборки",

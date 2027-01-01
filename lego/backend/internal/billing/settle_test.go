@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -264,5 +265,57 @@ func TestChargeBalanceDeclinedDraftCycleInvoiceRefusesTheDeletion(t *testing.T) 
 	var coded *core.CodedError
 	if !errors.As(err, &coded) || coded.Code != core.CodeBillingBalanceDue {
 		t.Fatalf("ChargeBalance = %v, want the balance-due refusal", err)
+	}
+}
+
+// settleSteps records the order a settle runs its steps in.
+type settleSteps struct {
+	SettleInvoicer
+	live       bool
+	planFeeErr error
+	steps      []string
+}
+
+func (s *settleSteps) SettleContract(context.Context, string) (SettleContract, bool, error) {
+	return settleContractFixture, s.live, nil
+}
+
+func (s *settleSteps) ChargeBalance(context.Context, SettleContract, func(context.Context) error) error {
+	s.steps = append(s.steps, "charge")
+	return nil
+}
+
+func (s *settleSteps) VoidAgentModelChargesBilledBy(context.Context, string, string, time.Time) error {
+	return nil
+}
+
+func (s *settleSteps) SettlePlanFee(_ context.Context, workspaceID string) error {
+	s.steps = append(s.steps, "plan fee of "+workspaceID)
+	return s.planFeeErr
+}
+
+// w4/m689: the plan fee owed so far is written before the balance is charged,
+// only where there is a contract to charge, and a failure to write it refuses
+// the deletion rather than let the fee go unbilled.
+func TestSettleWritesThePlanFeeFirst(t *testing.T) {
+	for name, tc := range map[string]struct {
+		live  bool
+		err   error
+		steps []string
+	}{
+		"live contract":          {live: true, steps: []string{"plan fee of tea-a", "charge"}},
+		"no contract":            {},
+		"plan fee write refused": {live: true, err: errors.New("database unavailable"), steps: []string{"plan fee of tea-a"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			steps := &settleSteps{live: tc.live, planFeeErr: tc.err}
+			err := (&Settler{Invoices: steps, PlanFees: steps}).SettleWorkspace(context.Background(), "tea-a")
+			if !errors.Is(err, tc.err) {
+				t.Errorf("SettleWorkspace = %v, want %v", err, tc.err)
+			}
+			if !slices.Equal(steps.steps, tc.steps) {
+				t.Errorf("steps = %v, want %v", steps.steps, tc.steps)
+			}
+		})
 	}
 }

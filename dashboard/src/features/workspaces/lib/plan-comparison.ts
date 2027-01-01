@@ -18,6 +18,9 @@ export interface WorkspacePlanFacts {
   auditLogs: boolean | null;
   organization: boolean | null;
   customDomainPriceUsd: string | null;
+  /** A workspace that moves to the plan now is charged its monthly fee from
+   *  that moment (w4/m689). */
+  feeCharged: boolean | null;
 }
 
 /**

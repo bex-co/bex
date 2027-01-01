@@ -35,6 +35,8 @@ const ruWorkspaces: Record<string, string> = {
   "workspaces.planEnterpriseBulletSupport": "Индивидуальная поддержка",
   "workspaces.planSelect": "Выбрать тариф",
   "workspaces.planSelected": "Тариф выбран",
+  "workspaces.planFeeChargedNote":
+    "Ежемесячная плата за тариф {plan} начисляется с момента перехода на него за время, которое рабочее пространство на нём находится, а счёт выставляется по окончании каждого месяца.",
   "workspaces.planUsageBillingNote":
     "Использование сервисов и хранилищ данных оплачивается отдельно в зависимости от уровня ресурса.",
   "workspaces.createTitle": "Создать рабочее пространство",

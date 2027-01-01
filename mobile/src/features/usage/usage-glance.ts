@@ -59,6 +59,8 @@ type MeterUnit =
 // GB-months is too small to read. `backend-vocabulary.test.ts` reads the Go
 // constants and fails when one is missing here or has no label.
 const METERS: Record<Meter, MeterUnit> = {
+  plan_fee_microusd: "dollars",
+  plan_fee_waived_microusd: "dollars",
   instance_seconds: "hours",
   cron_instance_seconds: "minutes",
   cron_minimum_microusd: "dollars",

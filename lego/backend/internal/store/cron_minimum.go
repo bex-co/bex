@@ -109,15 +109,3 @@ func (s *PGStore) CronJobMonths(ctx context.Context, month time.Time) ([]CronJob
 	}
 	return out, rows.Err()
 }
-
-// InsertCronMinimum writes one cron job's top-up row unless the row exists:
-// once written it may already be on its way to Stripe, so it is never
-// rewritten.
-func (s *PGStore) InsertCronMinimum(ctx context.Context, row HourlyRow) error {
-	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO usage_hourly (workspace_id, service_id, kind, tier, resource_kind, window_start, quantity)
-		VALUES ($1, $2, $3, '', $4, $5, $6)
-		ON CONFLICT (resource_kind, service_id, kind, tier, window_start) DO NOTHING`,
-		row.WorkspaceID, row.ServiceID, UsageKindCronMinimumMicroUSD, ResourceKindService, row.WindowStart.UTC(), row.Quantity)
-	return err
-}

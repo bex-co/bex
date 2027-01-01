@@ -71,6 +71,8 @@ export const en = {
     meters: {
       instance_seconds: "Compute",
       cron_instance_seconds: "Cron job compute",
+      plan_fee_microusd: "Workspace plan fee",
+      plan_fee_waived_microusd: "Plan fee waived (no services or activity)",
       cron_minimum_microusd: "Cron job minimum",
       egress_bytes: "Bandwidth",
       build_seconds: "Build minutes",

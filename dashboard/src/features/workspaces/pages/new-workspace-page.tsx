@@ -23,9 +23,13 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useAccountId } from "@/common/hooks/use-account-id";
 import { useRootContext } from "@/common/hooks/use-root-context";
+import { useWorkspacePlans } from "@/features/workspaces/hooks/use-workspace-plans";
 import { useWorkspaceCreationBilling } from "@/features/workspaces/hooks/use-workspace-creation-billing";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { PlanPicker } from "@/features/workspaces/components/plan-picker";
+import {
+  PlanFeeChargedNote,
+  PlanPicker,
+} from "@/features/workspaces/components/plan-picker";
 import { CreateWorkspacePaymentPanel } from "@/features/workspaces/components/create-workspace-payment-panel";
 import {
   forgetPendingDisplayName,
@@ -74,6 +78,7 @@ export function NewWorkspacePage({
     null,
   );
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const { catalog } = useWorkspacePlans();
   const creation = useWorkspaceCreationBilling(selectedPlan, resumeAttemptId);
   const name =
     creation.attempt?.name ??
@@ -255,6 +260,9 @@ export function NewWorkspacePage({
                 setPaymentError(null);
               }}
             />
+            {catalog.get(plan)?.feeCharged ? (
+              <PlanFeeChargedNote plan={plan} />
+            ) : null}
           </div>
 
           <CreateWorkspacePaymentPanel

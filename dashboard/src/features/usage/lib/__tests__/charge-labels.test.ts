@@ -9,6 +9,7 @@ import {
   CUSTOM_DOMAINS_PLACEHOLDER_NAME,
   isUnnamedWorkspaceResource,
   OBJECT_STORAGE_PLACEHOLDER_NAME,
+  WORKSPACE_PLAN_PLACEHOLDER_NAME,
 } from "../charge-labels";
 import { CATEGORY_ORDER } from "../charges";
 
@@ -149,6 +150,24 @@ describe("object storage's placeholder name", () => {
     expect(
       isUnnamedWorkspaceResource(resource("service", "Object storage")),
     ).toBe(false);
+  });
+});
+
+// w4/m689: so is a workspace's plan, which its monthly fee is charged for.
+describe("the workspace plan's placeholder name", () => {
+  it("is the one bex-api gives the resource", () => {
+    expect(
+      goStringConstant(
+        "lego/backend/internal/usage/service.go",
+        "workspacePlanResourceName",
+      ),
+    ).toBe(WORKSPACE_PLAN_PLACEHOLDER_NAME);
+    expect(
+      isUnnamedWorkspaceResource({
+        resourceKind: "workspace_plan",
+        serviceName: WORKSPACE_PLAN_PLACEHOLDER_NAME,
+      }),
+    ).toBe(true);
   });
 });
 

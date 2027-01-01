@@ -233,8 +233,13 @@ type Config struct {
 	// Unset, that meter is held: off every Subscription and its
 	// custom_domain_seconds rows pending in the outbox.
 	StripeCustomDomainMeter bool
-	StripeSealHours         int
-	StripeSealHoursSet      bool
+	// StripePlanFeeStart (BEX_STRIPE_PLAN_FEE_START, RFC 3339) is the instant
+	// the Pro and Scale plans' monthly fees go live (w4/m689, docs/ADR030 §2):
+	// from it a new subscriber is charged at once and a workspace already on the
+	// plan 30 days after its notice. Zero, the default, charges no plan fee.
+	StripePlanFeeStart time.Time
+	StripeSealHours    int
+	StripeSealHoursSet bool
 	// StripeExportSettled (BEX_STRIPE_EXPORT_SETTLED) sends a usage row once
 	// settled, minutes after its hour (on), stamps when it would have (shadow),
 	// or waits for the 48-hour ceiling (off, the default; w2/m1204).
@@ -763,6 +768,8 @@ func (p *parser) controlPlane(cfg *Config, now time.Time) {
 		cfg.StripeTaxBehavior = getenv("BEX_STRIPE_TAX_BEHAVIOR")
 		cfg.StripeAgentModelMeter = getenv("BEX_STRIPE_AGENT_MODEL_METER") == "1"
 		cfg.StripeCustomDomainMeter = getenv("BEX_STRIPE_CUSTOM_DOMAIN_METER") == "1"
+		cfg.StripePlanFeeStart, err = stripeInstant(getenv, "BEX_STRIPE_PLAN_FEE_START")
+		p.err(err)
 		cfg.StripeSealHours, cfg.StripeSealHoursSet = p.positiveInt("BEX_STRIPE_SEAL_HOURS", billing.DefaultSealHours)
 		cfg.StripeExportSettled, err = billing.ParseSettledMode(getenv("BEX_STRIPE_EXPORT_SETTLED"))
 		p.err(err)

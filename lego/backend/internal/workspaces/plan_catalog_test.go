@@ -20,6 +20,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
@@ -88,5 +89,29 @@ func TestWorkspacePlans(t *testing.T) {
 	denied := &Service{Base: &core.Base{Authz: &fakeChecker{allow: false}}, Store: newFakeEffectsStore()}
 	if _, err := denied.WorkspacePlans(ctxAs("user-b")); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("unauthenticated caller: want ErrForbidden, got %v", err)
+	}
+}
+
+// planFeeStore is the fake store with the plan fees live or not.
+type planFeeStore struct {
+	*fakeEffectsStore
+	live bool
+}
+
+func (s planFeeStore) PlanFeeLive(time.Time) bool { return s.live }
+
+// w4/m689: the plan pages say a plan's fee is charged from the move only once
+// it is, and only for a plan that has one.
+func TestWorkspacePlansSayWhichFeesAreCharged(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		got, err := allowSvc(planFeeStore{newFakeEffectsStore(), live}, &fakeGranter{}, nil, nil).WorkspacePlans(ctxAs("user-a"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, plan := range got {
+			if want := live && (plan.ID == store.PlanPro || plan.ID == store.PlanScale); plan.FeeCharged != want {
+				t.Errorf("fees live %t: %s feeCharged = %t, want %t", live, plan.ID, plan.FeeCharged, want)
+			}
+		}
 	}
 }

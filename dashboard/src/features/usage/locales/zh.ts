@@ -40,6 +40,14 @@ const zhUsage: Record<string, string> = {
   "usage.customDomainsSpent":
     "套餐包含的自定义域名已全部使用。之后每个已验证的域名按月计费。",
   "usage.categoryCustomDomains": "自定义域名",
+  "usage.categoryWorkspacePlan": "工作区套餐",
+  "usage.chargePlanFee": "月费",
+  "usage.chargePlanFeeWaived": "已免除月费：无服务且无活动",
+  "usage.chargePlanFeeRate": "按套餐使用时长",
+  "usage.planFeeStarts":
+    "套餐费为每月 {price}，自 {date}（UTC）起收取。在此之前套餐免费，你也可以更改套餐。",
+  "usage.planFeeCharged":
+    "每月 {price}，按套餐使用时长计费，每月结束后出账。没有服务且没有活动的月份不收费。",
   "usage.chargeCronMinimum": "定时任务最低收费",
   "usage.chargeCronMinimumRate": "每月最低 ${minimum}",
   "usage.chargeCustomDomains": "超出套餐的自定义域名",

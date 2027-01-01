@@ -40,8 +40,12 @@ import (
 //     no live Subscription means an earlier attempt already got past the
 //     Stripe purger, or nothing was ever billable: the workspace is treated
 //     as settled and nothing is exported or charged.
-//  2. Export. Every pending row the settle seal admits is sent now.
-//  3. Charge. A draft cycle invoice (held by the finalization delay) is
+//  2. Plan fee. The workspace's plan fee so far this month, and a past month's
+//     not written yet, become usage rows like the others (w4/m689), less an
+//     idle month's waiver. A month is otherwise charged only once it is over,
+//     when a deleted workspace has nothing left to charge.
+//  3. Export. Every pending row the settle seal admits is sent now.
+//  4. Charge. A draft cycle invoice (held by the finalization delay) is
 //     finalized first. An open or uncollectible invoice of the contract (a retry after
 //     a declined settle) is paid as it is, without invoicing again. Otherwise
 //     bex waits until Stripe's meter event summaries cover everything bex
@@ -118,6 +122,14 @@ type Settler struct {
 	Emitter  *Emitter
 	Usage    SettleUsageStore
 	Invoices SettleInvoicer
+	// PlanFees writes the workspace's unwritten plan fee; nil writes none.
+	PlanFees PlanFeeSettler
+}
+
+// PlanFeeSettler writes a workspace's plan fee not written yet as usage rows;
+// *usage.Service satisfies it.
+type PlanFeeSettler interface {
+	SettlePlanFee(ctx context.Context, workspaceID string) error
 }
 
 // settleRecentExport is how far back an export can still be aggregating at
@@ -141,6 +153,11 @@ func (s *Settler) SettleWorkspace(ctx context.Context, workspaceID string) error
 	}
 	if !live {
 		return nil
+	}
+	if s.PlanFees != nil {
+		if err := s.PlanFees.SettlePlanFee(ctx, workspaceID); err != nil {
+			return fmt.Errorf("settle workspace %s: %w", workspaceID, err)
+		}
 	}
 	if s.Emitter != nil && s.Usage != nil {
 		if err := s.Emitter.ExportWorkspace(ctx, s.Usage, workspaceID); err != nil {

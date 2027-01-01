@@ -82,6 +82,12 @@ type usageResponse struct {
 	// the count its plan includes (w7/m429, docs/ADR030 §16); omitted for a
 	// past period and where no plan applies.
 	CustomDomains *CustomDomains `json:"customDomains,omitempty"`
+	// PlanFee is the monthly fee of the plan the workspace is on and the
+	// instant it is charged from, and PlanFeeWaived what of it a month with no
+	// services and no activity was not charged (w4/m689, docs/ADR030 §2, §19);
+	// each omitted where there is none. Both are also lines of the estimate.
+	PlanFee       *PlanFee       `json:"planFee,omitempty"`
+	PlanFeeWaived *PlanFeeWaived `json:"planFeeWaived,omitempty"`
 	// AgentModel is the platform-route agent model spend by model and token
 	// kind (ADR091 D6), billed at the provider's cost + 30%.
 	AgentModel AgentModelSummary `json:"agentModel"`
@@ -150,6 +156,8 @@ func toUsageResponse(sum Summary) usageResponse {
 		BuildMinutes:      usageIncluded{Used: sum.BuildMinutes.Used, Included: sum.BuildMinutes.Included},
 		IncludedBandwidth: usageIncluded{Used: sum.IncludedBandwidth.Used, Included: sum.IncludedBandwidth.Included},
 		CustomDomains:     sum.CustomDomains,
+		PlanFee:           sum.PlanFee,
+		PlanFeeWaived:     sum.PlanFeeWaived,
 		AgentModel:        sum.AgentModel,
 	}
 }

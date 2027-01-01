@@ -33,6 +33,8 @@ const koWorkspaces: Record<string, string> = {
   "workspaces.planEnterpriseBulletSupport": "맞춤 지원",
   "workspaces.planSelect": "요금제 선택",
   "workspaces.planSelected": "선택된 요금제",
+  "workspaces.planFeeChargedNote":
+    "{plan} 요금제의 월 요금은 워크스페이스가 이 요금제로 옮긴 시점부터 사용 시간만큼 부과되며, 매월이 끝난 후 청구됩니다.",
   "workspaces.planUsageBillingNote":
     "서비스와 데이터스토어 사용량은 리소스 등급별로 별도 청구됩니다.",
   "workspaces.createTitle": "워크스페이스 만들기",

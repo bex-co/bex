@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -76,14 +77,37 @@ var WatermarkedKinds = slices.Concat(RollupSettledKinds, FleetSettledKinds)
 // quantity UsageBefore freezes against the month's earlier rows.
 var AllowanceKinds = []string{UsageKindBuildSeconds, UsageKindEgressBytes}
 
+// neverRewrittenKinds are the kinds whose rows are final when they are written.
+var neverRewrittenKinds = []string{UsageKindCronMinimumMicroUSD, UsageKindPlanFeeMicroUSD, UsageKindPlanFeeWaivedMicroUSD}
+
+// InsertFinalUsageRows writes rows of neverRewrittenKinds in one transaction. A
+// row that exists is left alone: it may already be on its way to Stripe.
+func (s *PGStore) InsertFinalUsageRows(ctx context.Context, rows []HourlyRow) error {
+	return s.withTx(ctx, func(tx pgx.Tx) error {
+		for _, row := range rows {
+			if !slices.Contains(neverRewrittenKinds, row.Kind) {
+				return fmt.Errorf("%w: a later pass may rewrite a %s row", ErrInvalid, row.Kind)
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO usage_hourly (workspace_id, service_id, kind, tier, resource_kind, window_start, quantity)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)
+				ON CONFLICT (resource_kind, service_id, kind, tier, window_start) DO NOTHING`,
+				row.WorkspaceID, row.ServiceID, row.Kind, row.Tier, row.ResourceKind, row.WindowStart.UTC(), row.Quantity); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // SettledKinds are the kinds with a settled predicate: the rollup's, the fleet
-// cursors', the sandbox meters' and the cron minimum. Every other kind waits
-// for the ceiling.
+// cursors', the sandbox meters', the cron minimum and the plan fee. Every other
+// kind waits for the ceiling.
 func SettledKinds() []string {
 	return slices.Concat(WatermarkedKinds, []string{
 		UsageKindSandboxComputeSeconds, UsageKindSandboxMemoryGBSeconds, UsageKindSandboxCPUSeconds,
-		UsageKindSandboxSnapshotGBSeconds, UsageKindCronMinimumMicroUSD,
-	})
+		UsageKindSandboxSnapshotGBSeconds,
+	}, neverRewrittenKinds)
 }
 
 // ReplaceUsageSettledWatermarks makes marks the whole set of watermarks of
@@ -139,7 +163,7 @@ func settledUsage(alias string) string {
 			WHERE usw.kind = ` + alias + `.kind
 			  AND usw.workspace_id IN (` + alias + `.workspace_id, '` + FleetWatermark + `')
 			  AND ` + alias + `.window_start < usw.settled_before)
-		WHEN ` + alias + `.kind = '` + UsageKindCronMinimumMicroUSD + `' THEN true
+		WHEN ` + alias + `.kind IN (` + sqlList(neverRewrittenKinds) + `) THEN true
 		WHEN ` + alias + `.kind IN ('` + UsageKindSandboxComputeSeconds + `', '` + UsageKindSandboxMemoryGBSeconds + `') THEN ` + sandboxMeterSettled(alias) + `
 		WHEN ` + alias + `.kind = '` + UsageKindSandboxCPUSeconds + `' THEN ` + sandboxCPUSettled(alias) + `
 		WHEN ` + alias + `.kind = '` + UsageKindSandboxSnapshotGBSeconds + `' THEN ` + sandboxStorageSettled(alias) + `

@@ -236,6 +236,9 @@ func (s *PGStore) FinalizeWorkspaceCreation(ctx context.Context, id, subject str
 		if _, err := tx.Exec(ctx, `INSERT INTO tenant_members (tenant_id,subject,role) VALUES ($1,$2,'admin')`, t.ID, subject); err != nil {
 			return err
 		}
+		if err := s.startPlanFeeTx(ctx, tx, t.ID); err != nil {
+			return err
+		}
 		if a.ProviderCustomerID != "" {
 			if a.ProviderLivemode == nil {
 				return fmt.Errorf("workspace creation provider mode missing")

@@ -8,6 +8,7 @@ import { useCardRadioGroup } from "@/common/hooks/use-card-radio-group";
 import { cn } from "@/common/lib/utils/utils.ts";
 import {
   WORKSPACE_PLAN_CATALOG,
+  workspacePlanNameKey,
   type SelectableWorkspacePlanId,
   type WorkspacePlanCatalogEntry,
   type WorkspacePlanId,
@@ -149,6 +150,18 @@ export function PlanPicker({
         {t("workspaces.planUsageBillingNote")}
       </p>
     </div>
+  );
+}
+
+/** Says that a plan's monthly fee is charged from the move to it (w4/m689). */
+export function PlanFeeChargedNote({ plan }: { plan: WorkspacePlanId }) {
+  const { t } = useTranslations();
+  return (
+    <p className="text-sm" data-testid="plan-fee-note">
+      {t("workspaces.planFeeChargedNote", {
+        plan: t(workspacePlanNameKey(plan)),
+      })}
+    </p>
   );
 }
 

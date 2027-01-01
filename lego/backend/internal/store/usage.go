@@ -112,6 +112,15 @@ const (
 	// One row per cron job and month, written once the month's run time is
 	// final, in the month's last hour; ResourceKindService, the cron job's id.
 	UsageKindCronMinimumMicroUSD = "cron_minimum_microusd"
+	// UsageKindPlanFeeMicroUSD is a workspace plan's monthly fee for a calendar
+	// month (w4/m689, docs/ADR030 §2), in whole cents as micro-USD, and
+	// UsageKindPlanFeeWaivedMicroUSD is what of it a month with no services and
+	// no activity is not charged (§19): a positive quantity billed as a negative
+	// amount. Tier is the plan; ResourceKindWorkspacePlan, the workspace id as
+	// service_id. Written once the month is over, in its last hour, or for the
+	// month so far when the workspace's balance is settled.
+	UsageKindPlanFeeMicroUSD       = "plan_fee_microusd"
+	UsageKindPlanFeeWaivedMicroUSD = "plan_fee_waived_microusd"
 )
 
 // Usage source-health vocabulary. Keep this closed and presentation-safe: the
@@ -166,6 +175,10 @@ const (
 	// plan's included count (w7/m429): one resource per workspace, service_id
 	// the workspace id (`tea-…`).
 	ResourceKindCustomDomains = "custom_domains"
+	// ResourceKindWorkspacePlan is a workspace's plan (w4/m689), which its
+	// monthly fee is charged for: one resource per workspace, service_id the
+	// workspace id (`tea-…`).
+	ResourceKindWorkspacePlan = "workspace_plan"
 )
 
 // HourlyRow is one window of usage for one resource + meter kind.

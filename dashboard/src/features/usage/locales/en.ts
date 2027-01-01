@@ -142,6 +142,38 @@ const enUsage: Record<string, TranslationEntry> = {
     description:
       "Charge-tree category for a workspace's custom domains beyond its plan (w7/m429)",
   },
+  "usage.categoryWorkspacePlan": {
+    message: "Workspace plan",
+    description:
+      "Charge-tree category for a workspace's plan and its monthly fee (w4/m689)",
+  },
+  "usage.chargePlanFee": {
+    message: "Monthly fee",
+    description:
+      'Charge line for a workspace plan\'s monthly fee; the plan name ("Pro") follows it (w4/m689)',
+  },
+  "usage.chargePlanFeeWaived": {
+    message: "Fee waived: no services or activity",
+    description:
+      "Negative charge line that takes the plan's monthly fee off a month with no services and no activity; the plan name follows it (w4/m689)",
+  },
+  "usage.chargePlanFeeRate": {
+    message: "By time on the plan",
+    description:
+      "Rate column value for a plan's monthly fee, which is prorated by the second (w4/m689)",
+  },
+  "usage.planFeeStarts": {
+    message:
+      "The plan’s fee, {price} per month, is charged from {date} (UTC). Until then the plan costs nothing, and you can change it.",
+    description:
+      "Plan card note while the workspace has notice of its plan's monthly fee; price is a formatted amount, date the first charged day in UTC (w4/m689)",
+  },
+  "usage.planFeeCharged": {
+    message:
+      "{price} per month for the time on the plan, billed after each month. A month with no services and no activity is not charged.",
+    description:
+      "Plan card note once the plan's monthly fee is charged; price is a formatted amount (w4/m689)",
+  },
   "usage.chargeCronMinimum": {
     message: "Cron job minimum",
     description:

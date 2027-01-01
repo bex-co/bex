@@ -21,8 +21,9 @@ limitations under the License.
 // (the operator never imports it) and produces the advisory estimate shown
 // beside Stripe's real invoice data. The same sheet also names the Stripe
 // catalog dimensions; Stripe owns authoritative rating, invoicing, and
-// collection (ADR040). Workspace plan fees are licensed monthly SKUs (not
-// usage meters) and are therefore not in BillableMeterNames.
+// collection (ADR040). Workspace plan fees are monthly amounts billed as
+// invoice items (w4/m689), not usage meters, and are therefore not in
+// BillableMeterNames.
 //
 // Usage: call Default.Estimate(rows) with the UsageSummaryRows from the store
 // to get an EstimatedCost. An unknown tier contributes $0 (not an error).
@@ -520,6 +521,24 @@ func (s *Sheet) WorkspaceUSDPerMonth(plan string) (usd float64, listed bool) {
 	return v, ok
 }
 
+// WorkspaceFeeCents is a workspace plan's monthly fee in cents: 0 for a plan
+// with none (Hobby, and Enterprise, whose price is not in the sheet).
+func (s *Sheet) WorkspaceFeeCents(plan string) int64 {
+	usd, _ := s.WorkspaceUSDPerMonth(plan)
+	return USDToCents(usd)
+}
+
+// PlansWithFee are the workspace plans with a monthly fee (w4/m689).
+func (s *Sheet) PlansWithFee() []string {
+	var plans []string
+	for _, plan := range store.WorkspacePlans {
+		if s.WorkspaceFeeCents(plan) > 0 {
+			plans = append(plans, plan)
+		}
+	}
+	return plans
+}
+
 // EstimatedCost is the workspace-level cost estimate for a period.
 type EstimatedCost struct {
 	// TotalUSD is the sum of the per-resource figures, formatted to the
@@ -940,11 +959,11 @@ func (s *Sheet) resourceEstimates(rows []store.UsageSummaryRow, covered map[cove
 			}
 			var c int64
 			var costUSD string
-			if rate > 0 && (lk.kind == store.UsageKindAgentModelCostMicroUSD || lk.kind == store.UsageKindCronMinimumMicroUSD) {
+			if sign := MicroUSDSign(lk.kind); rate != 0 && sign != 0 {
 				// Integer micro-USD meters round exact half-away-from-zero in
 				// integers so float (1.0/1e6)*qty*100 cannot drift 1 ULP below
 				// half-cent boundaries like $0.035.
-				c = MicroUSDLineCents(qty)
+				c = MicroUSDLineCents(sign * qty)
 				costUSD = FormatUSD(float64(c) / 100)
 			} else if !lk.unbilled {
 				if exact, ok := s.exactLineCents(lk.kind, lk.tier, rk.resourceKind, qty); ok {
@@ -1032,10 +1051,24 @@ func unitFor(kind string) meterUnit {
 	case store.UsageKindAgentModelInputTokens, store.UsageKindAgentModelOutputTokens,
 		store.UsageKindAgentModelCacheReadTokens, store.UsageKindAgentModelCacheWriteTokens:
 		return meterUnit{"1M tokens", tokensPerMillion}
-	case store.UsageKindAgentModelCostMicroUSD, store.UsageKindCronMinimumMicroUSD:
+	}
+	if MicroUSDSign(kind) != 0 {
 		return meterUnit{"USD", microUSDPerUSD}
 	}
 	return meterUnit{"", 1}
+}
+
+// MicroUSDSign is 1 for a kind whose quantity is already an amount charged, in
+// micro-USD, -1 for one whose quantity is an amount taken off, and 0 for every
+// metered kind.
+func MicroUSDSign(kind string) int64 {
+	switch kind {
+	case store.UsageKindAgentModelCostMicroUSD, store.UsageKindCronMinimumMicroUSD, store.UsageKindPlanFeeMicroUSD:
+		return 1
+	case store.UsageKindPlanFeeWaivedMicroUSD:
+		return -1
+	}
+	return 0
 }
 
 // formatRate renders a per-unit price. Rates on this sheet span four orders of
@@ -1153,6 +1186,11 @@ func (s *Sheet) rateFor(kind, tier, resourceKind string) float64 {
 		// (w9/m448), in micro-USD.
 		if resourceKind == store.ResourceKindService {
 			return 1.0 / microUSDPerUSD
+		}
+	case store.UsageKindPlanFeeMicroUSD, store.UsageKindPlanFeeWaivedMicroUSD:
+		// A plan's fee, and what an idle month takes off it (w4/m689).
+		if resourceKind == store.ResourceKindWorkspacePlan {
+			return float64(MicroUSDSign(kind)) / microUSDPerUSD
 		}
 	case store.UsageKindAgentModelCostMicroUSD:
 		// The row already carries the marked-up customer price (ADR091 D1);

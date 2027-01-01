@@ -1165,6 +1165,12 @@ type PGStore struct {
 	// composition root sets it from the price sheet. Zero means never: capacity
 	// is shown at $0 and used bytes bill.
 	StorageCapacityBilledFrom time.Time
+	// PlanFeeStart is the instant bex starts charging the Pro and Scale plans'
+	// monthly fee (BEX_STRIPE_PLAN_FEE_START, w4/m689, docs/ADR030 §2): from it
+	// a customer's upgrade or new workspace is charged at once, and a workspace
+	// already on the plan 30 days after its notice. Zero means never: no fee, no
+	// notice and no waiver.
+	PlanFeeStart time.Time
 	// SandboxCredentialLockTimeout overrides the per-group write lock timeout
 	// for sandbox group credential mutations (default 2s).
 	SandboxCredentialLockTimeout time.Duration

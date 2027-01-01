@@ -59,6 +59,8 @@ var summarySelections = map[string]string{
 	"includedBandwidth": `includedBandwidth { used included }`,
 	"customDomains":     `customDomains { used included unlimited }`,
 	"agentModel":        `agentModel { monthToDateUsd models { model costUsd inputTokens outputTokens cacheReadTokens cacheWriteTokens estimatedRequests estimatedCostUsd } }`,
+	"planFee":           `planFee { plan usdPerMonth chargedFrom }`,
+	"planFeeWaived":     `planFeeWaived { month plan amountUsd }`,
 	"billing":           `billing { currentCost { amountUsd } invoices { id amountUsd } credits { availableUsd } }`,
 }
 
@@ -266,6 +268,7 @@ func TestUsageReadDoesOnlyTheWorkItsFieldsNeed(t *testing.T) {
 // needs is missing from its selection's work.
 func TestUsageFieldReadsTheSameAloneAsInTheFullSelection(t *testing.T) {
 	f := newWorkFixture(t)
+	f.svc.PlanFees = planFeePeriods{periods: []store.PlanFeePeriod{{WorkspaceID: "tea-001", Plan: store.PlanPro, ChargedFrom: fixedClock()().AddDate(0, -2, 0)}}}
 	full := f.mustRead(t, everySelection())
 	for field, selection := range summarySelections {
 		if alone := f.mustRead(t, selection); !reflect.DeepEqual(alone[field], full[field]) {

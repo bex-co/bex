@@ -203,6 +203,7 @@ describe("mobile usage glance", () => {
       ["agent_model_cost_microusd", 1_234_567_890, "$1,234.57"],
       ["cron_minimum_microusd", 4_000, "<$0.01"],
       ["cron_minimum_microusd", 0, "$0.00"],
+      ["plan_fee_microusd", 17_500_000, "$17.50"],
       ["sandbox_compute_seconds", 3_600_000, "1 vCPU-h"],
       ["sandbox_cpu_seconds", 1_800, "0.5 CPU-h"],
       ["agent_model_input_tokens", 12_345, "12,345"],

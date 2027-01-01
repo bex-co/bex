@@ -35,6 +35,8 @@ const deWorkspaces: Record<string, string> = {
   "workspaces.planEnterpriseBulletSupport": "Individueller Support",
   "workspaces.planSelect": "Tarif auswählen",
   "workspaces.planSelected": "Tarif ausgewählt",
+  "workspaces.planFeeChargedNote":
+    "Die Monatsgebühr des Tarifs {plan} wird ab dem Wechsel in den Tarif für die Zeit berechnet, in der der Workspace ihn nutzt, und nach jedem Monat abgerechnet.",
   "workspaces.planUsageBillingNote":
     "Die Nutzung von Services und Datastores wird separat nach Ressourcenstufe abgerechnet.",
   "workspaces.createTitle": "Workspace erstellen",

@@ -35,6 +35,8 @@ const jaWorkspaces: Record<string, string> = {
   "workspaces.planEnterpriseBulletSupport": "カスタムのサポート",
   "workspaces.planSelect": "プランを選択",
   "workspaces.planSelected": "選択中のプラン",
+  "workspaces.planFeeChargedNote":
+    "{plan} プランの月額料金は、プランに移行した時点から利用時間に応じて発生し、毎月の終了後に請求されます。",
   "workspaces.planUsageBillingNote":
     "サービスとデータストアの使用料は、リソースのティアごとに別途請求されます。",
   "workspaces.createTitle": "ワークスペースを作成",

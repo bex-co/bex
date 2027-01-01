@@ -168,7 +168,7 @@ export function UsagePage() {
           anchors
           sections={BILLING_SECTIONS}
           draw={{
-            plan: <PlanCard />,
+            plan: <PlanCard fee={summary?.planFee ?? null} />,
             "payment-method": <PaymentMethodCard />,
             "billing-email": <BillingEmailCard />,
             "billing-info": <BillingInfoCard />,

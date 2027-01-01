@@ -27,6 +27,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/freehours"
 	"github.com/bex-co/bex/lego/backend/internal/highegress"
 	"github.com/bex-co/bex/lego/backend/internal/notifications"
+	"github.com/bex-co/bex/lego/backend/internal/planfee"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -148,4 +149,15 @@ func newBandwidth(appsSvc *apps.Service, d Deps, notificationsSvc *notifications
 		Notifier: notifications.BandwidthNotifier{Service: notificationsSvc},
 		Plans:    appsSvc.Base,
 	}
+}
+
+// newPlanFeeNoticer wires the notice each workspace already on a plan with a
+// monthly fee gets before it is charged (w4/m689). It sends nothing until the
+// fees are live (BEX_STRIPE_PLAN_FEE_START).
+func newPlanFeeNoticer(base *core.Base, d Deps, notificationsSvc *notifications.Service) *planfee.Noticer {
+	notices, ok := d.Store.(planfee.Store)
+	if !ok || d.Billing == nil {
+		return nil
+	}
+	return &planfee.Noticer{Store: notices, Mailer: notifications.PlanFeeMailer{Service: notificationsSvc}, Now: base.Now}
 }

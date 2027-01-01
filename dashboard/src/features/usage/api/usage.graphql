@@ -16,6 +16,10 @@
 # Render publishes a price). Object storage downloads are egress_bytes on the
 # object_storage resource, billed as bandwidth; object_storage_egress_bytes is
 # what they were shown as, at $0, before that.
+# plan_fee_microusd is the workspace plan's monthly fee for the time on the plan
+# (tier: the plan), and plan_fee_waived_microusd the negative line that takes it
+# off a month with no services and no activity (w4/m689); both are on the
+# workspace_plan resource.
 # resourceKind distinguishes App services, managed Postgres/KeyValue instances,
 # hosted sandboxes and a workspace's object storage.
 # period: optional calendar month YYYY-MM; defaults to the current month.
@@ -66,6 +70,14 @@ query Usage($period: String, $ownerId: String) {
       used
       included
       unlimited
+    }
+    # planFee: the monthly fee of the plan the workspace is on (w4/m689).
+    # chargedFrom is the RFC 3339 instant it is charged from: in the future
+    # while the workspace has notice of it. null where no fee applies.
+    planFee {
+      plan
+      usdPerMonth
+      chargedFrom
     }
     # agentModel: the period's platform-route agent model spend (ADR091 D6),
     # billed at the model provider's cost + 30%, by model and token kind.
