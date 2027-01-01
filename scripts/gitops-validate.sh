@@ -100,7 +100,7 @@ network_failed() {
 . scripts/gitops-checks/vendored-kpack-v0-18-0-integrity.sh
 . scripts/gitops-checks/vendored-barman-cloud-plugin-v0-13-0.sh
 . scripts/gitops-checks/local-clusterissuers-sign-own-certificates.sh
-. scripts/gitops-checks/gitops-cnpg-cluster-has-unique-barman-cloud.sh
+. scripts/gitops-checks/tenant-backup-transport-is-production-only.sh
 . scripts/gitops-checks/persistent-disk-luks-class-contract.sh
 . scripts/gitops-checks/datastore-luks-class-contract.sh
 . scripts/gitops-checks/bex-base-domain-agrees-across-operator-bex.sh
@@ -161,7 +161,6 @@ network_failed() {
 . scripts/gitops-checks/tenant-rollout-headroom-stays-preemptible.sh
 . scripts/gitops-checks/datastore-priorityclass-changes-nothing-but.sh
 . scripts/gitops-checks/background-priorityclass-yields-to-every-pod.sh
-. scripts/gitops-checks/render-v1-seccomp-profile-keeps-exact-delta.sh
 . scripts/gitops-checks/namespace-config-prod-renders-bex-platform.sh
 . scripts/gitops-checks/egress-routed-image-pull-proxy-hardening.sh
 . scripts/gitops-checks/node-fence-runs-production-behind-allow.sh
@@ -219,6 +218,10 @@ independent bash scripts/gitops-checks/cert-manager-controller-egress-is-allow-o
 independent bash scripts/gitops-checks/edge-connections-fit-load-balancer.sh
 independent bash scripts/gitops-checks/activator-bex-api-reach-nodes-on-api-ports.sh
 independent bash scripts/gitops-checks/egress-meter-listens-where-prometheus-scrapes.sh
+independent bash scripts/gitops-checks/platform-accounts-hold-only-reviewed-rights.sh
+independent bash scripts/gitops-checks/platform-network-policies-are-as-reviewed.sh
+independent bash scripts/gitops-checks/gitops-cnpg-cluster-has-unique-barman-cloud.sh
+independent bash scripts/gitops-checks/render-v1-seccomp-profile-keeps-exact-delta.sh
 for i in "${!independent_pids[@]}"; do
   rc=0
   wait "${independent_pids[$i]}" || rc=$?

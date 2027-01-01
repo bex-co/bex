@@ -21,8 +21,10 @@ if [ "$tenant_exec_verbs" != "create,get" ]; then
 fi
 api_rbac_resources="$(yq -N '. | select(.kind == "Role" or .kind == "ClusterRole") | .rules[]? | .resources[]?' \
   deploy/gitops/base/bex-api-apps-rbac.yaml lego/operator/config/api/rbac.yaml)"
-if grep -qx 'pods/exec' <<<"$api_rbac_resources"; then
-  echo "FAIL: bex-api RBAC gained pods/exec — keep exec isolated to the SSH gateway" >&2
+# The three resources RBAC matches with pods/exec.
+api_exec_resources="$(grep -xE 'pods/exec|\*/exec|\*' <<<"$api_rbac_resources" | sort -u | paste -sd' ' - || true)"
+if [ -n "$api_exec_resources" ]; then
+  echo "FAIL: bex-api RBAC gained pods/exec through '$api_exec_resources' — keep exec isolated to the SSH gateway" >&2
   fail=1
 fi
 ssh_metrics_port="$(yq -N '.spec.ports[] | select(.name == "metrics") | .port' lego/operator/config/ssh/service.yaml)"
@@ -102,19 +104,6 @@ if [ "$ssh_namespace" != 'default' ] || [ "$ssh_namespaced_rules" != $'app.bex.c
   echo "FAIL: SSH gateway tenant Role must remain default-only App/pod get/list + pods/exec create,get" >&2
   fail=1
 fi
-# Traefik reaches 2222 (native SSH) + 8080 (Browser Web Shell); monitoring
-# scrapes 9090; sandbox-regime namespaces reach only ADR047/ADR062's source-Pod-
-# bound Git/model credential listeners on 8082/8084, the full-tier egress proxy
-# on 8085 (w10/m19), and the sandbox credential broker on 8086 (w2/m535) and
-# its transparent entry on 8087, which Cilium's Envoy reaches with a group
-# sandbox's own identity (w4/m1208).
-# Enumerate every port per rule so a stray added port can't slip past a
-# ports[0]-only check.
-ssh_ingress="$(yq -N '.spec.ingress[] | [(.from[0].namespaceSelector.matchLabels."kubernetes.io/metadata.name" // .from[0].namespaceSelector.matchLabels."app.bex.co/regime"), (.ports | map(.port | tostring) | join(","))] | join(":")' lego/operator/config/ssh/networkpolicy.yaml)"
-if [ "$ssh_ingress" != $'traefik:2222,8080\nmonitoring:9090\nsandbox:8082,8084,8085,8086,8087' ]; then
-  echo "FAIL: SSH gateway ingress must remain Traefik SSH+shell + monitoring metrics + sandbox Git/model credential + egress-proxy + sandbox-broker hops only" >&2
-  fail=1
-fi
 ssh_rendered="$(kubectl kustomize lego/operator/config/default)"
 ssh_service_name="$(yq -N 'select(.kind == "Service" and .metadata.name == "bex-ssh-gateway") | .metadata.name' <<<"$ssh_rendered")"
 ssh_route_service="$(yq -N 'select(.kind == "IngressRouteTCP" and .metadata.name == "bex-ssh-gateway") | .spec.routes[0].services[0].name' <<<"$ssh_rendered")"
@@ -151,23 +140,18 @@ if [ -f "$POL" ]; then
   # 1. listener-reader (w6/m530) answers the operator alone under its own Ingress
   #    NetworkPolicy;
   # 2. image-pull-proxy (w4/m717) answers only nodes, the operator, and bex-api
-  #    on TCP 3128 under CiliumNetworkPolicy image-pull-proxy-ingress.
+  #    on TCP 3128 under CiliumNetworkPolicy image-pull-proxy-ingress
+  #    (platform-network-policies-are-as-reviewed.sh).
   # Policies add up, so deny-tenant-ingress must not select either, and any
   # other selector — or either component's own isolation policy drifting — is a
   # regression.
   reader_policy="lego/operator/config/listener-reader/networkpolicy.yaml"
-  proxy_cnp_file="deploy/gitops/base/tenant-node-egress.yaml"
   bex_system_exclusions='{"matchExpressions":[{"key":"app.bex.co/component","operator":"NotIn","values":["listener-reader","image-pull-proxy"]}]}'
   bex_system_selector="$(yq -N -o=json -I=0 '. | select(.kind=="NetworkPolicy" and .metadata.name=="deny-tenant-ingress" and .metadata.namespace=="bex-system") | .spec.podSelector' "$POL")"
   reader_isolation="$(yq -N -o=json -I=0 '[.spec.podSelector, .spec.policyTypes, .spec.ingress]' "$reader_policy")"
-  proxy_ingress_isolation="$(yq -N -o=json -I=0 '. | select(.kind=="CiliumNetworkPolicy" and .metadata.name=="image-pull-proxy-ingress" and .metadata.namespace=="bex-system") | .spec.endpointSelector.matchLabels["app.bex.co/component"]' "$proxy_cnp_file")"
   if [ "$bex_system_selector" = "$bex_system_exclusions" ]; then
     if [ "$reader_isolation" != '[{"matchLabels":{"app.bex.co/component":"listener-reader"}},["Ingress"],[{"from":[{"podSelector":{"matchLabels":{"control-plane":"controller-manager"}}}],"ports":[{"protocol":"TCP","port":9097}]}]]' ]; then
       echo "FAIL: bex-system's deny-tenant-ingress leaves the listener reader out, but $reader_policy does not isolate it to the operator on TCP 9097: $reader_isolation" >&2
-      fail=1
-    fi
-    if [ "$proxy_ingress_isolation" != '"image-pull-proxy"' ]; then
-      echo "FAIL: bex-system's deny-tenant-ingress leaves image-pull-proxy out, but $proxy_cnp_file has no image-pull-proxy-ingress CiliumNetworkPolicy selecting it" >&2
       fail=1
     fi
     rows="$(echo "$rows" | sed 's/^bex-system:1:/bex-system:0:/')"

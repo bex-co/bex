@@ -2,14 +2,14 @@
 # Sourced by scripts/gitops-validate.sh, in its shell: its helpers, $tmp and the
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
-echo "==> egress-routed image-pull proxy hardening, service ports, and Cilium policies (w4/m717)"
-if tool_missing PyYAML "the image-pull proxy and its Cilium policies"; then
+# What its two Cilium policies admit is platform-network-policies-are-as-reviewed.sh's.
+echo "==> egress-routed image-pull proxy hardening and service ports (w4/m717)"
+if tool_missing PyYAML "the image-pull proxy"; then
   :
 elif ! python3 - \
   "$tmp/bex-operator-prod.yaml" \
   "$tmp/bex-operator-default.yaml" \
   deploy/gitops/base/network-policies.yaml \
-  deploy/gitops/base/tenant-node-egress.yaml \
   "$tmp/local-gitops.yaml" <<'PY'
 import sys, yaml
 
@@ -20,8 +20,7 @@ def load_all(path):
 prod = load_all(sys.argv[1])
 default = load_all(sys.argv[2])
 netpols = load_all(sys.argv[3])
-cilium = load_all(sys.argv[4])
-local_gitops = load_all(sys.argv[5])
+local_gitops = load_all(sys.argv[4])
 
 def find(docs, kind, name, ns=None):
     return [d for d in docs if d.get("kind") == kind and d.get("metadata", {}).get("name") == name and (ns is None or d.get("metadata", {}).get("namespace") == ns)]
@@ -66,26 +65,6 @@ exprs = deny[0]["spec"]["podSelector"].get("matchExpressions") or []
 excluded = {v for e in exprs if e.get("key") == "app.bex.co/component" and e.get("operator") == "NotIn" for v in (e.get("values") or [])}
 assert "image-pull-proxy" in excluded, "deny-tenant-ingress must exclude image-pull-proxy"
 
-# Tight CiliumNetworkPolicy ingress + egress guards.
-ing = find(cilium, "CiliumNetworkPolicy", "image-pull-proxy-ingress", "bex-system")
-assert len(ing) == 1, "missing CiliumNetworkPolicy image-pull-proxy-ingress"
-ing_rules = ing[0]["spec"].get("ingress") or []
-entities = {e for r in ing_rules for e in (r.get("fromEntities") or [])}
-assert {"host", "remote-node"}.issubset(entities), "image-pull-proxy-ingress must admit host and remote-node"
-assert "world" not in entities, "image-pull-proxy-ingress must never admit world"
-sas = {ep["matchLabels"].get("k8s:io.cilium.k8s.policy.serviceaccount") for r in ing_rules for ep in (r.get("fromEndpoints") or [])}
-assert sas == {"bex-controller-manager", "bex-api"}, f"unexpected ingress ServiceAccounts: {sas}"
-
-eg = find(cilium, "CiliumNetworkPolicy", "image-pull-proxy-egress", "bex-system")
-assert len(eg) == 1, "missing CiliumNetworkPolicy image-pull-proxy-egress"
-eg_spec = eg[0]["spec"]
-assert eg_spec.get("enableDefaultDeny", {}).get("egress") is True, "image-pull-proxy-egress must default-deny egress"
-deny_entities = {e for r in (eg_spec.get("egressDeny") or []) for e in (r.get("toEntities") or [])}
-assert {"host", "remote-node", "kube-apiserver"}.issubset(deny_entities), "image-pull-proxy-egress must deny host, remote-node, kube-apiserver"
-deny_cidrs = {c for r in (eg_spec.get("egressDeny") or []) for c in (r.get("toCIDR") or [])}
-for must_deny in ("169.254.0.0/16", "10.0.0.0/8", "100.64.0.0/10", "172.16.0.0/12", "192.168.0.0/16"):
-    assert must_deny in deny_cidrs, f"image-pull-proxy-egress missing egressDeny {must_deny}"
-
 # Local Calico overlay strips both CiliumNetworkPolicies.
 assert not find(local_gitops, "CiliumNetworkPolicy", "image-pull-proxy-ingress", "bex-system"), "local overlay must strip image-pull-proxy-ingress"
 assert not find(local_gitops, "CiliumNetworkPolicy", "image-pull-proxy-egress", "bex-system"), "local overlay must strip image-pull-proxy-egress"
@@ -106,6 +85,6 @@ for dep_name in ("bex-controller-manager", "bex-api"):
     assert env_val(default, dep_name, "BEX_IMAGE_REGISTRY_PROXY_URL") is None, f"default {dep_name} must leave BEX_IMAGE_REGISTRY_PROXY_URL unset"
 PY
 then
-  echo "FAIL: image-pull-proxy manifests or Cilium policies drifted (ADR125 D12, w4/m717)" >&2
+  echo "FAIL: image-pull-proxy manifests drifted (ADR125 D12, w4/m717)" >&2
   fail=1
 fi

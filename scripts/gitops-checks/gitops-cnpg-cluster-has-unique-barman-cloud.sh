@@ -1,53 +1,35 @@
-# shellcheck shell=bash
-# Sourced by scripts/gitops-validate.sh, in its shell: its helpers, $tmp and the
-# variables earlier checks set are in scope, and a failure sets fail=1.
+#!/usr/bin/env bash
+# Runs on its own (scripts/lib/gitops-check.sh): bash scripts/gitops-checks/gitops-cnpg-cluster-has-unique-barman-cloud.sh
+cd "$(dirname "$0")/../.."
+. scripts/lib/gitops-check.sh
 
-# Every checked-in CNPG Cluster must continuously archive through the supported
-# plugin. The guard resolves each namespaced ObjectStore reference and rejects a
-# duplicate destination/serverName pair; its synthetic fixtures prove both the
-# red and green paths so a future refactor cannot turn the scan into a no-op.
+# Every Postgres cluster production deploys from Git archives its WAL
+# through the Barman Cloud plugin, to an ObjectStore production has, under a
+# serverName no other cluster uses in that destination. There are intentionally
+# no exceptions. Reading the renders covers a kustomize patch too.
 echo "==> every GitOps CNPG Cluster has a unique Barman Cloud archive identity"
-bash scripts/cnpg-backup-guard.sh || fail=1
-bash scripts/cnpg-backup-guard.sh --self-test || fail=1
-
-# Physical tenant backups and the operator's logical-export/purge jobs must
-# address the same transport. The values are non-secret; credential bytes remain
-# exclusively in the referenced out-of-band Secret. Local must stay disabled
-# because its overlay deliberately omits the credential-backed ObjectStores.
-prod_operator_render="$(kubectl kustomize lego/operator/config/prod)"
-default_operator_render="$(kubectl kustomize lego/operator/config/default)"
-tenant_backup_env="$(yq -N '
-  select(.kind == "Deployment" and .metadata.name == "bex-controller-manager") |
-  .spec.template.spec.containers[] | select(.name == "manager") |
-  [.env[] |
-    select(.name == "BEX_DB_BACKUP_DESTINATION" or
-           .name == "BEX_DB_BACKUP_ENDPOINT" or
-           .name == "BEX_DB_BACKUP_S3_SECRET" or
-           .name == "BEX_KV_BACKUP_DESTINATION" or
-           .name == "BEX_KV_BACKUP_ENDPOINT" or
-           .name == "BEX_KV_BACKUP_S3_SECRET" or
-           .name == "BEX_TENANT_BACKUP_KEYS") |
-    .name + "=" + .value] | sort | join("|")' \
-  - <<<"$prod_operator_render" | tr -d '\n')"
-# BEX_TENANT_BACKUP_KEYS=workspace: production's paid datastores wait for
-# their workspace's own backup key and never receive the shared one. Only
-# production has the minter, so the check below keeps it out of default/local.
-expected_tenant_backup_env='BEX_DB_BACKUP_DESTINATION=s3://bex-tfstate/postgres|BEX_DB_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_DB_BACKUP_S3_SECRET=bex-db-backup-s3|BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue|BEX_KV_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_KV_BACKUP_S3_SECRET=bex-kv-backup-s3|BEX_TENANT_BACKUP_KEYS=workspace'
-if [ "$tenant_backup_env" != "$expected_tenant_backup_env" ]; then
-  echo "FAIL: prod tenant backup env contract is '$tenant_backup_env' (want '$expected_tenant_backup_env')" >&2
-  fail=1
-fi
-if yq -e '
-  select(.kind == "Deployment" and .metadata.name == "bex-controller-manager") |
-  .spec.template.spec.containers[] | select(.name == "manager") |
-  .env[] | select(.name == "BEX_DB_BACKUP_DESTINATION" or
-                  .name == "BEX_DB_BACKUP_ENDPOINT" or
-                  .name == "BEX_DB_BACKUP_S3_SECRET" or
-                  .name == "BEX_KV_BACKUP_DESTINATION" or
-                  .name == "BEX_KV_BACKUP_ENDPOINT" or
-                  .name == "BEX_KV_BACKUP_S3_SECRET" or
-                  .name == "BEX_TENANT_BACKUP_KEYS" or
-                  .name == "BEX_DISK_SNAPSHOT_KEYS")' - <<<"$default_operator_render" >/dev/null 2>&1; then
-  echo "FAIL: default/local operator config must leave tenant datastore backups and workspace backup and snapshot keys disabled" >&2
+problems="$(production_objects 'Cluster|ObjectStore' | jq -rs '
+  def objects($kind; $group): map(select(.kind == $kind and (.apiVersion | startswith($group + "/"))));
+  def id: "\(.metadata.namespace)/\(.metadata.name)";
+  (objects("ObjectStore"; "barmancloud.cnpg.io") | map({key: id, value: (.spec.configuration.destinationPath // "")}) | from_entries) as $stores
+  | objects("Cluster"; "postgresql.cnpg.io")
+  | if . == [] then "the renders hold no Cluster, so this check looks at nothing" else empty end,
+    (map([.spec.plugins[]? | select(.name == "barman-cloud.cloudnative-pg.io" and .enabled != false)] as $plugins
+       | ($plugins[0].parameters // {}) as $to
+       | "\(.metadata.namespace)/\($to.barmanObjectName)" as $store
+       | {id: id, plugins: ($plugins | length), archives: $plugins[0].isWALArchiver,
+          store: $store, destination: ($stores[$store] // ""), server: ($to.serverName // "")})
+     | (.[]
+        | if .plugins != 1 then "\(.id) needs exactly one enabled Barman Cloud plugin block; found \(.plugins)"
+          else
+            (select(.archives != true) | "\(.id) must set isWALArchiver: true"),
+            (select(.server == "") | "\(.id) needs a serverName"),
+            (select(.destination == "") | "\(.id) names ObjectStore \(.store), which no render holds with a destinationPath")
+          end),
+       (map(select(.plugins == 1 and .server != "" and .destination != "")) | group_by([.destination, .server])[] | select(length > 1)
+        | "\(map(.id) | join(" and ")) share serverName \(.[0].server) in destination \(.[0].destination)"))
+  | "FAIL: \(.)"')"
+if [ -n "$problems" ]; then
+  printf '%s\n' "$problems" >&2
   fail=1
 fi

@@ -61,3 +61,45 @@ gitops_render() {
   fi
   printf '%s\n' "$out"
 }
+
+# production_objects KINDS: the objects of the three renders production deploys
+# whose kind matches the regular expression KINDS, one JSON object a line.
+production_objects() {
+  yq -o=json -I=0 "select(.kind | test(\"^($1)\$\"))" \
+    "$(gitops_render argo-sources)" "$(gitops_render prod-apps)" "$(gitops_render bex-operator-prod)"
+}
+
+# rbac_objects: print the path of production's Roles, ClusterRoles and their
+# bindings, read once a check.
+rbac_objects() {
+  local out="$check_tmp/rbac.json"
+  [ -f "$out" ] || production_objects '(Cluster)?Role(Binding)?' >"$out" || return 1
+  printf '%s\n' "$out"
+}
+
+# account_rights NAMESPACE NAME: every right production gives a ServiceAccount,
+# by name or through a group it is in, one a line:
+#
+#   <namespace, or cluster-wide> <API group>/<resource>[<object names>]: <verbs>
+account_rights() {
+  local objects
+  objects="$(rbac_objects)" || return 1
+  jq -rs --arg namespace "$1" --arg name "$2" '
+    map(select(.kind | endswith("Role"))) as $roles
+    | def rules($kind; $namespace; $name):
+        ([$roles[] | select(.kind == $kind and .metadata.name == $name and ($kind == "ClusterRole" or .metadata.namespace == $namespace))]
+         | first // error("no render holds \($kind) \($name)"))
+        | (.rules // [])[],
+          ((.aggregationRule.clusterRoleSelectors // [])[].matchLabels as $labels
+           | $roles[] | select(.kind == "ClusterRole" and ((.metadata.labels // {}) | contains($labels))) | (.rules // [])[]);
+    [.[] | select(.kind | endswith("Binding"))
+     | select(any(.subjects[]?; (.kind == "ServiceAccount" and .namespace == $namespace and .name == $name)
+         or (.kind == "User" and .name == "system:serviceaccount:\($namespace):\($name)")
+         or (.kind == "Group" and (.name | IN("system:serviceaccounts:\($namespace)", "system:serviceaccounts", "system:authenticated")))))
+     | (if .kind == "ClusterRoleBinding" then "cluster-wide" else .metadata.namespace end) as $scope
+     | rules(.roleRef.kind; .metadata.namespace; .roleRef.name)
+     | (.resourceNames // [] | if . == [] then "" else "[\(join(","))]" end) as $names
+     | .verbs as $verbs | (.apiGroups // [""])[] as $group
+     | (.resources // .nonResourceURLs)[] | {right: "\($scope) \($group)/\(.)\($names)", verbs: $verbs}]
+    | group_by(.right)[] | "\(.[0].right): \([.[].verbs[]] | unique | join(","))"' "$objects" | sort
+}

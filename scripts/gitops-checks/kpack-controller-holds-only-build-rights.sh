@@ -20,25 +20,7 @@ cluster-wide /persistentvolumeclaims: get,list,watch
 cluster-wide /pods: get,list,watch
 cluster-wide /serviceaccounts: get,list
 kpack /configmaps: get,list,watch"
-got="$(yq -o=json -I=0 'select(.kind == "ClusterRole" or .kind == "Role" or .kind == "ClusterRoleBinding" or .kind == "RoleBinding")' \
-  "$(gitops_render argo-sources)" "$(gitops_render prod-apps)" "$(gitops_render bex-operator-prod)" | jq -rs '
-  map(select(.kind | endswith("Role"))) as $roles
-  | def rules($kind; $namespace; $name):
-      ([$roles[] | select(.kind == $kind and .metadata.name == $name and ($kind == "ClusterRole" or .metadata.namespace == $namespace))]
-       | first // error("no render holds \($kind) \($name)"))
-      | (.rules // [])[],
-        ((.aggregationRule.clusterRoleSelectors // [])[].matchLabels as $labels
-         | $roles[] | select(.kind == "ClusterRole" and ((.metadata.labels // {}) | contains($labels))) | (.rules // [])[]);
-  [.[] | select(.kind | endswith("Binding"))
-   | select(any(.subjects[]?; (.kind == "ServiceAccount" and .namespace == "kpack" and .name == "controller")
-       or (.kind == "User" and .name == "system:serviceaccount:kpack:controller")
-       or (.kind == "Group" and (.name | IN("system:serviceaccounts:kpack", "system:serviceaccounts", "system:authenticated")))))
-   | (if .kind == "ClusterRoleBinding" then "cluster-wide" else .metadata.namespace end) as $scope
-   | rules(.roleRef.kind; .metadata.namespace; .roleRef.name)
-   | (.resourceNames // [] | if . == [] then "" else "[\(join(","))]" end) as $names
-   | .verbs as $verbs | (.apiGroups // [""])[] as $group | select($group != "kpack.io")
-   | (.resources // .nonResourceURLs)[] | {right: "\($scope) \($group)/\(.)\($names)", verbs: $verbs}]
-  | group_by(.right)[] | "\(.[0].right): \([.[].verbs[]] | unique | join(","))"' | sort)"
+got="$(account_rights kpack controller | grep -v '^[^ ]* kpack\.io/')"
 if [ "$got" != "$want" ]; then
   echo "FAIL: beyond its own resources, kpack's controller must hold exactly the rights on the left (<), and holds those on the right (>):" >&2
   diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2 || true

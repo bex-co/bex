@@ -29,17 +29,6 @@ if [ "$deny_types" != "Egress,Ingress" ]; then
   echo "FAIL: bex-build default-deny must select both ingress and egress" >&2
   fail=1
 fi
-required_ports="$(yq -N 'select(.kind == "NetworkPolicy" and .metadata.name == "allow-required-egress") | [.spec.egress[].ports[]? | .port] | sort | join(",")' "$BUILD_BOUNDARY" | tr -d '\n')"
-if [ "$required_ports" != "22,53,53,80,443,5000" ]; then
-  echo "FAIL: bex-build required egress ports are '$required_ports', want 22,53,53,80,443,5000" >&2
-  fail=1
-fi
-for blocked_cidr in 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16; do
-  yq -e 'select(.kind == "NetworkPolicy" and .metadata.name == "allow-required-egress") | .spec.egress[].to[].ipBlock.except[]? == "'"$blocked_cidr"'"' "$BUILD_BOUNDARY" >/dev/null || {
-    echo "FAIL: bex-build public egress no longer excludes $blocked_cidr" >&2
-    fail=1
-  }
-done
 cilium_denies="$(yq -N 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "deny-build-node-and-metadata-egress") | [(.spec.egressDeny[].toEntities[]? // ""), (.spec.egressDeny[].toCIDR[]? // "")] | sort | join(",")' "$BUILD_BOUNDARY")"
 for required in host remote-node 169.254.0.0/16; do
   grep -q "\(^\|,\)$required\(,\|$\)" <<<"$cilium_denies" || {

@@ -21,13 +21,15 @@ fail() {
 }
 
 tested=" "
-# refuses CHECK MESSAGE YQ_EDIT [RENDER]: CHECK passes on the good renders and,
-# with RENDER (bex-operator-prod) changed by YQ_EDIT, exits non-zero saying
-# MESSAGE.
+# refuses CHECK MESSAGE YQ_EDIT [RENDER]: CHECK passes on the good renders (run
+# once a check) and, with RENDER (bex-operator-prod) changed by YQ_EDIT, exits
+# non-zero saying MESSAGE.
 refuses() {
   local check="scripts/gitops-checks/$1.sh" message="$2" edit="$3" render="${4:-bex-operator-prod}"
-  tested+="$check "
-  GITOPS_RENDERS="$tmp/good" bash "$check" >"$tmp/out" 2>&1 || fail "$check refuses production's render: $(cat "$tmp/out")"
+  if [[ "$tested" != *" $check "* ]]; then
+    GITOPS_RENDERS="$tmp/good" bash "$check" >"$tmp/out" 2>&1 || fail "$check refuses production's render: $(cat "$tmp/out")"
+    tested+="$check "
+  fi
   cp "$tmp/good/"*.yaml "$tmp/bad/"
   yq "$edit" "$tmp/good/$render.yaml" >"$tmp/bad/$render.yaml"
   ! cmp -s <(yq . "$tmp/good/$render.yaml") "$tmp/bad/$render.yaml" || fail "the edit for $check changed nothing: $edit"
@@ -87,8 +89,16 @@ done
 refuses $credentials "/pods/*: create" "$(grant bex-operator-day-to-day "" "pods/*" create)" prod-apps
 refuses $credentials "batch/jobs: create" "$(grant bex-operator-day-to-day batch jobs create)" prod-apps
 refuses $credentials "/secrets: get" "$(grant bex-operator-exec "" secrets get)" prod-apps
-refuses $credentials "bex-operator bex-operator-exec" \
+# The session role held by the day-to-day credential: under its own name, as the
+# user Kubernetes knows it by, through its namespace's group, and from a chart.
+refuses $credentials "extra:   cluster-wide /pods/exec: create,get" \
   '(select(.kind == "ClusterRoleBinding" and .metadata.name == "bex-operator-exec") | .subjects[0].name) = "bex-operator"' prod-apps
+for subject in '"User", "name": "system:serviceaccount:kube-system:bex-operator"' '"Group", "name": "system:serviceaccounts:kube-system"'; do
+  refuses $credentials "extra:   cluster-wide /pods/exec: create,get" \
+    "(select(.kind == \"ClusterRoleBinding\" and .metadata.name == \"bex-operator-exec\") | .subjects) += [{\"kind\": $subject}]" prod-apps
+done
+refuses $credentials "extra:   cluster-wide /pods/exec: create,get" \
+  '(select(.kind == "ClusterRoleBinding" and .metadata.name == "etcd-metrics-auth")) |= (.roleRef.name = "bex-operator-exec" | .subjects = [{"kind": "ServiceAccount", "name": "bex-operator", "namespace": "kube-system"}])' argo-sources
 refuses $credentials "must render the bex-operator-exec-namespaces policy" \
   '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-operator-exec-namespaces") | .spec.validationActions) = ["Audit"]' prod-apps
 refuses $credentials "must render the bex-operator-exec-namespaces policy" \
@@ -404,6 +414,80 @@ refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not 'bex-kpack-
   '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kpack-build-pods") | .spec.validationActions) = ["Audit"]' prod-apps
 refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not ''" \
   'del(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kpack-build-pods"))' prod-apps
+accounts=platform-accounts-hold-only-reviewed-rights
+refuses $accounts "extra:   cluster-wide /*: get" "$(grant opensandbox-manager-role "" "*" get)" argo-sources
+refuses $accounts "extra:   cluster-wide /secrets: get" "$(grant opensandbox-server "" secrets get)" argo-sources
+refuses $accounts "extra:   cluster-wide /namespaces: list" "$(grant opensandbox-server "" namespaces list)" argo-sources
+# A rule that holds Secrets beside another resource, and the reads Barman needs taken away.
+refuses $accounts "extra:   cluster-wide /secrets: create,delete,get,list,watch" \
+  '(select(.kind == "ClusterRole" and .metadata.name == "plugin-barman-cloud") | .rules) += [{"apiGroups": [""], "resources": ["configmaps", "secrets"], "verbs": ["create", "delete"]}]' argo-sources
+refuses $accounts "missing: cluster-wide /secrets: get,list,watch" \
+  'del(select(.kind == "ClusterRole" and .metadata.name == "plugin-barman-cloud") | .rules[0])' argo-sources
+refuses $accounts "extra:   cluster-wide /nodes/proxy: get" "$(grant bex-apiserver-handoff "" nodes/proxy get)"
+# bind_tenant_role KIND NAME ROLE: the yq edit that points the binding at a workspace ClusterRole.
+bind_tenant_role() {
+  printf '(select(.kind == "%s" and .metadata.name == "%s") | .roleRef) = {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "%s"}' "$@"
+}
+refuses $accounts "ClusterRoleBinding bex-log-forwarder-read in every namespace binds bex-tenant-sandbox-controller" \
+  "$(bind_tenant_role ClusterRoleBinding bex-log-forwarder-read bex-tenant-sandbox-controller)" prod-apps
+refuses $accounts "ClusterRoleBinding bex-api-rolebinding in every namespace binds bex-tenant-api" \
+  "$(bind_tenant_role ClusterRoleBinding bex-api-rolebinding bex-tenant-api)"
+refuses $accounts "ClusterRoleBinding bex-manager-rolebinding in every namespace binds bex-tenant-operator" \
+  "$(bind_tenant_role ClusterRoleBinding bex-manager-rolebinding bex-tenant-operator)"
+refuses $accounts "in opensandbox-system binds bex-tenant-sandbox-server" \
+  "$(bind_tenant_role RoleBinding opensandbox-leader-election-role bex-tenant-sandbox-server)" argo-sources
+network=platform-network-policies-are-as-reviewed
+# A policy, the render that holds it, and a yq edit of its spec that widens it.
+while IFS='~' read -r name render edit; do
+  refuses $network "/$name must have exactly the spec this check lists" \
+    "(select((.kind | test(\"NetworkPolicy\$\")) and .metadata.name == \"$name\") | .spec) |= ($edit)" "$render"
+done <<'CASES'
+bex-ssh-gateway-ingress~bex-operator-prod~.ingress[1].from += [{"namespaceSelector": {}}]
+bex-ssh-gateway-ingress~bex-operator-prod~.ingress[2].ports[0].endPort = 9999
+sfs-store-nfs-ingress~bex-operator-prod~.ingress[0].fromEntities += ["cluster"]
+sfs-store-ingress~bex-operator-prod~.ingress[0].from += [{"namespaceSelector": {}}]
+opensandbox-controller-egress~prod-apps~.egress += [{"toEntities": ["world"]}]
+log-forwarder-egress~prod-apps~.egress += [{"toCIDR": ["169.254.0.0/16"]}]
+log-forwarder-egress~prod-apps~.egress[6].toCIDRSet += [{"cidr": "10.0.0.0/8"}]
+image-pull-proxy-ingress~prod-apps~.ingress[0].fromEntities += ["cluster"]
+image-pull-proxy-egress~prod-apps~.egress += [{"toEntities": ["cluster"]}]
+allow-required-egress~prod-apps~.egress[2].to += [{"ipBlock": {"cidr": "0.0.0.0/0"}}]
+allow-cnpg-bex-db-management~prod-apps~.ingress[0].from += [{"namespaceSelector": {}}]
+CASES
+refuses $network "NetworkPolicy bex-build/allow-required-egress must have exactly the spec" 'select(.metadata.name != "allow-required-egress")' prod-apps
+databases=gitops-cnpg-cluster-has-unique-barman-cloud
+# kratos_db EDIT: the yq edit that changes the Cluster so.
+kratos_db() {
+  printf '(select(.kind == "Cluster" and .metadata.name == "kratos-db")) |= (%s)' "$1"
+}
+refuses $databases "auth/kratos-db needs exactly one enabled Barman Cloud plugin block; found 0" \
+  "$(kratos_db 'del(.spec.plugins) | .kind line_comment = "a comment"')" argo-sources
+refuses $databases "auth/kratos-db needs exactly one enabled Barman Cloud plugin block; found 0" \
+  "$(kratos_db '.spec.plugins[0].enabled = false')" argo-sources
+refuses $databases "auth/kratos-db must set isWALArchiver: true" "$(kratos_db '.spec.plugins[0].isWALArchiver = false')" argo-sources
+refuses $databases "share serverName" \
+  '(select(.kind == "Cluster" and .metadata.namespace == "auth") | .spec.plugins[0].parameters.serverName) = "one"' argo-sources
+refuses $databases "auth/kratos-db names ObjectStore auth/absent, which no render holds" \
+  "$(kratos_db '.spec.plugins[0].parameters.barmanObjectName = "absent"')" argo-sources
+refuses $databases "auth/kratos-db needs a serverName" "$(kratos_db 'del(.spec.plugins[0].parameters.serverName)')" argo-sources
+refuses $databases "the renders hold no Cluster" 'select(.kind != "Cluster")' argo-sources
+seccomp=render-v1-seccomp-profile-keeps-exact-delta
+# A yq edit of the profile's rules, and what the check then says.
+while IFS='~' read -r edit message; do
+  refuses $seccomp "$message" \
+    "(select(.kind == \"ConfigMap\" and .data[\"bex-render-v1.json\"] != null) | .data[\"bex-render-v1.json\"]) |= (from_json | .syscalls |= ($edit) | to_json)" prod-apps
+done <<'CASES'
+. + [{"names": ["bpf"], "action": "SCMP_ACT_ALLOW"}]~must stay blocked: ['bpf']
+. + [{"names": ["bpf"], "action": "SCMP_ACT_ALLOW", "args": [{"index": 0, "value": 0, "op": "SCMP_CMP_GE"}]}]~must stay blocked: ['bpf']
+. + [{"names": ["bpf"], "action": "SCMP_ACT_LOG"}]~must stay blocked: ['bpf']
+. + [{"names": ["clone3"], "action": "SCMP_ACT_ALLOW"}]~clone3 must stay ENOSYS, in one rule
+. + [{"names": ["socket"], "action": "SCMP_ACT_ALLOW"}]~must be allowed for the reviewed arguments only: ['socket']
+. + [{"names": ["personality"], "action": "SCMP_ACT_LOG"}]~must be allowed for the reviewed arguments only: ['personality']
+map(select(.names[0] != "socket")) + [{"names": ["socket"], "action": "SCMP_ACT_ALLOW"}]~argument rules differ from the reviewed ones: lost ['{"action": "SCMP_ACT_ALLOW", "args": [{"index": 0, "op": "SCMP_CMP_EQ", "value": 39}]
+. + [{"names": ["socket"], "action": "SCMP_ACT_ALLOW", "args": [{"index": 0, "value": 50, "op": "SCMP_CMP_LT"}]}]~argument rules differ from the reviewed ones: lost [], new
+map(.names -= ["io_uring_setup"])~must allow: ['io_uring_setup']
+CASES
+refuses $seccomp "drifted from its reviewed delta" 'del(.data."bex-render-v1.json")' prod-apps
 tenant_pods=tenant-pods-stay-on-tenant-pools
 for binding in "bex-tenant-pods Audit" "bex-tenant-pods-shared Audit" "bex-build-pods Deny,Audit"; do
   tenant_binding="select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"${binding% *}\")"
@@ -712,7 +796,7 @@ sourced_refuses() {
 plant deploy/gitops/base/bex-api-apps-rbac.yaml 'apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: planted-exec, namespace: default}
-rules: [{apiGroups: [""], resources: [pods/exec], verbs: [get]}]'
+rules: [{apiGroups: [""], resources: [pods/exec, "*/exec", "*"], verbs: [get]}]'
 plant deploy/gitops/base/bex-ssh-apps-rbac.yaml 'apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: planted-secrets, namespace: bex-system}
@@ -728,7 +812,7 @@ spec:
   endpointSelector: {}
   egress: [{toEntities: [cluster], toPorts: [{ports: [{port: "8087", protocol: TCP}]}]}]'
 sourced_refuses ssh-gateway-pods-exec-isolation \
-  "FAIL: bex-api RBAC gained pods/exec" \
+  "FAIL: bex-api RBAC gained pods/exec through '* */exec pods/exec'" \
   "FAIL: SSH gateway RBAC must never grant Secret access" \
   "FAIL: lego/operator/config/rbac/role.yaml ClusterRole grants cluster-wide secrets read"
 sourced_refuses production-prometheus-receives-recorded \

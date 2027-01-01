@@ -84,26 +84,6 @@ sfs_store_secret="$(sed -n 's/^namespace="${BEX_SFS_NAMESPACE:-\(.*\)}"$/\1/p' s
   || { echo "FAIL: the store's claim needs Secret '$sfs_store_claim' on bex-sfs-store, but scripts/ops/sfs-store-secret.sh mints '$sfs_store_secret'" >&2; fail=1; }
 grep -qx 'volume_key_field="encryption-passphrase"' scripts/ops/lib/volume-key.sh \
   || { echo "FAIL: scripts/ops/lib/volume-key.sh must mint hcloud-csi's key encryption-passphrase" >&2; fail=1; }
-# NFS only from the nodes; the agent only from bex-api and Prometheus.
-sfs_store_ingress="$(yq -N '
-  (select(.kind == "CiliumNetworkPolicy" and .metadata.name == "sfs-store-nfs-ingress") |
-    .spec.ingress[] | [(.fromEntities | sort | join(",")), (.toPorts[].ports[] | .port + "/" + .protocol)] | join(":")),
-  (select(.kind == "NetworkPolicy" and .metadata.name == "sfs-store-ingress") |
-    .spec.ingress[] | [(.from[0].namespaceSelector.matchLabels."kubernetes.io/metadata.name"),
-      (.from[0].podSelector.matchLabels."app.kubernetes.io/name" // "*"), (.ports[] | .port)] | join(":"))
-' - <<<"$sfs_store_render" | sed '/^$/d' | tr '\n' '|')"
-[ "$sfs_store_ingress" = 'host,remote-node:2049/TCP|bex-system:bex-api:8080|monitoring:*:9100|' ] \
-  || { echo "FAIL: the store's ingress is '$sfs_store_ingress'" >&2; fail=1; }
-controller_egress_selector="$(yq -N \
-  'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "opensandbox-controller-egress") |
-    [.spec.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace",
-     .spec.endpointSelector.matchLabels."k8s:io.cilium.k8s.policy.serviceaccount",
-     .spec.endpointSelector.matchLabels."k8s:app.kubernetes.io/name",
-     .spec.egress[0].toEntities[0],
-     (.spec.egress[0].toPorts[0].ports | map(.port) | sort | join(","))] | join(":")' \
-  "$EGRESS" | tr -d '\n')"
-[ "$controller_egress_selector" = "opensandbox-system:opensandbox-controller-manager:opensandbox:kube-apiserver:443,6443" ] \
-  || { echo "FAIL: OpenSandbox controller egress is '$controller_egress_selector'" >&2; fail=1; }
 server_policy_identities="$(yq -N \
   'select(.kind == "CiliumClusterwideNetworkPolicy" and
     (.metadata.name == "opensandbox-server-ingress" or .metadata.name == "opensandbox-server-egress")) |
@@ -127,12 +107,6 @@ server_dns_names="$(yq -N \
 expected_server_dns_names='bex-api.bex-system.svc.cluster.local,bex-api.bex-system.svc.opensandbox-system.svc.cluster.local,bex-api.bex-system.svc.svc.cluster.local'
 [ "$server_dns_names" = "$expected_server_dns_names" ] \
   || { echo "FAIL: lifecycle-server DNS allowlist drifted: '$server_dns_names'" >&2; fail=1; }
-controller_dns_rules="$(yq -N \
-  'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "opensandbox-controller-egress") |
-    .spec.egress[].toPorts[]? | select(has("rules")) | .rules.dns[]?.matchName' \
-  "$EGRESS" | sed '/^$/d' | wc -l | tr -d ' ')"
-[ "$controller_dns_rules" = "0" ] \
-  || { echo "FAIL: OpenSandbox controller regained a raw DNS egress rule" >&2; fail=1; }
 controller_pod_identity="$(yq -N \
   'select(.kind == "Deployment" and .metadata.name == "opensandbox-controller-manager") |
     [.metadata.namespace, .spec.template.spec.serviceAccountName,

@@ -16,11 +16,6 @@ if [ "$handoff_privileges" != '[false,false,false,[{"name":"static-pods","hostPa
   echo "FAIL: $handoff_ds must keep the static pod directory as its only privilege (want the hostPath /etc/kubernetes/manifests alone, control-plane nodes, no host namespaces, root with ALL capabilities dropped, no escalation, read-only root filesystem, RuntimeDefault); got $handoff_privileges" >&2
   fail=1
 fi
-if [ "$(yq -N '[.rules[] | select(.resources | contains(["nodes"]) | not)] | length' <(yq -N 'select(.kind == "ClusterRole")' lego/operator/config/apiserver-handoff/rbac.yaml))" != 0 ] ||
-  [ "$(yq -N 'select(.kind == "ClusterRole") | .rules | map(.verbs) | flatten | unique | join(",")' lego/operator/config/apiserver-handoff/rbac.yaml)" != get ]; then
-  echo "FAIL: the apiserver-handoff agent may only get Nodes; it writes nothing to the API" >&2
-  fail=1
-fi
 # Production runs both halves. drain-guard without the agent holds every
 # control-plane Machine for --handoff-max-hold and changes nothing; the agent
 # without the flag is never asked. Either way the next roll cuts the worker

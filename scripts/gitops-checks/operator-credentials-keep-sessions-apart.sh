@@ -13,37 +13,20 @@ echo "==> the day-to-day operator credential opens no session, and the session o
 manifest=deploy/gitops/base/operator-daytoday-rbac.yaml
 render="$(gitops_render prod-apps)"
 
-# expect_grants ROLE GRANTS: what ROLE grants beyond reading whole resources,
-# one "<group>/<resource>: <verb>" a line. A write, a subresource (pods/exec,
-# nodes/proxy, serviceaccounts/token), a wildcard and any Secret count.
-expect_grants() {
+# beyond_reads NAME RIGHTS: what kube-system's ServiceAccount NAME may do beyond
+# reading whole resources. A write, a subresource (pods/exec, nodes/proxy,
+# serviceaccounts/token), a wildcard and any Secret count.
+beyond_reads() {
   local got
-  got="$(yq -o=json -I=0 "select(.kind == \"ClusterRole\" and .metadata.name == \"$1\")" "$render" \
-    | jq -r '.rules[] | .verbs[] as $verb | .apiGroups[] as $group | .resources[] | "\($group)/\(.): \($verb)"' \
-    | awk '!/^[^\/*]*\/[^\/*]+: (get|list|watch)$/ || /^\/secrets:/' | sort)"
-  [ "$got" = "$2" ] || {
-    printf 'FAIL: beyond reads, ClusterRole %s must grant exactly:\n%s\nand grants:\n%s\n' "$1" "$2" "$got" >&2
-    fail=1
-  }
+  got="$(account_rights kube-system "$1" | awk '!/^[^ ]+ [^\/*]*\/[^\/*]+: (get|list|watch)(,(get|list|watch))*$/ || / \/secrets[:[]/')"
+  same "$2" "$got" "beyond reads, $1 must hold exactly the rights this check lists"
 }
-expect_grants bex-operator-day-to-day "/pods/log: get
-/pods: delete
-batch/jobs: delete"
-expect_grants bex-operator-exec "/pods/attach: create
-/pods/attach: get
-/pods/exec: create
-/pods/exec: get
-/pods/portforward: create
-/pods/portforward: get"
-
-# Each identity holds its own role and no other.
-bindings="$(yq -o=json -I=0 'select(.kind == "ClusterRoleBinding" or .kind == "RoleBinding")' "$render" "$(gitops_render bex-operator-prod)" \
-  | jq -r '.roleRef.name as $role | .subjects[]? | select(.namespace == "kube-system" and (.name | test("^bex-operator(-exec)?$"))) | "\(.name) \($role)"' | sort)"
-[ "$bindings" = "bex-operator bex-operator-day-to-day
-bex-operator-exec bex-operator-exec" ] || {
-  printf 'FAIL: the operator credentials must each hold their own role alone, and hold:\n%s\n' "$bindings" >&2
-  fail=1
-}
+beyond_reads bex-operator "cluster-wide /pods/log: get
+cluster-wide /pods: delete,get,list,watch
+cluster-wide batch/jobs: delete,get,list,watch"
+beyond_reads bex-operator-exec "cluster-wide /pods/attach: create,get
+cluster-wide /pods/exec: create,get
+cluster-wide /pods/portforward: create,get"
 
 # Production runs the session policy as the test ran it.
 session_policy='[select(.metadata.name == "bex-operator-exec-namespaces")] | sort_by(.kind) | sort_keys(..)'

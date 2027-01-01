@@ -21,6 +21,10 @@ deploy/gitops/base/datastore-control-egress.yaml
 deploy/gitops/base/sandbox-*.yaml
 deploy/gitops/base/opensandbox-*.yaml
 deploy/gitops/base/bex-api-*-rbac.yaml
+# The sandbox controller and the lifecycle server: what each runs, and what its
+# ServiceAccount may do.
+deploy/opensandbox/**
+deploy/gitops/charts/opensandbox-controller/**
 scripts/ops/verify-sandbox-*.sh
 scripts/ops/verify-tenant-isolation.sh
 scripts/ops/lib/verify-*

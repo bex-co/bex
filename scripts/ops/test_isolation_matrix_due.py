@@ -92,13 +92,15 @@ class Verdict(unittest.TestCase):
         self.assertFalse(due, why)
         self.assertIn("put nothing live", why)
 
-    def test_a_range_that_edits_a_policy_the_matrix_proves_is_due(self):
+    def test_a_range_that_edits_a_manifest_the_matrix_proves_is_due(self):
         (self.repo / imd.PATHS).write_text((ROOT / imd.PATHS).read_text())
         self.commit("dashboard/x.tsx", "chore: the committed list")
         self.pin()
-        for name in ("network-policies", "tenant-node-egress", "datastore-control-egress"):
-            with self.subTest(policies=name):
-                self.commit(f"deploy/gitops/base/{name}.yaml", f"fix: {name}")
+        for path in ("deploy/gitops/base/network-policies.yaml", "deploy/gitops/base/tenant-node-egress.yaml",
+                     "deploy/gitops/base/datastore-control-egress.yaml", "deploy/opensandbox/server-in-cluster.yaml",
+                     "deploy/gitops/charts/opensandbox-controller/templates/clusterrole.yaml"):
+            with self.subTest(path=path):
+                self.commit(path, f"fix: {path}")
                 due, why = imd.verdict(self.repo, self.pin())
                 self.assertTrue(due, why)
 

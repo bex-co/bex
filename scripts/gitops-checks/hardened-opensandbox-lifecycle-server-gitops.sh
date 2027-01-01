@@ -77,32 +77,6 @@ if ! grep -qE '^    digest: sha256:[a-f0-9]{64}$' deploy/opensandbox/kustomizati
   fail=1
 fi
 
-opensandbox_cluster_verbs="$(yq -N \
-  'select(.kind == "ClusterRole" and .metadata.name == "opensandbox-server") |
-    .rules[].verbs[]' - <<<"$opensandbox_render" | sort -u | paste -sd, -)"
-[ "$opensandbox_cluster_verbs" = "get,list,watch" ] \
-  || { echo "FAIL: lifecycle server cluster verbs are '$opensandbox_cluster_verbs', want read-only" >&2; fail=1; }
-opensandbox_runtimeclass_rbac="$(yq -N \
-  'select(.kind == "ClusterRole" and .metadata.name == "opensandbox-server") |
-    .rules[] | select(.apiGroups[]? == "node.k8s.io") |
-    [(.resources | join(",")), (.resourceNames | join(",")), (.verbs | join(","))] | join(":")' \
-  - <<<"$opensandbox_render" | tr -d '\n')"
-[ "$opensandbox_runtimeclass_rbac" = "runtimeclasses:gvisor,gvisor-docker:get" ] \
-  || { echo "FAIL: lifecycle server RuntimeClass read is '$opensandbox_runtimeclass_rbac'" >&2; fail=1; }
-if yq -e \
-  'select(.kind == "ClusterRole" and .metadata.name == "opensandbox-server") |
-    .rules[] | select(.resources[]? == "namespaces")' \
-  - <<<"$opensandbox_render" >/dev/null 2>&1; then
-  echo "FAIL: lifecycle server does not need cluster-wide Namespace reads" >&2
-  fail=1
-fi
-if yq -e \
-  'select(.kind == "ClusterRoleBinding" and .roleRef.name == "bex-tenant-sandbox-server")' \
-  - <<<"$opensandbox_render" >/dev/null 2>&1; then
-  echo "FAIL: mutation-capable tenant sandbox role must never receive a ClusterRoleBinding" >&2
-  fail=1
-fi
-
 opensandbox_ingress="$(yq -N \
   'select(.kind == "NetworkPolicy" and .metadata.name == "admit-only-bex-api") |
     [.metadata.namespace,
@@ -277,6 +251,11 @@ if ! grep -Eq '^--image-committer-image=ghcr\.io/bex-co/opensandbox-controller:i
   echo "FAIL: production OpenSandbox controller image-committer arg is missing or untrusted" >&2
   fail=1
 fi
+# w3/m42/t002: snapshot transport is ENABLED with per-workspace scoping — the
+# push credential lives only in the privileged job namespace and each tenant's
+# resume-pull Secret is minted per `<ws>-sandbox` by the operator
+# (SandboxNamespaceRegistryReconciler). The resume secret name must stay in
+# lockstep with registry.SnapshotPullSecretName.
 for required in \
   '--snapshot-job-namespace=opensandbox-snapshot' \
   '--snapshot-registry=zot.bex-registry.svc:5000/snapshots' \
@@ -287,42 +266,6 @@ for required in \
   grep -qFx -- "$required" <<<"$controller_args" \
     || { echo "FAIL: production OpenSandbox controller lost: $required" >&2; fail=1; }
 done
-# w3/m42/t002: snapshot transport is ENABLED with per-workspace scoping — the
-# push credential lives only in the privileged job namespace and each tenant's
-# resume-pull Secret is minted per `<ws>-sandbox` by the operator
-# (SandboxNamespaceRegistryReconciler). The resume secret name must stay in
-# lockstep with registry.SnapshotPullSecretName.
-controller_cluster_verbs="$(yq -N \
-  'select(.kind == "ClusterRole") | .rules[].verbs[]' - <<<"$opensandbox_controller_render" | sort -u | paste -sd, -)"
-[ "$controller_cluster_verbs" = "get,list,watch" ] \
-  || { echo "FAIL: OpenSandbox controller cluster verbs are '$controller_cluster_verbs', want informer-only" >&2; fail=1; }
-controller_system_mutations="$(yq -N \
-  'select(.kind == "Role" and .metadata.namespace == "opensandbox-system") |
-    .rules[].resources[]' - <<<"$opensandbox_controller_render" | sort -u | paste -sd, -)"
-[ "$controller_system_mutations" = "events,leases" ] \
-  || { echo "FAIL: controller system-namespace mutation resources are '$controller_system_mutations'" >&2; fail=1; }
-if yq -e \
-  'select(.kind == "ClusterRole" and
-    (.metadata.name == "opensandbox-manager-role" or .metadata.name == "bex-tenant-sandbox-controller")) |
-    .rules[] | select(.resources[]? == "secrets")' \
-  - <<<"$(printf '%s\n%s' "$opensandbox_controller_render" "$(kubectl kustomize deploy/gitops/base)")" >/dev/null 2>&1; then
-  echo "FAIL: OpenSandbox controller has Secret access while snapshot credential flags are disabled" >&2
-  fail=1
-fi
-if yq -e \
-  'select(.kind == "ClusterRoleBinding" and
-    (.roleRef.name == "bex-tenant-sandbox-controller" or .roleRef.name == "bex-tenant-sandbox-server"))' \
-  - <<<"$(printf '%s\n%s' "$opensandbox_controller_render" "$opensandbox_render")" >/dev/null 2>&1; then
-  echo "FAIL: an OpenSandbox mutation role received a ClusterRoleBinding" >&2
-  fail=1
-fi
-if yq -e \
-  'select(.kind == "RoleBinding" and .metadata.namespace == "opensandbox-system" and
-    (.roleRef.name == "bex-tenant-sandbox-controller" or .roleRef.name == "bex-tenant-sandbox-server"))' \
-  - <<<"$opensandbox_render" >/dev/null 2>&1; then
-  echo "FAIL: OpenSandbox mutation roles must not create Pods in the credential-bearing system namespace" >&2
-  fail=1
-fi
 sandbox_bind_roles="$(yq -N \
   'select(.kind == "ClusterRole" and .metadata.name == "bex-api-namespaces") |
     .rules[] | select(.verbs[]? == "bind") | .resourceNames[]' \
@@ -330,19 +273,13 @@ sandbox_bind_roles="$(yq -N \
 expected_sandbox_bind_roles=$'bex-operator-snapshot-pull\nbex-tenant-api\nbex-tenant-operator\nbex-tenant-sandbox-api\nbex-tenant-sandbox-controller\nbex-tenant-sandbox-server\nbex-tenant-ssh-gateway'
 [ "$sandbox_bind_roles" = "$expected_sandbox_bind_roles" ] \
   || { echo "FAIL: namespace reconciler bind allowlist is '$sandbox_bind_roles'" >&2; fail=1; }
-# bex-api's sandbox-namespace read (w10/m497) stays pods get/list and is bound
-# only per namespace: never a ClusterRoleBinding.
+# bex-api's sandbox-namespace read (w10/m497) stays pods get/list.
 sandbox_api_rules="$(yq -N \
   'select(.kind == "ClusterRole" and .metadata.name == "bex-tenant-sandbox-api") |
     .rules[] | [(.apiGroups | join(",")), (.resources | sort | join(",")), (.verbs | sort | join(","))] | join(":")' \
   deploy/gitops/base/tenant-namespace-clusterroles.yaml | sed '/^$/d')"
 [ "$sandbox_api_rules" = ":pods:get,list" ] \
   || { echo "FAIL: bex-tenant-sandbox-api grants '$sandbox_api_rules', want pods get,list only" >&2; fail=1; }
-if yq -e 'select(.kind == "ClusterRoleBinding" and .roleRef.name == "bex-tenant-sandbox-api")' \
-  - <<<"$(kubectl kustomize deploy/gitops/base)" >/dev/null 2>&1; then
-  echo "FAIL: bex-tenant-sandbox-api received a ClusterRoleBinding" >&2
-  fail=1
-fi
 namespace_rolebinding_verbs="$(yq -N \
   'select(.kind == "ClusterRole" and .metadata.name == "bex-api-namespaces") |
     .rules[] | select(.resources[]? == "rolebindings") | .verbs[]' \
