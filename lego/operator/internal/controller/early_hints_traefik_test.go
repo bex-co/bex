@@ -131,9 +131,12 @@ func TestEarlyHintsOnTheDeployedTraefik(t *testing.T) {
 		{"probe", "HEAD", "/", page, nil, cssHint},
 		{"probe", "GET", "/", page, []string{"cookie", "a=b", "authorization", "Basic YTpi", "accept-encoding", "gzip, br"}, cssHint},
 		{"probe", "POST", "/", linked(js), nil, ""},
-		{"probe", "GET", "/", linked(css, "</c>; rel=next", js+", <https://cdn.example>; rel=preconnect"), nil, cssHint},
-		{"probe", "GET", "/", linked("</c.js>; rel=modulepreload"), nil, cssHint + ", " + jsHint + ", <https://cdn.example>; rel=preconnect"},
+		{"probe", "GET", "/", linked(css, "</c>; rel=next", js+", <https://cdn.example>; rel=preconnect, </d>; rel=prefetch"), nil, cssHint},
+		{"probe", "GET", "/", linked(`</c.js>; rel=modulepreload, <//d.example>; rel=dns-prefetch, </c>; rel=canonical, </a.css>; rel="preload stylesheet"`), nil, cssHint + ", " + jsHint + ", <https://cdn.example>; rel=preconnect, </d>; rel=prefetch"},
 		{"probe", "GET", "/", page, nil, ""},
+
+		{"probe", "GET", "/data", answer{header: http.Header{"Content-Type": {"application/json"}, "Link": {css}}}, nil, ""},
+		{"probe", "GET", "/data", page, nil, cssHint},
 
 		// Another service and another host of it, with the same path.
 		{"other", "GET", "/", linked(js), nil, ""},
