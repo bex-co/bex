@@ -32,6 +32,12 @@ The current public spec does **not** declare `402` on `POST /postgres` or `POST 
 
 The authenticated Render workspace-plan capture in [workspace-plan-change.md](workspace-plan-change.md) observed a Payment Method section and the warning that paid services and compute require a card. No final paid submission was made. This establishes Render's just-in-time card requirement in the UI, but does not establish the exact paid-resource-create error presentation.
 
+**Read from the dashboard bundle on 2026-12-31** ([w4/886](../../.pm/w4/done/886.md); `newServicePaywall-DA6AZxmV.js`, `NewDatabase-Do2278FJ.js`, `NewRedis-CRtDGXdD.js`, `useNewServiceSaverInputs-B08U38U2.js`, `errors-De7HbXLe.js`). No workspace without a card was at hand, so no refusal was seen live.
+
+- **Before the create.** On Create, the service, Postgres and Key Value forms read the workspace's `billingStatus` again. `PAYMENT_METHOD_REQUIRED`, or `FREE` with a paid plan chosen, sends nothing and opens the Add Card dialog over the form. Once the card is added, the form submits itself. A workspace in `PAYMENT_METHOD_REQUIRED` gets that dialog in place of the Postgres and Key Value forms, with "Add credit card to verify your identity."
+- **When the server refuses.** The service form opens the same dialog on GraphQL's `need_payment_info`. The client's shared error reader also counts "payment information on file" and "card required" as a payment refusal. The Postgres and Key Value forms have no branch that names one, so their refusal's wording was not seen.
+- **Still open:** the status and body of a cardless `POST /postgres` and `POST /key-value` over REST. That needs a Render workspace with no card, an API key for it and one paid create on each.
+
 ## Bex contract and accepted divergence
 
 Bex matches the strongest public evidence: REST uses HTTP `402` and a Render-compatible body containing `id` and `message`. Its existing uniform REST error dialect also carries additive `error`, `code`, and `checkoutTool` fields:
