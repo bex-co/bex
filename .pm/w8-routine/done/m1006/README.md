@@ -1,19 +1,19 @@
 # w8-routine · m1006 — A page that names its assets in a `Link` header gets `103 Early Hints`, as on Render
 
-**Worker:** worker8 **Goal:** a browser starts on a page's CSS, scripts and fonts while the app is still answering, for every service whose app sends a preload `Link`, as Render's edge lets it. **Status:** todo
+**Worker:** worker8 **Goal:** a browser starts on a page's CSS, scripts and fonts while the app is still answering, for every service whose app sends a preload `Link`, as Render's edge lets it. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The open rules of Render's Early Hints are read and recorded | 45m | — |
-| [t002](t002.md) | The tenant edge remembers a path's hints and sends them in a `103` over HTTP/2 | 1h30m | t001 |
-| [t003](t003.md) | The answer after a `103` names `server-timing: earlyhints` where Render's does | 30m | t002 |
-| [t004](t004.md) | The edge build ships, and production is walked beside Render | 45m | t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
-| [t008](t008.md) | Closeout | 10m | t006, t007 |
+| [t001](done/t001.md) | The open rules of Render's Early Hints are read and recorded — **DONE** | 45m | — |
+| [t002](done/t002.md) | The tenant edge remembers a path's hints and sends them in a `103` over HTTP/2 — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | The answer after a `103` names `server-timing: earlyhints` where Render's does — **DONE** | 30m | t002 |
+| [t004](done/t004.md) | The edge build ships, and production is walked beside Render — **DONE** | 45m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t006, t007 |
 
 ## Definition of done
 
@@ -72,7 +72,7 @@ Its `103` came 30, 21 and 19 ms after the request and the `200` after 90, 104 an
 
 ## Cause
 
-Nothing at bex's edge sends an interim answer of its own. Go patch `0008` (`deploy/traefik/patches/`, [edge-headers.md § An app's interim answers](../../../docs/render-artifacts/edge-headers.md#an-apps-interim-answers-w8-routine513)) stops the app's, as Render's edge does, and no record mentions the ones Cloudflare makes.
+Nothing at bex's edge sends an interim answer of its own. Go patch `0008` (`deploy/traefik/patches/`, [edge-headers.md § An app's interim answers](../../../../docs/render-artifacts/edge-headers.md#an-apps-interim-answers-w8-routine513)) stops the app's, as Render's edge does, and no record mentions the ones Cloudflare makes.
 
 ## Who meets it
 
@@ -81,8 +81,8 @@ Nothing at bex's edge sends an interim answer of its own. Go patch `0008` (`depl
 
 ## Source + Goal linkage
 
-- **Source:** routine `cli-qa` sweep `b5e2`, 2027-01-01: a public repository's service built on bex with its own settings and compared with the one Render runs. Searched `.pm` (open, blocked and done), `docs/` and `deploy/` for `Early Hints`, `earlyhints` and `103`: [w8-routine/502](../done/502.md) and [w8-routine/513](../done/513.md) only, neither about the edge's own.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Source:** routine `cli-qa` sweep `b5e2`, 2027-01-01: a public repository's service built on bex with its own settings and compared with the one Render runs. Searched `.pm` (open, blocked and done), `docs/` and `deploy/` for `Early Hints`, `earlyhints` and `103`: [w8-routine/502](../502.md) and [w8-routine/513](../513.md) only, neither about the edge's own.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** pages of a service that sends preload links start loading their assets one app response earlier, with no change by the customer.
 - **Why now:** it is one of the few edge differences left that a visitor can feel, and the edge build that would carry it is maintained here. Minor, parity.
 - **Render parity task:** included, since every visitor of a service gets it. No REST, GraphQL, MCP or dashboard field is involved on either side.

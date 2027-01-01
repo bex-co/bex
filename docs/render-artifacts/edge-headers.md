@@ -489,7 +489,7 @@ Render's edge keeps the links of a page's last answer and sends them in a `103 E
 | an answer to a request with a `Cookie`, an `Authorization` or a `Range` | kept, and sent to a request with none | `httpbin-1`, 1 each |
 | an answer with `Cache-Control: private`, `no-store` or `no-cache`, a `Set-Cookie` or `Vary: Cookie` | kept, and sent to everyone | `httpbin-1`, 1 each |
 | an answer that names no link | the last answer's links once more, then none | both, every row |
-| 26 min after the last answer, with nothing in between | still the `103` | `httpbin-1`, 1 |
+| 26 min and 54 min after the last answer, with nothing in between | still the `103` | `httpbin-1` and `go-httpbin`, 1 each |
 | 200 links, and one link of 12 KB | all of it | `go-httpbin`, 1 each |
 | the answer after a `103` | `server-timing: earlyhints` as the last field, after `alt-svc`, or `, earlyhints` after the last value of the app's own `Server-Timing` | both, 5 |
 
@@ -510,6 +510,8 @@ Render's edge keeps the links of a page's last answer and sends them in a `103 E
 So these read otherwise than on Render, by design ([ADR018 services lifecycle](../ADR018/services-lifecycle.md)): a page only signed-in visitors are given has no hints but those the host's `/` gives anyone, a link only ever sent to a request with a query has none (every row of an httpbin's `/response-headers`), and a page marked `private` has them from its third visitor on. A `200` alone names links, as the two redirects were not read on Render; a redirect or a refusal (`401`, `404`) to a `GET` forgets them. Every user agent is sent them.
 
 The links are kept by service, host and path, apart for each service, so none reads or writes another's. They take 64 KiB a service at most, 16 KiB a field and 32 MiB in all, in each edge pod, which learns a page by itself as each of Cloudflare's data centers does; the page asked for longest ago goes first. A request the edge refuses or answers in the service's place reads no `103`: an IP rule, a suspended service and a maintenance page. `TestEarlyHintsOnTheDeployedTraefik` pins it on bex's build.
+
+**Walked on production** on 2027-01-01 at 08:49–09:14 UTC ([w8-routine/m1006](../../.pm/w8-routine/done/m1006/README.md)), from the minute the last edge pod ran `bex.73`, on disposable Free services in `bex-canary` beside `httpbin-1.onrender.com` in the same minute: 16 rows read alike on both, and 7 rows of a link that only a visitor with a `Cookie`, an `Authorization` or a query was given, or that a `private`, `no-store` or `Set-Cookie` answer named, had that link in a `103` on Render alone, as above. A `private` page's link, given to this host and to a service on bex, was sent to both from then on; one given to this host alone never was. An app that takes 1.5 s had its `103` on the client one round trip after the TLS handshake (0.17 to 0.19 s, where a round trip takes 0.17 to 0.19), and its `200` at 1.67 to 1.69 s. A Free service asleep for lack of traffic sent its `103` 0.16 s after the handshake, and its page 15.7 s later, once it had woken. An IP rule's `403` and a suspended service's `503` came alone, 9 of 9 each. A static site's header rule and its external rewrite read as a web service's. The request log lists one line a request, with the `200` and the body's bytes. A maintenance page and a service with edge caching need a paid plan and were read on the test harness alone. A custom domain, one more host of the same route, was not read on bex.
 
 ## An answer the edge cannot pass on (w8-routine/517)
 
