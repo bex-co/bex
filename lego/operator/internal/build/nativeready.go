@@ -103,24 +103,37 @@ type nativeReadyShape struct {
 	name    string
 	options Options
 	files   map[string]string
-	// previousDefault creates the service in the window before the newest
-	// default, as one created then still builds on it.
+	// previousDefault creates the service in the window before Node's newest
+	// default, as one created then still builds on it. Every runtime but
+	// Node's own has that default beside it (nativeJSCompanionRuntimes).
 	previousDefault bool
 }
 
-// nativeReadyShapes are what the copy holds, chosen from a week of production
-// builds (2026-12-21 to 2026-12-28): 471 of the 480 Node.js and Python version
-// lines those builds printed were on one of these. A shape costs the copy
-// its runtime's tree alone: the base and the tools are shared.
+// nativeReadyShapes are what the copy holds: what most of production's builds
+// run, and what most services of Render's public example repositories ask for,
+// as a new customer's first deploy does (the counts are in docs/ADR060 D3). A
+// shape costs the copy its runtime's tree alone: the base and the tools are
+// shared.
+//
+// Left out: Python 3.12 to 3.10, which split over patches, with and without uv;
+// Ruby's default, Node 18 and Bun, which few ask for; Rust, 1.3 GB that moves
+// with each release; and Elixir, whose Erlang w8-routine/m1007 is moving.
 func nativeReadyShapes() []nativeReadyShape {
 	node := Options{Runtime: nativeNodeRuntime}
+	// Any repository: its name is taken out (nativeGoSource).
+	golang := Options{Runtime: "go", Repo: "https://github.com/bex-co/bex"}
 	return []nativeReadyShape{
 		{name: "node", options: node},
 		{name: "node-previous", options: node, previousDefault: true},
 		{name: "node-range", options: node, files: map[string]string{"package.json": `{"engines":{"node":">=20"}}`}},
-		{name: "node-24", options: node, files: map[string]string{".node-version": "24"}},
-		{name: "node-22", options: node, files: map[string]string{".node-version": "22"}},
+		{name: "node-24", options: node, files: map[string]string{nodeVersionFile: "24"}},
+		{name: "node-22", options: node, files: map[string]string{nodeVersionFile: "22"}},
+		{name: "node-20", options: node, files: map[string]string{nodeVersionFile: "20"}},
 		{name: "python", options: Options{Runtime: nativePythonRuntime}},
+		{name: "python-3.13-uv", options: Options{Runtime: nativePythonRuntime}, files: map[string]string{".python-version": "3.13", "uv.lock": ""}},
+		{name: "go", options: golang},
+		{name: "go-previous", options: golang, previousDefault: true},
+		{name: "ruby-3.3", options: Options{Runtime: nativeRubyRuntime}, files: map[string]string{".ruby-version": "3.3"}},
 		{name: "static", options: Options{Runtime: nativeNodeRuntime, StaticSite: true}},
 	}
 }
@@ -193,7 +206,7 @@ func (s nativeReadyShape) prefix(ctx context.Context, exact ExactImageResolver, 
 	reads := &failedReads{ExactImageResolver: exact}
 	created := now
 	if s.previousDefault {
-		steps := exactDefaults[o.Runtime]
+		steps := exactDefaults[nativeNodeRuntime]
 		created = steps[len(steps)-1].From.Add(-time.Hour)
 	}
 	if _, err := ResolveNativeBuildExact(ctx, reads, created, o.Runtime, bundle, dockerfile, source, ""); err != nil {
@@ -210,12 +223,20 @@ func (s nativeReadyShape) prefix(ctx context.Context, exact ExactImageResolver, 
 	if !found {
 		return "", fmt.Errorf("its Dockerfile has no %q line", nativeSourceCopyLine)
 	}
-	return prefix + "\n", nil
+	return nativeGoSourceLine.ReplaceAllString(prefix+"\n", ""), nil
 }
 
+// nativeGoSource is in each line that puts a Go service's source under its
+// repository's name (nativeGoSourceDir, nativeSourceLink), and in no other line
+// of a toolchain. A toolchain's name leaves those lines out, or every Go service
+// would have a toolchain of its own.
+const nativeGoSource = " " + nativeGoPath + "/src/"
+
+var nativeGoSourceLine = regexp.MustCompile(`(?m)^.*` + nativeGoSource + `.*\n`)
+
 // nativeToolchainKey names the toolchain whose Dockerfile is prefix, all that
-// precedes the source copy, as the buildkit phase names the one it built with
-// (bex_deps_key in xdgSeed, without the machine).
+// precedes the source copy but nativeGoSource's lines, as the buildkit phase
+// names the one it built with (bex_deps_key in xdgSeed, without the machine).
 func nativeToolchainKey(prefix string) string {
 	sum := sha256.Sum256([]byte(prefix + nativeSourceCopyLine + "\n"))
 	return hex.EncodeToString(sum[:])

@@ -262,7 +262,7 @@ const (
 // own line (bexNarration).
 var renderSignals = map[string]map[string]renderSignalFrom{
 	"Node": {"": renderFromDefault, "NODE_VERSION": renderFromEnv,
-		".node-version": renderFromFile, ".nvmrc": renderFromFile, "package.json": renderFromFile},
+		nodeVersionFile: renderFromFile, ".nvmrc": renderFromFile, "package.json": renderFromFile},
 	"Python": {"": renderFromDefault, "PYTHON_VERSION": renderFromEnv, ".python-version": renderFromFile},
 	"Ruby":   {"": renderFromDefault, "Gemfile.lock": renderFromFile, ".ruby-version": renderFromFile, "Gemfile": renderFromFile},
 	"Elixir": {"": renderFromDefault},
@@ -520,7 +520,7 @@ func resolveNativeLine(created, now time.Time, runtime string, env map[string]st
 		choice.Exact = python.Exact
 		return choice, err
 	case nativeNodeRuntime:
-		choice, found, err := r.firstFound(r.fromEnv("NODE_VERSION", r.nodeRequest), r.fromFile(".node-version", r.nodeRequest),
+		choice, found, err := r.firstFound(r.fromEnv("NODE_VERSION", r.nodeRequest), r.fromFile(nodeVersionFile, r.nodeRequest),
 			r.fromFile(".nvmrc", r.nodeRequest), r.fromPackageEngines)
 		if found || err != nil {
 			return choice, err
@@ -1484,7 +1484,7 @@ func nodeRequestText(source string, readFile func(string) ([]byte, bool)) string
 	switch {
 	case strings.HasPrefix(source, "NODE_VERSION="):
 		return strings.TrimPrefix(source, "NODE_VERSION=")
-	case source == ".node-version" || source == ".nvmrc":
+	case source == nodeVersionFile || source == ".nvmrc":
 		return firstLine(readFile, source)
 	case strings.HasSuffix(source, enginesNodeSuffix):
 		return strings.TrimSpace(packageEnginesNode(readFile, strings.TrimSuffix(source, enginesNodeSuffix)))
@@ -1506,6 +1506,9 @@ func renderNodeRequest(request string) string {
 // packageJSON is npm's manifest, and the root's is Node's whenever the root
 // has one (nodePackageJSON).
 const packageJSON = "package.json"
+
+// nodeVersionFile is the file that names a service's Node version.
+const nodeVersionFile = ".node-version"
 
 // enginesNodeSuffix follows the package.json path in a Node choice's Source:
 // `backend/package.json engines.node`.

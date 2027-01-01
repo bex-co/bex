@@ -228,6 +228,12 @@ func TestTheReadyCopyHoldsTheToolchainARealBuildRuns(t *testing.T) {
 		o.NativeEnvRevision, o.Revision = "a1", "gen-9"
 		return o
 	}
+	golang := func(repo, rootDir string) Options {
+		o := web("go", "go build -o app .")
+		o.Repo, o.RootDir = repo, rootDir
+		return o
+	}
+	goMod := map[string]string{"go.mod": "module example.com/api\n\ngo 1.27\n"}
 	static := web("", "npm run build")
 	static.StaticSite, static.StaticPublishPath, static.StartCommand = true, "dist", ""
 	ran := map[string]bool{}
@@ -241,8 +247,18 @@ func TestTheReadyCopyHoldsTheToolchainARealBuildRuns(t *testing.T) {
 		"node-range":    {web("node", "npm install"), now, map[string]string{"package.json": `{"engines":{"node":">=20"}}`}},
 		"node-24":       {web("node", "pnpm i"), now, map[string]string{".nvmrc": "24\n"}},
 		"node-22":       {web("node", "npm ci"), now, map[string]string{".node-version": "22"}},
+		"node-20":       {web("node", "npm ci"), now, map[string]string{".node-version": "20.20.2\n", "package.json": `{"name":"app"}`}},
 		"python":        {web("python", "pip install -r requirements.txt"), now, map[string]string{"requirements.txt": "flask"}},
-		"static":        {static, now, map[string]string{"package.json": `{"name":"site"}`}},
+		"python-3.13-uv": {web("python", "uv sync --frozen"), now, map[string]string{
+			".python-version": "3.13\n", "pyproject.toml": "[project]\nname = \"app\"", "uv.lock": "version = 1\nrequires-python = \">=3.13\"\n",
+		}},
+		"go":          {golang("https://github.com/acme/api", ""), now, goMod},
+		"go-previous": {golang("https://github.com/Example-Org/mono.repo.git", "services/api"), renderNodeDefault20261221.Add(-72 * time.Hour), goMod},
+		"ruby-3.3": {web("ruby", "bundle install"), now, map[string]string{
+			".ruby-version": "3.3.14\n", "Gemfile": "source 'https://rubygems.org'\nruby '3.3.14'\n",
+			"Gemfile.lock": "RUBY VERSION\n   ruby 3.3.14p0\n\nBUNDLED WITH\n   2.6.2\n",
+		}},
+		"static": {static, now, map[string]string{"package.json": `{"name":"site"}`}},
 	} {
 		t.Run(shape, func(t *testing.T) {
 			dir := t.TempDir()
@@ -271,6 +287,9 @@ func TestTheReadyCopyHoldsTheToolchainARealBuildRuns(t *testing.T) {
 			toolchain, _, found := strings.Cut(string(resolved), nativeSourceCopyLine+"\n")
 			// The stage's name is no part of a step BuildKit looks up.
 			toolchain = strings.Replace(toolchain, nativeStaticBuildAlias+"\n", "\n", 1)
+			// What is left of a Go service's are the steps that put its source
+			// under its repository's name.
+			toolchain, _, _ = strings.Cut(toolchain, "WORKDIR "+nativeGoPath+"/src/github.com/")
 			// Shapes that resolve alike share one file: with the 24 line
 			// pinned at Render's 2026-12-09 default, `.node-version 24`
 			// builds what a service created before 2026-12-21 does.
