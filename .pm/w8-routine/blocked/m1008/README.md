@@ -1,6 +1,6 @@
 # w8-routine · m1008 — A native service's home directory is `/opt/render`, and its build cache holds npm's downloads and `/opt/render/project/.render`, as on Render
 
-**Worker:** worker8 **Goal:** a build script written for Render finds the source under `$HOME/project/src`, and the next build finds what this one left in the two places Render keeps. **Status:** in progress (t001, t002, t003, t006 and t007 done; t005 written, and waits for t004's values)
+**Worker:** worker8 **Goal:** a build script written for Render finds the source under `$HOME/project/src`, and the next build finds what this one left in the two places Render keeps. **Status:** blocked (t001, t002, t003, t006 and t007 done; t005 written; t004 waits for production's pin to carry `14d0ca550b`)
 
 ## Tasks (in order)
 
@@ -59,9 +59,9 @@ With `NPM_CONFIG_CACHE=/opt/render/.cache` set by hand, the first rebuild instal
 - **Runtime messages.** Puppeteer: `your cache path is incorrectly configured (which is: /opt/render/.cache/puppeteer)` (37 issues). NLTK's list of searched directories starts at `/opt/render/nltk_data` (61 files). libpq: `root certificate file "/opt/render/.postgresql/root.crt" does not exist`. Each of these programs builds that path from `HOME`.
 - **A certificate downloaded in the build** to `$HOME/.postgresql/root.crt`, as CockroachDB's instructions say, is read by the service as `/opt/render/.postgresql/root.crt` (18 files). That suggests that what a build leaves in the home directory outside `.cache` reaches the running service.
 
-**npm's cache is `/opt/render/.cache`.** npm writes its debug log under its cache directory. In the issues GitHub finds, 195 name `/opt/render/.cache/_logs/`, dated from 2019-08 to 2026-05, and none names `/opt/render/.npm/_logs/`. Render keeps `/opt/render/.cache` between builds and does not ship it ([ADR060 D3](../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w9-routinem493--xdg_cache_home-across-native-builds)).
+**npm's cache is `/opt/render/.cache`.** npm writes its debug log under its cache directory. In the issues GitHub finds, 195 name `/opt/render/.cache/_logs/`, dated from 2019-08 to 2026-05, and none names `/opt/render/.npm/_logs/`. Render keeps `/opt/render/.cache` between builds and does not ship it ([ADR060 D3](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3-amendment-w9-routinem493--xdg_cache_home-across-native-builds)).
 
-**`/opt/render/project/.render` is kept between builds.** A Render staff answer on community.render.com lists the directories Render caches by itself: `.gems`, `nodes`, `src/.venv`, `.render`, `rubies` and `src/node_modules` ([w9-routine/127](../../w9-routine/done/127.md)). bex keeps `.gems` and `.venv`; `node_modules` is [w8-routine/m161](../blocked/m161/README.md)'s; `nodes` and `rubies` hold Render's own toolchains, which bex has in its images. `.render` was left out without a word. The same Chrome script depends on it: 55 of the 69 scripts name the directory. The script keeps Chrome there (a 152 MB package) and prints `...Using Chrome from cache` when it finds it.
+**`/opt/render/project/.render` is kept between builds.** A Render staff answer on community.render.com lists the directories Render caches by itself: `.gems`, `nodes`, `src/.venv`, `.render`, `rubies` and `src/node_modules` ([w9-routine/127](../../../w9-routine/done/127.md)). bex keeps `.gems` and `.venv`; `node_modules` is [w8-routine/m161](../m161/README.md)'s; `nodes` and `rubies` hold Render's own toolchains, which bex has in its images. `.render` was left out without a word. The same Chrome script depends on it: 55 of the 69 scripts name the directory. The script keeps Chrome there (a 152 MB package) and prints `...Using Chrome from cache` when it finds it.
 
 ## Cause
 
@@ -71,13 +71,13 @@ With `NPM_CONFIG_CACHE=/opt/render/.cache` set by hand, the first rebuild instal
 
 ## Not covered
 
-- Which user a native service runs as on Render: [w32/039](../../w32/blocked/039.md). `HOME` does not depend on it.
+- Which user a native service runs as on Render: [w32/039](../../../w32/blocked/039.md). `HOME` does not depend on it.
 - Whether Render sets npm's cache by a variable or by npm's own configuration file.
 - A static site, a private service, a worker and a cron job share the recipe and were not run.
 
 ## Source + Goal linkage
 
 - **Source:** routine `cli-qa` sweep `c4d8`, 2027-01-01.
-- **Goal linkage:** Render parity for native builds ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): a repository that builds on Render builds on bex without a change. Render parity is a task because the native runtimes' environment is a customer-facing surface.
+- **Goal linkage:** Render parity for native builds ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): a repository that builds on Render builds on bex without a change. Render parity is a task because the native runtimes' environment is a customer-facing surface.
 - **Expected outcome:** the Selenium, Puppeteer and Hugo scripts that Render's users share run on bex as they are, and a Node service's image is smaller by npm's cache.
 - **Why now:** 56 of 69 public Render build scripts that use this path stop the build on bex, and nothing in the log says that the home directory differs.

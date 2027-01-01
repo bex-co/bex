@@ -653,7 +653,7 @@ Single runs moved by up to 5 s with other work on the host. [w33/m1200](../.pm/w
 
 #### D3 amendment (w8-routine/m1008) — the home directory is `/opt/render`, npm's downloads and `.render` are in the build cache
 
-Render's `HOME` is `/opt/render`, at build and at runtime, npm's cache directory is `/opt/render/.cache`, and `/opt/render/project/.render` is kept between builds. The public evidence is in [w8-routine/m1008](../.pm/w8-routine/m1008/README.md#what-render-does). bex had root's `/root`, so the build script many repositories copy to install Chrome, which returns with `cd $HOME/project/src` under `errexit`, ended the build. npm's `~/.npm` shipped in every image (235 MB for 513 packages), and `.render` was lost.
+Render's `HOME` is `/opt/render`, at build and at runtime, npm's cache directory is `/opt/render/.cache`, and `/opt/render/project/.render` is kept between builds. The public evidence is in [w8-routine/m1008](../.pm/w8-routine/blocked/m1008/README.md#what-render-does). bex had root's `/root`, so the build script many repositories copy to install Chrome, which returns with `cd $HOME/project/src` under `errexit`, ended the build. npm's `~/.npm` shipped in every image (235 MB for 513 packages), and `.render` was lost.
 
 **Decision.**
 
