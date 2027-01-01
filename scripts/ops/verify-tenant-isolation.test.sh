@@ -172,8 +172,18 @@ cat >"$tmp/pod/nc" <<'STUB'
 #!/usr/bin/env bash
 port="${*: -1}" host="${*: -2:1}"
 [ ! -e "$STATE/no-nc" ] || exit 127
+# busybox's own words for a node without a route, which it ends with 1 too, and
+# only says under -v.
+if [ -e "$STATE/no-route" ]; then
+  case " $* " in *" -v "*) echo "nc: $host ($host:$port): Network unreachable" >&2 ;; esac
+  exit 1
+fi
 grep -qxF "$host:$port" "$STATE/open" && exit 0
-case "$host" in *[!0-9.]*) echo "nc: bad address '$host'" >&2 ;; esac
+case "$host" in
+  *[!0-9.]*) echo "nc: bad address '$host'" >&2 ;;
+  # Seen on production, where the other denials run into the timeout.
+  169.254.169.254) case " $* " in *" -v "*) echo "nc: $host ($host:$port): Operation timed out" >&2 ;; esac ;;
+esac
 exit 1
 STUB
 # The metadata service answers its root with 404.
@@ -315,6 +325,13 @@ matrix no-nc 2
 want no-nc "NOT TESTED" "$DENY"
 want no-nc BROKEN "$(printf 'cnpg-apiserver-service-443\nsame-workspace-private-service')"
 says no-nc "NOT TESTED" tenant-to-openbao "the probe itself failed with exit 127"
+
+# A connect that never left the pod ends as a refused one does.
+start no-route isolated
+touch "$STATE/no-route"
+matrix no-route 2
+want no-route "NOT TESTED" "$DENY"
+says no-route "NOT TESTED" tenant-to-openbao "the probe itself failed with exit 1 nc: 10.96.0.4 (10.96.0.4:8200): Network unreachable"
 
 start allow-blocked isolated
 grep -v example.com "$tmp/isolated" >"$STATE/open"

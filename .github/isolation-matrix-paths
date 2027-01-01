@@ -24,6 +24,7 @@ deploy/gitops/base/bex-api-*-rbac.yaml
 scripts/ops/verify-sandbox-*.sh
 scripts/ops/verify-tenant-isolation.sh
 scripts/ops/lib/verify-*
+scripts/ops/m35-netprobe.go
 .github/workflows/isolation-matrix.yml
 !**/*_test.go
 !**/*.md

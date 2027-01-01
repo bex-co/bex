@@ -3,8 +3,9 @@
 # that use it, run as the script writes them. Their probes fail whether the
 # policy is there or not, so each must be red when Hubble recorded no drop, and
 # when it recorded another pod's cell or a drop no policy made. Those are a breach
-# (exit 1); a record no agent gives leaves the cell not tested (exit 3). A stub
-# kubectl answers for the cluster; no cluster and no network.
+# (exit 1); a record no agent gives, or a probe that could not tell, leaves the
+# cell not tested (exit 3). A stub kubectl answers for the cluster; no cluster and
+# no network.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="${SCRIPT:-$here/../verify-sandbox-isolation.sh}"
@@ -33,7 +34,14 @@ case " $* " in
   *" exec cilium-x "*" hubble observe "*" --verdict DROPPED "*)
     pod="$(sed -E 's/.* --from-pod ([^ ]+) .*/\1/' <<<" $* ")"
     grep -F ": $pod:" "$DROPS" || true ;;
-  *) exit "${PROBE:-1}" ;; # the probe itself, inside a pod
+  *) # the probe itself, inside a pod
+    case "${PROBE:-closed}" in
+      closed) echo "CLOSED no answer"; exit 1 ;;
+      open) echo "OPEN connected" ;;
+      dropped) echo "error: unable to upgrade connection: i/o timeout" >&2; exit 1 ;;
+      missing) echo "exec: /tmp/m35-netprobe: no such file or directory" >&2; exit 126 ;;
+      crashed) echo "panic: runtime error"; exit 2 ;;
+    esac ;;
 esac
 STUB
 printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/bin/hubble"
@@ -99,9 +107,15 @@ while IFS= read -r line; do
   [ "$rc" = 3 ] && [[ "$said" == *"NOT TESTED: $name: the drop record of "* ]] \
     || problem "$name: exit $rc without a readable record, want not tested: $said"
   for away in 0 1000; do
-    PROBE=0 cell "$statement" "$tmp/drops" "$away"
+    PROBE=open cell "$statement" "$tmp/drops" "$away"
     [ "$rc" = 1 ] && [[ "$said" == *"FAIL: $name unexpectedly succeeded"* ]] \
       || problem "$name: exit $rc for a probe that connected, want a breach: $said"
+  done
+  # A probe that could not tell has shown nothing, whatever drop is on record.
+  for probe in dropped missing crashed; do
+    PROBE="$probe" cell "$statement" "$tmp/drops"
+    [ "$rc" = 3 ] && [[ "$said" == *"NOT TESTED: $name: the probe gave no verdict"* ]] \
+      || problem "$name: exit $rc for a probe that was $probe, want not tested: $said"
   done
   statement=""
 done <"$tmp/cells"

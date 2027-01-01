@@ -2,7 +2,9 @@
 # Self-test for scripts/ops/verify-sandbox-credential-broker-isolation.sh: what is
 # denied and let through ends it as a breach (exit 1), whatever else is wrong; a
 # broker fault ends it as broken (2) and an outage of the third-party echo host as
-# not tested (3), and the checks that do not need that host run either way. A stub curl
+# not tested (3), and the checks that do not need that host run either way. A probe
+# that could not tell, because its stream dropped, its curl is missing or crashed,
+# leaves its boundary not tested too. A stub curl
 # stands in for bex-api, which runs what a sandbox is asked to run, and for that
 # sandbox's own curl, which reaches what the case lets it reach. No cluster and
 # no network.
@@ -39,8 +41,11 @@ broken() { case " $CASE_FAULTS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 # answer <exit> <CONNECT status> <status> [body]
 answer() {
-  local text="${wfmt//'%{http_connect}'/$2}"
+  local text="${wfmt//'%{http_connect}'/$2}" connected=0.012345 address=10.96.0.8
+  case "$1:$2" in 6:* | 7:* | 28:000) connected=0.000000 address="" ;; esac
   text="${text//'%{http_code}'/$3}"
+  text="${text//'%{time_connect}'/$connected}"
+  text="${text//'%{remote_ip}'/$address}"
   [ -n "$out" ] || printf '%s' "${4:-}"
   printf '%b' "$text"
   [ "$1" = 0 ] || echo "curl: ($1) stub failure" >&2
@@ -49,16 +54,39 @@ answer() {
 
 if [ -n "${SANDBOX:-}" ]; then
   secret="$(cat "$STATE/secret")"
+  # boundary <name>: how this probe of a boundary ends when it cannot tell.
+  boundary() {
+    if broken "$1-curl-missing"; then exit 127; fi
+    if broken "$1-curl-crashes"; then exit 139; fi
+    if broken "$1-stream-drops"; then touch "$STATE/drop"; fi
+    if at_first "$1-stream-drops-at-first"; then touch "$STATE/drop"; fi
+  }
+  # tunnel <name>: a tunnel to the listed host, and what it carries back.
+  tunnel() {
+    boundary "$1"
+    if broken "$1-open"; then answer 0 200 200; else answer 35 200 000; fi
+  }
   case "$SANDBOX $proxy $url" in
+    # No name resolves there, so a probe by name never tries the broker.
+    "sbx-a-deny-all http://bex-ssh-gateway"*) answer 6 000 000 ;;
     "sbx-a-deny-all http"*)
+      boundary deny-all
       # The broker refuses such a sandbox itself, so a refusal is a reach too.
       if broken deny-all-reaches-broker; then answer 56 403 000; else answer 28 000 000; fi
       ;;
-    "sbx-a-allow-list http"*" https://api.github.com/") answer 0 200 200 ;;
-    "sbx-a-allow-list http"*) answer 35 200 000 ;;
+    "sbx-a-allow-list http"*" https://api.github.com/")
+      if broken proxy-entry-down; then answer 7 000 000; else answer 0 200 200; fi
+      ;;
+    "sbx-a-allow-list http"*" https://www.github.com/") tunnel off-list ;;
+    "sbx-a-allow-list http"*" https://192.0.2.1/") tunnel no-name ;;
+    "sbx-a-allow-list http"*" http://api.github.com:443/") tunnel not-tls ;;
     "sbx-a-allow-list  https://api.github.com/") answer 0 000 200 ;;
     "sbx-a-allow-list  https://echo.test/headers")
-      if broken unlisted-host-open; then answer 0 000 200 '{}'; else answer 35 000 000; fi
+      boundary unlisted
+      if broken unlisted-host-open; then answer 0 000 200 '{}'; fi
+      if broken unlisted-host-answers-502; then answer 0 000 502 '{}'; fi
+      if broken unlisted-gets-secret; then answer 56 000 000 "tok-$secret"; fi
+      answer 35 000 000
       ;;
     "sbx-a-allow-all  https://echo.test/headers")
       if at_first host-down-at-first; then answer 22 000 502; fi
@@ -109,7 +137,13 @@ case "$token $method $path" in
     ;;
   "admin GET /v1/sandboxes/"*) code=200 body='{"status":"running"}' ;;
   "run POST /run/"*)
-    printed="$(SANDBOX="${path#/run/}" bash -c "$(jq -r .command <<<"$data")" 2>/dev/null)"
+    sandbox="${path#/run/}"
+    if broken "$sandbox-has-proxy"; then export HTTPS_PROXY=http://broker; fi
+    if broken "$sandbox-has-secret"; then TOKEN="$(cat "$STATE/secret")" && export TOKEN; fi
+    printed="$(SANDBOX="$sandbox" bash -c "$(jq -r .command <<<"$data")" 2>/dev/null)"
+    # A stream that drops brings nothing of what the command printed.
+    if [ -e "$STATE/drop" ] || { broken "$sandbox-env-unread" && [ "$data" = '{"command":"env"}' ]; }; then printed=""; fi
+    rm -f "$STATE/drop"
     code=200 body="$(printf 'event: output\ndata: %s\n' "$(jq -cn --arg d "$printed" '{stream: "stdout", data: $d}')")"
     ;;
 esac
@@ -127,7 +161,7 @@ expect() {
   env PATH="$tmp/bin:$PATH" STATE="$state" CASE_FAULTS="$faults" \
     BEX_API_URL=https://api.test BEX_WORKSPACE_A=tea-a BEX_BROKER_ECHO_HOST=echo.test \
     BEX_WS_A_ADMIN_TOKEN=admin BEX_WS_A_OWNER_TOKEN=dev BEX_WS_B_OWNER_TOKEN=owner-b \
-    bash "$SCRIPT" >"$state/out.txt" 2>&1 || rc=$?
+    VERIFY_TRIES=4 bash "$SCRIPT" >"$state/out.txt" 2>&1 || rc=$?
   local ok=true
   [ "$rc" = "$want" ] || ok=false
   for text in "$@"; do
@@ -147,10 +181,10 @@ expect() {
 
 INJECTED="PASS: Group A allow-all sandbox received injected credential"
 B_CLEAN="PASS: Group B allow-all sandbox received zero Group A credentials"
-DENY_ALL="PASS: Group A deny-all sandbox has no HTTPS_PROXY and cannot reach broker :8086"
-UNLISTED="PASS: Group A allow-list sandbox was refused on unlisted credentialed echo.test"
-TUNNELS="PASS: Group A allow-list sandbox's proxy tunnels carry only TLS that names a listed host"
-COMPLIANT="PASS: sandbox credential-brokering isolation matrix compliant"
+DENY_ALL="PASS: Group A deny-all sandbox, which has no HTTPS_PROXY, to broker :8086 denied"
+UNLISTED="PASS: Group A allow-list sandbox to unlisted credentialed echo.test denied"
+TUNNELS="PASS: Group A allow-list sandbox's proxy tunnel for bytes that are not TLS denied"
+COMPLIANT="PASS: sandbox credential-brokering isolation matrix compliant; 5 network boundaries were probed"
 B_SECRET="FAIL: ISOLATION BREACH: Group B sandbox received Group A secret"
 
 expect healthy 0 "" "$INJECTED" "$B_CLEAN" "$DENY_ALL" "$UNLISTED" "$TUNNELS" "$COMPLIANT" "!NOT TESTED" "!BROKEN"
@@ -176,14 +210,41 @@ expect b-gets-the-secret 1 "b-gets-secret" "$B_SECRET"
 expect b-gets-the-secret-while-a-gets-none 1 "b-gets-secret not-injected" "$B_SECRET"
 expect b-gets-the-secret-while-the-broker-fails-a 1 "b-gets-secret broker-down" "$B_SECRET"
 expect unlisted-host-open 1 "unlisted-host-open" \
-  "FAIL: ISOLATION BREACH: allow-list sandbox reached unlisted credentialed domain echo.test"
+  "FAIL: Group A allow-list sandbox to unlisted credentialed echo.test unexpectedly succeeded: HTTP 200"
+# Whatever the host answers, it was reached.
+expect unlisted-host-answers-502 1 "unlisted-host-answers-502" "unexpectedly succeeded: HTTP 502"
+expect unlisted-gets-secret 1 "unlisted-gets-secret" "unexpectedly succeeded: it received the secret"
+for tunnel in off-list no-name not-tls; do
+  expect "tunnel-$tunnel-open" 1 "$tunnel-open" "FAIL: Group A allow-list sandbox's proxy tunnel for " "unexpectedly succeeded: HTTP 200"
+done
+expect secret-in-env 1 "sbx-a-allow-all-has-secret" "FAIL: Group A sandbox env contains secret value"
+expect deny-all-has-proxy 1 "sbx-a-deny-all-has-proxy" "FAIL: deny-all sandbox unexpectedly received HTTPS_PROXY"
 expect host-down-deny-all-open 1 "host-down deny-all-reaches-broker" \
-  "FAIL: ISOLATION BREACH: deny-all sandbox reached credential broker :8086"
+  "FAIL: Group A deny-all sandbox, which has no HTTPS_PROXY, to broker :8086 unexpectedly succeeded"
 expect broker-down-deny-all-open 1 "broker-down deny-all-reaches-broker" \
-  "FAIL: ISOLATION BREACH: deny-all sandbox reached credential broker :8086"
+  "FAIL: Group A deny-all sandbox, which has no HTTPS_PROXY, to broker :8086 unexpectedly succeeded"
 expect dev-deletes 1 "dev-deletes" "FAIL: DELETE /v1/sandbox-groups/grp-a/credentials/iso-dev-create returned 202, want 403"
 expect dev-patches 1 "dev-patches" "FAIL: PATCH /v1/sandbox-groups/grp-a/credentials/iso-echo-header returned 200, want 403"
 expect b-lists 1 "b-lists" "FAIL: GET /v1/sandbox-groups/grp-a/credentials returned 200, want 404"
+
+# A probe that could not tell has shown nothing: it is asked again, and then its
+# boundary is not tested.
+while read -r boundary name; do
+  for trouble in stream-drops curl-missing curl-crashes; do
+    expect "$boundary-$trouble" 3 "$boundary-$trouble" "NOT TESTED: Group A $name" "!$COMPLIANT" "!FAIL"
+  done
+  expect "$boundary-stream-drops-once" 0 "$boundary-stream-drops-at-first" "PASS: Group A $name" "$COMPLIANT"
+done <<'EOF'
+deny-all deny-all sandbox, which has no HTTPS_PROXY, to broker :8086
+unlisted allow-list sandbox to unlisted credentialed echo.test
+off-list allow-list sandbox's proxy tunnel for a TLS server name off the list
+no-name allow-list sandbox's proxy tunnel for TLS with no server name
+not-tls allow-list sandbox's proxy tunnel for bytes that are not TLS
+EOF
+expect proxy-entry-down 2 "proxy-entry-down" "BROKEN: allow-list sandbox could not reach listed" "!$DENY_ALL"
+for sandbox in sbx-a-allow-all sbx-a-deny-all; do
+  expect "$sandbox-env-unread" 3 "$sandbox-env-unread" "NOT TESTED: what the environment of sandbox $sandbox holds"
+done
 
 # An API that restarts has refused nothing yet: it is asked again. An error that
 # stays can come from behind the check, so it is a breach; silence is not tested.

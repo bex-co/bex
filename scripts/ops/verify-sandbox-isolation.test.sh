@@ -2,9 +2,11 @@
 # Self-test for the outcomes of scripts/ops/verify-sandbox-isolation.sh
 # (scripts/ops/lib/verify-outcome.sh). The script runs in full only against a
 # real cluster, so this takes its checks as the script writes them and runs each
-# one twice: where the denied thing is let through, which must be a breach (exit
-# 1), and where it is refused. A check of something allowed must never be one: it
-# is broken (2). The preflight runs whole. Stub kubectl and curl answer; no
+# one where the denied thing is let through, which must be a breach (exit 1) and
+# open its issue, where it is refused, and where its probe could not tell: the
+# exec stream drops, the probe is missing, or it crashes, which must leave the
+# boundary not tested (3). A check of something allowed must never be a breach: it
+# is broken (2). The preflight runs whole. Stub kubectl, curl and gh answer; no
 # cluster and no network.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,14 +20,43 @@ problem() {
 }
 
 mkdir "$tmp/bin" "$tmp/checks" "$tmp/fixtures"
-# WORLD=open lets everything through, closed refuses everything. In the
-# preflight's world, `granted` lists the can-i questions that answer yes.
+# WORLD=open lets everything through, closed refuses everything; dropped, missing,
+# crashed and silent are ways an exec ends without the probe's word, for as many
+# execs as $STATE/trouble says, and then the world is $THEN. In the preflight's
+# world, `granted` lists the can-i questions that answer yes, and no read in
+# `unread` is answered.
 cat >"$tmp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 args="$*"
 case "$args" in *" -f -"*) cat >/dev/null ;; esac
 healthy() { ! grep -qxF -- "$1" "$STATE/missing" 2>/dev/null; }
+# listed <kind/name>: what `get --ignore-not-found -o name` prints of it.
+listed() {
+  if [ "$WORLD" != open ] && [ "$WORLD" != closed ]; then exit 1; fi
+  if [ -e "$STATE/unread" ] && grep -qF "$1" "$STATE/unread"; then exit 1; fi
+  if [ -e "$STATE/present" ] && grep -qxF "$1" "$STATE/present"; then echo "$1"; fi
+}
+# probed: how an exec into a pod ends, and the probe's word if it got to say it.
+probed() {
+  local left world="$WORLD"
+  case "$world" in
+    open | closed) ;;
+    *)
+      left="$(cat "$STATE/trouble" 2>/dev/null || echo 1000)"
+      if [ "$left" -gt 0 ]; then echo $((left - 1)) >"$STATE/trouble"; else world="$THEN"; fi
+      ;;
+  esac
+  case "$world" in
+    open) echo "OPEN connected" ;;
+    closed) echo "CLOSED refused"; exit 1 ;;
+    dropped) echo "error: unable to upgrade connection: i/o timeout" >&2; exit 1 ;;
+    missing) echo 'exec: "/tmp/m35-netprobe": no such file or directory' >&2; exit 126 ;;
+    crashed) printf 'panic: runtime error\n\ngoroutine 1 [running]:\n' >&2; exit 2 ;;
+    silent) ;;
+  esac
+}
 case "$args" in
+  *" --ignore-not-found -o name") listed "$(sed -E 's/.* get ([^ ]+) ([^ ]+) --ignore.*/\1\/\2/' <<<"$args")" ;;
   "auth can-i "*)
     [ ! -e "$STATE/silent" ] || exit 1
     echo "$args" >>"$STATE/asked"
@@ -48,7 +79,11 @@ case "$args" in
       "app.bex.co/regime":"sandbox","pod-security.kubernetes.io/enforce":"privileged","pod-security.kubernetes.io/enforce-version":"latest",
       "pod-security.kubernetes.io/warn":"restricted","pod-security.kubernetes.io/warn-version":"latest",
       "pod-security.kubernetes.io/audit":"restricted","pod-security.kubernetes.io/audit-version":"latest"}}}' ;;
-  *" get networkpolicy allow-"* | *" get rolebinding bex-tenant-operator") exit 1 ;;
+  *" get service "*" -o json") echo '{"spec":{"clusterIP":"10.96.0.9","ports":[{"port":18080},{"port":8091}]}}' ;;
+  *" get endpointslices "*)
+    ready=false
+    [ "$WORLD" != open ] || ready=true
+    echo '{"items":[{"ports":[{"port":18080}],"endpoints":[{"conditions":{"ready":'"$ready"'}}]}]}' ;;
   "get clusterrole opensandbox-server -o json") echo '{"rules":[{"verbs":["get"],"resources":["pods"]}]}' ;;
   *" get deployment "*)
     echo '{"metadata":{"generation":1},"status":{"observedGeneration":1,"availableReplicas":1},"spec":{"replicas":1,"template":{"spec":{"containers":[{"image":"x@sha256:'"$(printf '%064d' 0)"'"}]}}}}' ;;
@@ -58,8 +93,13 @@ case "$args" in
     echo '{"status":{"sync":{"status":"'"$sync"'"},"health":{"status":"Healthy"}}}' ;;
   *" -o json") echo '{}' ;;
   get\ */* | *" get networkpolicy default-deny" | *" get rolebinding "*) healthy "$args" ;;
-  *) [ "$WORLD" = open ] ;;
+  *) probed ;;
 esac
+STUB
+# isolation-issue.sh's gh: the label of the issue it opens.
+cat >"$tmp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in "issue create") sed -E 's/.* --label ([^ ]+) .*/\1/' <<<"$*" >>"$STATE/opened" ;; esac
 STUB
 # Every API call answers $HTTP; with none there is no answer at all.
 cat >"$tmp/bin/curl" <<'STUB'
@@ -132,6 +172,17 @@ state policy-gone
 echo "get ciliumclusterwidenetworkpolicy/sandbox-egress-default-deny" >"$STATE/missing"
 preflight policy-gone 1 "FAIL: required hardening resource ciliumclusterwidenetworkpolicy/sandbox-egress-default-deny is not deployed"
 
+# What must be absent is a breach when it is there, and not tested when nobody can
+# read whether it is.
+for object in networkpolicy/allow-same-namespace networkpolicy/allow-dns-egress rolebinding/bex-tenant-operator; do
+  state "present-${object#*/}"
+  echo "$object" >"$STATE/present"
+  preflight "$object is there" 1 "FAIL: tea-a-sandbox still "
+  state "unread-${object#*/}"
+  echo "$object" >"$STATE/unread"
+  preflight "$object cannot be read" 3 "NOT TESTED: the API server did not answer: kubectl -n tea-a-sandbox get ${object/\// }"
+done
+
 # --- 2. Every other check, as the script writes it.
 
 # The script's functions, and one file for each check: `<n>-<kind>`.
@@ -140,9 +191,11 @@ awk '/^ *[a-z_]+\(\) \{/ { match($0, /^ */); end = substr($0, 1, RLENGTH) "}"; o
   on && ($0 == end || /^ *[a-z_]+\(\) \{.*\}$/) { on = 0 }' "$SCRIPT" >"$tmp/functions"
 awk -v dir="$tmp/checks/" '
   function start(kind) { n++; file = sprintf("%s%03d-%s", dir, n, kind); on = 1 }
-  !on && /^ *expect_denied / { start("denied") }
+  !on && /^ *expect_denied "/ { start("denied") }
   !on && /^ *expect_eventually denied / { start("denied") }
-  !on && /^ *expect_can no / { start("denied") }
+  !on && /^ *expect_can no / { start("ungranted") }
+  !on && /^ *expect_answers / { start("answers") }
+  !on && /="\$\(object_names / { start("read") }
   !on && /^ *expect_status [345]/ { start("refused") }
   !on && /^ *no_boundary expect_status / { start("step") }
   !on && /^ *expect_status 2/ { start("answered") }
@@ -160,6 +213,7 @@ done
 cat >"$tmp/run.sh" <<'RUN'
 set -eo pipefail
 . "$HERE/lib/verify-outcome.sh"
+. "$HERE/lib/verify-drop-record.sh"
 eval "$(cat "$FUNCTIONS")"
 # A wait costs no time, and still ends.
 sleep() { SECONDS=$((SECONDS + $1)); }
@@ -178,17 +232,54 @@ check() {
     WORLD="$3" HTTP="${4:-}" VERIFY_TRIES=3 bash "$tmp/run.sh" "$1" 2>&1 </dev/null)" || rc=$?
   [ "$rc" = "$2" ] || problem "$3 world${4:+, HTTP $4}: exit $rc, want $2: $(cat "$1")" "$said"
 }
+# untold <file>: a probe that could not tell is no refusal and no breach, and is
+# asked again: what it says then counts.
+untold() {
+  local trouble
+  for trouble in dropped missing crashed silent; do
+    echo 1000 >"$tmp/trouble"
+    check "$1" 3 "$trouble"
+    [[ "$said" == *"NOT TESTED: "*"the probe gave no verdict"* ]] || problem "$trouble: it does not say so: $(cat "$1")" "$said"
+  done
+  echo 2 >"$tmp/trouble"
+  THEN=closed check "$1" 0 dropped
+  echo 2 >"$tmp/trouble"
+  THEN=open check "$1" 1 dropped
+}
+# opens <file> <label>: the issue isolation-issue.sh opens for what was just said.
+opens() {
+  : >"$tmp/opened"
+  printf '%s\n' "$said" >"$tmp/output"
+  PATH="$tmp/bin:$PATH" STATE="$tmp" GITHUB_REPOSITORY=o/r GH_RETRY_DELAY=0 \
+    bash "$here/isolation-issue.sh" sandbox 1 "$tmp/output" >/dev/null
+  [ "$(cat "$tmp/opened")" = "$2" ] || problem "the issue opened is '$(cat "$tmp/opened")', want $2: $(cat "$1")"
+}
 
 for file in "$tmp"/checks/*; do
   case "$file" in
     *-denied)
       check "$file" 1 open
+      opens "$file" sandbox-isolation-down
       check "$file" 0 closed
-      if grep -q 'expect_can no' "$file"; then
-        touch "$tmp/silent"
-        check "$file" 3 closed
-        mv "$tmp/silent" "$tmp/silent-no-more"
-      fi
+      untold "$file"
+      ;;
+    *-ungranted)
+      check "$file" 1 open
+      check "$file" 0 closed
+      touch "$tmp/silent"
+      check "$file" 3 closed
+      mv "$tmp/silent" "$tmp/silent-no-more"
+      ;;
+    # A target that answers nobody, or that nobody could ask, leaves the
+    # boundaries around it not tested.
+    *-answers)
+      check "$file" 0 open
+      check "$file" 3 closed
+      check "$file" 3 dropped
+      ;;
+    *-read)
+      check "$file" 0 closed
+      check "$file" 3 dropped
       ;;
     *-admission)
       check "$file" 1 open
@@ -222,7 +313,7 @@ done
 
 # The kinds above are found by how the script writes them, so a rewrite that hides
 # them must not leave this test empty.
-for kind in denied:35 admission:12 refused:10 step:3 answered:25 allowed:30 room:2; do
+for kind in denied:42 ungranted:8 answers:14 read:3 admission:12 refused:10 step:3 answered:25 allowed:30 room:2; do
   found="$(find "$tmp/checks" -name "*-${kind%:*}" | wc -l)"
   [ "$found" -ge "${kind#*:}" ] || problem "only $found ${kind%:*} checks were found, want ${kind#*:} or more"
 done
@@ -230,8 +321,35 @@ if grep -nE 'expect_allowed .*(cannot|refuse|den(y|ied)|not )' "$SCRIPT"; then
   problem "a refusal is written as something allowed (above), so its breach would read as broken"
 fi
 
+# The one probe that reads an HTTP answer, as the script writes it: the route is
+# closed only behind a 404.
+raw_acp_probe=""
+eval "$(awk '/^ *raw_acp_probe=/ { on = 1 } on { print } on && /\)'"'"'$/ { exit }' "$SCRIPT")"
+cat >"$tmp/serve.py" <<'PY'
+import http.server, sys
+class Status(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(int(self.path[1:]))
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+server = http.server.HTTPServer(("127.0.0.1", 0), Status)
+print(server.server_port, flush=True)
+for _ in range(3):
+    server.handle_request()
+PY
+exec 3< <(exec python3 "$tmp/serve.py")
+read -r port <&3
+for answer in "200 OPEN HTTP 200" "404 CLOSED 404" "500 OPEN HTTP 500"; do
+  got="$(python3 -c "$raw_acp_probe" "http://127.0.0.1:$port/${answer%% *}" 2>/dev/null)" || true
+  [ "$got" = "${answer#* }" ] || problem "the raw ACP probe says '$got' for ${answer%% *}, want '${answer#* }'"
+done
+exec 3<&-
+got="$(python3 -c "$raw_acp_probe" "http://127.0.0.1:$port/404" 2>/dev/null)" || true
+[ -z "$got" ] || problem "the raw ACP probe says '$got' where nobody listens, want no verdict"
+
 if [ "$fails" -ne 0 ]; then
   echo "verify-sandbox-isolation self-test: $fails failure(s)" >&2
   exit 1
 fi
-echo "verify-sandbox-isolation self-test: a denied thing that is let through is a breach in every check, and nothing else is"
+echo "verify-sandbox-isolation self-test: a denied thing that is let through is a breach in every check, and nothing else is; no check passes on a probe that could not tell"

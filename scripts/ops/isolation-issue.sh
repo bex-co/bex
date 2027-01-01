@@ -66,7 +66,7 @@ case "$code" in
     class=untested color=FBCA04 title="$what left boundaries untested on production"
     description="A boundary could not be tried; no denied thing was let through (ADR088)"
     body="$ran"$'\n\n'
-    body+="**No boundary failed in this run, but these were not checked.** What each is tried against was not there, and still was not after three minutes:"$'\n\n```\n'"$(lines "NOT TESTED")"$'\n```'
+    body+="**No boundary failed in this run, but these were not checked.** What each is tried against was not there, or its probe could not tell what it saw, and that was still so after three minutes:"$'\n\n```\n'"$(lines "NOT TESTED")"$'\n```'
     ;;
   *)
     class=down color=B60205 title="$what is red on production" description="$down"

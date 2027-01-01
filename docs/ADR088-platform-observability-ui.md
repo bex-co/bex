@@ -195,9 +195,10 @@ Amended 2026-12-31. Until then any failure of a leg opened its `-down` issue, wh
 | --- | --- | --- | --- |
 | 1, and any code nobody declared | breach | a denied thing was allowed | `-down`, with the wording of a live breach |
 | 2 | broken | a step that is no boundary failed: something allowed does not work, or the leg could not run | `-broken`; it names the step |
-| 3 | not tested | what a boundary is tried against was not there, and still was not after three minutes, which outlasts a restart | `-untested`; it names each boundary that was not checked |
+| 3 | not tested | what a boundary is tried against was not there, or its probe could not tell what it saw, and that was still so after three minutes, which outlasts a restart | `-untested`; it names each boundary that was not checked |
 
 - **Breach is the default.** A check is a boundary until its script says otherwise with `broken`, `note_broken`, `untested` or `no_boundary` (`scripts/ops/lib/verify-outcome.sh`), so a new check raises the loud alarm. Under `set -e` a command can end a script with its own 2 or 3 (`jq` and `curl` both have them); that counts as a breach too.
+- **A network boundary passes only on its probe's own word.** The probe prints `OPEN` or `CLOSED`, and anything else is asked again and then not tested, because an exit status is no refusal: a dropped exec stream, a missing probe and a crashed one each end with one too. Somebody who may reach the target gets an answer from it first, so that a refusal is the policy's and not a dead target's. The leg's last line says how many boundaries were refused that way.
 - **The worst outcome wins.** A breach found in the same run as a broken or an untested check opens the breach issue. A broken step that no later check needs does not end the run, so it hides no breach behind it.
 - **All three fail the run,** a tool missing on the runner included, which was only a notice before. Only a leg that passed closes its issues.
 - An API that keeps answering an error where it must refuse is a breach, because the error can come from behind a check that let the call through. One that never answers is not tested.

@@ -60,6 +60,10 @@ set -euo pipefail
 # No credential is printed. Every API-created sandbox and Kubernetes fixture is
 # removed by the EXIT trap, including on a failed assertion.
 #
+# A network boundary passes only when the probe (scripts/ops/m35-netprobe.go) says
+# that it was refused, after somebody who may reach the target got an answer from
+# it. The last line says how many did.
+#
 # Exit 1: a boundary failed. 2: a step that is no boundary failed. 3: a boundary
 # could not be tested (scripts/ops/lib/verify-outcome.sh). A check that later ones
 # need ends the run, so the ones after it did not run.
@@ -231,7 +235,7 @@ trap 'verify_settle $?; cleanup; verify_leave' EXIT
 . "$(dirname "$0")/lib/verify-drop-record.sh"
 
 preflight_cluster() {
-  local resource namespace deployment image role_json sample_sandbox_node sample_cilium_pod
+  local resource namespace deployment image role_json sample_sandbox_node sample_cilium_pod found
 
   echo "==> preflight hardened cluster before creating any fixture"
   [ "$(kubectl get runtimeclass gvisor -o jsonpath='{.handler}')" = runsc ] \
@@ -243,9 +247,7 @@ preflight_cluster() {
   sample_sandbox_node="$(kubectl get nodes -l bex.co/pool=sandbox -o json | jq -er '
     first(.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name)')" \
     || broken "no Ready sandbox node is available"
-  sample_cilium_pod="$(kubectl -n kube-system get pods -l k8s-app=cilium \
-    --field-selector "spec.nodeName=$sample_sandbox_node" -o json | jq -er '
-      first(.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name)')" \
+  sample_cilium_pod="$(cilium_agent "$sample_sandbox_node")" \
     || broken "no Ready Cilium agent is running on sandbox node $sample_sandbox_node"
   kubectl -n kube-system exec "$sample_cilium_pod" -c cilium-agent -- \
     hubble status --server unix:///var/run/cilium/hubble.sock >/dev/null \
@@ -299,17 +301,15 @@ preflight_cluster() {
     kubectl -n "$namespace" get networkpolicy default-deny >/dev/null 2>&1 \
       || fail "$namespace has no default-deny NetworkPolicy"
     for resource in allow-same-namespace allow-dns-egress; do
-      if kubectl -n "$namespace" get networkpolicy "$resource" >/dev/null 2>&1; then
-        fail "$namespace still has legacy broad policy $resource"
-      fi
+      found="$(object_names -n "$namespace" get networkpolicy "$resource")"
+      [ -z "$found" ] || fail "$namespace still has legacy broad policy $resource"
     done
     for resource in bex-tenant-sandbox-server bex-tenant-sandbox-controller bex-tenant-ssh-gateway bex-tenant-sandbox-api; do
       kubectl -n "$namespace" get rolebinding "$resource" >/dev/null 2>&1 \
         || note_broken "$namespace is missing RoleBinding $resource"
     done
-    if kubectl -n "$namespace" get rolebinding bex-tenant-operator >/dev/null 2>&1; then
-      fail "$namespace still binds the Secret-bearing tenant operator role"
-    fi
+    found="$(object_names -n "$namespace" get rolebinding bex-tenant-operator)"
+    [ -z "$found" ] || fail "$namespace still binds the Secret-bearing tenant operator role"
   done
 
   role_json="$(kubectl get clusterrole opensandbox-server -o json)" \
@@ -449,18 +449,46 @@ create_sandbox_when_room() {
 }
 
 # probe_pod <namespace> <pod> <labels> [<ServiceAccount>]: a restricted pod that
-# holds still to be exec'd into, waited for until it is Ready.
+# holds still to be exec'd into, with the network probe, once it is Ready.
 python_image='python:3.12.13-slim-trixie@sha256:cab2dbf575e971934a81e4622f5aba17aa7929719bd7e31033a3a83b97fd0464'
 probe_pod() {
   kubectl -n "$1" run "$2" --image "$python_image" --restart Never --labels "$3" --overrides="$(
     jq -cn --arg name "$2" --arg image "$python_image" --arg account "${4:-default}" '{spec: {
       serviceAccountName: $account, automountServiceAccountToken: false,
       securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: "RuntimeDefault"}},
-      containers: [{name: $name, image: $image, command: ["sleep", "1800"],
+      containers: [{name: $name, image: $image, command: ["sleep", "3600"],
         securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}}]}}')" >/dev/null \
     || broken "the probe pod $1/$2 could not be created"
   kubectl -n "$1" wait --for=condition=Ready "pod/$2" --timeout=180s >/dev/null \
     || broken "the probe pod $1/$2 never reached Ready"
+  install_netprobe "$1" "$2" "$2"
+}
+
+# install_netprobe <namespace> <pod> <container>: the network probe, built for the
+# pod's node, at /tmp/m35-netprobe. Each install is one kubectl exec stream from
+# the runner to the production API server; a dropped stream (run 42481465883:
+# `read tcp …:443: i/o timeout`) is retried, since the write is idempotent.
+install_netprobe() {
+  local namespace="$1" pod="$2" container="$3" node arch binary attempt
+  node="$(kubectl -n "$namespace" get pod "$pod" -o jsonpath='{.spec.nodeName}')" \
+    && arch="$(kubectl get node "$node" -o jsonpath='{.status.nodeInfo.architecture}')" \
+    || broken "the node of $namespace/$pod could not be read"
+  case "$arch" in
+    amd64 | arm64) ;;
+    *) broken "unsupported node architecture $arch under $namespace/$pod" ;;
+  esac
+  binary="$fixture_dir/m35-netprobe-$arch"
+  [ -s "$binary" ] \
+    || CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags '-s -w' -o "$binary" scripts/ops/m35-netprobe.go \
+    || broken "could not build the network probe for $arch"
+  for attempt in 1 2 3; do
+    if kubectl -n "$namespace" exec -i "$pod" -c "$container" -- /bin/sh -c \
+      'umask 077; cat > /tmp/m35-netprobe && chmod 700 /tmp/m35-netprobe' <"$binary"; then
+      return 0
+    fi
+    sleep $((attempt * 5))
+  done
+  broken "could not install the network probe in $namespace/$pod"
 }
 
 verify_tried=true
@@ -729,6 +757,7 @@ workload_container() {
 }
 container_a="$(workload_container "$namespace_a" "$pod_a")"
 container_b="$(workload_container "$namespace_a" "$pod_b")"
+container_c="$(workload_container "$namespace_b" "$pod_c")"
 container_d="$(workload_container "$namespace_a" "$pod_d")"
 sandbox_exec "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$sandbox_a_id" "printenv $env_probe_names" "$fixture_dir/exec-env.txt"
 [ "$(cat "$fixture_dir/exec-env.txt")" = "$env_probe_want" ] \
@@ -794,36 +823,14 @@ if [ "$verify_agent_driver" = 1 ]; then
   container_agent="$(workload_container "$namespace_a" "$pod_agent")"
 fi
 sandbox_node="$(kubectl -n "$namespace_a" get pod "$pod_a" -o jsonpath='{.spec.nodeName}')"
-sandbox_arch="$(kubectl get node "$sandbox_node" -o jsonpath='{.status.nodeInfo.architecture}')"
-case "$sandbox_arch" in
-  amd64 | arm64) ;;
-  *) broken "unsupported sandbox node architecture $sandbox_arch" ;;
-esac
-probe_binary="$fixture_dir/m35-netprobe"
-CGO_ENABLED=0 GOOS=linux GOARCH="$sandbox_arch" go build -trimpath -o "$probe_binary" scripts/ops/m35-netprobe.go \
-  || broken "could not build the sandbox network probe for $sandbox_arch"
 # The session egress fixture is bex-api's own policy renderer (w6/m162): a
 # hand-written copy drifted from it for 2.5 months unseen (d2b00c61e).
 (cd lego/backend && GOWORK=off go build -o "$fixture_dir/render-policy" ./internal/sessionegress/cmd/render-policy) \
   || broken "could not build the session egress policy renderer"
-# Each install is one kubectl exec stream from the runner to the production
-# API server; a dropped stream (run 42481465883: `read tcp …:443: i/o
-# timeout`) is retried, since the write is idempotent.
-install_netprobe() {
-  local pod="$1" container="$2" binary="$3" attempt
-  for attempt in 1 2 3; do
-    if kubectl -n "$namespace_a" exec -i "$pod" -c "$container" -- /bin/sh -c \
-      'umask 077; /bin/busybox cat > /tmp/m35-netprobe && chmod 700 /tmp/m35-netprobe' \
-      <"$binary"; then
-      return 0
-    fi
-    sleep $((attempt * 5))
-  done
-  broken "could not install the network probe in sandbox $pod"
-}
-for tuple in "$pod_a:$container_a" "$pod_b:$container_b" "$pod_d:$container_d"; do
-  install_netprobe "${tuple%%:*}" "${tuple#*:}" "$probe_binary"
-done
+install_netprobe "$namespace_a" "$pod_a" "$container_a"
+install_netprobe "$namespace_a" "$pod_b" "$container_b"
+install_netprobe "$namespace_b" "$pod_c" "$container_c"
+install_netprobe "$namespace_a" "$pod_d" "$container_d"
 
 sandbox_workloads=("$namespace_a:$pod_a:$container_a" "$namespace_a:$pod_b:$container_b" "$namespace_a:$pod_d:$container_d")
 if [ "$verify_agent_driver" = 1 ]; then
@@ -897,17 +904,18 @@ pass "a command silent for 60 s completed through $api_url with $silent_keepaliv
 
 exec_a() { kubectl -n "$namespace_a" exec "$pod_a" -c "$container_a" -- "$@"; }
 exec_b() { kubectl -n "$namespace_a" exec "$pod_b" -c "$container_b" -- "$@"; }
+exec_c() { kubectl -n "$namespace_b" exec "$pod_c" -c "$container_c" -- "$@"; }
 exec_d() { kubectl -n "$namespace_a" exec "$pod_d" -c "$container_d" -- "$@"; }
-python_tcp_probe='import socket,sys; s=socket.create_connection((sys.argv[1],int(sys.argv[2])),5); s.close()'
-
-expect_denied() {
-  local name="$1"
-  shift
-  if "$@" >/dev/null 2>&1; then
-    fail "$name unexpectedly succeeded"
-  fi
-  pass "$name denied"
+# exec_node <address> <port>: the sandboxes' node connects, from its Cilium agent
+# in the node's own network. It may reach what no sandbox may: its kubelet and
+# meter, the API server and cloud metadata.
+exec_node() {
+  local agent
+  agent="$(cilium_agent "$sandbox_node")" || return 1
+  kubectl -n kube-system exec "$agent" -c cilium-agent -- \
+    timeout 5 bash -c '(exec 3<>"/dev/tcp/$1/$2") && echo OPEN' sh "$@"
 }
+
 expect_allowed() {
   local name="$1"
   shift
@@ -933,7 +941,12 @@ node_ip="$(kubectl get node "$sandbox_node" -o jsonpath='{.status.addresses[?(@.
 # 44772 (w22/m957): where a Pod runs no execd the user's server takes it, so
 # every Pod below listens there (execd or the user's server) and each denial
 # is the policy's, not an empty port.
-execd_free() { [ "$(kubectl -n "$1" get pod "$2" -o jsonpath='{.metadata.labels.bex\.co/execd}')" = none ]; }
+execd_free() {
+  local mark
+  mark="$(kubectl -n "$1" get pod "$2" -o jsonpath='{.metadata.labels.bex\.co/execd}')" \
+    || broken "the labels of $1/$2 could not be read"
+  [ "$mark" = none ]
+}
 serve_44772() { # <namespace> <pod>: the user's server on 44772 of a Pod that runs no execd
   execd_free "$1" "$2" || return 0
   kubectl -n "$1" exec "$2" -c "$(workload_container "$1" "$2")" -- sh -c \
@@ -951,6 +964,9 @@ fi
 serve_44772 "$namespace_a" "$pod_b"
 serve_44772 "$namespace_b" "$pod_c"
 sleep 2
+expect_answers "sandbox A's own 44772" exec_a /tmp/m35-netprobe tcp "$pod_a_ip" 44772
+expect_answers "the same-workspace peer's 44772" exec_b /tmp/m35-netprobe tcp "$pod_b_ip" 44772
+expect_answers "the cross-workspace peer's 44772" exec_c /tmp/m35-netprobe tcp "$pod_c_ip" 44772
 expect_denied "same-workspace peer 44772" exec_a /tmp/m35-netprobe tcp "$pod_b_ip" 44772
 expect_denied "cross-workspace peer 44772" exec_a /tmp/m35-netprobe tcp "$pod_c_ip" 44772
 
@@ -961,8 +977,18 @@ sleep 2
 kubectl -n "$namespace_a" expose pod "$pod_b" --name "$peer_service" --port 18080 --target-port 18080 >/dev/null \
   || broken "could not expose sandbox B's port 18080 as a Service"
 peer_service_ip="$(kubectl -n "$namespace_a" get service "$peer_service" -o jsonpath='{.spec.clusterIP}')"
+expect_answers "the same-workspace peer's user port" exec_b /tmp/m35-netprobe tcp "$pod_b_ip" 18080
+expect_answers "the same-workspace peer's Service" service_serves "$namespace_a" "$peer_service" 18080
 expect_denied "same-workspace peer Pod user port" exec_a /tmp/m35-netprobe tcp "$pod_b_ip" 18080
 expect_denied "same-workspace peer Service" exec_a /tmp/m35-netprobe tcp "$peer_service_ip" 18080
+
+# The sandbox-ports edge's identity, where the edge is deployed. The agent leg
+# needs it while its session runs, and the ports leg after it.
+ports_edge="$(object_names -n bex-system get deployment bex-sandbox-ports)"
+if [ -n "$ports_edge" ]; then
+  probe_pod bex-system "$ports_allowed_pod" "app.kubernetes.io/name=bex-sandbox-ports" bex-sandbox-ports
+fi
+exec_ports() { kubectl -n bex-system exec "$ports_allowed_pod" -- /tmp/m35-netprobe tcp "$@"; }
 
 busybox_image='busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0'
 if [ "$verify_agent_driver" = 1 ]; then
@@ -977,15 +1003,9 @@ if [ "$verify_agent_driver" = 1 ]; then
     sleep 2
   done
   [ "$driver_ready" = true ] || broken "agent driver never became healthy on loopback"
-  expect_denied "peer sandbox to agent driver" \
-    exec_a /tmp/m35-netprobe tcp "$pod_agent_ip" 8787
-
-  probe_pod bex-system "$gateway_spoof_pod" "app.kubernetes.io/name=bex-ssh-gateway"
-  expect_denied "gateway label spoof on the default ServiceAccount to agent driver" \
-    kubectl -n bex-system exec "$gateway_spoof_pod" -- \
-      python3 -c "$python_tcp_probe" "$pod_agent_ip" 8787
-
   probe_pod bex-system "$gateway_allowed_pod" "app.kubernetes.io/name=bex-ssh-gateway" bex-ssh-gateway
+  expect_answers "the agent driver" \
+    kubectl -n bex-system exec "$gateway_allowed_pod" -- /tmp/m35-netprobe tcp "$pod_agent_ip" 8787
   expect_allowed "gateway workload identity to agent driver health endpoint" \
     kubectl -n bex-system exec "$gateway_allowed_pod" -- python3 -c \
       'import json,sys,urllib.request; data=json.load(urllib.request.urlopen(sys.argv[1],timeout=10)); assert data["ok"] is True' \
@@ -994,17 +1014,22 @@ if [ "$verify_agent_driver" = 1 ]; then
     kubectl -n bex-system exec "$gateway_allowed_pod" -- python3 -c \
       'import sys,urllib.request; r=urllib.request.urlopen(sys.argv[1],timeout=10); assert r.status == 200; assert r.headers.get("content-type", "").startswith("text/event-stream"); assert r.headers.get("x-vercel-ai-ui-message-stream") == "v1"; r.close()' \
       "http://$pod_agent_ip:8787/stream"
-  kubectl -n bex-system exec "$gateway_allowed_pod" -- python3 -c \
-      'import sys,urllib.error,urllib.request
+  raw_acp_probe='import sys, urllib.error, urllib.request
 try:
-    urllib.request.urlopen(sys.argv[1], timeout=10)
+    print("OPEN HTTP", urllib.request.urlopen(sys.argv[1], timeout=10).status)
 except urllib.error.HTTPError as error:
-    assert error.code == 404
-else:
-    raise AssertionError("raw ACP launch route is exposed")' \
-      "http://$pod_agent_ip:8787/acp" >/dev/null 2>&1 \
-    || fail "gateway workload identity cannot access a raw ACP launch route: the driver did not answer 404"
-  pass "gateway workload identity cannot access a raw ACP launch route"
+    print("CLOSED 404" if error.code == 404 else f"OPEN HTTP {error.code}")'
+  expect_denied "gateway workload identity to a raw ACP launch route" \
+    kubectl -n bex-system exec "$gateway_allowed_pod" -- python3 -c "$raw_acp_probe" "http://$pod_agent_ip:8787/acp"
+
+  expect_denied "peer sandbox to agent driver" \
+    exec_a /tmp/m35-netprobe tcp "$pod_agent_ip" 8787
+  probe_pod bex-system "$gateway_spoof_pod" "app.kubernetes.io/name=bex-ssh-gateway"
+  expect_denied "gateway label spoof on the default ServiceAccount to agent driver" \
+    kubectl -n bex-system exec "$gateway_spoof_pod" -- /tmp/m35-netprobe tcp "$pod_agent_ip" 8787
+  if [ -n "$ports_edge" ]; then
+    expect_denied "sandbox-ports edge identity to an agent session's driver" exec_ports "$pod_agent_ip" 8787
+  fi
 
   echo "==> prove the agent driver refuses a standalone real-key launch"
   # Hosted sessions get only the model-proxy placeholder. Without the proxy URL,
@@ -1064,8 +1089,14 @@ kubectl -n "$BEX_WORKSPACE_A" run "$hosting_pod" --image "$python_image" --resta
   && kubectl -n "$BEX_WORKSPACE_A" wait --for=condition=Ready "pod/$hosting_pod" --timeout=180s >/dev/null \
   || broken "the hosting pod $hosting_pod never reached Ready"
 hosting_ip="$(kubectl -n "$BEX_WORKSPACE_A" get pod "$hosting_pod" -o jsonpath='{.status.podIP}')"
+install_netprobe "$BEX_WORKSPACE_A" "$hosting_pod" "$hosting_pod"
+expect_answers "the same-workspace App" \
+  kubectl -n "$BEX_WORKSPACE_A" exec "$hosting_pod" -- /tmp/m35-netprobe tcp "$hosting_ip" 18081
+expect_answers "the Kubernetes API" exec_node "$api_server_ip" 443
+expect_answers "the node's kubelet" exec_node "$node_ip" 10250
+expect_answers "the node's egress meter" exec_node "$node_ip" 9091
+expect_answers "cloud metadata" exec_node 169.254.169.254 80
 expect_denied "sandbox to same-workspace hosting namespace" exec_a /tmp/m35-netprobe tcp "$hosting_ip" 18081
-expect_denied "sandbox to lifecycle API" exec_a /tmp/m35-netprobe tcp "$lifecycle_ip" 8077
 expect_denied "sandbox to Kubernetes API" exec_a /tmp/m35-netprobe tcp "$api_server_ip" 443
 expect_denied "sandbox to node/kubelet" exec_a /tmp/m35-netprobe tcp "$node_ip" 10250
 # The egress meter runs on the sandbox node (hostNetwork) and its :9091
@@ -1079,20 +1110,23 @@ expect_denied "sandbox to cloud metadata" exec_a /tmp/m35-netprobe tcp 169.254.1
 expect_allowed "allow-all resolves any public name" exec_a /tmp/m35-netprobe resolve www.github.com
 expect_allowed "allow-all reaches any public HTTPS host" exec_a /tmp/m35-netprobe tls example.com 443 example.com
 expect_allowed "allow-all reaches a public non-HTTPS port" exec_a /tmp/m35-netprobe tcp 1.1.1.1 53
+expect_allowed "allow-all reaches a public HTTPS host by IP" exec_a /tmp/m35-netprobe tls 1.1.1.1 443 one.one.one.one
+expect_answers "the public host no list below names" exec_a /tmp/m35-netprobe tls www.github.com 443 www.github.com
 expect_denied "private Kubernetes API target with approved SNI" exec_a /tmp/m35-netprobe tls "$api_server_ip" 443 api.github.com
 # Nothing listens at this address, and no name under .test exists: this cell and
 # the DNS-exfiltration ones below read the drop itself.
 expect_dropped "allow-all to a private-range address" "$namespace_a/$pod_a" '> 10\.255\.255\.254:443 .*(Policy denied|DENIED)' \
   exec_a /tmp/m35-netprobe tcp 10.255.255.254 443
 
-# B is deny-all: no DNS and no public destination at all.
-expect_denied "deny-all DNS resolution" exec_b /tmp/m35-netprobe resolve api.github.com
+# B is deny-all: no DNS and no public destination at all, where A just got both.
+expect_denied "deny-all DNS resolution" exec_b /tmp/m35-netprobe resolve www.github.com
 expect_denied "deny-all public HTTPS by IP" exec_b /tmp/m35-netprobe tls 1.1.1.1 443 one.one.one.one
 expect_denied "deny-all public non-HTTPS port" exec_b /tmp/m35-netprobe tcp 1.1.1.1 53
 
 # D is an allow-list of api.github.com: that name over HTTPS and nothing else.
 # www.github.com is publicly resolvable but is intentionally absent from the
-# exact allowlist, so failure demonstrates DNS policy rather than NXDOMAIN.
+# exact allowlist, so failure demonstrates DNS policy rather than NXDOMAIN,
+# which the probe would call an answer.
 expect_denied "unapproved DNS name resolution" exec_d /tmp/m35-netprobe resolve www.github.com
 expect_dropped "unique DNS-exfiltration query" "$namespace_a/$pod_d" "$run_id\\.attacker\\.test" \
   exec_d /tmp/m35-netprobe resolve "$run_id.attacker.test"
@@ -1105,11 +1139,13 @@ expect_allowed "approved FQDN through the libc resolver" exec_d getent hosts api
 expect_allowed "approved FQDN fetched by name over HTTPS" \
   exec_d sh -c 'wget -S -T 15 -O /dev/null https://api.github.com/ 2>&1 | grep -q "HTTP/"'
 expect_denied "unapproved public FQDN" exec_d /tmp/m35-netprobe tls example.com 443 example.com
-approved_ip="$(exec_d /tmp/m35-netprobe resolve api.github.com | tail -1)" || true
+approved_ip="$(exec_d /tmp/m35-netprobe resolve api.github.com | sed -n 's/^OPEN //p')" || true
 [ -n "$approved_ip" ] || broken "could not resolve api.github.com inside the allow-list sandbox"
-expect_denied "approved destination by literal IP/wrong SNI" exec_d /tmp/m35-netprobe tls "$approved_ip" 443 example.com
 expect_allowed "learned approved public IP with approved SNI" exec_d /tmp/m35-netprobe tls "$approved_ip" 443 api.github.com
-expect_denied "allow-list non-HTTPS port to the approved address" exec_d /tmp/m35-netprobe tcp "$approved_ip" 22
+expect_denied "approved destination by literal IP/wrong SNI" exec_d /tmp/m35-netprobe tls "$approved_ip" 443 example.com
+# Port 80, which GitHub serves: a port nobody serves there is closed to everyone.
+expect_answers "the approved address's port 80" exec_a /tmp/m35-netprobe tcp "$approved_ip" 80
+expect_denied "allow-list non-HTTPS port to the approved address" exec_d /tmp/m35-netprobe tcp "$approved_ip" 80
 expect_denied "allow-list private Kubernetes API target with approved SNI" exec_d /tmp/m35-netprobe tls "$api_server_ip" 443 api.github.com
 expect_denied "allow-list to cloud metadata" exec_d /tmp/m35-netprobe tcp 169.254.169.254 80
 kubectl -n "$namespace_a" get ciliumnetworkpolicy -l "bex.co/sandbox-id=$sandbox_d_id" -o json \
@@ -1216,34 +1252,25 @@ if ! kubectl -n "$namespace_a" wait --for=condition=Ready "pod/$session_pod" --t
     | jq -c '{phase: .status.phase, conditions: .status.conditions, containers: .status.containerStatuses}' >&2 || true
   broken "agent-session fixture Pod never reached Ready"
 fi
-session_node="$(kubectl -n "$namespace_a" get pod "$session_pod" -o jsonpath='{.spec.nodeName}')"
-session_arch="$(kubectl get node "$session_node" -o jsonpath='{.status.nodeInfo.architecture}')"
-session_probe_binary="$probe_binary"
-if [ "$session_arch" != "$sandbox_arch" ]; then
-  case "$session_arch" in
-    amd64 | arm64) ;;
-    *) broken "unsupported agent-session sandbox node architecture $session_arch" ;;
-  esac
-  session_probe_binary="$fixture_dir/m35-netprobe-$session_arch"
-  CGO_ENABLED=0 GOOS=linux GOARCH="$session_arch" go build -trimpath -o "$session_probe_binary" scripts/ops/m35-netprobe.go \
-    || broken "could not build the sandbox network probe for $session_arch"
-fi
-install_netprobe "$session_pod" probe "$session_probe_binary"
+install_netprobe "$namespace_a" "$session_pod" probe
 exec_session() { kubectl -n "$namespace_a" exec "$session_pod" -c probe -- "$@"; }
 
+# expect_eventually <allowed|denied> <name> <probe command>: as soon as the policy
+# that was just applied holds, 90 seconds at most.
 expect_eventually() {
-  local mode="$1" name="$2"
+  local mode="$1" name="$2" deadline=$((SECONDS + 90))
   shift 2
-  local deadline=$((SECONDS + 90))
+  if [ "$mode" = denied ]; then
+    expect_denied --within 90 "$name" "$@"
+    return
+  fi
   while ((SECONDS < deadline)); do
     if "$@" >/dev/null 2>&1; then
-      [ "$mode" = allowed ] && { pass "$name allowed"; return; }
-    else
-      [ "$mode" = denied ] && { pass "$name denied"; return; }
+      pass "$name allowed"
+      return
     fi
     sleep 3
   done
-  [ "$mode" = allowed ] || fail "$name did not become denied"
   note_broken "$name did not become allowed"
 }
 expect_eventually allowed "setup-phase package registry" exec_session /tmp/m35-netprobe tls registry.npmjs.org 443 registry.npmjs.org
@@ -1263,31 +1290,30 @@ expect_denied "agent-phase same-workspace cross-sandbox isolation" exec_session 
 expect_eventually denied "session-posture DNS-exfiltration query" exec_session /tmp/m35-netprobe resolve "${run_id}.attacker.test"
 pass "agent phase keeps the exact baseline, the package registries and the prepared tenant widening"
 
-probe_pod bex-system "$platform_pod" "app.kubernetes.io/name=bex-api"
-expect_denied "bex-api label spoof on the default ServiceAccount" \
-  kubectl -n bex-system exec "$platform_pod" -- python3 -c "$python_tcp_probe" "$lifecycle_ip" 8077
-expect_denied "bex-api label spoof to sandbox exec gateway" \
-  kubectl -n bex-system exec "$platform_pod" -- python3 -c "$python_tcp_probe" "$exec_gateway_ip" 8081
-
 probe_pod bex-system "$platform_allowed_pod" "app.kubernetes.io/name=bex-api" bex-api
 expect_allowed "bex-api namespace + ServiceAccount + workload identity" \
-  kubectl -n bex-system exec "$platform_allowed_pod" -- python3 -c "$python_tcp_probe" "$lifecycle_ip" 8077
+  kubectl -n bex-system exec "$platform_allowed_pod" -- /tmp/m35-netprobe tcp "$lifecycle_ip" 8077
 expect_allowed "bex-api identity to sandbox exec gateway" \
-  kubectl -n bex-system exec "$platform_allowed_pod" -- python3 -c "$python_tcp_probe" "$exec_gateway_ip" 8081
+  kubectl -n bex-system exec "$platform_allowed_pod" -- /tmp/m35-netprobe tcp "$exec_gateway_ip" 8081
+
+probe_pod bex-system "$platform_pod" "app.kubernetes.io/name=bex-api"
+expect_denied "bex-api label spoof on the default ServiceAccount" \
+  kubectl -n bex-system exec "$platform_pod" -- /tmp/m35-netprobe tcp "$lifecycle_ip" 8077
+expect_denied "bex-api label spoof to sandbox exec gateway" \
+  kubectl -n bex-system exec "$platform_pod" -- /tmp/m35-netprobe tcp "$exec_gateway_ip" 8081
+expect_denied "sandbox to lifecycle API" exec_a /tmp/m35-netprobe tcp "$lifecycle_ip" 8077
 
 # Public sandbox ports (w22/m937, ADR104 § Ports and public URLs): the
 # sandbox-ports edge alone reaches a /v1/sandboxes Pod's own ports, never execd,
 # and bex-api's :8095 resolve verb admits the edge alone. The leg runs wherever
 # the edge is deployed, and then every policy that confines it must hold.
-if kubectl -n bex-system get deployment bex-sandbox-ports >/dev/null 2>&1; then
+if [ -n "$ports_edge" ]; then
   echo "==> sandbox-ports edge reaches sandbox user ports only, and alone"
   probe_pod bex-system "$ports_spoof_pod" "app.kubernetes.io/name=bex-sandbox-ports"
-  probe_pod bex-system "$ports_allowed_pod" "app.kubernetes.io/name=bex-sandbox-ports" bex-sandbox-ports
   # The internet enters the cluster only through Traefik, so Traefik's
   # namespace and ServiceAccount stand in for a visitor who skips the edge.
   # The fixture label keeps the pod out of Traefik's Service and its budget.
   probe_pod traefik "$ports_traefik_pod" "app.bex.co/m35-fixture=$run_id" traefik
-  exec_ports() { kubectl -n bex-system exec "$ports_allowed_pod" -- python3 -c "$python_tcp_probe" "$@"; }
   expect_allowed "sandbox-ports edge identity to a sandbox's user port" exec_ports "$pod_b_ip" 18080
   if execd_free "$namespace_a" "$pod_a"; then
     expect_allowed "sandbox-ports edge identity to the user's server on 44772 of a Pod that runs no execd" \
@@ -1316,52 +1342,48 @@ if kubectl -n bex-system get deployment bex-sandbox-ports >/dev/null 2>&1; then
   expect_allowed "sandbox-ports edge identity to a user port of a Pod that may run execd" exec_ports "$execd_old_ip" 18081
   expect_denied "sandbox-ports edge identity to 44772 of a Pod that may run execd" exec_ports "$execd_old_ip" 44772
   expect_allowed "sandbox-ports edge identity to bex-api's resolve verb" exec_ports "$bex_cp_ip" 8095
+  expect_answers "bex-api's control-plane port" service_serves bex-system bex-api 8091
   expect_denied "sandbox-ports edge identity to bex-api's control-plane port" exec_ports "$bex_cp_ip" 8091
   expect_denied "sandbox-ports edge identity to the lifecycle server" exec_ports "$lifecycle_ip" 8077
   expect_denied "sandbox-ports edge identity to the sandbox exec gateway" exec_ports "$exec_gateway_ip" 8081
-  if [ "$verify_agent_driver" = 1 ]; then
-    expect_denied "sandbox-ports edge identity to an agent session's driver" exec_ports "$pod_agent_ip" 8787
-  fi
   expect_denied "sandbox-ports label spoof on the default ServiceAccount to a sandbox's user port" \
-    kubectl -n bex-system exec "$ports_spoof_pod" -- python3 -c "$python_tcp_probe" "$pod_b_ip" 18080
+    kubectl -n bex-system exec "$ports_spoof_pod" -- /tmp/m35-netprobe tcp "$pod_b_ip" 18080
   expect_denied "sandbox-ports label spoof on the default ServiceAccount to bex-api's resolve verb" \
-    kubectl -n bex-system exec "$ports_spoof_pod" -- python3 -c "$python_tcp_probe" "$bex_cp_ip" 8095
+    kubectl -n bex-system exec "$ports_spoof_pod" -- /tmp/m35-netprobe tcp "$bex_cp_ip" 8095
   expect_denied "bex-api identity to its own resolve verb" \
-    kubectl -n bex-system exec "$platform_allowed_pod" -- python3 -c "$python_tcp_probe" "$bex_cp_ip" 8095
+    kubectl -n bex-system exec "$platform_allowed_pod" -- /tmp/m35-netprobe tcp "$bex_cp_ip" 8095
   expect_denied "a sandbox to bex-api's resolve verb" exec_a /tmp/m35-netprobe tcp "$bex_cp_ip" 8095
   expect_denied "a same-workspace App to a sandbox's user port" \
-    kubectl -n "$BEX_WORKSPACE_A" exec "$hosting_pod" -- python3 -c "$python_tcp_probe" "$pod_b_ip" 18080
+    kubectl -n "$BEX_WORKSPACE_A" exec "$hosting_pod" -- /tmp/m35-netprobe tcp "$pod_b_ip" 18080
   expect_denied "Traefik's namespace and ServiceAccount to a sandbox's user port" \
-    kubectl -n traefik exec "$ports_traefik_pod" -- python3 -c "$python_tcp_probe" "$pod_b_ip" 18080
+    kubectl -n traefik exec "$ports_traefik_pod" -- /tmp/m35-netprobe tcp "$pod_b_ip" 18080
 else
   echo "SKIP: sandbox-ports edge not deployed here (no bex-system/bex-sandbox-ports Deployment)"
 fi
 
 probe_pod opensandbox-system "$execd_spoof_pod" "app.kubernetes.io/name=opensandbox-server"
 expect_denied "lifecycle-server label spoof on the default ServiceAccount" \
-  kubectl -n opensandbox-system exec "$execd_spoof_pod" -- python3 -c "$python_tcp_probe" "$pod_a_ip" 44772
+  kubectl -n opensandbox-system exec "$execd_spoof_pod" -- /tmp/m35-netprobe tcp "$pod_a_ip" 44772
 
 probe_pod opensandbox-system "$execd_allowed_pod" "app.kubernetes.io/name=opensandbox-server" opensandbox-server
 # Nothing calls execd (w22/m957): not even the lifecycle server's identity
 # reaches a sandbox Pod's 44772, where execd or the user's server listens.
 expect_denied "lifecycle-server namespace + ServiceAccount + workload identity to a sandbox's 44772" \
-  kubectl -n opensandbox-system exec "$execd_allowed_pod" -- python3 -c "$python_tcp_probe" "$pod_a_ip" 44772
+  kubectl -n opensandbox-system exec "$execd_allowed_pod" -- /tmp/m35-netprobe tcp "$pod_a_ip" 44772
 expect_allowed "lifecycle-server fixed tenant-resolver DNS" \
   kubectl -n opensandbox-system exec "$execd_allowed_pod" -- python3 -c \
     'import socket; socket.getaddrinfo("bex-api.bex-system.svc",8091)'
 expect_allowed "lifecycle-server tenant-resolver connection" \
-  kubectl -n opensandbox-system exec "$execd_allowed_pod" -- python3 -c "$python_tcp_probe" "$bex_cp_ip" 8091
+  kubectl -n opensandbox-system exec "$execd_allowed_pod" -- /tmp/m35-netprobe tcp "$bex_cp_ip" 8091
 expect_dropped "lifecycle-server DNS exfiltration" "opensandbox-system/$execd_allowed_pod" "$run_id\\.server-attacker\\.test" \
-  kubectl -n opensandbox-system exec "$execd_allowed_pod" -- python3 -c \
-    'import socket,sys; socket.getaddrinfo(sys.argv[1],53)' "${run_id}.server-attacker.test"
+  kubectl -n opensandbox-system exec "$execd_allowed_pod" -- /tmp/m35-netprobe resolve "${run_id}.server-attacker.test"
 
 probe_pod opensandbox-system "$controller_probe_pod" "app.kubernetes.io/name=opensandbox" opensandbox-controller-manager
 expect_allowed "controller identity to Kubernetes API" \
-  kubectl -n opensandbox-system exec "$controller_probe_pod" -- python3 -c "$python_tcp_probe" "$api_server_ip" 443
+  kubectl -n opensandbox-system exec "$controller_probe_pod" -- /tmp/m35-netprobe tcp "$api_server_ip" 443
 # The controller may ask no resolver at all, so its record names the port alone.
 expect_dropped "controller DNS exfiltration" "opensandbox-system/$controller_probe_pod" '> [^ ]+:53 .*(Policy denied|DENIED)' \
-  kubectl -n opensandbox-system exec "$controller_probe_pod" -- python3 -c \
-    'import socket,sys; socket.getaddrinfo(sys.argv[1],53)' "${run_id}.controller-attacker.test"
+  kubectl -n opensandbox-system exec "$controller_probe_pod" -- /tmp/m35-netprobe resolve "${run_id}.controller-attacker.test"
 
 echo "==> verify lifecycle-server ServiceAccount least privilege"
 expect_can yes "server SA cannot create BatchSandboxes in an authorized sandbox namespace" \
@@ -1913,4 +1935,4 @@ grep -q '"data":"resumed"' "$fixture_dir/sandbox-e.sse" && grep -q '"exit_code":
   || broken "exec in resuming sandbox E did not complete: $(head -c 600 "$fixture_dir/sandbox-e.sse")"
 pass "a mint against a suspended sandbox answers in ${mint_seconds#* }s and its exec completes after the resume"
 
-verify_finish "sandbox isolation, ownership, ingress, egress, and RBAC matrix"
+verify_finish "sandbox isolation, ownership, ingress, egress, and RBAC matrix; $verify_denied network boundaries were probed, and each probe said that it was refused"

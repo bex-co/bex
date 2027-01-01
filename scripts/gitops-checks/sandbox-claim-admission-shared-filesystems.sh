@@ -290,7 +290,7 @@ for required_agent_probe in \
   'gateway label spoof on the default ServiceAccount to agent driver' \
   'gateway workload identity to agent driver health endpoint' \
   'gateway workload identity to agent driver UI-message SSE endpoint' \
-  'gateway workload identity cannot access a raw ACP launch route' \
+  'gateway workload identity to a raw ACP launch route' \
   'agent driver refuses a standalone real-key launch' \
   'agent driver exposes no raw ACP launcher'; do
   grep -qF "$required_agent_probe" scripts/ops/verify-sandbox-isolation.sh \

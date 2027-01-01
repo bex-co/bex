@@ -7,7 +7,8 @@
 #   2  broken      a step that is no boundary failed: something allowed does not
 #                  work, or the run could not go on. No boundary it tried failed.
 #   3  not tested  what a boundary is tried against, or what shows that it held,
-#                  was still not there after three minutes
+#                  was still not there after three minutes, or its probe could
+#                  still not tell
 #
 # So a new check is a boundary until it says otherwise, with broken, untested or
 # no_boundary. jq, curl and bash have exits 2 and 3 of their own, and under
@@ -140,6 +141,98 @@ expect_status() {
   done
   [ -n "$answered" ] || untested "$method $path was never answered, want the refusal $want"
   fail "$method $path returned $answered, want $want"
+}
+
+# probe_verdict <probe command>: what a probe of a boundary says it saw, on one
+# line: OPEN when it got through, CLOSED when it was refused or had no answer in
+# time, and otherwise why it could not tell. Only the probe's own word counts. An
+# exit status is none: an exec stream that drops, a probe that is missing and one
+# that crashes each end with one too.
+probe_verdict() {
+  local said code=0
+  # A step of the probe that breaks is no outcome of the run: the probe is asked again.
+  said="$(verify_outcome_file="" && "$@" 2>&1)" || code=$?
+  grep -m1 -E '^(OPEN|CLOSED)( |$)' <<<"$said" \
+    || echo "the probe gave no verdict (exit $code): $(tail -n 1 <<<"$said" | head -c 200)"
+}
+
+# The boundaries whose probe said that it was refused.
+verify_denied=0
+
+# expect_denied [--within <seconds>] <boundary> <probe command>: the probe says it
+# was refused. Getting through is a breach, at once or, for a policy that was just
+# applied, when it still does after that time. A probe that could not tell is run
+# again, and then the boundary is not tested.
+expect_denied() {
+  local settled=0 name said opened="" verify_wait_left verify_wait_until
+  if [ "$1" = --within ]; then
+    settled="$2"
+    shift 2
+  fi
+  settled=$((SECONDS + settled)) name="$1"
+  shift
+  verify_wait_start
+  while :; do
+    said="$(probe_verdict "$@")"
+    case "$said" in
+      CLOSED*)
+        verify_denied=$((verify_denied + 1))
+        pass "$name denied: ${said#CLOSED }"
+        return
+        ;;
+      OPEN*)
+        opened="${said#OPEN }"
+        [ "$SECONDS" -lt "$settled" ] || break
+        sleep 3
+        ;;
+      *) verify_wait || break ;;
+    esac
+  done
+  [ -z "$opened" ] || fail "$name unexpectedly succeeded: $opened"
+  untested "$name: $said"
+}
+
+# expect_answers <target> <probe command>: the target answers somebody who may
+# reach it, so that a refusal after this is the policy's and not a dead target's.
+expect_answers() {
+  local name="$1" said verify_wait_left verify_wait_until
+  shift
+  verify_wait_start
+  while :; do
+    said="$(probe_verdict "$@")"
+    case "$said" in OPEN*) return 0 ;; esac
+    verify_wait || untested "the boundaries around $name, which does not answer one who may reach it: $said"
+  done
+}
+
+# object_names <kubectl get arguments>: the names of what is there, or nothing. A
+# read that fails is no absence: it is tried again, and then not tested.
+object_names() {
+  local found verify_wait_left verify_wait_until
+  verify_wait_start
+  until found="$(kubectl "$@" --ignore-not-found -o name 2>/dev/null)"; do
+    verify_wait || untested "the API server did not answer: kubectl $*"
+  done
+  echo "$found"
+}
+
+# service_target <namespace> <service> <port>: the Service's ClusterIP, when a
+# ready endpoint serves that port; nothing otherwise.
+service_target() {
+  {
+    kubectl -n "$1" get service "$2" -o json &&
+      kubectl -n "$1" get endpointslices -l "kubernetes.io/service-name=$2" -o json
+  } 2>/dev/null | jq -rs --argjson port "$3" '
+    first(.[0] as $service | .[1].items[] as $slice
+      | $service.spec.ports[] | select(.port == $port) | (.name // "") as $name
+      | select(any($slice.ports[]?; (.name // "") == $name)
+          and any($slice.endpoints[]?; .conditions.ready != false))
+      | $service.spec.clusterIP)' 2>/dev/null || true
+}
+# service_serves <namespace> <service> <port>: the same as a probe's word, for
+# expect_answers, where nobody who may reach the Service is at hand.
+service_serves() {
+  if [ -n "$(service_target "$@")" ]; then echo OPEN; else echo "no ready endpoint serves $2:$3 in $1"; fi
 }
 
 # expect_can <yes|no> <what the other answer means> <kubectl auth can-i arguments>:

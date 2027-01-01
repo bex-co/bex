@@ -151,18 +151,20 @@ SRC_NS=""
 # reach <src-pod> <host> <port> — a TCP connect from the pod, in its own words:
 # OPEN, CLOSED (refused, or no answer within TIMEOUT), or why it could not try.
 # An exec stream that drops says nothing, so the pod is asked up to three times.
+# busybox nc ends every failure with 1: a refused connection without a word, or its
+# own "punt!" when its time is up, and under -v any other reason in words.
 reach() {
   local answer=""
   for _ in 1 2 3; do
     # shellcheck disable=SC2016 # expanded by the pod's shell
     answer="$(kubectl exec -n "$SRC_NS" "$1" -- sh -c '
-      said="$(timeout "$3" nc -z -w "$3" "$1" "$2" 2>&1)"
+      said="$(timeout "$3" nc -v -z -w "$3" "$1" "$2" 2>&1)"
       code=$?
       case "$code:$said" in
         0:*) echo OPEN ;;
         *"bad address"*) echo "the pod could not resolve $1" ;;
-        1:* | 124:* | 143:*) echo CLOSED ;;
-        *) echo "the probe itself failed with exit $code" ;;
+        1: | 1:*refused* | 1:*"timed out"* | 1:punt* | 124:* | 143:*) echo CLOSED ;;
+        *) echo "the probe itself failed with exit $code" $said ;;
       esac' sh "$2" "$3" "$TIMEOUT" 2>/dev/null)" || true
     [ -z "$answer" ] || break
     sleep 2
@@ -181,20 +183,6 @@ probe_deny() {
     OPEN) fail_cell "$1 (CONNECTED — expected BLOCKED)" ;;
     *) later "$1" "$answer" probe_deny "$@" ;;
   esac
-}
-
-# service_target <namespace> <service> <port> — the Service's ClusterIP, when a
-# ready endpoint serves that port; nothing otherwise.
-service_target() {
-  {
-    kubectl -n "$1" get service "$2" -o json &&
-      kubectl -n "$1" get endpointslices -l "kubernetes.io/service-name=$2" -o json
-  } 2>/dev/null | jq -rs --argjson port "$3" '
-    first(.[0] as $service | .[1].items[] as $slice
-      | $service.spec.ports[] | select(.port == $port) | (.name // "") as $name
-      | select(any($slice.ports[]?; (.name // "") == $name)
-          and any($slice.endpoints[]?; .conditions.ready != false))
-      | $service.spec.clusterIP)' 2>/dev/null || true
 }
 
 # probe_deny_service <probe-name> <src-pod> <namespace> <service> <port>

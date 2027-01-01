@@ -82,13 +82,15 @@ cleanup() {
 
 # rest_status <path> -> echoes the HTTP status of GET $API/<path>
 rest_status() {
-  acurl -o /dev/null -w '%{http_code}' "$API/$1" 2>/dev/null || echo "000"
+  acurl -o /dev/null -w '%{http_code}' "$API/$1" 2>/dev/null || true # 000 without an answer
 }
 
-# list_has_id -> "present" | "absent" | "error"
+# An answer that is no list, such as an error, is not the service's absence.
+# list_state -> "present" | "absent" | "error"
 list_state() {
   local body="$TMP_DIR/list.json"
-  if ! acurl -o "$body" "$API/services?limit=100" 2>/dev/null; then echo "error"; return; fi
+  if [ "$(acurl -o "$body" -w '%{http_code}' "$API/services?limit=100" 2>/dev/null)" != 200 ] \
+    || ! jq -e 'type == "array"' "$body" >/dev/null 2>&1; then echo "error"; return; fi
   # Render's list envelope is [{service,cursor}] (or a bare [service]); match either.
   if jq -e --arg id "$SERVICE_ID" '[.[] | (.service // .)] | any(.id == $id)' "$body" >/dev/null 2>&1; then
     echo "present"
@@ -103,18 +105,25 @@ graphql_state() {
   acurl -o "$body" -H 'Content-Type: application/json' -X POST "$GRAPHQL" \
     --data "$(jq -nc --arg id "$SERVICE_ID" '{query:"query($id:String!){server(id:$id){id phase url}}",variables:{id:$id}}')" \
     >/dev/null 2>&1 || { echo "error"; return; }
-  # server:null (+ a not-found error) is the absent shape; a populated node is present.
-  if jq -e '.data.server != null' "$body" >/dev/null 2>&1; then echo "present"; else echo "absent"; fi
+  # server:null (+ a not-found error) is the absent shape; a populated node is
+  # present, and an answer without the field is neither.
+  jq -r '.data | if type != "object" or (has("server") | not) then "error" elif .server == null then "absent" else "present" end' \
+    "$body" 2>/dev/null || echo "error"
 }
 
-# public_state -> "serving" | "gone" | "skip"
+# public_state -> "serving" | "gone" | "error" | "skip"
 public_state() {
   [ -n "$PUBLIC_URL" ] || { echo "skip"; return; }
   local status
-  status="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 "$PUBLIC_URL" 2>/dev/null || echo "000")"
+  status="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 "$PUBLIC_URL" 2>/dev/null || true)"
   # A live static site serves 200; once the route/cert are withdrawn the host
-  # stops answering for this site (404 default / connection failure).
-  [ "$status" = "200" ] && echo "serving" || echo "gone"
+  # stops answering for this site (404 default / connection failure). Where it had
+  # to serve first, the edge has a default, so no connection is no answer.
+  case "$REQUIRE_SERVING:$status" in
+    *:200) echo "serving" ;;
+    1:000) echo "error" ;;
+    *) echo "gone" ;;
+  esac
 }
 
 # ---- lifecycle ---------------------------------------------------------------

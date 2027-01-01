@@ -130,16 +130,19 @@ verify_agent_retention_released() {
   while ((SECONDS < deadline)); do
     left=""
     if [ "$(curl --config "$fixture_dir/agent-retention-zot.curl" --silent --max-time 30 --output "$catalog" \
-      --write-out '%{http_code}' "$zot_url/v2/_catalog?n=10000")" = 200 ]; then
+      --write-out '%{http_code}' "$zot_url/v2/_catalog?n=10000")" = 200 ] \
+      && jq -e '.repositories | type == "array"' "$catalog" >/dev/null 2>&1; then
       # This run's repositories: the workspace's retained images, and the
       # pause snapshot of the sandbox whose turn was stopped.
       while IFS= read -r repo; do
         [ -n "$repo" ] || continue
-        tags='[]'
-        if [ "$(curl --config "$fixture_dir/agent-retention-zot.curl" --silent --max-time 30 --output "$tags_out" \
-          --write-out '%{http_code}' "$zot_url/v2/$repo/tags/list")" = 200 ]; then
-          tags="$(jq -c '.tags // []' "$tags_out")"
-        fi
+        # A 404 is a repository without an image; any other failure shows none gone.
+        case "$(curl --config "$fixture_dir/agent-retention-zot.curl" --silent --max-time 30 --output "$tags_out" \
+          --write-out '%{http_code}' "$zot_url/v2/$repo/tags/list")" in
+          200) tags="$(jq -c '.tags // []' "$tags_out")" || tags="(its tags are unreadable)" ;;
+          404) tags='[]' ;;
+          *) tags="(its tags could not be read)" ;;
+        esac
         [ "$tags" = '[]' ] || left+="$repo $tags"$'\n'
       done < <(jq -r --arg p "snapshots/$namespace/" --arg s "$agent_retention_sandbox" '
         .repositories[]? | select(startswith($p)) |
