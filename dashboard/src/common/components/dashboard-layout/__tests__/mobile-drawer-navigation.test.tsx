@@ -4,13 +4,16 @@ import {
   Link,
   Outlet,
   RouterProvider,
+  createBrowserHistory,
   createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { Sidebar, SidebarProvider } from "@/common/components/ui/sidebar";
+import { press } from "@/test/press";
 import { DashboardHeader } from "../dashboard-header";
 
 // w4/283: the shell (one SidebarProvider + header) persists across routes, so
@@ -32,10 +35,14 @@ vi.mock("@/common/components/authenticated", () => ({
 }));
 vi.mock("@/common/components/user-nav.tsx", () => ({ UserNav: () => null }));
 
-function renderShell(initial = "/billing") {
+function renderShell(
+  initial = "/billing",
+  history = createMemoryHistory({ initialEntries: [initial] }),
+) {
   const root = createRootRoute({
     component: () => (
       <SidebarProvider>
+        <FocusKeeper />
         <Sidebar>
           <Link to="/billing">Billing</Link>
           <Link to="/settings">Settings</Link>
@@ -66,7 +73,7 @@ function renderShell(initial = "/billing") {
       page("/billing", "Billing page"),
       page("/settings", "Settings page"),
     ]),
-    history: createMemoryHistory({ initialEntries: [initial] }),
+    history,
     context: { client: {} as never, session: null },
   });
   render(<RouterProvider router={router} />);
@@ -179,5 +186,50 @@ describe("mobile drawer after navigation (w4/283)", () => {
     await screen.findByRole("heading", { name: "Settings page" });
     expect(drawer()).not.toBeInTheDocument();
     expect(rail()?.getAttribute("data-state")).toBe(before);
+  });
+});
+
+// w3-routine/373: the header's toggle left the page while the drawer was open,
+// so nothing could have the focus back.
+describe("the keyboard after the mobile drawer", () => {
+  const toggle = () => screen.getByRole("button", { name: /toggle sidebar/i });
+  /** FocusKeeper waits a moment before it moves the focus. */
+  const settle = () =>
+    act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  async function openByKeyboard() {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/settings");
+    renderShell("/settings", createBrowserHistory());
+    await screen.findByRole("heading", { name: "Settings page" });
+    await press(user, toggle());
+    expect(drawer()).toBeInTheDocument();
+    return user;
+  }
+
+  it("is on the toggle again on Escape", async () => {
+    const user = await openByKeyboard();
+    await user.keyboard("{Escape}");
+    await drawerGone();
+    await waitFor(() => expect(toggle()).toHaveFocus());
+  });
+
+  it("is on the toggle again after a link within the page", async () => {
+    const user = await openByKeyboard();
+    await press(user, screen.getByRole("link", { name: "Members" }));
+    await drawerGone();
+    await settle();
+    expect(window.location.search).toBe("?flow=members");
+    expect(toggle()).toHaveFocus();
+  });
+
+  it("starts at the top of another page that a link opened", async () => {
+    const user = await openByKeyboard();
+    await press(user, screen.getByRole("link", { name: "Billing" }));
+    expect(
+      await screen.findByRole("heading", { name: "Billing page" }),
+    ).toBeInTheDocument();
+    await drawerGone();
+    await settle();
+    expect(document.body).toHaveFocus();
   });
 });

@@ -263,6 +263,8 @@ function Sidebar({
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
   const { t } = useTranslations();
+  // The page the phone's drawer was opened on.
+  const openedOn = React.useRef("");
 
   // Track hydration for this component to prevent conditional rendering mismatch
   const isHydrated = useIsHydrated();
@@ -298,6 +300,16 @@ function Sidebar({
             } as React.CSSProperties
           }
           side={side}
+          onOpenAutoFocus={() => {
+            openedOn.current = window.location.pathname;
+          }}
+          // A link in it opened another page. That starts at its own top, or
+          // in a field of its own (FocusKeeper leaves it alone too).
+          onCloseAutoFocus={(event) => {
+            if (window.location.pathname !== openedOn.current) {
+              event.preventDefault();
+            }
+          }}
         >
           <SheetHeader className="sr-only">
             <SheetTitle>{t("common.sidebarTitle")}</SheetTitle>

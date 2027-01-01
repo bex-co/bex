@@ -5,7 +5,9 @@ import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
 
 import { cn } from "@/common/lib/utils/utils.ts";
+import { focusOpener } from "@/common/lib/dialog-openers";
 import { keepOpenForToast } from "@/common/lib/keep-open-for-toast";
+import { useTranslations } from "@/common/hooks/use-translations";
 import { useThemeScopeClass } from "@/common/providers/theme-provider/theme-scope";
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
@@ -13,9 +15,21 @@ function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
 }
 
 function SheetTrigger({
+  onClick,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Trigger>) {
-  return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />;
+  return (
+    <SheetPrimitive.Trigger
+      data-slot="sheet-trigger"
+      onClick={(event) => {
+        // Safari focuses no button on a click. The sheet gives the focus back
+        // to what had it as it opened.
+        event.currentTarget.focus();
+        onClick?.(event);
+      }}
+      {...props}
+    />
+  );
 }
 
 function SheetClose({
@@ -50,6 +64,7 @@ function SheetContent({
   className,
   children,
   side = "right",
+  onCloseAutoFocus,
   onInteractOutside,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
@@ -57,6 +72,7 @@ function SheetContent({
 }) {
   // Inside a subtree with its own theme, the portalled content keeps it.
   const scope = useThemeScopeClass();
+  const { t } = useTranslations();
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -75,6 +91,10 @@ function SheetContent({
             "data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom inset-x-0 bottom-0 h-auto border-t",
           className,
         )}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          focusOpener(event);
+        }}
         onInteractOutside={(event) => {
           onInteractOutside?.(event);
           keepOpenForToast(event);
@@ -84,7 +104,7 @@ function SheetContent({
         {children}
         <SheetPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary cursor-pointer absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
           <XIcon className="size-4" />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{t("common.close")}</span>
         </SheetPrimitive.Close>
       </SheetPrimitive.Content>
     </SheetPortal>

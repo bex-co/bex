@@ -5,7 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
 
 import { cn } from "@/common/lib/utils/utils.ts";
-import { openerOf } from "@/common/lib/dialog-openers";
+import { focusOpener } from "@/common/lib/dialog-openers";
 import { keepOpenForToast } from "@/common/lib/keep-open-for-toast";
 import { useTranslations } from "@/common/hooks/use-translations";
 
@@ -66,14 +66,6 @@ function DialogContent({
   closeButtonLabel?: string;
 }) {
   const { t } = useTranslations();
-  const handleCloseAutoFocus = (event: Event) => {
-    onCloseAutoFocus?.(event);
-    if (event.defaultPrevented) return;
-    const opener = openerOf(event.target);
-    if (!opener) return;
-    event.preventDefault();
-    opener.focus();
-  };
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
@@ -84,7 +76,10 @@ function DialogContent({
           className,
         )}
         onOpenAutoFocus={onOpenAutoFocus}
-        onCloseAutoFocus={handleCloseAutoFocus}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          focusOpener(event);
+        }}
         onInteractOutside={(event) => {
           onInteractOutside?.(event);
           keepOpenForToast(event);

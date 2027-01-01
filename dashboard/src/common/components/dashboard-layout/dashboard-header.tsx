@@ -40,7 +40,7 @@ const TOUCH_TARGETS =
  * same navigation instead of rendering an empty header.
  */
 export function DashboardHeader() {
-  const { isMobile, openMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
   // The shell persists across routes, so nothing unmounts the mobile drawer
   // when one of its links navigates: close it once a different destination
   // commits (w4/283). Mounting, a modified click that opens another tab and a
@@ -52,18 +52,17 @@ export function DashboardHeader() {
     shownHref.current = href;
     setOpenMobile(false);
   }, [href, setOpenMobile]);
-  // Desktop always shows the icon rail (with its own toggle in the sidebar
-  // header, w2/m63), so the content-header trigger is only needed on mobile,
-  // where the sidebar is an off-canvas Sheet — show it when that Sheet is
-  // closed so there is a way to open it.
-  const showTrigger = isMobile && !openMobile;
 
   return (
     <header className="sticky top-0 z-50 shrink-0 border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60">
       {/* It wraps below `lg` for a trail that takes a row of its own there
           (`Trail` in dashboard-breadcrumbs.tsx). */}
       <div className="flex min-w-0 items-center max-lg:flex-wrap">
-        {showTrigger ? (
+        {/* Desktop always shows the icon rail (with its own toggle in the
+            sidebar header, w2/m63), so this trigger is only needed on mobile,
+            where the sidebar is an off-canvas Sheet. It stays while that Sheet
+            covers it: closing the Sheet gives it the focus back. */}
+        {isMobile ? (
           <div className={cn("shrink-0 pl-2 sm:pl-3", TOUCH_TARGETS)}>
             <SidebarTrigger />
           </div>

@@ -63,3 +63,13 @@ export function openerOf(dialog: EventTarget | null): HTMLElement | undefined {
     ? openersOf(dialog).find((opener) => opener.isConnected)
     : undefined;
 }
+
+/** What a dialog and a sheet do on Radix's close-autofocus event: the focus goes
+ *  back to what opened them, unless their caller has prevented the event. */
+export function focusOpener(event: Event) {
+  if (event.defaultPrevented) return;
+  const opener = openerOf(event.target);
+  if (!opener) return;
+  event.preventDefault();
+  opener.focus();
+}
