@@ -132,7 +132,7 @@ const ptUsage: Record<string, string> = {
   "usage.paymentRequiredTitle":
     "Adicione uma forma de pagamento para continuar",
   "usage.paymentRequiredDescription":
-    "Este plano pago precisa de uma forma de pagamento. Conclua o Stripe Checkout na nova aba; esta ação será retomada automaticamente quando estiver pronta.",
+    "Esta ação precisa de uma forma de pagamento. Conclua o Stripe Checkout na nova aba; a ação será retomada automaticamente quando estiver tudo pronto.",
   "usage.paymentRequiredRetrying":
     "Forma de pagamento encontrada. Tentando sua ação novamente…",
   "usage.paymentRequiredCancel": "Cancelar",

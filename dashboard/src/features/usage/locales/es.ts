@@ -129,7 +129,7 @@ const esUsage: Record<string, string> = {
     "No se pudo abrir el portal de facturación de Stripe. Inténtalo de nuevo.",
   "usage.paymentRequiredTitle": "Añade un método de pago para continuar",
   "usage.paymentRequiredDescription":
-    "Este plan de pago necesita un método de pago. Completa Stripe Checkout en la nueva pestaña; esta acción se reanudará automáticamente cuando esté listo.",
+    "Esta acción necesita un método de pago. Completa Stripe Checkout en la nueva pestaña; la acción se reanudará automáticamente cuando esté listo.",
   "usage.paymentRequiredRetrying":
     "Método de pago encontrado. Reintentando tu acción…",
   "usage.paymentRequiredCancel": "Cancelar",

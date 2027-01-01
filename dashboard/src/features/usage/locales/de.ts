@@ -133,7 +133,7 @@ const deUsage: Record<string, string> = {
   "usage.paymentRequiredTitle":
     "Füge eine Zahlungsmethode hinzu, um fortzufahren",
   "usage.paymentRequiredDescription":
-    "Dieser kostenpflichtige Tarif benötigt eine Zahlungsmethode. Schließe Stripe Checkout im neuen Tab ab; diese Aktion wird automatisch fortgesetzt, sobald alles bereit ist.",
+    "Diese Aktion benötigt eine Zahlungsmethode. Schließe Stripe Checkout im neuen Tab ab; die Aktion wird automatisch fortgesetzt, sobald alles bereit ist.",
   "usage.paymentRequiredRetrying":
     "Zahlungsmethode gefunden. Deine Aktion wird erneut versucht…",
   "usage.paymentRequiredCancel": "Abbrechen",

@@ -96,7 +96,8 @@ function paymentRequiredError() {
     data: null,
     errors: [
       {
-        message: "Payment information is required for paid plans.",
+        message:
+          "You must enter payment information to perform this request. Add a payment method on the Billing page of the bex dashboard, then retry.",
         extensions: {
           code: "PAYMENT_REQUIRED",
           errorCode: "payment_info_required",

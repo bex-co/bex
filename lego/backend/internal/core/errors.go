@@ -453,17 +453,21 @@ func JoinHintWorkspaceID(err error) string {
 // returns. MCP has no structured error envelope like REST's JSON body or
 // GraphQL's extensions, so the code has to travel in the text or an agent
 // cannot tell a plan limit from a validation failure. A plain error passes
-// through untouched.
+// through untouched. A payment refusal that offers Checkout also names its
+// tool, which an MCP client alone can call.
 //
 // Applied once, by the shared tool seam (internal/mcputil.AddTool). It is
 // idempotent so a handler that also wraps its own error cannot produce
-// "CODE: CODE: msg".
+// "CODE: CODE: msg" or name the tool twice.
 func MCPError(err error) error {
 	if err == nil {
 		return nil
 	}
 	var coded *CodedError
 	if errors.As(err, &coded) {
+		if offersCheckout(err) && !strings.Contains(err.Error(), checkoutHint) {
+			err = fmt.Errorf("%w %s", err, checkoutHint)
+		}
 		if strings.HasPrefix(err.Error(), coded.Code+": ") {
 			return err
 		}
@@ -774,7 +778,21 @@ func NewAgentSessionDependencyUnavailableError() *CodedError {
 	)
 }
 
-const PaymentRequiredMessage = "Payment information is required for paid plans. Call create_billing_checkout_session to add a payment method, then retry."
+// paymentInformationRequired opens every refusal for a missing payment method.
+// It is the description of the 402PaymentRequired response in Render's public
+// OpenAPI. The body Render sends has not been captured.
+const paymentInformationRequired = "You must enter payment information to perform this request."
+
+// PaymentRequiredMessage is the paid-intent refusal on every surface. It names
+// no tool, because only an MCP client has one (MCPError adds it there).
+const PaymentRequiredMessage = paymentInformationRequired + " Add a payment method on the Billing page of the bex dashboard, then retry."
+
+// checkoutTool is the MCP tool that opens Checkout, and checkoutHint is how
+// MCPError offers it.
+const (
+	checkoutTool = "create_billing_checkout_session"
+	checkoutHint = "You can also call " + checkoutTool + " for a link to add one."
+)
 
 // PaymentRequiredCode is the machine-readable code the paid-intent gate returns
 // on every surface.
@@ -799,28 +817,24 @@ func NewBillingEnforcedError() *CodedError {
 
 // NewPaymentRequiredError is the one cross-surface refusal for paid intent.
 // graphql-go projects Code into extensions.code, REST maps the wrapped
-// sentinel to 402, and MCP reports the actionable message unchanged.
+// sentinel to 402, and MCP adds the Checkout tool to the message (MCPError).
 func NewPaymentRequiredError() *CodedError {
 	return &CodedError{
 		Code:     PaymentRequiredCode,
-		Params:   map[string]any{"checkoutTool": "create_billing_checkout_session"},
+		Params:   map[string]any{"checkoutTool": checkoutTool},
 		sentinel: ErrPaymentRequired,
 		msg:      PaymentRequiredMessage,
 	}
 }
 
-// PaymentRequiredOnDashboardMessage is PaymentRequiredMessage for an app a
-// person connected over OAuth, which cannot open Checkout (ADR012 §7).
-const PaymentRequiredOnDashboardMessage = "Payment information is required for paid plans. Add a payment method on the Billing page of the bex dashboard, then retry."
-
-// newPaymentRequiredOnDashboardError is NewPaymentRequiredError for an app a
-// person connected over OAuth: the same code, naming the dashboard's Billing
-// page instead of a Checkout tool it would be refused.
-func newPaymentRequiredOnDashboardError() *CodedError {
-	return &CodedError{Code: PaymentRequiredCode, sentinel: ErrPaymentRequired, msg: PaymentRequiredOnDashboardMessage}
+// newPaymentRequiredWithoutCheckoutError is NewPaymentRequiredError for an app
+// a person connected over OAuth, which Checkout refuses (ADR012 §7): the same
+// code and message, offering no Checkout tool.
+func newPaymentRequiredWithoutCheckoutError() *CodedError {
+	return &CodedError{Code: PaymentRequiredCode, sentinel: ErrPaymentRequired, msg: PaymentRequiredMessage}
 }
 
-// offersCheckout reports whether err is the paid-intent refusal that names the
+// offersCheckout reports whether err is the paid-intent refusal that offers the
 // Checkout tool (NewPaymentRequiredError).
 func offersCheckout(err error) bool {
 	var coded *CodedError
@@ -885,7 +899,7 @@ func NewPaymentRequiredUntilError(until time.Time) *CodedError {
 		Code:     PaymentRequiredCode,
 		Params:   map[string]any{"paymentMethodLockedUntil": until.UTC().Format(time.RFC3339)},
 		sentinel: ErrPaymentRequired,
-		msg: "Payment information is required for paid plans. This workspace's payment method was removed, and a new one can be added from " +
+		msg: paymentInformationRequired + " This workspace's payment method was removed, and a new one can be added from " +
 			PaymentMethodDate(until) + ".",
 	}
 }

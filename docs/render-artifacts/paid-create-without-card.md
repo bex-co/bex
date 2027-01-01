@@ -40,30 +40,31 @@ The authenticated Render workspace-plan capture in [workspace-plan-change.md](wo
 
 ## Bex contract and accepted divergence
 
-Bex matches the strongest public evidence: REST uses HTTP `402` and a Render-compatible body containing `id` and `message`. Its existing uniform REST error dialect also carries additive `error`, `code`, and `checkoutTool` fields:
+Bex matches the strongest public evidence: REST uses HTTP `402` and a Render-compatible body containing `id` and `message`. Its existing uniform REST error dialect also carries additive `error` and `checkoutTool` fields. This is the body of a cardless `POST /v1/services`, `/v1/postgres` or `/v1/key-value` since 2027-01-01:
 
 ```json
 {
   "id": "payment_required",
-  "error": "Payment information is required for paid plans. Call create_billing_checkout_session to add a payment method, then retry.",
-  "message": "Payment information is required for paid plans. Call create_billing_checkout_session to add a payment method, then retry.",
-  "code": "PAYMENT_REQUIRED",
+  "error": "You must enter payment information to perform this request. Add a payment method on the Billing page of the bex dashboard, then retry.",
+  "message": "You must enter payment information to perform this request. Add a payment method on the Billing page of the bex dashboard, then retry.",
   "params": {
     "checkoutTool": "create_billing_checkout_session"
   }
 }
 ```
 
-Those additive fields preserve bex's one REST error envelope and make the refusal actionable for the official CLI and agents. Bex applies the same payment gate to Service, Postgres, Key Value, and Blueprint paid intent even though Render's public spec documents 402 only for Service creation. This broader, uniform coverage is an intentional safety guarantee, not a claim that the undocumented Render datastore responses were captured.
+The message's first sentence is the description in Render's OpenAPI quoted above, not a captured Render message. The body carries no `code`, because Render's operations carry only Render's codes and `PAYMENT_REQUIRED` is not one ([ADR006](../ADR006-bex-api.md)); bex's own REST routes, GraphQL and MCP carry it. [ADR046 § 4](../ADR046-payment-onboarding-and-paid-gating.md#4-error-shape--three-surface-parity) has the text of each surface.
+
+The additive fields preserve bex's one REST error envelope. Bex applies the same payment gate to Service, Postgres, Key Value, and Blueprint paid intent even though Render's public spec documents 402 only for Service creation. This broader, uniform coverage is an intentional safety guarantee, not a claim that the undocumented Render datastore responses were captured.
 
 ## Local bex cross-surface verification
 
-The current-tree API was built and run on 2026-07-31 with `BEX_REQUIRE_PAYMENT_METHOD=1`, a disposable Postgres 17 database, a local signature/introspection stub, a local Stripe API stub, and the CAPD app-cluster kubeconfig. No production credential or provider endpoint was used.
+The current-tree API was built and run on 2026-07-31 with `BEX_REQUIRE_PAYMENT_METHOD=1`, a disposable Postgres 17 database, a local signature/introspection stub, a local Stripe API stub, and the CAPD app-cluster kubeconfig. No production credential or provider endpoint was used. The refusal had another wording then, which named the Checkout tool on every surface, and its REST body still carried the `code`.
 
-- REST `POST /v1/services` returned HTTP 402 and the exact envelope above.
+- REST `POST /v1/services` returned HTTP 402 and the envelope of that day.
 - GraphQL `createService` returned `extensions: {"checkoutTool":"create_billing_checkout_session","code":"PAYMENT_REQUIRED"}` with the same message.
 - MCP `create_web_service` returned `isError:true` and the same actionable text.
-- The unmodified official Render CLI v2.21.0 printed `received response code 402: Payment information is required for paid plans. Call create_billing_checkout_session to add a payment method, then retry.` rather than a decoding error.
+- The unmodified official Render CLI v2.21.0 printed `received response code 402: ` and the message, rather than a decoding error.
 - The mounted dashboard integration test exercised GraphQL refusal → `BillingOnboardingView` dialog → readiness flip → the exact mutation's second invocation and success; its cancel case retained the single invocation and suppressed a generic error. This is component-level browser-DOM evidence, not a claim of a live render.com browser capture.
 
 A correctly HMAC-signed `checkout.session.completed` fixture was accepted twice with HTTP 204. The handler re-read the completed setup session, Customer, Subscription, SetupIntent, and attached PaymentMethod from the local Stripe stub, bound both provider defaults, and monotonically stamped the Postgres marker. Retrying the byte-identical REST create then returned HTTP 201.

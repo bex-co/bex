@@ -317,7 +317,7 @@ The interactive-only Key Value client has a separate, opt-in full-edge verifier:
 - [x] **`keyvalues`** (alias `kv`) — manage Render Key Value instances
   - Every `keyvalues` command calls `/v1/key-value`. The pinned CLI's generated client also carries Render's deprecated `/v1/redis` operations, but no command calls them. bex serves those routes as aliases of the same handlers since w3-routine/m274 ([ADR018 § Render operation omissions](ADR018-render-parity.md#render-operation-omissions), "Legacy Redis spelling"), so older SDKs and scripts work too.
   - [x] `keyvalues create` — nested owner/options, opaque `red-<xid>` id, underscore `maxmemoryPolicy`; a nonempty CLI `--ip-allow-list` creates public intent without a bex-only flag
-    - [x] payment-required failures remain an ordinary Render API error (HTTP 402 with `id`/`message`); the actionable message names `create_billing_checkout_session`, so the unmodified client does not receive an undecodable body
+    - [x] payment-required failures remain an ordinary Render API error (HTTP 402 with `id`/`message`); the message says to add a payment method on the dashboard's Billing page, and the unmodified client does not receive an undecodable body
     - [x] `--name`
     - [x] `--plan <free|starter|standard|pro|pro_plus>`
     - [x] `--region` — returns the requested region. Without this flag, the [pinned CLI](https://github.com/render-oss/cli/blob/87602d9d18fc6792ae22a645cc0d6dcb9468428d/pkg/keyvalue/create.go#L41-L44) sends `oregon`, so the store reports `oregon`.

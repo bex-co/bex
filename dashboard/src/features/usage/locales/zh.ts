@@ -116,7 +116,7 @@ const zhUsage: Record<string, string> = {
   "usage.billingPortalError": "无法打开 Stripe 账单门户，请重试。",
   "usage.paymentRequiredTitle": "添加付款方式以继续",
   "usage.paymentRequiredDescription":
-    "此付费套餐需要付款方式。请在新标签页中完成 Stripe Checkout；准备就绪后，此操作将自动继续。",
+    "此操作需要付款方式。请在新标签页中完成 Stripe Checkout；准备就绪后，操作将自动继续。",
   "usage.paymentRequiredRetrying": "已找到付款方式，正在重试操作…",
   "usage.paymentRequiredCancel": "取消",
   "usage.planTitle": "套餐",

@@ -123,9 +123,9 @@ func TestPaidCreateRefusalHasOneRESTGraphQLMCPDialect(t *testing.T) {
 			t.Fatalf("result=%#v err=%v", result, err)
 		}
 		// MCP has no structured error envelope, so the shared registration seam
-		// carries the code in the text; the actionable message survives intact.
+		// carries the code in the text, and names the tool only MCP callers have.
 		text, ok := result.Content[0].(*mcp.TextContent)
-		want := core.PaymentRequiredCode + ": " + core.PaymentRequiredMessage
+		want := core.MCPError(core.NewPaymentRequiredError()).Error()
 		if !ok || text.Text != want {
 			t.Fatalf("MCP content=%#v, want %q (code + actionable payment message)", result.Content, want)
 		}

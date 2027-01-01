@@ -430,7 +430,7 @@ const enUsage: Record<string, TranslationEntry> = {
   },
   "usage.paymentRequiredDescription": {
     message:
-      "This paid plan needs a payment method. Complete Stripe Checkout in the new tab; this action will resume automatically when it is ready.",
+      "This action needs a payment method. Complete Stripe Checkout in the new tab; it will resume automatically when it is ready.",
     description: "Just-in-time paid-intent onboarding explanation",
   },
   "usage.paymentRequiredRetrying": {

@@ -19,10 +19,12 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestCodedErrorEnvelope verifies the general CodedError envelope independent
@@ -133,8 +135,9 @@ func TestPaymentRequiredCrossSurfaceEnvelope(t *testing.T) {
 	if !errors.Is(err, ErrPaymentRequired) {
 		t.Fatal("payment error does not wrap ErrPaymentRequired")
 	}
-	if err.Error() != PaymentRequiredMessage {
-		t.Fatalf("message = %q", err.Error())
+	const says = "You must enter payment information to perform this request. Add a payment method on the Billing page of the bex dashboard, then retry."
+	if err.Error() != says {
+		t.Fatalf("message = %q, want %q", err.Error(), says)
 	}
 	ext := err.Extensions()
 	if ext["code"] != "PAYMENT_REQUIRED" || ext["checkoutTool"] != "create_billing_checkout_session" {
@@ -150,12 +153,43 @@ func TestPaymentRequiredCrossSurfaceEnvelope(t *testing.T) {
 	if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
 		t.Fatal(decodeErr)
 	}
-	if body["id"] != "payment_required" || body["code"] != "PAYMENT_REQUIRED" || body["message"] != PaymentRequiredMessage {
+	if body["id"] != "payment_required" || body["code"] != "PAYMENT_REQUIRED" || body["message"] != says || body["error"] != says {
 		t.Fatalf("REST body = %#v", body)
 	}
 	params, ok := body["params"].(map[string]any)
 	if !ok || params["checkoutTool"] != "create_billing_checkout_session" {
 		t.Fatalf("REST params = %#v", body["params"])
+	}
+
+	// MCP alone names the tool, once: however often MCPError runs on the error,
+	// and whatever wraps it in between.
+	const onMCP = says + " You can also call create_billing_checkout_session for a link to add one."
+	once := MCPError(err)
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"once":                 {once, "PAYMENT_REQUIRED: " + onMCP},
+		"twice":                {MCPError(once), "PAYMENT_REQUIRED: " + onMCP},
+		"wrapped, then again":  {MCPError(fmt.Errorf("service web: %w", once)), "PAYMENT_REQUIRED: service web: PAYMENT_REQUIRED: " + onMCP},
+		"wrapped, then mapped": {MCPError(fmt.Errorf("service web: %w", err)), "PAYMENT_REQUIRED: service web: " + onMCP},
+	} {
+		if c.err.Error() != c.want || !errors.Is(c.err, ErrPaymentRequired) {
+			t.Errorf("MCP text, %s = %q, want %q", name, c.err, c.want)
+		}
+	}
+}
+
+// A workspace that removed its card cannot add one before the wait ends, so its
+// refusal offers no Checkout on any surface, MCP included.
+func TestPaymentRequiredUntilNamesTheDateAndNoTool(t *testing.T) {
+	err := NewPaymentRequiredUntilError(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	const says = "You must enter payment information to perform this request. This workspace's payment method was removed, and a new one can be added from January 1, 2027."
+	if err.Error() != says {
+		t.Errorf("message = %q, want %q", err, says)
+	}
+	if got := MCPError(err).Error(); got != "PAYMENT_REQUIRED: "+says {
+		t.Errorf("MCP text = %q, want the code and %q alone", got, says)
 	}
 }
 

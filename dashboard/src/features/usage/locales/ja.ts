@@ -129,7 +129,7 @@ const jaUsage: Record<string, string> = {
     "Stripe の請求ポータルを開けませんでした。もう一度お試しください。",
   "usage.paymentRequiredTitle": "続行するにはお支払い方法を追加してください",
   "usage.paymentRequiredDescription":
-    "この有料プランにはお支払い方法が必要です。新しいタブで Stripe Checkout を完了してください。準備ができると、この操作は自動的に再開されます。",
+    "この操作にはお支払い方法が必要です。新しいタブで Stripe Checkout を完了してください。準備ができると、操作は自動的に再開されます。",
   "usage.paymentRequiredRetrying":
     "お支払い方法が見つかりました。操作を再試行しています…",
   "usage.paymentRequiredCancel": "キャンセル",

@@ -255,26 +255,27 @@ func (noCard) RequirePaymentMethod(context.Context, string) error {
 	return core.NewPaymentRequiredError()
 }
 
-// A paid create by a connected app, which Checkout refuses, is sent to the
-// dashboard's Billing page on every surface and names no Checkout tool; the
-// bex CLI's is still told to call create_billing_checkout_session.
+// A paid create without a card sends every caller to the dashboard's Billing
+// page. Only MCP also names the Checkout tool, which REST and GraphQL callers do
+// not have, and not to a connected app, which Checkout refuses.
 func TestAConnectedAppsPaidCreateNamesTheBillingPageOnEverySurface(t *testing.T) {
 	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default",
 		PlatformClients: coretest.PlatformClients{"bex-cli": true}, Payment: noCard{}}
 	srv := withSchema(t, NewServer(base, Deps{}))
 	cli := bexCLIAgent(core.ScopeRead, core.ScopeWrite, core.ScopeSensitive, core.ScopeCloudAgents)
 	for caller, tc := range map[string]struct {
-		id   core.Identity
-		says string
-		tool any
+		id      core.Identity
+		tool    any
+		mcpHint string
 	}{
-		"a connected app": {connectedAgent(), core.PaymentRequiredOnDashboardMessage, nil},
-		"the bex CLI":     {cli, core.PaymentRequiredMessage, "create_billing_checkout_session"},
+		"a connected app": {connectedAgent(), nil, ""},
+		"the bex CLI": {cli, "create_billing_checkout_session",
+			" You can also call create_billing_checkout_session for a link to add one."},
 	} {
 		status, body := restAs(t, srv, tc.id, http.MethodPost, "/v1/postgres", `{"name":"db","plan":"basic_256mb","ownerId":"own-1","version":"16"}`)
 		params, _ := body["params"].(map[string]any)
-		if status != http.StatusPaymentRequired || body["code"] != core.PaymentRequiredCode || body["message"] != tc.says || params["checkoutTool"] != tc.tool {
-			t.Errorf("%s: REST = %d %v, want 402 %q with checkoutTool %v", caller, status, body, tc.says, tc.tool)
+		if status != http.StatusPaymentRequired || body["code"] != core.PaymentRequiredCode || params["checkoutTool"] != tc.tool {
+			t.Errorf("%s: REST = %d %v, want 402 with checkoutTool %v", caller, status, body, tc.tool)
 		}
 		out := graphqlDo(t, srv, tc.id, `mutation { createDatabase(name: "db", plan: "basic_256mb") { id } }`)
 		var first map[string]any
@@ -282,12 +283,17 @@ func TestAConnectedAppsPaidCreateNamesTheBillingPageOnEverySurface(t *testing.T)
 			first, _ = errs[0].(map[string]any)
 		}
 		ext, _ := first["extensions"].(map[string]any)
-		if first["message"] != tc.says || graphqlCode(out) != core.PaymentRequiredCode || ext["checkoutTool"] != tc.tool {
-			t.Errorf("%s: GraphQL = %v, want %q with checkoutTool %v", caller, out, tc.says, tc.tool)
+		if graphqlCode(out) != core.PaymentRequiredCode || ext["checkoutTool"] != tc.tool {
+			t.Errorf("%s: GraphQL = %v, want %s with checkoutTool %v", caller, out, core.PaymentRequiredCode, tc.tool)
+		}
+		for surface, text := range map[string]any{"REST message": body["message"], "REST error": body["error"], "GraphQL message": first["message"]} {
+			if text != core.PaymentRequiredMessage || strings.Contains(fmt.Sprint(text), "create_billing_") {
+				t.Errorf("%s: %s = %q, want %q, naming no MCP tool", caller, surface, text, core.PaymentRequiredMessage)
+			}
 		}
 		res := mcpCall(t, srv, tc.id, "create_postgres", map[string]any{"name": "db", "plan": "basic_256mb", "version": 16})
-		if text := mcpText(res); !res.IsError || text != core.PaymentRequiredCode+": "+tc.says {
-			t.Errorf("%s: MCP = %q, want %q", caller, text, tc.says)
+		if text, want := mcpText(res), core.PaymentRequiredCode+": "+core.PaymentRequiredMessage+tc.mcpHint; !res.IsError || text != want {
+			t.Errorf("%s: MCP = %q, want %q", caller, text, want)
 		}
 	}
 }

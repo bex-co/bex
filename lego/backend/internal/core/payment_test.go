@@ -19,6 +19,7 @@ package core
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,23 +70,23 @@ func TestRequirePlanBillingModeMatrix(t *testing.T) {
 	}
 }
 
-// A connected app cannot open Checkout (ADR012 §7), so its 402 sends the person
-// to the dashboard's Billing page and names no Checkout tool. Every other
-// caller is told to call it, as before, and a 402 that offers no Checkout (the
-// wait after a removal) is the same for all.
+// Every caller's 402 sends the person to the dashboard's Billing page. A
+// connected app cannot open Checkout (ADR012 §7), so its 402 offers no Checkout
+// tool, on MCP either. Every other caller's does, and a 402 that offers no
+// Checkout (the wait after a removal) is the same for all.
 func TestAConnectedAppsPaymentRequiredNamesTheBillingPage(t *testing.T) {
 	person := func(clientID string) Identity {
 		return Identity{Subject: "usr-1", Method: MethodOAuth2, Human: true, ClientID: clientID, CanonicalScopes: ScopeRead + " " + ScopeWrite}
 	}
 	b := &Base{Payment: &recordingPaymentGate{}, PlatformClients: platformClients{"bex-cli": true}}
 	for name, tc := range map[string]struct {
-		id        Identity
-		dashboard bool
+		id   Identity
+		tool any
 	}{
-		"a connected app":     {person("claude"), true},
-		"the bex CLI":         {person("bex-cli"), false},
-		"a dashboard session": {Identity{Subject: "usr-1", Method: MethodSession}, false},
-		"an API key":          {Identity{Subject: "key-a", ClientID: "key-a", Method: MethodOAuth2}, false},
+		"a connected app":     {person("claude"), nil},
+		"the bex CLI":         {person("bex-cli"), "create_billing_checkout_session"},
+		"a dashboard session": {Identity{Subject: "usr-1", Method: MethodSession}, "create_billing_checkout_session"},
+		"an API key":          {Identity{Subject: "key-a", ClientID: "key-a", Method: MethodOAuth2}, "create_billing_checkout_session"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := b.RequirePaymentMethod(WithIdentity(context.Background(), tc.id), "tea-x")
@@ -93,12 +94,11 @@ func TestAConnectedAppsPaymentRequiredNamesTheBillingPage(t *testing.T) {
 			if !errors.As(err, &coded) || !errors.Is(err, ErrPaymentRequired) || coded.Code != PaymentRequiredCode {
 				t.Fatalf("err = %v, want the PAYMENT_REQUIRED 402", err)
 			}
-			want, tool := PaymentRequiredMessage, any("create_billing_checkout_session")
-			if tc.dashboard {
-				want, tool = PaymentRequiredOnDashboardMessage, nil
+			if err.Error() != PaymentRequiredMessage || coded.Extensions()["checkoutTool"] != tc.tool {
+				t.Errorf("err = %q %v, want %q with checkoutTool %v", err, coded.Extensions(), PaymentRequiredMessage, tc.tool)
 			}
-			if err.Error() != want || coded.Extensions()["checkoutTool"] != tool {
-				t.Errorf("err = %q %v, want %q with checkoutTool %v", err, coded.Extensions(), want, tool)
+			if onMCP := MCPError(err).Error(); strings.Contains(onMCP, "create_billing_checkout_session") != (tc.tool != nil) {
+				t.Errorf("MCP text = %q, want the Checkout tool named only when it is offered", onMCP)
 			}
 		})
 	}

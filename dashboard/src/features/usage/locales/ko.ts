@@ -126,7 +126,7 @@ const koUsage: Record<string, string> = {
     "Stripe 결제 포털을 열지 못했습니다. 다시 시도하세요.",
   "usage.paymentRequiredTitle": "계속하려면 결제 수단을 추가하세요",
   "usage.paymentRequiredDescription":
-    "이 유료 요금제에는 결제 수단이 필요합니다. 새 탭에서 Stripe Checkout을 완료하세요. 준비되면 이 작업이 자동으로 이어서 진행됩니다.",
+    "이 작업에는 결제 수단이 필요합니다. 새 탭에서 Stripe Checkout을 완료하세요. 준비되면 작업이 자동으로 이어서 진행됩니다.",
   "usage.paymentRequiredRetrying":
     "결제 수단을 확인했습니다. 작업을 다시 시도하는 중…",
   "usage.paymentRequiredCancel": "취소",

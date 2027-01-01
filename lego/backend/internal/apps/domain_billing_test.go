@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -411,7 +412,7 @@ func TestAddCustomDomainPastTheAllowanceAsksForAPaymentMethod(t *testing.T) {
 	})
 }
 
-// Each refusal reaches REST, GraphQL and MCP with its code.
+// Each refusal reaches REST, GraphQL and MCP with its code and message.
 func TestCustomDomainBillingRefusalsOnEverySurface(t *testing.T) {
 	included, _ := core.IncludedCustomDomains(store.PlanHobby)
 	enforced := func(t *testing.T) *Service {
@@ -435,10 +436,12 @@ func TestCustomDomainBillingRefusalsOnEverySurface(t *testing.T) {
 		status  int
 		code    string // REST body and GraphQL extensions.code
 		gqlCode string // GraphQL extensions.errorCode
+		message string
 	}{
-		{"add under enforcement", enforced, false, http.StatusConflict, core.BillingErrorEnforced, core.BillingErrorEnforced},
-		{"verify under enforcement", enforced, true, http.StatusConflict, core.BillingErrorEnforced, core.BillingErrorEnforced},
-		{"add past the allowance without a card", unpaid, false, http.StatusPaymentRequired, core.PaymentRequiredCode, "payment_info_required"},
+		{"add under enforcement", enforced, false, http.StatusConflict, core.BillingErrorEnforced, core.BillingErrorEnforced, core.BillingEnforcedMessage},
+		{"verify under enforcement", enforced, true, http.StatusConflict, core.BillingErrorEnforced, core.BillingErrorEnforced, core.BillingEnforcedMessage},
+		{"add past the allowance without a card", unpaid, false, http.StatusPaymentRequired, core.PaymentRequiredCode, "payment_info_required",
+			"You must enter payment information to perform this request. Add a payment method on the Billing page of the bex dashboard, then retry."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := tc.svc(t)
@@ -453,8 +456,9 @@ func TestCustomDomainBillingRefusalsOnEverySurface(t *testing.T) {
 			svc.RegisterREST(mux)
 			rec := httptest.NewRecorder()
 			validated(t, mux).ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
-			if rec.Code != tc.status {
-				t.Fatalf("REST %s = %d %s, want %d", path, rec.Code, rec.Body, tc.status)
+			var refusal struct{ Message string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil || rec.Code != tc.status || refusal.Message != tc.message {
+				t.Fatalf("REST %s = %d %s, want %d %q", path, rec.Code, rec.Body, tc.status, tc.message)
 			}
 
 			schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -466,8 +470,8 @@ func TestCustomDomainBillingRefusalsOnEverySurface(t *testing.T) {
 			}
 			res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
 				RequestString: `mutation { ` + mutation + `(id: "web", name: "` + host + `") { name } }`})
-			if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != tc.code || res.Errors[0].Extensions["errorCode"] != tc.gqlCode {
-				t.Fatalf("GraphQL %s errors = %+v, want code %s / errorCode %s", mutation, res.Errors, tc.code, tc.gqlCode)
+			if len(res.Errors) != 1 || res.Errors[0].Message != tc.message || res.Errors[0].Extensions["code"] != tc.code || res.Errors[0].Extensions["errorCode"] != tc.gqlCode {
+				t.Fatalf("GraphQL %s errors = %+v, want %q with code %s / errorCode %s", mutation, res.Errors, tc.message, tc.code, tc.gqlCode)
 			}
 
 			cli := m836MCPClient(t, context.Background(), svc)
@@ -483,12 +487,8 @@ func TestCustomDomainBillingRefusalsOnEverySurface(t *testing.T) {
 					text += tc.Text
 				}
 			}
-			want := core.BillingEnforcedMessage
-			if tc.status == http.StatusPaymentRequired {
-				want = core.PaymentRequiredMessage
-			}
-			if !out.IsError || !strings.Contains(text, want) {
-				t.Fatalf("MCP %s = isError %v %q, want %q", tool, out.IsError, text, want)
+			if !out.IsError || !strings.Contains(text, tc.message) {
+				t.Fatalf("MCP %s = isError %v %q, want %q", tool, out.IsError, text, tc.message)
 			}
 		})
 	}

@@ -636,7 +636,7 @@ let createPaymentRequired =
 function requirePlanBilling(plan) {
   if (createPaymentRequired && plan && plan !== "free") {
     throw codedError(
-      "Payment information is required for paid plans. Call create_billing_checkout_session to add a payment method, then retry.",
+      "You must enter payment information to perform this request. Add a payment method on the Billing page of the bex dashboard, then retry.",
       { code: "PAYMENT_REQUIRED", errorCode: "payment_info_required" },
     );
   }

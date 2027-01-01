@@ -815,14 +815,14 @@ func (b *Base) RequireBillingMutation(ctx context.Context, workspaceID string) e
 // store-off compatibility path remains byte-identical because its gate is nil.
 // It passes a dry-run by a caller who may not perform the real verb
 // (PreviewOf). An app a person connected over OAuth, which Checkout refuses,
-// is sent to the dashboard's Billing page instead.
+// is offered no Checkout tool.
 func (b *Base) RequirePaymentMethod(ctx context.Context, workspaceID string) error {
 	if b == nil || b.Payment == nil || BillingHiddenFromPreview(ctx) {
 		return nil
 	}
 	err := b.Payment.RequirePaymentMethod(ctx, workspaceID)
 	if offersCheckout(err) && b.ConnectedApp(ctx) {
-		return newPaymentRequiredOnDashboardError()
+		return newPaymentRequiredWithoutCheckoutError()
 	}
 	return err
 }
