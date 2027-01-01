@@ -140,9 +140,12 @@ updates:
         patterns:
           - "*"
 
-  # The mobile app (mobile/yarn.lock, yarn 1). Expo SDK packages move together:
-  # a quarterly PR that bumps one SDK package without the rest is closed in
-  # favor of `npx expo install --fix`, as an SDK upgrade is.
+  # The mobile app (mobile/yarn.lock, yarn 1). The packages the Expo SDK sets
+  # the version of move together, with `npx expo install --fix`, so the ignore
+  # list keeps them out of the quarterly PR. Without it every quarter's PR was
+  # a half-done SDK upgrade that could not merge (#716, #763), and it held back
+  # the updates that have nothing to do with the SDK. Ignored update types do
+  # not apply to security updates, so those still arrive.
   - package-ecosystem: "npm"
     directory: "/mobile"
     schedule:
@@ -151,6 +154,38 @@ updates:
     cooldown:
       default-days: 30
       semver-major-days: 90
+    ignore:
+      # In expo's bundledNativeModules.json, which `yarn expo:check` holds
+      # package.json to, or tied to the React it names (@types/react and
+      # test-renderer).
+      - dependency-name: "expo*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@expo/*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "eslint-config-expo"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "react-dom"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "react-native*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@react-native-*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "test-renderer"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      # Majors that SDK 57 does not work with: babel-preset-expo's plugins take
+      # Babel 7, the eslint-plugin-react of eslint-config-expo fails on
+      # ESLint 10, and the tests read the compiler API that TypeScript 7 no
+      # longer exports. Look at them again with the next SDK.
+      - dependency-name: "@babel/core"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       mobile:
         patterns:
@@ -210,6 +245,17 @@ updates:
     cooldown:
       default-days: 30
       semver-major-days: 90
+    ignore:
+      # The image is qualified with one Webpack: original-cases.json
+      # (lego/operator/internal/build/testdata/native-utilities) names its
+      # version, and the recorded response of case 101 names it too. PR CI does
+      # not build the image, so a bump looks green and turns main red (#714,
+      # #762). Move both together with those files. Security updates still
+      # arrive.
+      - dependency-name: "webpack"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "webpack-cli"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
     groups:
       native-node-tools:
         patterns:
