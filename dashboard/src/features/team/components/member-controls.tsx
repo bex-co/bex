@@ -197,6 +197,7 @@ export function RoleSelectItem({
 /** A member row's role dropdown over `roles`, each named by `label` and,
  *  when given, described by `description`. */
 export function RoleSelect<R extends string>({
+  id,
   value,
   roles,
   label,
@@ -205,6 +206,8 @@ export function RoleSelect<R extends string>({
   disabled,
   onChange,
 }: {
+  /** The list's own id, by which the focus finds it again. */
+  id: string;
   value: R;
   roles: readonly R[];
   label: (role: R) => string;
@@ -220,6 +223,7 @@ export function RoleSelect<R extends string>({
       onValueChange={(next) => onChange(next as R)}
     >
       <SelectTrigger
+        id={id}
         size="sm"
         className="w-[7.5rem] @md:w-[150px]"
         aria-label={ariaLabel}

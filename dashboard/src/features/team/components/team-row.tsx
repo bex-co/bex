@@ -31,6 +31,7 @@ import {
   REMOVAL_ACTION_KEYS,
   rowActions,
   rowIdentity,
+  rowKey,
   rowRole,
   type TeamRow,
   type TeamRowAction,
@@ -120,6 +121,7 @@ export function TeamRowView({
       <TableCell>
         {row.kind === "member" && canManage ? (
           <RoleSelect
+            id={rowKey(row)}
             value={row.member.role}
             roles={selectableRoles(assignableRoles, row.member.role)}
             label={(role) => t(`team.role.${role}`)}

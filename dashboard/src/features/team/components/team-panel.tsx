@@ -25,6 +25,7 @@ import {
   TableActionsHead,
 } from "@/common/components/panel-states";
 import { PaginationBar } from "@/common/components/pagination-bar";
+import { controlAfter, useFocusNext } from "@/common/hooks/use-focus-next";
 import { usePagination } from "@/common/hooks/use-pagination";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
@@ -143,6 +144,9 @@ export function TeamPanel() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmails, setInviteEmails] = useState<string[] | undefined>();
 
+  const focusRoleList = useFocusNext();
+  const focusSuccessor = useFocusNext();
+
   const roleLabel = (role: Role) => t(`team.role.${role}`);
   // Only an Admin reads the invites, so a member's table lists members.
   const rows = useMemo(
@@ -178,6 +182,21 @@ export function TeamPanel() {
     setInviteOpen(true);
   }
 
+  /** A member's role list is off while the change is saved, and has the focus
+   *  once it is on again (w3-routine/368). The refetch can then take the row to
+   *  another page, when the table is sorted by role: the focus goes on to the
+   *  row that came in its place. */
+  function keepFocusOnRole(member: MemberView) {
+    const id = rowKey({ kind: "member", member });
+    const list = document.getElementById(id);
+    if (!list) return;
+    const after = controlAfter(list);
+    focusRoleList(() => document.getElementById(id));
+    focusSuccessor(() =>
+      list.isConnected ? null : (document.getElementById(id) ?? after()),
+    );
+  }
+
   async function applyRoleChange(member: MemberView, role: Role) {
     if (await changeRole(member, role)) await refetch();
   }
@@ -188,6 +207,8 @@ export function TeamPanel() {
         setLastAdmin({ open: true, action: "update-role" });
         return;
       case "apply":
+        // A dialog gives the focus back itself.
+        keepFocusOnRole(member);
         void applyRoleChange(member, role);
         return;
       case "confirm":

@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { press } from "@/test/press";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { TeamPanel } from "@/features/team/components/team-panel";
 import { usePaymentMethodRemoved } from "@/features/usage/hooks/use-payment-method-removed";
 import type {
@@ -78,7 +80,19 @@ const useChangeRoleSpy = vi.fn();
 vi.mock("@/features/team/hooks/use-change-role", () => ({
   useChangeRole: (workspaceId: string) => {
     useChangeRoleSpy(workspaceId);
-    return { changeRole, changing: null };
+    // The row is busy until the change is answered, as with the real hook.
+    const [changing, setChanging] = useState<string | null>(null);
+    return {
+      changing,
+      changeRole: async (target: MemberView, role: Role) => {
+        setChanging(target.userId);
+        try {
+          return await changeRole(target, role);
+        } finally {
+          setChanging(null);
+        }
+      },
+    };
   },
 }));
 
@@ -1026,5 +1040,133 @@ describe("role changes follow Render's dialogs (w10/m1106)", () => {
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(changeRole).not.toHaveBeenCalled();
+  });
+});
+
+// w3-routine/368: a role list is off while its change is saved, and a control
+// that is off cannot keep the focus.
+describe("the focus after a role chosen by keyboard (w3-routine/368)", () => {
+  const roleList = (identity: string) =>
+    screen.getByRole("combobox", { name: `Role for ${identity}` });
+
+  /** Opens a role list by keyboard and presses `keys` in it. `answer` is the
+   *  API's, later: whether the change was saved. */
+  async function choose(identity: string, keys: string) {
+    let answer!: (saved: boolean) => void;
+    changeRole.mockReturnValue(
+      new Promise<boolean>((resolve) => (answer = resolve)),
+    );
+    const user = userEvent.setup();
+    act(() => roleList(identity).focus());
+    await user.keyboard("{Enter}");
+    await user.keyboard(keys);
+    return { user, answer: (saved: boolean) => act(async () => answer(saved)) };
+  }
+
+  it.each([
+    ["saved", true],
+    ["refused", false],
+  ])("is on the member's role list once a change is %s", async (_, saved) => {
+    teamState.members = [me, dev];
+    render(<TeamPanel />);
+
+    const { answer } = await choose("dev@example.com", "{Home}{Enter}");
+    expect(changeRole).toHaveBeenCalledWith(dev, "VIEWER");
+    expect(roleList("dev@example.com")).toBeDisabled();
+    expect(document.body).toHaveFocus();
+
+    await answer(saved);
+    expect(roleList("dev@example.com")).toHaveFocus();
+  });
+
+  it("stays where the person has moved it meanwhile", async () => {
+    teamState.members = [me, dev];
+    render(<TeamPanel />);
+
+    const { user, answer } = await choose("dev@example.com", "{Home}{Enter}");
+    await user.tab();
+    const moved = document.activeElement;
+    expect(moved).not.toBe(document.body);
+
+    await answer(true);
+    expect(roleList("dev@example.com")).toBeEnabled();
+    expect(moved).toHaveFocus();
+  });
+
+  /** Twelve members sorted by role, three of them Viewers, the last ones. */
+  async function renderByRole() {
+    teamState.members = Array.from({ length: 12 }, (_, i) =>
+      member({
+        userId: `usr-${i}`,
+        email: `m${String(i).padStart(2, "0")}@example.com`,
+        role: i < 9 ? "DEVELOPER" : "VIEWER",
+      }),
+    );
+    const { rerender } = render(<TeamPanel />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Role/ }));
+    /** The refetch after the change: the member has the role now. */
+    const refetched = (userId: string, role: Role) => {
+      teamState.members = teamState.members.map((m) =>
+        m.userId === userId ? { ...m, role } : m,
+      );
+      rerender(<TeamPanel />);
+    };
+    return { user, refetched };
+  }
+
+  it("goes with the member's row when the change moves it", async () => {
+    const { refetched } = await renderByRole();
+    const { answer } = await choose("m00@example.com", "{Home}{Enter}");
+    await answer(true);
+    expect(shownEmails()[0]).toContain("m00@");
+
+    refetched("usr-0", "VIEWER");
+    expect(shownEmails()[8]).toContain("m00@");
+    expect(roleList("m00@example.com")).toHaveFocus();
+  });
+
+  it("goes on to the row that came in its place when the change moves it to another page", async () => {
+    const { user, refetched } = await renderByRole();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(shownEmails()).toEqual([
+      expect.stringContaining("m10@"),
+      expect.stringContaining("m11@"),
+    ]);
+
+    const { answer } = await choose("m10@example.com", "{End}{Enter}");
+    await answer(true);
+    expect(roleList("m10@example.com")).toHaveFocus();
+
+    refetched("usr-10", "BILLING");
+    expect(shownEmails()).toEqual([
+      expect.stringContaining("m09@"),
+      expect.stringContaining("m11@"),
+    ]);
+    expect(roleList("m09@example.com")).toHaveFocus();
+  });
+
+  it("stays in the dialog that asks first, and is on the role list after it", async () => {
+    teamState.members = [me, dev];
+    render(
+      <>
+        <FocusKeeper />
+        <TeamPanel />
+      </>,
+    );
+
+    const { user, answer } = await choose(
+      "dev@example.com",
+      "{ArrowDown}{Enter}",
+    );
+    const update = screen.getByRole("button", { name: "Update" });
+    expect(screen.getByRole("dialog")).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    await press(user, update);
+    expect(changeRole).toHaveBeenCalledWith(dev, "ADMIN");
+
+    await answer(true);
+    await vi.waitFor(() => expect(roleList("dev@example.com")).toHaveFocus());
   });
 });

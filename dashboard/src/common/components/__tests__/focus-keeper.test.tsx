@@ -223,6 +223,46 @@ describe("FocusKeeper", () => {
     expect(button("More")).toHaveFocus();
   });
 
+  it("keeps what an option chosen by mouse waits for, through the click that ends the press", async () => {
+    // A Select as it is in a browser: it chooses as the mouse button comes up,
+    // and its closed list fades out. In jsdom a list goes at once.
+    function RoleSelect() {
+      const [state, setState] = useState<"open" | "saving" | "saved">("open");
+      const role = useRef<HTMLButtonElement>(null);
+      const focusNext = useFocusNext();
+      const choose = () => {
+        setState("saving");
+        window.setTimeout(() => setState("saved"), 1000);
+        focusNext(() => role.current);
+      };
+      return (
+        <>
+          <button ref={role} disabled={state === "saving"}>
+            Role
+          </button>
+          {state === "saved" ? null : (
+            <ul
+              role="listbox"
+              data-state={state === "open" ? "open" : "closed"}
+            >
+              <li role="option" aria-selected={false} onPointerUp={choose}>
+                Viewer
+              </li>
+            </ul>
+          )}
+        </>
+      );
+    }
+    render(<Page children={<RoleSelect />} />);
+    await user().click(screen.getByRole("option"));
+    await settle();
+    expect(document.body).toHaveFocus();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(button("Role")).toHaveFocus();
+  });
+
   it("starts nowhere on a page the press opened", async () => {
     render(
       <Page

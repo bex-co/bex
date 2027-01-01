@@ -26,6 +26,13 @@ const placeOf = (control: HTMLElement) => ({
   after: controlAfter(control),
 });
 
+/** Whether a click is the end of the press that chose an option. Radix chooses
+ *  as the mouse button comes up, so the list has closed by then, and what the
+ *  choice waits for is not an earlier press's (w3-routine/368). */
+const endsChoice = (target: EventTarget | null) =>
+  target instanceof Element &&
+  target.closest("[role=listbox][data-state=closed]") !== null;
+
 /** Follows a pressed control, and what opened the dialog or menu it is in once
  *  that has closed, until the focus is moved elsewhere. Returns the function
  *  that ends it. */
@@ -115,7 +122,7 @@ export function FocusKeeper() {
     const onClick = ({ detail, target }: MouseEvent) => {
       stop?.();
       stop = undefined;
-      dropAwaited();
+      if (!endsChoice(target)) dropAwaited();
       const focused = document.activeElement;
       // A press by keyboard or a screen reader has no click count.
       if (
