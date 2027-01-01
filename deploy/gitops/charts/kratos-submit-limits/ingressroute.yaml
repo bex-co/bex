@@ -22,6 +22,9 @@
 # entrypoint, so a budgeted web route would give each client a second budget,
 # and no web route would let a submit fall through to Kratos's Ingress on :80
 # unbudgeted. Both carry the same rules (scripts/kratos-submit-limits-validate.sh).
+# The rules name the exact paths because Kratos takes a submit at no other
+# spelling of them, which scripts/auth-submit-paths-e2e.sh checks on every
+# change of Kratos's version.
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:

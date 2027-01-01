@@ -26,7 +26,10 @@ obs_routes="$(yq -N 'select(.kind == "IngressRoute") |
   [.metadata.namespace, (.spec.entryPoints | join(",")), (.spec.tls.secretName // "-"),
    (.spec.routes | length), .spec.routes[0].match,
    (.spec.routes[0].middlewares | map(.name) | join(","))] | join("|")' <<<"$obs_edge" | sed '/^$/d' | sort)"
-obs_form='Host(`obs.bex.co`) && Method(`POST`) && PathRegexp(`^/login/*$`)|grafana-local-login-refused'
+# Any case, and %2F for a slash, as Kratos's refusals match
+# (deploy/gitops/charts/kratos-submit-limits): the refusal holds whatever
+# spelling of the form's path Grafana's router takes.
+obs_form='Host(`obs.bex.co`) && Method(`POST`) && PathRegexp(`(?i)^(/|%2f)+login(/|%2f)*$`)|grafana-local-login-refused'
 want_obs_routes="monitoring|websecure|grafana-public-tls|1|$obs_form
 monitoring|web|-|1|$obs_form"
 [ "$obs_routes" = "$want_obs_routes" ] \

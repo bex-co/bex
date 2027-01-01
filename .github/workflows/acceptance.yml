@@ -17,6 +17,7 @@ on:
       - "scripts/auth-mail-e2e.sh"
       - "scripts/auth-mfa-e2e.sh"
       - "scripts/auth-oidc-e2e.sh"
+      - "scripts/auth-submit-paths-e2e.sh"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/ci_test_inputs.py"
       - "scripts/docker_isolated.py"
@@ -37,6 +38,7 @@ on:
       - "scripts/auth-mail-e2e.sh"
       - "scripts/auth-mfa-e2e.sh"
       - "scripts/auth-oidc-e2e.sh"
+      - "scripts/auth-submit-paths-e2e.sh"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/ci_test_inputs.py"
       - "scripts/docker_isolated.py"
@@ -96,6 +98,9 @@ jobs:
       - name: social sign-in with Google, GitLab and Bitbucket
         if: ${{ !cancelled() }}
         run: bash scripts/auth-oidc-e2e.sh
+      - name: each self-service submit is taken at its exact path only
+        if: ${{ !cancelled() }}
+        run: bash scripts/auth-submit-paths-e2e.sh
       - name: Zot garbage collection after a restart
         if: ${{ !cancelled() }}
         run: python3 -B scripts/verify-zot-gc.py

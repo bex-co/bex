@@ -11,9 +11,12 @@
 # Traefik. Reading that Secret already takes the cluster access a port-forward
 # needs.
 #
-# Grafana's router takes the form at /login and /login/, and the entrypoints'
-# sanitizePath folds //, . and .. segments before routing, so the regexp
-# matches every path that reaches the form. Traefik prefers these rules over
+# Grafana's router takes the form at /login and /login/. The entrypoints'
+# sanitizePath folds //, . and .. segments and decodes an escaped letter before
+# routing, but keeps %2F, so the regexp takes that for a slash too, in any
+# case, as Kratos's refusals do (../kratos-submit-limits): it matches every
+# spelling of the path whether or not Grafana's router would take it, so the
+# refusal holds across Grafana versions. Traefik prefers these rules over
 # the chart Ingress's shorter Host(`obs.bex.co`) && PathPrefix(`/`) because its
 # default priority is the rule's length. Two IngressRoutes, as for Kratos's
 # submits (../kratos-submit-limits): the chart's Ingress serves both
@@ -36,7 +39,7 @@ spec:
   entryPoints: [websecure]
   routes:
     - kind: Rule
-      match: Host(`obs.bex.co`) && Method(`POST`) && PathRegexp(`^/login/*$`)
+      match: Host(`obs.bex.co`) && Method(`POST`) && PathRegexp(`(?i)^(/|%2f)+login(/|%2f)*$`)
       middlewares:
         - name: grafana-local-login-refused
       services:
@@ -55,7 +58,7 @@ spec:
   entryPoints: [web]
   routes:
     - kind: Rule
-      match: Host(`obs.bex.co`) && Method(`POST`) && PathRegexp(`^/login/*$`)
+      match: Host(`obs.bex.co`) && Method(`POST`) && PathRegexp(`(?i)^(/|%2f)+login(/|%2f)*$`)
       middlewares:
         - name: grafana-local-login-refused
       services:

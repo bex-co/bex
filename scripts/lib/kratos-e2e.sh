@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # A throwaway Kratos for the auth e2es, on production's version, identity
-# schema, methods, hooks and assurance levels: scripts/auth-mail-e2e.sh, scripts/auth-mfa-e2e.sh, and
-# scripts/auth-oidc-e2e.sh, which writes its own config and takes the image.
+# schema, methods, hooks and assurance levels: scripts/auth-mail-e2e.sh, scripts/auth-mfa-e2e.sh,
+# scripts/auth-submit-paths-e2e.sh, and scripts/auth-oidc-e2e.sh, which writes
+# its own config and takes the image.
 # Source it from the repository root; it needs docker, curl and yq (mikefarah v4).
 #
 #   kratos_e2e_start NAME   Mailpit and Kratos in containers NAME-mailpit and
