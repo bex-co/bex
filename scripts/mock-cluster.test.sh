@@ -113,15 +113,31 @@ check "an unreachable apiserver is refused" "$rc" "1"
 check "the unreachable refusal leaves the prior kubeconfig byte-identical" \
   "$(shasum "$WL_KUBECONFIG" | awk '{print $1}')" "$prior_sum"
 
-# 4. The happy path publishes, and rewrites the server to the published port.
+# 4. A rewrite that fails is refused like the rest.
 docker() { echo "127.0.0.1:34567"; }
 kubectl() { return 0; }
 set +e
-publish_kubeconfig >/dev/null 2>&1; rc=$?
+(private_file() { return 1; }; publish_kubeconfig) >/dev/null 2>&1; rc=$?
+set -e
+check "a failed server rewrite is refused" "$rc" "1"
+check "the failed rewrite leaves the prior kubeconfig byte-identical" \
+  "$(shasum "$WL_KUBECONFIG" | awk '{print $1}')" "$prior_sum"
+
+# 4b. The happy path publishes, and rewrites the server to the published port.
+#     The file is 0600 from the probe on, whatever the caller's umask and the
+#     mode of the file it replaces.
+mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+probed_mode="$tmp/probed-mode" # the stub sees publish_kubeconfig's own $tmp
+kubectl() { mode_of "$KUBECONFIG" >"$probed_mode"; }
+chmod 644 "$WL_KUBECONFIG"
+set +e
+(umask 022; publish_kubeconfig) >/dev/null 2>&1; rc=$?
 set -e
 check "a valid kubeconfig publishes" "$rc" "0"
 check "the server is rewritten to the host-published port" \
   "$(grep -c 'server: https://127.0.0.1:34567' "$WL_KUBECONFIG")" "1"
+check "the kubeconfig is 0600 while it is probed" "$(cat "$probed_mode")" "600"
+check "the published kubeconfig is 0600" "$(mode_of "$WL_KUBECONFIG")" "600"
 
 # 5. No credential material may reach stdout/stderr.
 clusterctl() { printf 'server: https://10.0.0.1:6443\nclient-key-data: SUPERSECRETKEYMATERIAL\n'; }
@@ -216,7 +232,7 @@ MGMT_KUBECONFIG="$tmp/mgmt/bex-mgmt.kubeconfig"
 kind() { [ "$*" = "get kubeconfig --name bex-mgmt" ] && printf 'current-context: kind-bex-mgmt\n'; }
 HOME="$tmp/no-home" refresh_mgmt_kubeconfig
 check "refresh writes the kind mgmt kubeconfig privately" "$(cat "$MGMT_KUBECONFIG")" "current-context: kind-bex-mgmt"
-check "the mgmt kubeconfig is 0600" "$(stat -c '%a' "$MGMT_KUBECONFIG" 2>/dev/null || stat -f '%Lp' "$MGMT_KUBECONFIG")" "600"
+check "the mgmt kubeconfig is 0600" "$(mode_of "$MGMT_KUBECONFIG")" "600"
 check "refresh never touches \$HOME/.kube" "$([ -e "$tmp/no-home/.kube" ] && echo touched || echo untouched)" "untouched"
 kind() { return 1; }
 set +e
@@ -256,7 +272,7 @@ check "the private config names no credential store or helper" \
   "$(jq -r '[has("credsStore"), has("credHelpers")] | any' "$reg")" "false"
 check "the private config counts as configured (blocks native-store detection)" \
   "$(jq -r '.auths | length > 0' "$reg")" "true"
-check "the private config dir is owner-only" "$(stat -c '%a' "$dcfg" 2>/dev/null || stat -f '%Lp' "$dcfg")" "700"
+check "the private config dir is owner-only" "$(mode_of "$dcfg")" "700"
 check "helm's isolation leaves the caller's DOCKER_CONFIG alone" "$DOCKER_CONFIG" "$docker_config"
 check "the autoscaler installer's helm is isolated too" \
   "$(grep -c 'KUBECONFIG="$MGMT_KUBECONFIG" helm_isolated bash scripts/install-autoscaler.sh "$MGMT"' scripts/mock-cluster.sh)" "1"

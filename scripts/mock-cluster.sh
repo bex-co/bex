@@ -57,6 +57,8 @@ isolate_docker
 # Production's chart pins (deploy/helm-artifacts.lock), sha-checked.
 # shellcheck source=lib/helm-pinned.sh
 . scripts/lib/helm-pinned.sh
+# shellcheck source=lib/private-file.sh
+. scripts/lib/private-file.sh
 
 # --- Single-writer lock (w7/m148 t001) ---------------------------------------
 # Bring-up and scale are read-modify-write against ONE shared mgmt cluster:
@@ -150,14 +152,17 @@ publish_kubeconfig() {
   fi
 
   # CAPD's internal API IP is not reachable from the host; rewrite to the lb's
-  # published port. Portable rewrite — BSD and GNU sed disagree on -i.
+  # published port. Through private_file, not `sed -i`: BSD and GNU sed disagree
+  # on -i, and the rewritten copy must stay private to its owner.
   if ! lbport=$(docker port bex-lb 6443/tcp 2>/dev/null | head -1 | sed 's/.*://') \
      || [ -z "$lbport" ]; then
     refuse "container bex-lb publishes no 6443 port — is the cluster up?"
     return 1
   fi
-  sed "s#server: https://[0-9.]*:6443#server: https://127.0.0.1:$lbport#" \
-    "$tmp" >"$tmp.rewritten" && mv "$tmp.rewritten" "$tmp"
+  if ! private_file "$tmp" sed "s#server: https://[0-9.]*:6443#server: https://127.0.0.1:$lbport#" "$tmp"; then
+    refuse "could not point the generated kubeconfig at 127.0.0.1:$lbport"
+    return 1
+  fi
 
   # Refuse to publish a config that skips TLS verification: a kubeconfig that
   # trusts anything is worse than none, because nothing downstream will notice.
