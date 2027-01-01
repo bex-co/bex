@@ -2206,6 +2206,31 @@ func (s *Service) takeAddedCopies(ctx context.Context, st parsedStack, svc parse
 	return nil
 }
 
+// copiesToWrite sorts the copies svc did not take with its first write by where
+// the copy pass finds the value: in the source's store (stored), in what the
+// source runs with (live), or in the first environment the apply gave a source
+// it created (given, by svc's key).
+func (s *Service) copiesToWrite(svc parsedService, firstEnv map[string]map[string]string, apps map[string]*appv1alpha1.App) (stored, live []generatedCopy, given map[string]string) {
+	given = map[string]string{}
+	for _, c := range svc.generatedCopies {
+		if _, held := firstEnv[svc.req.Name][c.key]; held {
+			continue
+		}
+		value, first := firstEnv[c.source][c.sourceKey]
+		switch {
+		case c.live:
+			live = append(live, c)
+		case first:
+			given[c.key] = value
+		case c.optional && s.CreateSecrets != nil && apps[c.source] == nil:
+			// The user has not answered the created source's variable.
+		default:
+			stored = append(stored, c)
+		}
+	}
+	return stored, live, given
+}
+
 // writeStackCopies writes values, svc's copies, into app's store, in one
 // release with u, the update an existing service held for them, and its seeds.
 func (s *Service) writeStackCopies(ctx context.Context, svc parsedService, app *appv1alpha1.App, values map[string]string, u *envServiceUpdate, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App) error {
@@ -2229,8 +2254,6 @@ func (s *Service) writeStackCopies(ctx context.Context, svc parsedService, app *
 // with every already-resolvable reference on its env and its applied view
 // appended onto res; the services whose host refs were forward references are
 // returned for the post-create patch pass.
-//
-//nolint:gocyclo // w33/m804, parked, changes this pass and drops this once it is at 50 or less (w7/m1094)
 func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsByName map[string]*appv1alpha1.App, carriers []*appv1alpha1.App, assignments map[string]core.EnvironmentAssignment, dbRefs map[string]databaseRef, kvCRNames map[string]string, serviceApps map[string]*appv1alpha1.App, lookupTarget func(string) *appv1alpha1.App, leaving map[string]bool, groupLinks *[]deferredGroupLink, res *StackResult) ([]deferredService, error) {
 	var deferred []deferredService
 	refs := make(map[string]string, len(st.services)) // each applied service's stackServiceRef
@@ -2381,24 +2404,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return nil, err
 		}
-		var copies, liveCopies []generatedCopy
-		given := map[string]string{}
-		for _, c := range svc.generatedCopies {
-			if _, held := firstEnv[svc.req.Name][c.key]; held {
-				continue
-			}
-			value, first := firstEnv[c.source][c.sourceKey]
-			switch {
-			case c.live:
-				liveCopies = append(liveCopies, c)
-			case first:
-				given[c.key] = value
-			case c.optional && s.CreateSecrets != nil && appsByName[c.source] == nil:
-				// The user has not answered the created source's variable.
-			default:
-				copies = append(copies, c)
-			}
-		}
+		copies, liveCopies, given := s.copiesToWrite(svc, firstEnv, appsByName)
 		live, err := s.liveCopyValues(ctx, st, svc.req.Name, liveCopies, appsByName, groupIDs)
 		if err != nil {
 			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
@@ -6511,33 +6517,9 @@ func stackSyncDeploys(before, after appv1alpha1.AppSpec, storeWrites bool) bool 
 // ConfigureMaintenanceMode; everything else lands in one merge patch, with the
 // deploy record, clone Secret, and restartedAt bump reserved for a
 // deploy-worthy spec change.
-//
-//nolint:gocyclo // w33/m804, parked, changes how a stack apply rolls a changed service; split it there
 func (s *Service) patchChangedStackService(ctx context.Context, req CreateRequest, existing, final *appv1alpha1.App, changes stackChanges) (AppView, error) {
-	if changes.domainsChanged {
-		if err := s.ensureHostsClaimable(ctx, final); err != nil {
-			return AppView{}, err
-		}
-		if err := s.replaceBlueprintDomains(ctx, existing, final, changes.domainClaims); err != nil {
-			return AppView{}, err
-		}
-	}
-	// A sync that turns checksPass on proves the gate can work, as the trigger
-	// verb does (w1/m181).
-	if checksGated(final.Spec) && !checksGated(existing.Spec) {
-		if err := s.requireChecksPermitted(ctx, final); err != nil {
-			return AppView{}, err
-		}
-	}
-	// Reconcile spec.PortMode when a Blueprint sync links a service to a build
-	// source (w36/m834 t005) before diffing and persisting intent.
-	if blueprintSourceChangeOf(&existing.Spec, &final.Spec) == blueprintSourceLinked && final.Spec.BuildSource != nil {
-		var carrier appv1alpha1.App
-		if err := s.Client.Get(ctx, client.ObjectKey{Namespace: existing.Namespace, Name: final.Spec.BuildSource.Name}, &carrier); err == nil {
-			if _, _, _, err := reconcilePortMode(&final.Spec, sourceForImageRules(final.Spec, &carrier), s.PrivateImagePortsDisabled); err != nil {
-				return AppView{}, err
-			}
-		}
+	if err := s.settleStackChange(ctx, existing, final, changes); err != nil {
+		return AppView{}, err
 	}
 	maintenanceOnly := !reflect.DeepEqual(existing.Spec, final.Spec) && serviceSpecChangedOnlyByMaintenance(existing.Spec, final.Spec)
 	if maintenanceOnly && !changes.environmentChanged {
@@ -6545,10 +6527,6 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		return s.ConfigureMaintenanceMode(verbCtx, ref, maintenanceModeView(final.Spec.MaintenanceMode))
 	}
 	maintenanceChanged := !reflect.DeepEqual(existing.Spec.MaintenanceMode, final.Spec.MaintenanceMode)
-	var currentMaintenance *appv1alpha1.MaintenanceModeSpec
-	if existing.Spec.MaintenanceMode != nil {
-		currentMaintenance = existing.Spec.MaintenanceMode.DeepCopy()
-	}
 	// Variables the sync wrote to the service's store go with its move too: in a
 	// write of their own, the service would reach its new environment without them.
 	deploySpecChanged := stackSyncDeploys(existing.Spec, final.Spec, changes.environmentChanged && req.applyCopiedEnv != nil)
@@ -6608,33 +6586,12 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	live := existing.DeepCopy()
 	read.DeepCopyInto(existing)
 	if deploySpecChanged {
-		// final already holds desired applied over existing (the change probe
-		// above), so adopt it instead of running a second apply pass.
-		existing.Spec = final.Spec
 		// Before the write below mints a clone credential, which reads the id
 		// as a grant the service has held to the repository it now builds.
 		if repoLeft {
 			core.SetGitHubRepoID(existing, core.GitHubRepoID(final))
 		}
-		// The annotation tracks the current manifest: a re-sync that drops
-		// every fromService reference clears the wait rather than stalling
-		// the next release on an unreferenced service (w6/189).
-		if len(req.waitForServices) > 0 {
-			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationWaitForServices, strings.Join(req.waitForServices, ","))
-		} else {
-			delete(existing.Annotations, appv1alpha1.AnnotationWaitForServices)
-		}
-		// A sync that moves the service off a prebuilt image declares its own
-		// commands, so it forgets the ones kept for a switch back (w32/056).
-		if !prebuiltImageSource(existing.Spec) {
-			forgetSwitchBackCommands(existing)
-		}
-		if maintenanceChanged {
-			existing.Spec.MaintenanceMode = currentMaintenance
-		}
-		if !checksGated(existing.Spec) {
-			clearCheckedPending(existing)
-		}
+		adoptStackSpec(existing, final.Spec, req.waitForServices)
 	}
 	if changes.initialHookChanged {
 		metav1.SetMetaDataAnnotation(&existing.ObjectMeta, initialDeployHookAnnotation, req.InitialDeployHook)
@@ -6702,6 +6659,62 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		return s.ConfigureMaintenanceMode(verbCtx, ref, maintenanceModeView(final.Spec.MaintenanceMode))
 	}
 	return s.view(existing), nil
+}
+
+// settleStackChange runs what a sync's change of existing needs before it is
+// written: it claims the hosts final declares, checks that a checksPass gate
+// the sync turns on can work, and sets final's port mode for a build source the
+// sync links.
+func (s *Service) settleStackChange(ctx context.Context, existing, final *appv1alpha1.App, changes stackChanges) error {
+	if changes.domainsChanged {
+		if err := s.ensureHostsClaimable(ctx, final); err != nil {
+			return err
+		}
+		if err := s.replaceBlueprintDomains(ctx, existing, final, changes.domainClaims); err != nil {
+			return err
+		}
+	}
+	// As the trigger verb proves it (w1/m181).
+	if checksGated(final.Spec) && !checksGated(existing.Spec) {
+		if err := s.requireChecksPermitted(ctx, final); err != nil {
+			return err
+		}
+	}
+	// Before the change is diffed and its intent persisted (w36/m834 t005).
+	if blueprintSourceChangeOf(&existing.Spec, &final.Spec) != blueprintSourceLinked || final.Spec.BuildSource == nil {
+		return nil
+	}
+	var carrier appv1alpha1.App
+	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: existing.Namespace, Name: final.Spec.BuildSource.Name}, &carrier); err != nil {
+		return nil
+	}
+	_, _, _, err := reconcilePortMode(&final.Spec, sourceForImageRules(final.Spec, &carrier), s.PrivateImagePortsDisabled)
+	return err
+}
+
+// adoptStackSpec gives existing the spec a sync deploys, which already holds
+// the sync's fields over the service's own, and the annotations that go with
+// it. Maintenance mode stays as it is: ConfigureMaintenanceMode changes it.
+func adoptStackSpec(existing *appv1alpha1.App, spec appv1alpha1.AppSpec, waitForServices []string) {
+	maintenance := existing.Spec.MaintenanceMode
+	existing.Spec = spec
+	existing.Spec.MaintenanceMode = maintenance
+	// The annotation tracks the current manifest: a re-sync that drops
+	// every fromService reference clears the wait rather than stalling
+	// the next release on an unreferenced service (w6/189).
+	if len(waitForServices) > 0 {
+		metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationWaitForServices, strings.Join(waitForServices, ","))
+	} else {
+		delete(existing.Annotations, appv1alpha1.AnnotationWaitForServices)
+	}
+	// A sync that moves the service off a prebuilt image declares its own
+	// commands, so it forgets the ones kept for a switch back (w32/056).
+	if !prebuiltImageSource(existing.Spec) {
+		forgetSwitchBackCommands(existing)
+	}
+	if !checksGated(existing.Spec) {
+		clearCheckedPending(existing)
+	}
 }
 
 // patchStackSpec writes a sync's spec change, from the App the sync read to

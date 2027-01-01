@@ -47,6 +47,7 @@ type seedStack struct {
 	env      *secrets.Service
 	created  []seedRelease // each service an App create wrote, with its first environment
 	releases []seedRelease
+	written  []seedRelease // each service an App patch wrote, released or not, as it left it
 }
 
 // seedRelease is one release an App write stamped: the service, and the
@@ -78,9 +79,14 @@ func newSeedStack(t *testing.T, svc *Service, st *recordingStore, deploys rollou
 			if err := cl.Patch(ctx, obj, patch, opts...); err != nil {
 				return err
 			}
-			if a, ok := obj.(*appv1alpha1.App); ok && a.Spec.RestartedAt != restarts[a.Name] {
+			a, ok := obj.(*appv1alpha1.App)
+			if !ok {
+				return nil
+			}
+			s.written = append(s.written, released(ctx, cl, a))
+			if a.Spec.RestartedAt != restarts[a.Name] {
 				restarts[a.Name] = a.Spec.RestartedAt
-				s.releases = append(s.releases, released(ctx, cl, a))
+				s.releases = append(s.releases, s.written[len(s.written)-1])
 			}
 			return nil
 		},
@@ -112,7 +118,9 @@ func effectiveEnv(ctx context.Context, t *testing.T, cl client.Client, a *appv1a
 }
 
 // reset forgets what the last sync did.
-func (s *seedStack) reset() { s.st.deployCalls, s.created, s.releases = nil, nil, nil }
+func (s *seedStack) reset() {
+	s.st.deployCalls, s.created, s.releases, s.written = nil, nil, nil, nil
+}
 
 // triggers are the triggers of the deploys opened since reset.
 func (s *seedStack) triggers() []string {

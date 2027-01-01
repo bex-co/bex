@@ -71,6 +71,21 @@ Of the 170 records since 2026-10-05 whose statuses were read:
 
 Its next deploy uses an environment of the new name, and the old environment keeps its records. In `hikmahealth/hikma-health-platform` the statuses of `3328941993` and `3333173838` name one service under two environments, and so do those of `3727491949` and `3727598878`.
 
+## How many deploys one Blueprint sync opens
+
+Read 2026-12-31 for `w33/m804`, from the records of the commits that changed a `render.yaml`. A sync opens **one deploy for each service it changes**, however many of the service's variables changed.
+
+| Commit | What its `render.yaml` changed | Records, seconds after the commit |
+| --- | --- | --- |
+| `50afc334` in `SantoshKumarRavi/Ops-Bridge`, that file alone | one variable of `opsbridge-portfolio` and one of `opsbridge-intake`, whose build filters leave `render.yaml` out | one each, at 19 (`8753177597`, `8753177548`), live |
+| `c8657aaf` there, that file alone | one variable of `opsbridge-portfolio` | one, at 18 (`8753210713`), live |
+| `27c3ba9d` there, with code of both services | `opsbridge-portfolio`: two literals, a new `sync: false`. `opsbridge-intake`: a literal, and a variable that became a `fromService.envVarKey` copy of that new one | two each: at 8, replaced while it built, and at 17 (`8753230091`, `8753230112`), live |
+| `332407a2` there, with code of the service | a new `fromService.envVarKey` copy for `opsbridge-labs` | two: at 9, replaced while it built, and at 20 (`8789388902`), live |
+| `e46d0fc7` in `viniciusadrian1/deliveryhub`, that file alone | the build command of two services with no build filter | two each: at 2, now `inactive`, and at 6, live |
+
+- **The sync's deploy is the later one.** In the first two rows Auto-Deploy skips the commit, because no build filter names `render.yaml`, so the one deploy is the sync's. In the others Auto-Deploy takes the commit too, so the first deploy reads as its own and the second, which replaces it, as the sync's. No record says what started a deploy.
+- **What the records cannot show.** A deploy replaced while it still waited has no record. In the first two rows the only deploy went live, so none came after it. In the others one more could have waited between the two.
+
 ## Not established
 
 - What a restart and a rollback write. No public record says what started its deploy. Every id in a `log_url` is a deploy's.

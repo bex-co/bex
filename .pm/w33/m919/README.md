@@ -40,11 +40,11 @@ Nine tasks, 240m (4h).
 ## Blocked 2026-12-10
 
 - **Done:** t001–t004 and t006–t008. The backend refusals, the sweep's hold, the payment gate behind the meter, the dashboard dialog, the ledger rows and the tests have shipped with this park. Each gate's test fails with that gate removed.
-- **Gate:** t005, the dev replay, needs a `dev-N` stack for w33, and none can run here. `bash scripts/dev-env.sh 33 status` refuses because slots are 1–10. The shared CAPD workload cluster `bex` reports `CP AVAILABLE 0` and `W AVAILABLE 0` (`kubectl get clusters` on the management cluster), and its API at `172.18.0.3:6443` refuses connections. This is the same gate as [m804](../m804/README.md). Production cannot stand in, as t005's out-of-scope line says: no workspace there can safely be put into enforcement, and the meter is held (w7/080).
+- **Gate:** t005, the dev replay, needs a `dev-N` stack for w33, and none can run here. `bash scripts/dev-env.sh 33 status` refuses because slots are 1–10. The shared CAPD workload cluster `bex` reports `CP AVAILABLE 0` and `W AVAILABLE 0` (`kubectl get clusters` on the management cluster), and its API at `172.18.0.3:6443` refuses connections. This is the same gate as [m804](../done/m804/README.md). Production cannot stand in, as t005's out-of-scope line says: no workspace there can safely be put into enforcement, and the meter is held (w7/080).
 - **Next:** once a w33 slot and a working Kubernetes API exist, run t005 as written: put a test workspace into `enforced`, then try add and verify on every surface and run the sweep, before and after enforcement lifts. Then, with `BEX_STRIPE_CUSTOM_DOMAIN_METER=1`, try a third add from a Hobby workspace with no card. Record the results here, then close out with t009.
 
 ## 解阻记录 2026-12-30（用户动作，`/unblock w33` D1）
 
-- **卡点已消失：** 用户当天把本机的 `fs.inotify.max_user_instances` 调到 1024（04:14 UTC 读到），`scripts/dev-env.sh` 也已接受 33。若重启后低于 512，请用户重跑 [w33/m804](../m804/README.md) 里的那条命令。
+- **卡点已消失：** 用户当天把本机的 `fs.inotify.max_user_instances` 调到 1024（04:14 UTC 读到），`scripts/dev-env.sh` 也已接受 33。若重启后低于 512，请用户重跑 [w33/m804](../done/m804/README.md) 里的那条命令。
 - **worker 下一步：** 用 `scripts/mock-cluster.sh` 把共享的本地集群拉起来，`scripts/dev-env.sh 33 up`，按 t005 原文重放两种拒绝，把结果写在这里，再做 t009。
 - **范围不变：** 不在生产上重放。真实收费仍由 w7/080 控制。
