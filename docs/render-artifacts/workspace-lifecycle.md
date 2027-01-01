@@ -1,9 +1,9 @@
 # Render workspace lifecycle — live dashboard capture (settings · rename · delete)
 
-Captured **2026-07-11** live from `dashboard.render.com` against a real authenticated session (`puncsky@gmail.com`), driving two workspaces of that account with the Playwright MCP:
+Captured **2026-07-11** live from `dashboard.render.com` against a real authenticated session, driving two workspaces of that account with the Playwright MCP (their ids and names are left out; "Example Person's Workspace" stands for the second's name):
 
-- **`tea-c185th5c2rvvnhbfiltg`** — "stargately", **Professional** (paid) plan.
-- **`tea-cspvkdogph6c73ft15b0`** — "Tian Pan's Workspace", **Hobby (legacy)** (free) plan.
+- **The first** is on the **Professional** (paid) plan.
+- **The second** is on the **Hobby (legacy)** (free) plan.
 
 This closes the gap `w6/m1/t001` left open (it was marked done without producing this file) and is the verbatim source `w6/m3`'s danger-zone/rename UX is reconciled against in `w6/m5/t002`. Screenshots: `.playwright-mcp/render-workspace-settings-general.png` (General settings), `.playwright-mcp/render-workspace-delete-modal.png` (delete confirmation modal). Supersedes the earlier docs-only guesses in [`../../.pm/w6/RESEARCH-workspaces.md`](../../.pm/w6/done/RESEARCH-workspaces.md) open question 1 ("delete/rename semantics unverified").
 
@@ -22,7 +22,7 @@ Rename is **not** a labelled "Rename" button next to a text box. In **General**,
 1. Click the pencil next to **Name** → the value becomes an editable textbox and two buttons appear inline: **Cancel** and **Save changes**.
 2. Edit the text, click **Save changes** (or **Cancel** to abort — no-op).
 
-There is no separate confirmation step and no character/DNS-label constraint surfaced in the UI — Render names are freeform (e.g. "Tian Pan's Workspace" contains spaces, capitals, and an apostrophe). The same inline-pencil pattern is reused for the **Email** ("Email address for workspace updates, such as system notifications") and **Avatar** fields in the same section.
+There is no separate confirmation step and no character/DNS-label constraint surfaced in the UI — Render names are freeform (e.g. "Example Person's Workspace" contains spaces, capitals, and an apostrophe). The same inline-pencil pattern is reused for the **Email** ("Email address for workspace updates, such as system notifications") and **Avatar** fields in the same section.
 
 ### Workspace email
 
@@ -71,7 +71,7 @@ Clicking it opens a modal. Captured **verbatim**:
 >
 > Are you sure you want to delete this workspace?
 >
-> Type **`sudo delete workspace Tian Pan's Workspace`** below to confirm.
+> Type **`sudo delete workspace Example Person's Workspace`** below to confirm.
 
 - **Confirmation field label:** _"Sudo Command"_ (a single text input, initially empty).
 - **The phrase to type is `sudo delete workspace <workspace name>`** — the literal string `sudo delete workspace ` **prefixed to the workspace's own name**, not the bare name. This is the notable deviation from a plain type-the-name guard.
@@ -91,7 +91,7 @@ Both carry a banner: _"We're updating our pricing on August 1, 2026."_ and an "O
 
 ## Switcher (secondary observation, confirms `RESEARCH-workspaces.md` findings 2–3)
 
-The top-left dropdown is a `listbox` labelled by the current workspace. Contents, in order: **Billing**, **Workspace settings**, a **`Switch Workspace`** group listing the account's other workspaces (each with its plan as a sub-label, e.g. "Tian Pan's Workspace — hobby"), then **New Workspace** (`/new/workspace`). Switching is a direct click on the target workspace; **+ New Workspace** routes to the creation flow.
+The top-left dropdown is a `listbox` labelled by the current workspace. Contents, in order: **Billing**, **Workspace settings**, a **`Switch Workspace`** group listing the account's other workspaces (each with its plan as a sub-label, e.g. "Example Person's Workspace — hobby"), then **New Workspace** (`/new/workspace`). Switching is a direct click on the target workspace; **+ New Workspace** routes to the creation flow.
 
 Where a switch lands, read 2026-12-24 from Render's public dashboard bundle (entry `index-D8BgFBVb.js`, `ShellWorkspaceSwitcher`; not walked live): picking a workspace selects it and opens `/`, from every page except `/blueprint/new`, which stays open for the new workspace. bex lands in the same places. It leaves through `/w/<tea-id>`, which selects the workspace on arrival, so a page with an unsaved edit asks first and Keep editing keeps the workspace as well as the edit.
 
