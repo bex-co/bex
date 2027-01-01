@@ -1,6 +1,7 @@
 /**
- * Reload once per build when a dynamic import the page cannot do without fails
- * (w4/651), and never for one that is only a guess (w39/m4).
+ * Reload the page, a bounded number of times for each build, when a dynamic
+ * import it cannot do without fails (w4/651), and never for one that is only a
+ * guess (w39/m4).
  *
  * During a rollout's old/new pod overlap, one page load can fetch some chunks
  * from a pod that does not have them, and a tab left open across a deploy asks
@@ -15,26 +16,81 @@
  * while a navigation to another path is pending: by then the address is the
  * destination's, and what was typed has been given up. A failure that takes
  * the page away later (a lazy panel of the new page) reaches ErrorPage, which
- * reloads under the same guard; one that does not is its caller's to show.
+ * reloads within the same bound; one that does not is its caller's to show.
  *
- * The guard is a sessionStorage key holding the build id that reloaded, so a
- * persistent failure cannot loop, and a newer build re-arms it. The event is
- * not cancelled: cancelling would hand the importer an undefined module.
+ * The first reload comes at once. It can meet the other pod again, so the later
+ * ones wait, and ask again when the wait is over: only a page that is still
+ * loading, or that ErrorPage has replaced, is then reloaded.
+ *
+ * A sessionStorage key for each build counts that build's reloads, so neither a
+ * chunk that is gone for good nor two builds answering in turn can loop, and a
+ * newer build starts afresh. The event is not cancelled: cancelling would hand
+ * the importer an undefined module.
  */
-export const PRELOAD_RELOAD_KEY = "bex:preload-error-reload";
 
-/** Stamped by vite.config.ts at build time; "dev" in dev and tests. */
-const BUILD_ID = import.meta.env.VITE_BEX_BUILD_ID ?? "dev";
+/**
+ * How long a page waits before each reload for a file that would not load: the
+ * chunks' here, and the entry script's (entry-reload-script.tsx). They add up
+ * to 31 seconds, to outlast the overlap: 16 on production while its two
+ * replicas were replaced in turn.
+ */
+export const RELOAD_WAITS = [0, 1_000, 2_000, 4_000, 8_000, 16_000];
 
-/** Reloads the document unless this build already did in this tab. */
-export function reloadOncePerBuild(
-  storage: Pick<Storage, "getItem" | "setItem"> = sessionStorage,
-  reload: () => void = () => window.location.reload(),
-  buildId: string = BUILD_ID,
-): void {
-  if (storage.getItem(PRELOAD_RELOAD_KEY) === buildId) return;
-  storage.setItem(PRELOAD_RELOAD_KEY, buildId);
-  reload();
+/** The build id is stamped by vite.config.ts; "dev" in dev and tests. */
+function storageKey(): string {
+  return `bex:preload-error-reload:${import.meta.env.VITE_BEX_BUILD_ID ?? "dev"}`;
+}
+
+/** How often this build has reloaded this tab. */
+function reloadsUsed(): number {
+  try {
+    return Number(sessionStorage.getItem(storageKey()));
+  } catch {
+    return Infinity; // No storage, so nothing would bound them.
+  }
+}
+
+/** Who wants the reload that is on its way; each says whether it still does. */
+let wanted: (() => boolean)[] = [];
+
+/** Test seam: what a new document starts with. */
+export function resetReloadForTests(): void {
+  wanted = [];
+}
+
+/** Whether a reload is on its way, or this build may have one more. */
+export function reloadIsLeft(): boolean {
+  return wanted.length > 0 || reloadsUsed() < RELOAD_WAITS.length;
+}
+
+/**
+ * Reloads the document after this build's next wait, unless it has had them
+ * all, and returns that wait. When it is over somebody must still want the
+ * reload; the first one does not wait.
+ */
+export function reloadWithinBound(stillWanted: () => boolean): number {
+  const used = reloadsUsed();
+  if (!(used < RELOAD_WAITS.length)) return 0;
+  const wait = RELOAD_WAITS[used];
+  wanted.push(stillWanted);
+  if (wanted.length > 1) return wait;
+  const reload = () => {
+    try {
+      sessionStorage.setItem(storageKey(), String(used + 1));
+    } catch {
+      return; // Uncounted, it could come for ever.
+    }
+    window.location.reload();
+  };
+  if (wait === 0) {
+    reload();
+  } else {
+    setTimeout(() => {
+      if (wanted.some((ask) => ask())) reload();
+      else wanted = [];
+    }, wait);
+  }
+  return wait;
 }
 
 /**
@@ -69,7 +125,6 @@ const INPUT_EVENTS = ["mouseover", "touchstart", "keydown", "focusin"];
 export function installPreloadErrorReload(
   router: NavigatingRouter,
   target: Pick<Window, "addEventListener"> = window,
-  reloadOnce: () => void = reloadOncePerBuild,
 ): void {
   let inUse = false;
   for (const type of INPUT_EVENTS) {
@@ -79,10 +134,11 @@ export function installPreloadErrorReload(
       passive: true,
     });
   }
-  target.addEventListener("vite:preloadError", () => {
+  const loading = () => {
     const { location, resolvedLocation } = router.state;
-    const navigating = resolvedLocation?.pathname !== location.pathname;
-    if (inUse && !navigating) return;
-    reloadOnce();
+    return resolvedLocation?.pathname !== location.pathname;
+  };
+  target.addEventListener("vite:preloadError", () => {
+    if (!inUse || loading()) reloadWithinBound(loading);
   });
 }

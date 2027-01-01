@@ -1,5 +1,5 @@
 (function () {
-  var waits = [0, 1000, 2000, 4000, 8000, 16000];
+  var waits = __RELOAD_WAITS__;
   addEventListener(
     "error",
     function (event) {

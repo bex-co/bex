@@ -32,12 +32,14 @@ import { fileURLToPath } from "node:url";
 const OUTPUT = fileURLToPath(new URL("../.output", import.meta.url));
 const ASSETS = "_assets";
 const LOADS = 12;
-/** How often entry-reload-script.js.txt reloads a page for one entry address. */
+/** How often a page reloads for its entry script, or for a build's chunks
+ * (`RELOAD_WAITS` in preload-error-reload.ts). */
 const RELOADS = 6;
 /** The waits before those reloads add up to 31 seconds: here, to 1.5. */
 const HURRIED = `{ const { setTimeout } = window; window.setTimeout = (run, ms) => setTimeout(run, ms / 20); }`;
 // A public page that reads no backend, and a link to another route's chunk.
 const PAGE = "/auth/error";
+const PAGE_CHUNK = new RegExp(`^/${ASSETS}/auth\\.error-[\\w-]{8}\\.js$`);
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -84,10 +86,10 @@ function makeNextBuild(dir) {
       .replace(/[\w.$-]+-[\w-]{8}\.(?:js|css)\b/g, (name) => {
         return renamed.get(name) ?? name;
       })
-      .replace(/(["'`])(m[0-9a-z]{7})\1/g, (literal, quote, id) => {
-        if (Math.abs(parseInt(id, 36) - built) > 3_600_000) return literal;
+      .replace(/(?<=["'`:])[0-9a-z]{8}(?=["'`])/g, (id) => {
+        if (Math.abs(parseInt(id, 36) - built) > 3_600_000) return id;
         buildIds++;
-        return `${quote}${(parseInt(id, 36) + 1).toString(36)}${quote}`;
+        return (parseInt(id, 36) + 1).toString(36);
       });
     if (next !== text) writeFileSync(path, next);
   }
@@ -159,6 +161,8 @@ async function startBrowser() {
     chrome,
     [
       "--headless=new",
+      // Whatever this machine's: a probe below misses the English catalog.
+      "--accept-lang=en-US",
       "--disable-background-networking",
       "--disable-extensions",
       "--disable-gpu",
@@ -264,8 +268,32 @@ async function openTab(path, setup = "") {
 
 // PAGE and the error screen have the same heading, but not the same links.
 const SHOWN = `[...document.querySelectorAll("h1, a")].map((node) => node.textContent).join(" | ")`;
+const LOST = `document.querySelector('[data-testid="error-page"]') !== null`;
 // React has attached to the document: what a reload of a stale page restores.
 const HYDRATED = `[...document.querySelectorAll("body *")].some((node) => Object.keys(node).some((key) => key.startsWith("__reactFiber")))`;
+
+/** What the load in `tab` ends on, or what it shows after 45 seconds. */
+async function endOf(tab) {
+  const state = async () => {
+    const { loaded, ...end } = await tab.run(
+      `({ shown: ${SHOWN}, lost: ${LOST}, hydrated: ${HYDRATED}, loaded: performance.timeOrigin })`,
+    );
+    return { loaded, end };
+  };
+  // A page already reloading for a missing chunk can still hydrate before the
+  // next document arrives: the end is one still there a second on. One that
+  // waits for its next reload shows a spinner, and no heading or link.
+  const settled = async () => {
+    const seen = await state();
+    if (!seen.end.hydrated || !seen.end.shown) return undefined;
+    await delay(1_000);
+    const now = await state();
+    const { hydrated, shown } = now.end;
+    return hydrated && shown && now.loaded === seen.loaded && now;
+  };
+  // Its reloads may take 31 seconds.
+  return (await until("the load ends", settled, 45_000).catch(state)).end;
+}
 
 before(async () => {
   assert.ok(existsSync(OUTPUT), "no .output: run `yarn build` first");
@@ -456,6 +484,43 @@ test(`an entry script neither pod has reloads the page ${RELOADS} times, not for
   await tab.close();
 });
 
+/** How often each build has reloaded the tab for a chunk. The router's own
+ * reload, one for each chunk, is not counted here. */
+const CHUNK_RELOADS = `Object.entries(sessionStorage)
+  .filter(([key]) => key.startsWith("bex:preload-error-reload:"))
+  .map(([, reloads]) => Number(reloads))`;
+
+for (const meets of [2, RELOADS]) {
+  test(`a page whose own chunk came from the other pod ${meets} times running reloads and opens`, async () => {
+    edge.clear();
+    const before = misses;
+    const loaded = documents.length;
+    route = (req) =>
+      PAGE_CHUNK.test(req.url) && documents.length <= loaded + meets ? 1 : 0;
+    const tab = await openTab(PAGE, HURRIED);
+    const { lost, hydrated } = await endOf(tab);
+    assert.deepEqual({ lost, hydrated }, { lost: false, hydrated: true });
+    assert.ok(misses > before, "no load missed the page's chunk");
+    assert.ok(documents.length > loaded + meets, "the page did not reload");
+    await tab.close();
+  });
+}
+
+test("a page whose own chunk neither pod has uses its reloads up, then stays on the error page", async () => {
+  edge.clear();
+  route = (req) => (PAGE_CHUNK.test(req.url) ? 1 : 0);
+  const tab = await openTab(PAGE, HURRIED);
+  const { lost } = await endOf(tab);
+  assert.equal(lost, true);
+  assert.deepEqual(await tab.run(CHUNK_RELOADS), [RELOADS]);
+  const loaded = documents.length;
+  // Longer than the longest wait before a reload.
+  await delay(2_000);
+  assert.deepEqual(documents.slice(loaded), [], "it reloads for ever");
+  assert.equal(await tab.run(LOST), true);
+  await tab.close();
+});
+
 test(`${LOADS} loads while both builds answer: none ends on the error screen`, async () => {
   const want = await (async () => {
     route = () => 0;
@@ -472,31 +537,13 @@ test(`${LOADS} loads while both builds answer: none ends on the error screen`, a
   const ends = await Promise.all(
     Array.from({ length: LOADS }, async (_, i) => {
       const tab = await openTab(`${PAGE}?id=${i}`);
-      const state = () =>
-        tab.run(
-          `({ shown: ${SHOWN}, hydrated: ${HYDRATED}, loaded: performance.timeOrigin })`,
-        );
-      // A page already reloading for a missing chunk can still hydrate before
-      // the next document arrives: the end is one still there a second on.
       // A load that never ends fails below, with the others' ends beside it.
-      const settled = async () => {
-        const seen = await state();
-        if (!seen.hydrated) return undefined;
-        await delay(1_000);
-        const now = await state();
-        return now.hydrated && now.loaded === seen.loaded && now;
-      };
-      // Its reloads may take 31 seconds.
-      const { shown, hydrated } = await until(
-        "the load ends",
-        settled,
-        45_000,
-      ).catch(state);
+      const end = await endOf(tab);
       await tab.close();
-      if (shown !== want || !hydrated) {
+      if (end.lost || end.shown !== want || !end.hydrated) {
         console.log(`# load ${i}:\n${tab.history.join("\n")}`);
       }
-      return { shown, hydrated };
+      return end;
     }),
   );
   assert.ok(misses > before, "no load met a chunk from the other build");
@@ -504,6 +551,6 @@ test(`${LOADS} loads while both builds answer: none ends on the error screen`, a
     `# ${misses - before} misses; ${ends.filter((e) => e.hydrated).length}/${LOADS} loads hydrated`,
   );
   for (const end of ends) {
-    assert.deepEqual(end, { shown: want, hydrated: true });
+    assert.deepEqual(end, { shown: want, lost: false, hydrated: true });
   }
 });

@@ -369,9 +369,8 @@ export default defineConfig(({ mode }) => {
         : []),
     ],
     define: {
-      // One id per build, so the dashboard's one reload on a failed chunk
-      // load re-arms for each new build (src/common/lib/preload-error-reload.ts,
-      // w4/651).
+      // One id per build, which counts its own reloads for a chunk that would
+      // not load (src/common/lib/preload-error-reload.ts, w4/651).
       "import.meta.env.VITE_BEX_BUILD_ID": JSON.stringify(
         Date.now().toString(36),
       ),
