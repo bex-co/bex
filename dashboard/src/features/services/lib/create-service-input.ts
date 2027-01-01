@@ -301,28 +301,31 @@ export function sourceChosen(form: NewServiceForm): boolean {
   );
 }
 
-/** A native build (git or native Build Source) is missing a required command.
+/** The commands a native build still needs: `run` is the Start Command, or a
+ *  cron job's Command. */
+export interface MissingCommands {
+  build: boolean;
+  run: boolean;
+}
+
+/** The required commands a native build (git or native Build Source) is
+ *  missing, or null; a Build Source has its own Build Command.
  *  Render's create form requires a native build's Build Command, though its
  *  API and bex-api take an empty one (its dashboard bundle read 2026-12-04,
  *  w6/m782). */
-export function nativeCommandsMissing(
+export function missingCommands(
   form: NewServiceForm,
-  shape: BuildShape = buildShape(form),
-): boolean {
-  if (shape.isNativeBuild) {
-    return (
-      form.buildCommand.trim() === "" ||
-      (shape.isCronType
-        ? form.command.trim() === ""
-        : form.startCommand.trim() === "")
-    );
-  }
-  if (shape.isNativeBuildSource) {
-    return shape.isCronType
-      ? form.command.trim() === ""
-      : (form.buildSourceStartCommand ?? "").trim() === "";
-  }
-  return false;
+  shape: BuildShape,
+): MissingCommands | null {
+  if (!shape.isNativeBuild && !shape.isNativeBuildSource) return null;
+  const runCommand = shape.isCronType
+    ? form.command
+    : shape.isNativeBuild
+      ? form.startCommand
+      : (form.buildSourceStartCommand ?? "");
+  const build = shape.isNativeBuild && form.buildCommand.trim() === "";
+  const run = runCommand.trim() === "";
+  return build || run ? { build, run } : null;
 }
 
 /**
@@ -345,7 +348,7 @@ export function isSubmittable(form: NewServiceForm): boolean {
   const shape = buildShape(form);
   return (
     sourceChosen(form) &&
-    !nativeCommandsMissing(form, shape) &&
+    missingCommands(form, shape) === null &&
     // A value the server would refuse (a bad PORT, an entry over the process
     // limit, a NUL) never leaves the browser either (w21/050).
     Object.keys(fieldErrors.envValues).length === 0 &&

@@ -2213,8 +2213,19 @@ const esServices: Record<string, string> = {
     "Introduce un directorio de publicación para continuar.",
   "services.createBlockedSchedule":
     "Introduce una programación válida para continuar.",
+  "services.createBlockedBuildCommand":
+    "Introduce un comando de build para continuar.",
+  "services.createBlockedStartCommand":
+    "Introduce un comando de inicio para continuar.",
+  "services.createBlockedCommand": "Introduce un comando para continuar.",
   "services.createBlockedCommands":
-    "Introduce los comandos de compilación e inicio para continuar.",
+    "Introduce los comandos de build y de inicio para continuar.",
+  "services.createBlockedCronCommands":
+    "Introduce un comando de build y un comando para continuar.",
+  "services.createBlockedDiskMountPath":
+    "Introduce una ruta de montaje del disco válida para continuar.",
+  "services.createBlockedDiskSize":
+    "Introduce un tamaño de disco válido para continuar.",
   "services.createBlockedDisk":
     "Introduce una ruta de montaje y un tamaño de disco válidos para continuar.",
   "services.createBuildSourceAutoDeployHint":

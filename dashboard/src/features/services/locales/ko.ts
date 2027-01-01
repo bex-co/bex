@@ -2092,8 +2092,17 @@ const koServices: Record<string, string> = {
     "환경별 설정과 시크릿(API 키 등)을 지정하고 코드에서 그 값을 읽으세요.",
   "services.createBlockedPublishPath": "계속하려면 게시 디렉터리를 입력하세요.",
   "services.createBlockedSchedule": "계속하려면 올바른 일정을 입력하세요.",
+  "services.createBlockedBuildCommand": "계속하려면 빌드 명령을 입력하세요.",
+  "services.createBlockedStartCommand": "계속하려면 시작 명령을 입력하세요.",
+  "services.createBlockedCommand": "계속하려면 명령을 입력하세요.",
   "services.createBlockedCommands":
     "계속하려면 빌드 명령과 시작 명령을 입력하세요.",
+  "services.createBlockedCronCommands":
+    "계속하려면 빌드 명령과 명령을 입력하세요.",
+  "services.createBlockedDiskMountPath":
+    "계속하려면 올바른 디스크 마운트 경로를 입력하세요.",
+  "services.createBlockedDiskSize":
+    "계속하려면 올바른 디스크 크기를 입력하세요.",
   "services.createBlockedDisk":
     "계속하려면 올바른 디스크 마운트 경로와 크기를 입력하세요.",
   "services.createBuildSourceAutoDeployHint":

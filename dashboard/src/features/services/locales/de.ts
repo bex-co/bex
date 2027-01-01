@@ -2203,8 +2203,20 @@ const deServices: Record<string, string> = {
     "Geben Sie ein Veröffentlichungsverzeichnis ein, um fortzufahren.",
   "services.createBlockedSchedule":
     "Geben Sie einen gültigen Zeitplan ein, um fortzufahren.",
+  "services.createBlockedBuildCommand":
+    "Geben Sie einen Build-Befehl ein, um fortzufahren.",
+  "services.createBlockedStartCommand":
+    "Geben Sie einen Startbefehl ein, um fortzufahren.",
+  "services.createBlockedCommand":
+    "Geben Sie einen Befehl ein, um fortzufahren.",
   "services.createBlockedCommands":
     "Geben Sie Build- und Startbefehl ein, um fortzufahren.",
+  "services.createBlockedCronCommands":
+    "Geben Sie einen Build-Befehl und einen Befehl ein, um fortzufahren.",
+  "services.createBlockedDiskMountPath":
+    "Geben Sie einen gültigen Mount-Pfad für die Disk ein, um fortzufahren.",
+  "services.createBlockedDiskSize":
+    "Geben Sie eine gültige Größe für die Disk ein, um fortzufahren.",
   "services.createBlockedDisk":
     "Geben Sie einen gültigen Mount-Pfad und eine gültige Größe für die Disk ein, um fortzufahren.",
   "services.createBuildSourceAutoDeployHint":

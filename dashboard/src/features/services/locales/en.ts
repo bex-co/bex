@@ -7501,15 +7501,45 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Create-wizard action bar: Deploy is held until a cron job has a valid schedule",
   },
+  "services.createBlockedBuildCommand": {
+    message: "Enter a build command to continue.",
+    description:
+      "Create-wizard action bar: Deploy is held until a native build has its Build Command",
+  },
+  "services.createBlockedStartCommand": {
+    message: "Enter a start command to continue.",
+    description:
+      "Create-wizard action bar: Deploy is held until a native service has its Start Command",
+  },
+  "services.createBlockedCommand": {
+    message: "Enter a command to continue.",
+    description:
+      "Create-wizard action bar: Deploy is held until a native cron job has its Command",
+  },
   "services.createBlockedCommands": {
     message: "Enter the build and start commands to continue.",
     description:
-      "Create-wizard action bar: Deploy is held until the native runtime's build and start commands are filled",
+      "Create-wizard action bar: Deploy is held until a native service has its Build Command and Start Command, both empty",
+  },
+  "services.createBlockedCronCommands": {
+    message: "Enter a build command and a command to continue.",
+    description:
+      "Create-wizard action bar: Deploy is held until a native cron job has its Build Command and Command, both empty",
+  },
+  "services.createBlockedDiskMountPath": {
+    message: "Enter a valid disk mount path to continue.",
+    description:
+      "Create-wizard action bar: Deploy is held while a drafted disk has no valid mount path",
+  },
+  "services.createBlockedDiskSize": {
+    message: "Enter a valid disk size to continue.",
+    description:
+      "Create-wizard action bar: Deploy is held while a drafted disk has no valid size",
   },
   "services.createBlockedDisk": {
     message: "Enter a valid disk mount path and size to continue.",
     description:
-      "Create-wizard action bar: Deploy is held while a drafted disk has no valid mount path or size (w4/m652)",
+      "Create-wizard action bar: Deploy is held while a drafted disk has neither a valid mount path nor a valid size (w4/m652)",
   },
   "services.createBuildSourceAutoDeployHint": {
     message:

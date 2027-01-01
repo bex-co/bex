@@ -69,11 +69,12 @@ import {
   buildShape,
   createFormErrors,
   isSubmittable,
-  nativeCommandsMissing,
+  missingCommands,
   secretFilesInvalid,
   sourceChosen,
   type BuildShape,
   type CreateFormErrors,
+  type MissingCommands,
   type NewServiceForm,
 } from "@/features/services/lib/create-service-input";
 import {
@@ -438,10 +439,11 @@ function deployBlocked({
   if (branchCheck.error && branchCheck.held) {
     return { reason: branchCheck.error, fieldId: "svc-branch" };
   }
-  if (nativeCommandsMissing(form, shape)) {
+  const missing = missingCommands(form, shape);
+  if (missing) {
     return {
-      reason: t("services.createBlockedCommands"),
-      fieldId: missingCommandFieldId(form, shape),
+      reason: t(missingCommandsReason(missing, shape)),
+      fieldId: missing.build ? "svc-build-command" : runCommandFieldId(shape),
     };
   }
   if (
@@ -459,12 +461,20 @@ function deployBlocked({
       fieldId: "svc-publish-path",
     };
   }
-  if (fieldErrors.diskMountPath || fieldErrors.diskSize) {
+  if (fieldErrors.diskMountPath) {
     return {
-      reason: t("services.createBlockedDisk"),
-      fieldId: fieldErrors.diskMountPath
-        ? "svc-disk-mount-path"
-        : "svc-disk-size",
+      reason: t(
+        fieldErrors.diskSize
+          ? "services.createBlockedDisk"
+          : "services.createBlockedDiskMountPath",
+      ),
+      fieldId: "svc-disk-mount-path",
+    };
+  }
+  if (fieldErrors.diskSize) {
+    return {
+      reason: t("services.createBlockedDiskSize"),
+      fieldId: "svc-disk-size",
     };
   }
   // Waiting on the catalog is no fault of the user's.
@@ -475,15 +485,31 @@ function deployBlocked({
 }
 
 /**
- * The empty command field a native build's missing-commands reason takes the
- * user to: the Build Command first, then the start or cron command.
+ * The bar's words for a native build's missing commands: the empty fields
+ * only, by the names they have on this form, which for a cron job are Build
+ * Command and Command (w3-routine/382).
  */
-function missingCommandFieldId(form: NewServiceForm, shape: BuildShape) {
-  if (shape.isNativeBuildSource) {
-    return shape.isCronType ? "svc-command" : "svc-build-source-start-command";
+function missingCommandsReason(
+  { build, run }: MissingCommands,
+  { isCronType }: BuildShape,
+) {
+  if (!run) return "services.createBlockedBuildCommand";
+  if (!build) {
+    return isCronType
+      ? "services.createBlockedCommand"
+      : "services.createBlockedStartCommand";
   }
-  if (form.buildCommand.trim() === "") return "svc-build-command";
-  return shape.isCronType ? "svc-command" : "svc-start-command";
+  return isCronType
+    ? "services.createBlockedCronCommands"
+    : "services.createBlockedCommands";
+}
+
+/** The field of the command a native service runs. */
+function runCommandFieldId(shape: BuildShape) {
+  if (shape.isCronType) return "svc-command";
+  return shape.isNativeBuildSource
+    ? "svc-build-source-start-command"
+    : "svc-start-command";
 }
 
 /**

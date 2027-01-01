@@ -98,6 +98,14 @@ bex's forms follow the repository the same way (`dashboard/src/features/services
 
 The credential chosen beside an image stays with the field. A service's type is not part of bex's key: the draft survives a switch of type (w6/045).
 
+## An empty field (read 2027-01-01, w3-routine/382)
+
+Read in Render's public bundle (`FieldWithLabel-BTXvdiZg.js`, `useNewServiceSaverInputs-B08U38U2.js`), not seen signed in.
+
+- **Render's Deploy can be pressed at any time** but while it sends. With a required field empty the press creates nothing: the field reads `Required`, the page scrolls to the first such field, and the line under the form reads "There are errors above. Please fix them to continue.". That line names no field and is the same for every kind of service and source.
+- **The commands it requires** are a native build's Build Command, and the Start Command of a web service, private service or background worker or a cron job's Command. A service on a native Build Source has the Start Command or Command, and no Build Command.
+- **bex holds Deploy** until the form is complete. The line beside it names the empty fields, by the labels they have on that form, and a click on it goes to the first. Whether to follow Render here is w3-routine/385.
+
 ## The Advanced section (read 2026-11-25, w4/m651 t001)
 
 **Method.** Read without sign-in from Render's public dashboard bundle on 2026-11-25 (no Render session was available to the run): `https://dashboard.render.com/` loads `assets/index-D5V4ZgbE.js`, and following its imports fetches 459 chunks (the method of [project-observability.md § Operators per field](project-observability.md#operators-per-field-read-from-the-bundle-2026-11-19-w3-routinem523)). The service create form's Advanced card is one component in `index-*.js`; find it by its `Advanced Button Clicked` event next to the `Secret Files` heading (the other `Advanced` card in the same chunk is the Workflow create form's). `NewServiceSourceCode-*.js` holds the form's initial values and submit. The hashes change with every Render deploy. Nothing was submitted.

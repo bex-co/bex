@@ -2199,8 +2199,19 @@ const ptServices: Record<string, string> = {
     "Insira um diretório de publicação para continuar.",
   "services.createBlockedSchedule":
     "Insira um agendamento válido para continuar.",
+  "services.createBlockedBuildCommand":
+    "Insira um comando de build para continuar.",
+  "services.createBlockedStartCommand":
+    "Insira um comando de início para continuar.",
+  "services.createBlockedCommand": "Insira um comando para continuar.",
   "services.createBlockedCommands":
     "Insira os comandos de build e de início para continuar.",
+  "services.createBlockedCronCommands":
+    "Insira um comando de build e um comando para continuar.",
+  "services.createBlockedDiskMountPath":
+    "Insira um caminho de montagem do disco válido para continuar.",
+  "services.createBlockedDiskSize":
+    "Insira um tamanho de disco válido para continuar.",
   "services.createBlockedDisk":
     "Insira um caminho de montagem e um tamanho de disco válidos para continuar.",
   "services.createBuildSourceAutoDeployHint":

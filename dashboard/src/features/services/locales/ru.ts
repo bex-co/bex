@@ -2158,8 +2158,19 @@ const ruServices: Record<string, string> = {
     "Укажите каталог публикации, чтобы продолжить.",
   "services.createBlockedSchedule":
     "Укажите корректное расписание, чтобы продолжить.",
+  "services.createBlockedBuildCommand":
+    "Укажите команду сборки, чтобы продолжить.",
+  "services.createBlockedStartCommand":
+    "Укажите команду запуска, чтобы продолжить.",
+  "services.createBlockedCommand": "Укажите команду, чтобы продолжить.",
   "services.createBlockedCommands":
     "Укажите команды сборки и запуска, чтобы продолжить.",
+  "services.createBlockedCronCommands":
+    "Укажите команду сборки и команду, чтобы продолжить.",
+  "services.createBlockedDiskMountPath":
+    "Укажите корректный путь монтирования диска, чтобы продолжить.",
+  "services.createBlockedDiskSize":
+    "Укажите корректный размер диска, чтобы продолжить.",
   "services.createBlockedDisk":
     "Укажите корректный путь монтирования и размер диска, чтобы продолжить.",
   "services.createBuildSourceAutoDeployHint":

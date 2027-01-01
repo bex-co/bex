@@ -2106,7 +2106,7 @@ describe("NewServicePage", () => {
       // A native cron job needs its command first, then a valid schedule:
       // the bar names the first thing to fix.
       expect(deploy).toHaveAccessibleDescription(
-        "Enter the build and start commands to continue.",
+        "Enter a command to continue.",
       );
       await user.type(screen.getByLabelText("Command"), "npm run job");
       await user.clear(screen.getByLabelText("Schedule"));
@@ -3362,6 +3362,71 @@ describe("NewServicePage Build Source tab (w2/m612 t003)", () => {
   });
 });
 
+// w3-routine/382: one sentence asked every native service for "the build and
+// start commands", so a cron job, whose field is Command, was asked for a field
+// its form does not have.
+describe("NewServicePage's line for a missing command", () => {
+  const pickBuildSource = async (user: ReturnType<typeof userEvent.setup>) => {
+    buildSourcesState.sources = [
+      {
+        id: "bds-native",
+        name: "Mono Node",
+        source: "https://github.com/acme/mono",
+        kind: "git",
+        nativeRuntime: "node",
+      },
+    ];
+    await user.click(await screen.findByRole("tab", { name: "Build source" }));
+    await user.click(screen.getByRole("combobox", { name: "Build source" }));
+    await user.click(await screen.findByRole("option", { name: /Mono Node/ }));
+  };
+  const sources = { repository: pickRepo, "Build Source": pickBuildSource };
+
+  it.each([
+    ["web_service", "repository", ["Build Command"], "a build command"],
+    ["web_service", "repository", ["Start Command"], "a start command"],
+    [
+      "web_service",
+      "repository",
+      ["Build Command", "Start Command"],
+      "the build and start commands",
+    ],
+    ["private_service", "repository", ["Start Command"], "a start command"],
+    ["background_worker", "repository", ["Start Command"], "a start command"],
+    ["cron_job", "repository", ["Build Command"], "a build command"],
+    ["cron_job", "repository", ["Command"], "a command"],
+    [
+      "cron_job",
+      "repository",
+      ["Build Command", "Command"],
+      "a build command and a command",
+    ],
+    ["web_service", "Build Source", ["Start Command"], "a start command"],
+    ["cron_job", "Build Source", ["Command"], "a command"],
+  ] as const)(
+    "asks a %s from a %s without %j for it, and goes to the first",
+    async (type, source, empty, asked) => {
+      const user = userEvent.setup();
+      renderPage(`/?type=${type}`);
+      await sources[source](user);
+      if (type === "cron_job") {
+        await user.clear(screen.getByLabelText("Command"));
+        await user.type(screen.getByLabelText("Command"), "npm run job");
+      }
+      const deploy = screen.getByRole("button", { name: /^Deploy / });
+      expect(deploy).toBeEnabled();
+
+      for (const label of empty) await user.clear(screen.getByLabelText(label));
+
+      expect(deploy).toBeDisabled();
+      await user.click(
+        screen.getByRole("button", { name: `Enter ${asked} to continue.` }),
+      );
+      expect(screen.getByLabelText(empty[0])).toHaveFocus();
+    },
+  );
+});
+
 // w4/m651: Render's Advanced card sets a Health Check Path and a Pre-Deploy
 // Command at create, so the first deploy is health-gated and runs the command
 // (docs/render-artifacts/new-service-wizard.md § The Advanced section).
@@ -3635,7 +3700,6 @@ describe("NewServicePage Advanced: Disk (w4/m652)", () => {
   const addDisk = () => screen.queryByRole("button", { name: "Add Disk" });
   const mountPath = () => screen.queryByLabelText("Mount path");
   const deploy = () => screen.getByRole("button", { name: /^Deploy / });
-  const blockedReason = "Enter a valid disk mount path and size to continue.";
 
   it.each([
     ["web_service", true],
@@ -3708,9 +3772,12 @@ describe("NewServicePage Advanced: Disk (w4/m652)", () => {
     await openAdvanced(user);
     await user.click(addDisk()!);
 
-    // Required, but not marked red the moment the button is pressed.
+    // Required, but not marked red the moment the button is pressed. The size
+    // opens on a valid one, so the bar asks for the path alone.
     expect(deploy()).toBeDisabled();
-    expect(deploy()).toHaveAccessibleDescription(blockedReason);
+    expect(deploy()).toHaveAccessibleDescription(
+      "Enter a valid disk mount path to continue.",
+    );
     expect(mountPath()).toHaveAttribute("aria-invalid", "false");
 
     await user.type(mountPath()!, "var/data");
@@ -3739,8 +3806,18 @@ describe("NewServicePage Advanced: Disk (w4/m652)", () => {
     ).toHaveAttribute("href", "mailto:support@bex.co");
     expect(size).toHaveAttribute("max", "1000");
     expect(deploy()).toBeDisabled();
-    // The bar's reason takes the user to the field holding Deploy.
-    await user.click(screen.getByRole("button", { name: blockedReason }));
+    // The bar names both fields while both hold Deploy, and the size alone
+    // once the path is right; its reason takes the user to the field.
+    await user.clear(mountPath()!);
+    expect(deploy()).toHaveAccessibleDescription(
+      "Enter a valid disk mount path and size to continue.",
+    );
+    await user.type(mountPath()!, "/var/data");
+    await user.click(
+      screen.getByRole("button", {
+        name: "Enter a valid disk size to continue.",
+      }),
+    );
     expect(size).toHaveFocus();
     await user.clear(size);
     await user.type(size, "20");
