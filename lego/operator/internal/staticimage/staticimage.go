@@ -23,9 +23,9 @@ limitations under the License.
 // none allocates for an image before Open has read its header, or all blocks of
 // a GIF, and Memory has said what it will take. The WebP encoder
 // (github.com/gen2brain/vpx) sees only pixels decoded here. What it writes, and
-// the animations put together here, are read back by another decoder before
-// anyone is sent them (faithful, animation.shows). The package bounds neither
-// the time nor the images in hand at once: its caller does
+// the transparencies and animations written here, are read back by another
+// decoder before anyone is sent them (faithful, animation.shows). The package
+// bounds neither the time nor the images in hand at once: its caller does
 // (cmd/static-variants).
 package staticimage
 
@@ -253,20 +253,36 @@ func (m *Image) own(pixels image.Image) []byte {
 
 // webp is p as a lossy WebP, or nil when that is not smaller than limit, or
 // takes more memory than there is.
-func (m *Image) webp(p *planes, limit int64) ([]byte, error) {
+func (m *Image) webp(p *planes, limit int64) (file []byte, err error) {
 	method := webpMethod
 	if m.header.planar && m.pixels() > largePixels {
 		method = largeMethod
 	}
 	tight := m.most() > m.limit
-	if tight && p.needs()+m.size > m.limit { // beside the image in its own format
-		return nil, nil
+	var alpha []byte
+	if tight {
+		room := m.limit - m.size // beside the image in its own format
+		if whole, packed := p.needs(); whole > room {
+			if packed > room {
+				return nil, nil
+			}
+			// It has no WebP but for packAlpha. Whatever goes wrong with this
+			// one, the image in its own format stays.
+			defer func() {
+				if recover() != nil || err != nil {
+					file, err = nil, nil
+				}
+			}()
+			if alpha = packAlpha(p.alpha, p.Rect.Max.X, min(limit, room-packed+1)); alpha == nil {
+				return nil, nil
+			}
+		}
 	}
-	picture, err := lossy(p, method, tight)
+	picture, err := lossy(p, alpha, method, tight)
 	if err != nil {
 		return nil, err
 	}
-	file := stillWebP(p.Rect.Max, picture, m.header.profile, m.header.exif)
+	file = stillWebP(p.Rect.Max, picture, m.header.profile, m.header.exif)
 	if int64(len(file)) >= limit {
 		return nil, nil
 	}
@@ -277,42 +293,48 @@ func (m *Image) webp(p *planes, limit int64) ([]byte, error) {
 }
 
 // needs is the most an image too large to be taken for noise holds while it is
-// encoded with nothing to spare (lossy). It is more the more there is in the
+// encoded with nothing to spare (lossy), and the most where packAlpha writes its
+// transparency, beside what that writes. It is more the more there is in the
 // picture, which a JPEG of it tells, and in its transparency, by the pixels
 // that are not as the last one.
-func (p *planes) needs() int64 {
+func (p *planes) needs() (whole, packed int64) {
 	var size counter
 	_ = jpeg.Encode(&size, &p.YCbCr, &jpeg.Options{Quality: jpegQuality})
 	pixels := area(p.Rect.Max)
-	need := 11*pixels/2 + 40*int64(size)
-	if p.alpha != nil {
-		var levels [256]bool
-		changes, last := int64(0), p.alpha[0]
-		for _, a := range p.alpha {
-			if a != last {
-				changes, last = changes+1, a
-			}
-			levels[a] = true
-		}
-		n := 0
-		for _, seen := range levels {
-			if seen {
-				n++
-			}
-		}
-		// The encoder brings pixels together where there are few levels.
-		together := int64(1)
-		switch {
-		case n <= 2:
-			together = 8
-		case n <= 4:
-			together = 4
-		case n <= 16:
-			together = 2
-		}
-		need = max(need+pixels, 13*pixels/2+18*pixels/together+36*min(2*changes, pixels))
+	picture := fixedBytes + 11*pixels/2 + 40*int64(size)
+	if p.alpha == nil {
+		return picture, picture
 	}
-	return fixedBytes + need
+	picture += pixels
+	var levels [256]bool
+	changes, last := int64(0), p.alpha[0]
+	for _, a := range p.alpha {
+		if a != last {
+			changes, last = changes+1, a
+		}
+		levels[a] = true
+	}
+	n := 0
+	for _, seen := range levels {
+		if seen {
+			n++
+		}
+	}
+	// The encoder brings pixels together where there are few levels.
+	together := int64(1)
+	switch {
+	case n <= 2:
+		together = 8
+	case n <= 4:
+		together = 4
+	case n <= 16:
+		together = 2
+	}
+	whole = max(picture, fixedBytes+13*pixels/2+18*pixels/together+36*min(2*changes, pixels))
+	// Without the encoder's part, reading the WebP back may take the most: five
+	// bytes a pixel for the transparency, beside the planes and the file.
+	packed = max(picture, fixedBytes+15*pixels/2+int64(size))
+	return whole, packed
 }
 
 // counter counts the bytes written to it.

@@ -423,8 +423,8 @@ func TestTheCopyrightIsKept(t *testing.T) {
 }
 
 // An image that would outgrow the memory were it noise is encoded as far as
-// what is in it leaves room: a flat one whole, and noise as its own format
-// alone.
+// what is in it leaves room: a flat one whole, and a picture of noise as its
+// own format alone. What is see-through makes no difference.
 func TestALargeImageGetsWhatFitsTheMemory(t *testing.T) {
 	noise := rand.New(rand.NewPCG(5, 6))
 	grain := func(m *image.NRGBA, alpha bool) *image.NRGBA {
@@ -436,16 +436,21 @@ func TestALargeImageGetsWhatFitsTheMemory(t *testing.T) {
 		return m
 	}
 	const w, h = 1200, 800
-	logo := picture(w, h, round(w, h))
+	logo := func() *image.NRGBA { return picture(w, h, round(w, h)) }
+	const million = 1_000_000
 	for name, tc := range map[string]struct {
-		file []byte
-		webp bool
+		file   []byte
+		pixels int64 // as many as there would be, of this image
+		webp   bool
 	}{
-		"a photo":                  {jpegOf(t, picture(w, h, opaque), 95), true},
-		"a photo of noise":         {jpegOf(t, grain(picture(w, h, opaque), false), 95), false},
-		"a screenshot":             {pngOf(t, opaqueRGB(picture(w, h, opaque))), true},
-		"a logo":                   {pngOf(t, logo), true},
-		"a logo seen through mist": {pngOf(t, grain(logo, true)), false},
+		"a photo":                     {jpegOf(t, picture(w, h, opaque), 95), 15 * million, true},
+		"a photo of noise":            {jpegOf(t, grain(picture(w, h, opaque), false), 95), 15 * million, false},
+		"a screenshot":                {pngOf(t, opaqueRGB(picture(w, h, opaque))), 15 * million, true},
+		"a logo":                      {pngOf(t, logo()), 15 * million, true},
+		"a logo of 26 million pixels": {pngOf(t, logo()), 5120 * 5120, true},
+		"a logo of 60 million":        {pngOf(t, logo()), 60 * million, false},
+		"a logo of noise":             {pngOf(t, grain(logo(), false)), 5120 * 5120, false},
+		"a logo seen through mist":    {pngOf(t, grain(logo(), true)), 5120 * 5120, true},
 	} {
 		m, err := open(tc.file)
 		if err != nil {
@@ -454,13 +459,20 @@ func TestALargeImageGetsWhatFitsTheMemory(t *testing.T) {
 		if m.Slow() {
 			t.Errorf("%s is slow with room for noise", name)
 		}
-		m.limit = m.pixels()*30 + 3*m.size
+		m.limit = m.pixels()*(room/tc.pixels) + m.size
 		if !m.Slow() || m.Memory() != m.limit {
 			t.Errorf("%s is not taken alone, with %d bytes of %d", name, m.Memory(), m.limit)
 		}
 		f, err := m.Encode()
-		if err != nil || (f.WebP != nil) != tc.webp {
-			t.Errorf("%s got a WebP of %d bytes (%v), want one: %t", name, len(f.WebP), err, tc.webp)
+		if err != nil || (f.WebP != nil) != tc.webp || f.Own == nil {
+			t.Errorf("%s got a WebP of %d bytes and its own format in %d (%v), want a WebP: %t", name, len(f.WebP), len(f.Own), err, tc.webp)
+		}
+		if f.WebP != nil {
+			published, _, err := image.Decode(bytes.NewReader(tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertPicture(t, f.WebP, published)
 		}
 	}
 }
@@ -685,7 +697,7 @@ func TestAHiddenPixelTakesItsNeighborsColor(t *testing.T) {
 func TestFaithfulRefusesAnotherPicture(t *testing.T) {
 	inPlanes := func(m image.Image) *planes { return planesOf(m.Bounds().Size(), rowsOf(m)) }
 	encode := func(p *planes) []byte {
-		picture, err := lossy(p, webpMethod, false)
+		picture, err := lossy(p, nil, webpMethod, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -779,33 +791,56 @@ func TestMemoryCoversTheEncode(t *testing.T) {
 		loudGIF.Disposal = append(loudGIF.Disposal, gif.DisposalPrevious)
 	}
 	calm, soft := picture(2*side, side, opaque), picture(2*side, side, round(2*side, side))
+	plain := image.NewNRGBA(soft.Rect)
+	for i := range plain.Pix {
+		if plain.Pix[i] = 90; i%4 == 3 {
+			plain.Pix[i] = soft.Pix[i]
+		}
+	}
+	var small bytes.Buffer
+	if err := png.Encode(&small, plain); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		tight  = iota + 1 // given less room than noise would take
+		packed            // and less than the encoder takes for the transparency
+	)
 	for name, tc := range map[string]struct {
-		file  []byte
-		tight bool // given less room than noise would take
+		file []byte
+		room int
 	}{
-		"transparent":        {pngOf(t, loud), false},
-		"opaque":             {pngOf(t, flat), false},
-		"16 bits":            {pngOf(t, deep), false},
-		"interlaced":         {interlaced(flat), false},
-		"planar":             {jpegFile, false},
-		"turned":             {with(jpegFile, segment(0xe1, exif(6))), false},
-		"a GIF":              {gifOf(t, loudGIF), false},
-		"a large photo":      {jpegOf(t, calm, 95), true},
-		"a large screenshot": {pngOf(t, opaqueRGB(calm)), true},
-		"a large logo":       {pngOf(t, soft), true},
+		"transparent":        {pngOf(t, loud), 0},
+		"opaque":             {pngOf(t, flat), 0},
+		"16 bits":            {pngOf(t, deep), 0},
+		"interlaced":         {interlaced(flat), 0},
+		"planar":             {jpegFile, 0},
+		"turned":             {with(jpegFile, segment(0xe1, exif(6))), 0},
+		"a GIF":              {gifOf(t, loudGIF), 0},
+		"a large photo":      {jpegOf(t, calm, 95), tight},
+		"a large screenshot": {pngOf(t, opaqueRGB(calm)), tight},
+		"a large logo":       {pngOf(t, soft), tight},
+		"a larger logo":      {small.Bytes(), packed},
+		"a larger photo":     {pngOf(t, soft), packed},
+		"a larger mist":      {pngOf(t, loud), packed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, err := open(tc.file)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.tight {
+			if tc.room != 0 {
 				p, _, err := m.decode()
 				if err != nil {
 					t.Fatal(err)
 				}
-				if m.limit = max(p.needs()+m.size, m.decoded()); m.limit >= m.most() {
-					t.Fatalf("it needs %d bytes, and noise %d", m.limit, m.most())
+				need, least := int64(0), m.most()
+				if whole, beside := p.needs(); tc.room == tight {
+					need = whole
+				} else {
+					need, least = beside+int64(len(packAlpha(p.alpha, p.Rect.Max.X, m.size))), whole+m.size
+				}
+				if m.limit = max(need+m.size, m.decoded()); m.limit >= least {
+					t.Fatalf("it needs %d bytes, which is no less than %d", m.limit, least)
 				}
 			}
 			defer debug.SetGCPercent(debug.SetGCPercent(10))

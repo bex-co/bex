@@ -134,9 +134,10 @@ func encodeChunk(name string, m image.Image, o vpxwebp.EncodeOptions) ([]byte, e
 	return file[head:][:n], nil
 }
 
-// lossy is p as a WebP has a picture, its transparency lossless. With tight it
-// gives back the memory of each step before the next.
-func lossy(p *planes, method int, tight bool) ([]webpChunk, error) {
+// lossy is p as a WebP has a picture, its transparency lossless: packed, or what
+// the encoder makes of it where that is nil. With tight it gives back the
+// memory of each step before the next.
+func lossy(p *planes, packed []byte, method int, tight bool) ([]webpChunk, error) {
 	body, err := encodeChunk(webpLossy, &p.YCbCr, vpxwebp.EncodeOptions{Method: method})
 	if err != nil || p.alpha == nil {
 		return []webpChunk{{webpLossy, body}}, err
@@ -147,15 +148,17 @@ func lossy(p *planes, method int, tight bool) ([]webpChunk, error) {
 		defer collect()
 		collect()
 	}
-	// The transparency is a lossless image of gray without its first five
-	// bytes, its size, and with one that says how it is compressed.
-	alpha, err := encodeChunk(webpLossless, &image.Gray{Pix: p.alpha, Stride: p.Rect.Max.X, Rect: p.Rect},
-		vpxwebp.EncodeOptions{Lossless: true, Method: webpMethod})
-	if err != nil {
-		return nil, err
+	if packed == nil {
+		// The transparency is a lossless image of gray without its first five
+		// bytes, its size, and with one that says how it is compressed.
+		gray, err := encodeChunk(webpLossless, &image.Gray{Pix: p.alpha, Stride: p.Rect.Max.X, Rect: p.Rect},
+			vpxwebp.EncodeOptions{Lossless: true, Method: webpMethod})
+		if err != nil {
+			return nil, err
+		}
+		packed = append([]byte{alphaCompressed}, gray[5:]...)
 	}
-	const compressed = 1
-	return []webpChunk{{webpTransparency, append([]byte{compressed}, alpha[5:]...)}, {webpLossy, body}}, nil
+	return []webpChunk{{webpTransparency, packed}, {webpLossy, body}}, nil
 }
 
 func collect() {
@@ -203,7 +206,8 @@ const (
 )
 
 // faithful reports a file, a WebP made of p, that is not that image: one it
-// cannot read, of another size, or that alike refuses.
+// cannot read, of another size, with any other transparency, or that alike
+// refuses.
 func faithful(file []byte, p *planes) error {
 	m, err := decodeWebP(file, p.Rect.Max)
 	if err != nil {
@@ -217,6 +221,9 @@ func faithful(file []byte, p *planes) error {
 		got.YCbCr, got.alpha = m.YCbCr, m.A
 	default:
 		return errors.New("staticimage: the WebP written is not lossy")
+	}
+	if !bytes.Equal(got.alpha, p.alpha) {
+		return errors.New("staticimage: the WebP written has another transparency")
 	}
 	return alike(p.Rect.Max, p.sample, got.sample)
 }
@@ -343,7 +350,7 @@ func (w *animatedWebP) picture(size image.Point, shown, changed rows) ([]webpChu
 		if !room && (p.alpha != nil || area(size)*opaqueBytes > w.spare) {
 			return nil, errNoForm
 		}
-		if whole, err = lossy(p, webpMethod, false); err != nil {
+		if whole, err = lossy(p, nil, webpMethod, false); err != nil {
 			return nil, err
 		}
 	}

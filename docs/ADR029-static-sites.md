@@ -253,7 +253,7 @@ Render's static sites send a PNG, a JPEG or a GIF re-encoded smaller: as WebP to
 - **Licence:** BSD-3-Clause, with Google's patent grant for WebM.
 - **cgo:** none, so the image stays a static build. Google's `cwebp` would need a C cross-compiler in the image's build and a program no unit test has.
 - **Memory safety:** it sees only pixels that Go's own `image/png` and `image/jpeg` decoded. The step is built with `-tags noasm`, which leaves its assembly out, and what is left of it uses no `unsafe`.
-- **Upkeep:** active (last release and nightly fuzzing in December 2026), but young, with one author. So every WebP is read back with the Go project's decoder (`golang.org/x/image/webp`, the other new dependency) and compared with the image block by block before it is stored (`faithful`). Were it abandoned, `internal/staticimage` is the one package that imports it.
+- **Upkeep:** active (last release and nightly fuzzing in December 2026), but young, with one author. So every WebP is read back with the Go project's decoder (`golang.org/x/image/webp`, the other new dependency) and compared with the image block by block, its transparency pixel by pixel, before it is stored (`faithful`). Were it abandoned, `internal/staticimage` is the one package that imports it.
 - **The planes and the container are bex's** (w8-routine/m1005): it converts the pixels itself, has the encoder write the picture and its transparency one after the other, and puts the file together. That takes less memory than the encoder's own way, and a pixel that does not show gets the color of its neighbors, which made five transparent images 3% to 39% smaller.
 - **Not chosen:** `gen2brain/webp` is archived. `deepteams/webp` v1.2.9 wrote the three transparent images at 0.6 to 1.1 MB, where Render's are 24 to 84 KB. The PNG and JPEG forms come from Go's standard library. What bex sends in those formats is 4% to 48% larger than Render's, and only a client that takes no WebP gets it, which no current browser is.
 
@@ -267,8 +267,27 @@ Render re-encodes images far larger than those that fit whatever is in them: a J
 | decode a PNG | 6.5; 10.5 with 16 bits a channel or interlaced | 37 million |
 | encode the picture | 5.5, and 40 for each byte a JPEG of it has at quality 85 | 45 million of a photo with 0.1 bytes a pixel, 12 of noise |
 | encode the transparency | 24.5 for one with soft edges, 9 for one of two levels, and 36 for each pixel unlike the last | 17 million with soft edges, 45 of a cut-out |
+| the same past that, written by bex | 1, before the picture is encoded. Reading the WebP back then takes the most, 7.5 | 59 million, whatever its edges |
 
-A picture that does not fit gets its own format alone, which takes no more than decoding it. That leaves a transparent PNG with soft edges of over 17 million pixels without a WebP, and 1% of the PNGs read were as large ([w8-routine/616](../.pm/w8-routine/616.md)).
+**The transparency of a larger image** (w8-routine/616) is written by bex itself, `packAlpha`, in the format the encoder has for it, a lossless image of one channel. An image the encoder has the memory for keeps the encoder's.
+
+- **How.** Each pixel is stored less a guess: none, the pixel beside it, the one above, or both. What is left is written as single pixels and as runs copied from beside, from above, or from where the same eight pixels last began, in one group of Huffman codes. It counts five ways first and writes the shortest, so it knows the size before it writes, and leaves the image alone where that fits neither the memory nor the published size.
+- **What it costs.** Over ten generated images of 5120 × 5120 pixels, the transparency weighs 0.47 to 1.44 times the encoder's for nine, and 2.4 times for a glow that fades over the whole image. It takes 0.4 to 2.4 s each on one core of an ARM64 workstation, and 5 s for 59 million pixels of noise. None of the ten had a WebP before.
+
+  | Generated image, 5120 × 5120      | Published PNG | WebP      |
+  | --------------------------------- | ------------- | --------- |
+  | a logo in large letters           | 322,581       | 141,268   |
+  | the same, enlarged from 320 × 320 | 964,344       | 442,164   |
+  | the large letters with a shadow   | 1,059,704     | 690,310   |
+  | 64 poses of one figure            | 822,400       | 300,430   |
+  | a page of small text              | 559,372       | 280,368   |
+  | a cut-out with grainy edges       | 6,051,819     | 3,139,966 |
+
+- **Read back.** `faithful` compares every pixel's transparency with the published one, for the encoder's too. libwebp, which browsers use, read the same from 19 WebPs of 26 to 59 million pixels and 1,612 small ones on 2026-12-31.
+- **When it fails.** An image whose WebP is refused, or whose encode ends in an error or a panic, keeps its smaller PNG, as if there had been no memory for it.
+- **Memory.** The process took at most 507 MiB over 28 generated files of 26 to 64 million pixels, each alone, where it may map 960.
+
+**What is left** ([w8-routine/618](../.pm/w8-routine/618.md)): an image whose picture does not fit gets its own format alone, which takes no more than decoding it. That is one of over 59 million pixels if it is transparent, over about 45 of a photo, and fewer the more detail it has, down to 12 million of noise. Six of the 2,576 JPEGs read were over 48 million pixels.
 
 #### Animations (w8-routine/m1005)
 

@@ -105,5 +105,5 @@ Not looked for: a header rule with `no-transform`, a `Vary` or a `Content-Type` 
 - **A WebP goes out only where it is the smallest form,** so a browser never loads more than the image's own format would take.
 - **A color profile stays with a JPEG and with every WebP.** The picture looks the same, and on a screen with more colors than sRGB it keeps them.
 - **A GIF's WebP drops the frames that change nothing too,** as its GIF does.
-- **A few large images get less** ([w8-routine/616](../../.pm/w8-routine/616.md)): a transparent PNG with soft edges gets no WebP past some 17 million pixels, and nor does an image so full of detail that encoding it takes over 432 MiB. Its own format still goes out smaller.
+- **A few large images get less** ([w8-routine/618](../../.pm/w8-routine/618.md)): an image so large or so full of detail that encoding its picture takes over 432 MiB gets no WebP. Its own format still goes out smaller.
 - **No `cf-bgj` and no `priority`:** they describe Cloudflare's own ordering of an image's bytes, which bex's edge does not do ([w8-routine/614](../../.pm/w8-routine/blocked/614.md)).
