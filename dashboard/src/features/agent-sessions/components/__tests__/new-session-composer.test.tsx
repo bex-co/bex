@@ -281,16 +281,19 @@ beforeEach(() => {
   });
 });
 
+/**
+ * The prompt box. The Tiptap editor mounts after its chunk's dynamic import
+ * resolves (lazy-mention-editor), so the first access of a test must await it.
+ * The full-suite worker can take longer than Testing Library's 1s default to
+ * transform that deliberately split chunk.
+ */
+function findTask() {
+  return screen.findByLabelText("Task", undefined, { timeout: 5_000 });
+}
+
 /** Type a valid task into the prompt box. */
 async function typeTask(user: ReturnType<typeof userEvent.setup>) {
-  // The Tiptap editor mounts after its chunk's dynamic import resolves
-  // (lazy-mention-editor), so the first access of a test must await it. The
-  // full-suite worker can take longer than Testing Library's 1s default to
-  // transform that deliberately split chunk.
-  await user.type(
-    await screen.findByLabelText("Task", undefined, { timeout: 5_000 }),
-    "  refactor the mapper  ",
-  );
+  await user.type(await findTask(), "  refactor the mapper  ");
 }
 
 const ATTACHMENT_CONTROL_NAME =
@@ -347,23 +350,113 @@ describe("NewSessionComposer", () => {
     );
   });
 
-  it("submits on Enter and inserts a newline on Shift+Enter", async () => {
+  // w3-routine/372: nothing bound Shift+Enter, and a second copy of
+  // prosemirror-model made the split throw once something did.
+  it("starts a new line on Shift+Enter, and submits it on Enter", async () => {
     const user = userEvent.setup();
     render(<NewSessionComposer />);
-    await typeTask(user);
+    await user.type(await findTask(), "Fix the page in ");
     await pickRepo(user);
 
-    // Shift+Enter adds a newline without submitting (chat-composer style).
     await user.keyboard("{Shift>}{Enter}{/Shift}");
+    await user.keyboard("Add a test.");
     expect(create).not.toHaveBeenCalled();
 
-    // A bare Enter submits the prompt.
     await user.keyboard("{Enter}");
-
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({ repo: "acme/widgets" }),
+      expect.objectContaining({
+        repo: "acme/widgets",
+        task: "Fix the page in\nAdd a test.",
+      }),
     );
+  });
+
+  it("starts the new line where the caret is in a line", async () => {
+    const user = userEvent.setup();
+    render(<NewSessionComposer />);
+    const task = await findTask();
+    await user.type(task, "Fix the page.Add a test.");
+    getSelection()!.collapse(
+      within(task).getByText(/Fix/).firstChild,
+      "Fix the page.".length,
+    );
+    fireEvent(document, new Event("selectionchange"));
+
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0].task).toBe("Fix the page.\nAdd a test.");
+  });
+
+  it("starts a new line on Shift+Enter in place of everything selected", async () => {
+    const user = userEvent.setup();
+    render(<NewSessionComposer />);
+    const task = await findTask();
+    await user.type(task, "Fix the page.");
+    fireEvent.keyDown(task, { key: "a", ctrlKey: true });
+
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(task.querySelectorAll("p")).toHaveLength(2);
+    expect(task).toHaveTextContent("");
+  });
+
+  it("starts a new line on Shift+Enter with the picker open, and closes it", async () => {
+    const user = userEvent.setup();
+    render(<NewSessionComposer />);
+    await user.type(await findTask(), "Ask @wid");
+    await screen.findByRole("option", { name: /widgets/ });
+
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    await waitFor(() =>
+      expect(screen.queryByRole("option")).not.toBeInTheDocument(),
+    );
+
+    await user.keyboard("today");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ repo: "", task: "Ask @wid\ntoday" }),
+    );
+  });
+
+  it.each([
+    ["plain text", ""],
+    ["a web page", "<pre>beta\n\ngamma</pre>"],
+  ])("keeps every line of a paste from %s", async (_source, html) => {
+    const user = userEvent.setup();
+    render(<NewSessionComposer />);
+    const task = await findTask();
+    await user.type(task, "alpha ");
+    const data: Record<string, string> = {
+      "text/plain": "beta\r\n\r\ngamma",
+      "text/html": html,
+    };
+    fireEvent.paste(task, {
+      clipboardData: {
+        files: [],
+        types: Object.keys(data),
+        getData: (type: string) => data[type] ?? "",
+      },
+    });
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0].task).toBe("alpha beta\n\ngamma");
+  });
+
+  it("copies the task with the line breaks it has", async () => {
+    const user = userEvent.setup();
+    render(<NewSessionComposer />);
+    const task = await findTask();
+    await user.type(task, "one");
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    await user.keyboard("two");
+    fireEvent.keyDown(task, { key: "a", ctrlKey: true });
+    const setData = vi.fn();
+    fireEvent.copy(task, { clipboardData: { clearData: vi.fn(), setData } });
+
+    expect(setData).toHaveBeenCalledWith("text/plain", "one\ntwo");
   });
 
   // w4/524: an invalid ceiling disabled Send with an unannounced, unlinked

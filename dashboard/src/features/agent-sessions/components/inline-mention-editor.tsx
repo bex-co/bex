@@ -6,13 +6,14 @@ import {
   useMemo,
   useState,
 } from "react";
-import { mergeAttributes, type Range } from "@tiptap/core";
+import { Extension, mergeAttributes, type Range } from "@tiptap/core";
 import Mention from "@tiptap/extension-mention";
 import type { MentionOptions } from "@tiptap/extension-mention";
 import Document from "@tiptap/extension-document";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import { Placeholder, UndoRedo } from "@tiptap/extensions";
+import { Fragment, Slice } from "@tiptap/pm/model";
 import { PluginKey, TextSelection } from "@tiptap/pm/state";
 import { EditorContent, ReactRenderer, useEditor } from "@tiptap/react";
 import {
@@ -50,7 +51,7 @@ export interface InlineMentionEditorProps {
   ariaLabel: string;
   placeholder: string;
   onChange: (document: ComposerDocument) => void;
-  /** Enter (without Shift) submits the prompt, chat-composer style. */
+  /** Enter submits the prompt; Shift+Enter starts a new line in it. */
   onSubmit: () => void;
   /**
    * The person opened the repository list and it has no rows (loaded), so the
@@ -77,6 +78,21 @@ type MentionMenuProps = BaseSuggestionProps & {
 };
 
 const mentionPluginKey = new PluginKey("agent-composer-mention");
+
+/** Shift+Enter starts a new line, in place of the selection if there is one. */
+const NewLine = Extension.create({
+  name: "newLine",
+  addKeyboardShortcuts() {
+    return {
+      "Shift-Enter": () => {
+        // splitBlock alone does nothing after Select all. The chain reports
+        // false when there was nothing to delete, though it did split.
+        this.editor.chain().deleteSelection().splitBlock().run();
+        return true;
+      },
+    };
+  },
+});
 
 /** Mutable editor inputs live outside React's render data flow. */
 class EditorRuntime {
@@ -240,6 +256,7 @@ export const InlineMentionEditor = forwardRef<
         Paragraph,
         Text,
         UndoRedo,
+        NewLine,
         Placeholder.configure({
           placeholder: () => runtime.placeholder,
         }),
@@ -287,6 +304,10 @@ export const InlineMentionEditor = forwardRef<
           suggestion: suggestion as unknown as MentionOptions["suggestion"],
         }),
       ],
+      // A copy has the line breaks the task has, not a blank line at each.
+      coreExtensionOptions: {
+        clipboardTextSerializer: { blockSeparator: "\n" },
+      },
       autofocus: true,
       immediatelyRender: false,
       editorProps: {
@@ -298,8 +319,8 @@ export const InlineMentionEditor = forwardRef<
           class:
             "min-h-28 px-3 py-3 text-sm outline-none [&_p]:min-h-6 [&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:text-muted-foreground [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]",
         },
-        // Enter submits; Shift+Enter inserts a newline (chat-composer style).
-        // When the @-mention picker is open, defer to its own Enter handling.
+        // Enter submits, and Shift+Enter is NewLine's. When the @-mention
+        // picker is open, defer to its own Enter handling.
         handleKeyDown: (view, event) => {
           if (event.key !== "Enter" || event.shiftKey || event.isComposing) {
             return false;
@@ -309,6 +330,22 @@ export const InlineMentionEditor = forwardRef<
           if (mention?.active) return false;
           event.preventDefault();
           runtime.onSubmit();
+          return true;
+        },
+        // The prompt is plain text, so a paste takes the clipboard's text, line
+        // by line. ProseMirror's own paste drops the blank lines, and joins the
+        // lines of a code block copied from a web page into one.
+        handlePaste: (view, event) => {
+          const text = event.clipboardData?.getData("text/plain");
+          if (!text) return false;
+          const { schema, tr } = view.state;
+          const lines = text
+            .split(/\r\n?|\n/)
+            .map((line) =>
+              schema.node("paragraph", null, line ? schema.text(line) : null),
+            );
+          const slice = new Slice(Fragment.from(lines), 1, 1);
+          view.dispatch(tr.replaceSelection(slice).scrollIntoView());
           return true;
         },
       },
@@ -490,7 +527,8 @@ const MentionSuggestionMenu = forwardRef<MentionMenuHandle, MentionMenuProps>(
           setHighlight(items.length === 0 ? 0 : (highlight + 1) % items.length);
           return true;
         }
-        if (event.key === "Enter") {
+        // Shift+Enter leaves the `@` on its line, which closes the picker.
+        if (event.key === "Enter" && !event.shiftKey) {
           const option = items[highlight];
           if (option) command(option);
           return true;
