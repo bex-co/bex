@@ -425,6 +425,19 @@ On production (`bex.39`, the same minutes, `sbx-00000000000000000000--8080.onbex
 
 **bex answered** on production (`bex.48`, `sbx-00000000000000000000--8080.onbex.co`, the same minutes) each with `RST_STREAM` `NO_ERROR` after the answer and `STREAM_CLOSED` for every `DATA` sent later, on a stream that had ended in any other way too, and ended the connection 180 s after the answer with the body still coming. **bex answers** as Render's edge does since the build's `bex.49` index, whose patch `0035` ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)) opens the window and closes the stream after an answer of Cloudflare's own that comes at once, discards `DATA` on any closed stream in silence, and counts the connection idle only once none comes. `TestHTTP2RefusalsAndABodyOnItsWayOnTheDeployedTraefik` pins the answers that come at once, and `bex.48` fails them. The `413` to a body past 5,000 MiB still has its stream reset with `NO_ERROR`, so that its client stops: Render's over HTTP/2 was not read. **Walked on production** on 2026-12-29 beside `httpbin.onrender.com`: of 31 streams in 12 scenarios 13 read as Render's on `bex.48` (17:21–17:24 UTC) and 31 on `bex.49` (18:59–19:00 UTC, pinned in `ab9f4aba08`), and a body of 1 KiB every 10 s was taken for 440 s and the next stream served. Node's HTTP/2 client, which reported such a request as aborted, reads its answer. An idle connection, which closed after 180 s there, stays open for Render's 400 s since [w8-routine/567](../../.pm/w8-routine/done/567.md) ([slow-uploads.md § A connection with no request on it](slow-uploads.md#a-connection-with-no-request-on-it-w8-routine567)). A control byte in a value, which reset the stream on bex, gets its answer since `bex.52` ([§ A control byte over HTTP/2](#a-control-byte-over-http2-w8-routine566)).
 
+### The limits the edge announces over HTTP/2
+
+**Captured:** 2027-01-01 08:59 UTC on `httpbin.onrender.com` and `go-httpbin.onrender.com` (web services) and `wc3v.onrender.com` and `create-react-app.onrender.com` (static sites), one connection over TLS to each, by the `SETTINGS` frame the edge sends first. All four read the same.
+
+| `SETTINGS` | Render's edge | bex's, `bex.73`, the same minute |
+| --- | --- | --- |
+| `MAX_CONCURRENT_STREAMS` | 256 | 250, Traefik's default |
+| `INITIAL_WINDOW_SIZE` | 65,536 | 1,048,576 |
+| `MAX_FRAME_SIZE` | 16,777,215 | 1,048,576 |
+| `MAX_HEADER_LIST_SIZE`, `HEADER_TABLE_SIZE`, `NO_RFC7540_PRIORITIES` | not sent | 1,048,896, 4,096 and 1 |
+
+So a client may have 256 requests open on one connection. **bex's edge** announces the same 256 on both entrypoints since `http2.maxConcurrentStreams` is set in `traefik.values.yaml`; `TestHTTP2StreamsOnTheDeployedTraefik` reads it with the flags that file passes, and `scripts/gitops-validate.sh` checks them as rendered. The other values are how each server takes a request's bytes, and bex keeps Go's. On port 80 `httpbin.onrender.com` speaks no HTTP/2 (09:03 UTC): a client that opens it there by prior knowledge reads Cloudflare's `400` page, where bex's edge serves it.
+
 ## Plain HTTP sent to port 443 (w8-routine/512)
 
 **Captured:** 2026-12-25 09:01 UTC on `wc3v.onrender.com` and `httpbin.onrender.com` ([w8-routine/508](../../.pm/w8-routine/done/508.md)), and 12:17–12:43 UTC on `httpbin.onrender.com`, with `curl --http1.1 -D - http://<host>:443/` and request lines written by hand over a TCP socket to port 443, then to ports 8443, 2053 and 2096. No answer below carries an `rndr-id`, so none reached Render's proxy.

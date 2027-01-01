@@ -640,6 +640,10 @@ Render's edge ends a connection 400 s after its last answer, over HTTP/1.1, HTTP
 - **What it costs in connections.** An idle connection stays 2.2 times as long, so the edge holds at most 2.2 times as many: about 900 at the 409 open connections it peaked at in the 30 days to 2026-11-17 ([w6/136](../.pm/w6/done/136.md)), 9% of what `lb11` takes and under a fifth of the 5,000 at which `EdgeConnectionsOverHalf` fires ([edge-load-balancer-size.md](runbooks/edge-load-balancer-size.md)).
 - **What it costs in memory.** Measured in Docker on the pinned `bex.52`, 5,000 idle connections of each kind after one answer: 33 KB each on port 80, 47 KB over HTTP/1.1 with TLS and 56 KB over HTTP/2. 500 more take 28 MB over the three edge pods, and a full `lb11` about 190 MB on each, inside the room the limit below leaves. A WebSocket may already stay silent for 6,000 s, so the longer wait lets no client hold a connection longer than it could.
 
+### Streams on one HTTP/2 connection (2027-01-01)
+
+Render's edge announces that a client may have 256 streams, so 256 requests, open on one HTTP/2 connection ([edge-headers.md § The limits the edge announces over HTTP/2](render-artifacts/edge-headers.md#the-limits-the-edge-announces-over-http2)). The tenant edge announced Traefik's default, 250. Both entrypoints now set `http2.maxConcurrentStreams` to `256`, through the chart's `additionalArguments` since it has no key of its own for it, and `scripts/gitops-validate.sh` checks the rendered flags. `TestHTTP2StreamsOnTheDeployedTraefik` reads the number from the deployed build's `SETTINGS`.
+
 ### An edge pod's memory (2026-12-28)
 
 The edge pods run on the platform nodes, beside OpenBao, the control plane's databases and bex-api, and every workspace's traffic passes them. Each bounds its own memory:

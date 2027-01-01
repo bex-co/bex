@@ -34,6 +34,7 @@ import (
 
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
+	"sigs.k8s.io/yaml"
 )
 
 // TestIdleHTTP2ConnectionOnTheDeployedTraefik is w8-routine/570's actual-proxy
@@ -101,6 +102,58 @@ func TestIdleHTTP2ConnectionOnTheDeployedTraefik(t *testing.T) {
 					}
 					return
 				}
+			}
+		})
+	}
+}
+
+// TestHTTP2StreamsOnTheDeployedTraefik: with the flags the chart passes bex's
+// Traefik build (traefik.values.yaml's additionalArguments), each tenant
+// entrypoint announces that a connection may have 256 streams, as Render's
+// edge does. Without http2.maxConcurrentStreams among them it announces
+// Traefik's 250, and this fails. Opt-in: needs Docker.
+func TestHTTP2StreamsOnTheDeployedTraefik(t *testing.T) {
+	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
+		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to read the HTTP/2 settings of the deployed Traefik build")
+	}
+	raw, err := os.ReadFile("../../../../deploy/gitops/base/values/traefik.values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values struct {
+		AdditionalArguments []string `json:"additionalArguments"`
+	}
+	if err := yaml.Unmarshal(raw, &values); err != nil {
+		t.Fatal(err)
+	}
+	dockerArgs, traefikArgs := tenantEdgeArgs(t)
+	base, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})), edgeTraefikConfig{
+		label: "streams-h2", chain: []string{"probe-https"}, tls: true,
+		middlewares: tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec}),
+		readyPath:   "/", readyStatus: http.StatusMovedPermanently,
+		dockerArgs: dockerArgs, traefikArgs: append(traefikArgs, values.AdditionalArguments...),
+	})
+	for _, ep := range []struct {
+		name string
+		dial func(t *testing.T) net.Conn
+	}{
+		{"websecure", func(t *testing.T) net.Conn { return h2DialRaw(t, tlsBase) }},
+		// HTTP/2 with no TLS, by prior knowledge.
+		{"web", func(t *testing.T) net.Conn { return rawDial(t, strings.TrimPrefix(base, "http://"), false) }},
+	} {
+		t.Run(ep.name, func(t *testing.T) {
+			c := h2Start(t, ep.dial(t))
+			defer func() { _ = c.conn.Close() }()
+			f, err := c.fr.ReadFrame()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings, ok := f.(*http2.SettingsFrame)
+			if !ok {
+				t.Fatalf("the edge's first frame is %v, want its SETTINGS", f)
+			}
+			if got, _ := settings.Value(http2.SettingMaxConcurrentStreams); got != 256 {
+				t.Errorf("a connection may have %d streams, want Render's 256", got)
 			}
 		})
 	}

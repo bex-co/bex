@@ -140,7 +140,14 @@ securityContext:
 # bytes the same way on every route. Only the wait for the app counts, so an
 # upload, a stream that keeps sending and a long download to a slow client
 # keep no bound from either.
+#
+# Render's edge lets a client have 256 requests open on one HTTP/2 connection
+# and says so in its SETTINGS (docs/render-artifacts/edge-headers.md § The
+# limits the edge announces over HTTP/2), where Traefik's default is 250. The
+# chart has no key for http2.maxConcurrentStreams, so flags name it here too.
 additionalArguments:
+  - --entryPoints.web.http2.maxConcurrentStreams=256
+  - --entryPoints.websecure.http2.maxConcurrentStreams=256
   - --entryPoints.web.transport.respondingTimeouts.readHeaderTimeout=15s
   - --entryPoints.web.transport.respondingTimeouts.readGapTimeout=15s
   - --entryPoints.websecure.transport.respondingTimeouts.readHeaderTimeout=15s
