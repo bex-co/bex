@@ -133,15 +133,15 @@ func ParseImageRef(image string) (host, repo, tag, digest string, ok bool) {
 			return "", "", "", "", false
 		}
 	}
-	host = "registry-1.docker.io"
+	host = DockerHubHost
 	repo = ref
 	if first, rest, hasSlash := strings.Cut(ref, "/"); hasSlash && (strings.ContainsAny(first, ".:") || first == "localhost") {
 		host = strings.ToLower(first)
 		repo = rest
 	}
 	switch host {
-	case "docker.io", "index.docker.io", "registry-1.docker.io":
-		host = "registry-1.docker.io"
+	case "docker.io", "index.docker.io", DockerHubHost:
+		host = DockerHubHost
 		if !strings.Contains(repo, "/") {
 			repo = "library/" + repo
 		}
@@ -168,7 +168,7 @@ func ReadImageDetailForPlatform(ctx context.Context, httpClient *http.Client, re
 	defer cancel()
 	session := newRepoSession(httpClient, base, authorization)
 	fetch := func(subpath, expectedDigest string) ([]byte, string, error) {
-		data, err := session.do(ctx, http.MethodGet, subpath)
+		data, _, err := session.do(ctx, http.MethodGet, subpath)
 		if err != nil {
 			return nil, "", err
 		}

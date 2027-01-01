@@ -78,6 +78,9 @@ func refusingImageRegistry(status int, reads *atomic.Int32) *http.Client {
 			return answer(http.StatusOK, `{"token":"anonymous"}`, nil)
 		case !strings.HasSuffix(request.URL.Path, "/manifests/"+refusedTag):
 			return served.RoundTrip(request)
+		case request.Method == http.MethodHead && status == noHostingPlatform:
+			// The tag exists. Only its manifest says for which platforms.
+			return answer(http.StatusOK, "", nil)
 		}
 		reads.Add(1)
 		switch {

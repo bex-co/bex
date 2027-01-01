@@ -98,9 +98,11 @@ func TestImageNetworkLegacyPortChoiceRefreshesOnce(t *testing.T) {
 				if location == "serving" {
 					app.Status.ServingNetwork, app.Status.ImageNetwork = legacy, nil
 				}
-				requests := 0
+				downloads := 0
 				r.HTTPClient = &http.Client{Transport: imageNetworkTransport(func(req *http.Request) (*http.Response, error) {
-					requests++
+					if req.Method == http.MethodGet {
+						downloads++
+					}
 					return registry.Transport.RoundTrip(req)
 				})}
 				for range 2 {
@@ -113,8 +115,8 @@ func TestImageNetworkLegacyPortChoiceRefreshesOnce(t *testing.T) {
 						t.Fatalf("ambiguous legacy state reintroduced removed PORT: %+v", network)
 					}
 				}
-				if requests != 2 {
-					t.Fatalf("migration made %d registry requests, want one manifest/config read", requests)
+				if downloads != 2 {
+					t.Fatalf("migration made %d downloads, want one manifest/config read", downloads)
 				}
 			})
 		}

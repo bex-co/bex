@@ -171,7 +171,7 @@ func (r *AppReconciler) externalImageAuthHeader(ctx context.Context, app *appv1a
 // dockerHubAPIHost is the registry API host parseExternalImageReference
 // resolves Docker Hub images to; dockerHubConfigKeys are the docker config
 // keys a Docker Hub credential may be stored under.
-const dockerHubAPIHost = "registry-1.docker.io"
+const dockerHubAPIHost = registry.DockerHubHost
 
 var dockerHubConfigKeys = []string{dockerHubAPIHost, "docker.io", "index.docker.io", "https://index.docker.io/v1/"}
 

@@ -267,7 +267,7 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		By("serving :v1 with one manifest read for the release")
 		reconcilePass(run)
 		finishImagePortRollout(nn, run)
-		Expect(registry.takeManifestReads()).To(Equal([]string{"GET v1"}))
+		Expect(registry.takeManifestReads()).To(Equal(registry.oneMetadataRead("v1")))
 		Expect(envtestApp(nn).Status.Image).To(Equal(repo + "@" + digestA))
 		Expect(envtestApp(nn).Status.UndeployedChanges).To(BeFalse())
 
@@ -279,7 +279,7 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		Expect(equality.Semantic.DeepEqual(*served, envtestDeployment(nn).Spec.Template)).To(BeTrue())
 
 		By("later reconciles hold rev-1 without reading the registry again")
-		Expect(registry.takeManifestReads()).To(Equal([]string{"GET huge"}))
+		Expect(registry.takeManifestReads()).To(Equal(registry.oneMetadataRead("huge")))
 		reconcilePass(run)
 		Expect(registry.takeManifestReads()).To(BeEmpty())
 
@@ -287,7 +287,7 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		digestB := registry.pushSized("big", "C", 6_000_000_000, 4_000_000_000)
 		genB := deployImage(nn, run, repo+":big")
 		finishImagePortRollout(nn, run)
-		Expect(registry.takeManifestReads()).To(Equal([]string{"GET big"}))
+		Expect(registry.takeManifestReads()).To(Equal(registry.oneMetadataRead("big")))
 		app := envtestApp(nn)
 		Expect(app.Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", genB)))
 		Expect(app.Status.Image).To(Equal(repo + "@" + digestB))
@@ -313,7 +313,7 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 
 		By("serving :v1 with one manifest read across repeated reconciles")
 		reconcilePass(run)
-		Expect(registry.takeManifestReads()).To(Equal([]string{"GET v1"}))
+		Expect(registry.takeManifestReads()).To(Equal(registry.oneMetadataRead("v1")))
 		Expect(envtestApp(nn).Status.ActiveRevision).To(Equal("rev-1"))
 		Expect(envtestApp(nn).Status.Image).To(Equal(repo + "@" + digestA))
 		Expect(envtestApp(nn).Status.UndeployedChanges).To(BeFalse())
@@ -330,7 +330,7 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		Expect(equality.Semantic.DeepEqual(*served, envtestCronJob(nn).Spec.JobTemplate.Spec.Template)).To(BeTrue())
 
 		By("later reconciles hold rev-1 without reading the registry again")
-		Expect(registry.takeManifestReads()).To(Equal([]string{"GET huge"}))
+		Expect(registry.takeManifestReads()).To(Equal(registry.oneMetadataRead("huge")))
 		reconcilePass(run)
 		Expect(registry.takeManifestReads()).To(BeEmpty())
 
@@ -357,7 +357,7 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		r.registryReads().now = func() time.Time { return time.Now().Add(time.Hour) }
 		registry.takeManifestReads()
 		reconcilePass(run)
-		Expect(registry.takeManifestReads()).To(Equal([]string{"GET big"}))
+		Expect(registry.takeManifestReads()).To(Equal(registry.oneMetadataRead("big")))
 		app = envtestApp(nn)
 		Expect(app.Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", genB)))
 		Expect(app.Status.Image).To(Equal(repo + "@" + digestB))
@@ -383,7 +383,7 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 
 		reconcilePass(run)
 		finishImagePortRollout(nn, run)
-		Expect(registry.takeManifestReads()).To(Equal([]string{"GET v1"}))
+		Expect(registry.takeManifestReads()).To(Equal(registry.oneMetadataRead("v1")))
 		Expect(envtestApp(nn).Status.Image).To(Equal(repo + "@" + digestA))
 
 		registry.pushSized("huge", "B", 6_000_000_000, 4_000_000_001)
@@ -391,14 +391,14 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		gen := deployImage(nn, run, repo+":huge")
 		expectRefusedOverServed(nn, gen, repo+":huge", "10.01")
 		Expect(equality.Semantic.DeepEqual(*served, envtestDeployment(nn).Spec.Template)).To(BeTrue())
-		Expect(registry.takeManifestReads()).To(Equal([]string{"GET huge"}))
+		Expect(registry.takeManifestReads()).To(Equal(registry.oneMetadataRead("huge")))
 		reconcilePass(run)
 		Expect(registry.takeManifestReads()).To(BeEmpty())
 
 		digestB := registry.pushSized("big", "C", 6_000_000_000, 4_000_000_000)
 		genB := deployImage(nn, run, repo+":big")
 		finishImagePortRollout(nn, run)
-		Expect(registry.takeManifestReads()).To(Equal([]string{"GET big"}))
+		Expect(registry.takeManifestReads()).To(Equal(registry.oneMetadataRead("big")))
 		Expect(envtestApp(nn).Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", genB)))
 		Expect(envtestDeployment(nn).Spec.Template.Spec.Containers[0].Image).To(Equal(repo + "@" + digestB))
 	})

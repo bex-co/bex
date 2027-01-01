@@ -149,7 +149,7 @@ func readManifestBytes(ctx context.Context, src ImageSource) ([]byte, error) {
 	}
 	ctx, cancel := boundedhttp.WithTimeout(ctx)
 	defer cancel()
-	data, err := newRepoSession(src.HTTPClient, base, src.Authorization).do(ctx, http.MethodGet, "manifests/"+src.Reference)
+	data, _, err := newRepoSession(src.HTTPClient, base, src.Authorization).do(ctx, http.MethodGet, "manifests/"+src.Reference)
 	if err != nil {
 		return nil, err
 	}

@@ -56,7 +56,8 @@ type movableTagRegistry struct {
 	rateLimited bool
 	// answer, when set, is every manifest read's status (w4/m671).
 	answer int
-	// manifestReads records each manifest request as "METHOD reference".
+	// manifestReads records each manifest request as "METHOD reference", with
+	// " from the mirror" when Docker Hub's mirror was asked.
 	manifestReads []string
 }
 
@@ -126,6 +127,14 @@ func (m *movableTagRegistry) takeManifestReads() []string {
 	return reads
 }
 
+// oneMetadataRead is the manifest requests one read of tag's metadata makes: a
+// HEAD at Docker Hub and the manifest from its mirror (w4/429).
+func (m *movableTagRegistry) oneMetadataRead(tag string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return []string{"HEAD " + tag, fmt.Sprintf("GET sha256:%x from the mirror", sha256.Sum256([]byte(m.tags[tag])))}
+}
+
 func (m *movableTagRegistry) setUnreachable(unreachable bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -145,7 +154,11 @@ func (m *movableTagRegistry) client() *http.Client {
 		status, body := http.StatusOK, ""
 		_, reference, isManifest := strings.Cut(request.URL.Path, "/manifests/")
 		if isManifest {
-			m.manifestReads = append(m.manifestReads, request.Method+" "+reference)
+			read := request.Method + " " + reference
+			if request.URL.Host == "mirror.gcr.io" {
+				read += " from the mirror"
+			}
+			m.manifestReads = append(m.manifestReads, read)
 		}
 		switch {
 		case isManifest && m.answer != 0:
@@ -163,7 +176,11 @@ func (m *movableTagRegistry) client() *http.Client {
 		default:
 			status, body = http.StatusNotFound, `{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}`
 		}
-		return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		header := make(http.Header)
+		if isManifest && status == http.StatusOK {
+			header.Set("Docker-Content-Digest", fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(body))))
+		}
+		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 }
 
