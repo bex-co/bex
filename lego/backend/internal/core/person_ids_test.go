@@ -72,22 +72,23 @@ func TestPersonUserIDsNamesAPersonAKeyCreatorOrNobody(t *testing.T) {
 }
 
 func TestActorIDsNeverLetsAnInternalUUIDOut(t *testing.T) {
-	own := ids.New(ids.Owner)
-	users := fakeUserIDs{sentinelPerson: own}
+	own, goneOwn := ids.New(ids.Owner), ids.New(ids.Owner)
+	gone := "deleted:" + goneOwn // account deletion moves the user id to the marker
+	users := fakeUserIDs{sentinelPerson: own, gone: goneOwn}
 	keys := fakeKeys{sentinelKey: sentinelPerson, sentinelNoOwner: ""}
-	subjects := []string{sentinelPerson, sentinelKey, sentinelNoOwner, sentinelStray, "deleted:own-abc", "system", ""}
+	subjects := []string{sentinelPerson, sentinelKey, sentinelNoOwner, sentinelStray, gone, "system", ""}
 
 	got, err := core.ActorIDs(context.Background(), keys, users, subjects)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		sentinelPerson:    ids.UserPublicID(own),
-		sentinelKey:       ids.UserPublicID(own),
-		sentinelNoOwner:   "",
-		sentinelStray:     "",
-		"deleted:own-abc": "deleted:own-abc", // a deleted person's marker stays
-		"system":          "system",
+		sentinelPerson:  ids.UserPublicID(own),
+		sentinelKey:     ids.UserPublicID(own),
+		sentinelNoOwner: "",
+		sentinelStray:   "",
+		gone:            ids.UserPublicID(goneOwn),
+		"system":        "system",
 	}
 	if len(got) != len(want) {
 		t.Errorf("got %v, want %v", got, want)

@@ -578,6 +578,40 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 			t.Errorf("Postgres mcp-cred version[%d].updated_by = %q, want creator subject %q", i, storedMCPVers[i].UpdatedBy, want)
 		}
 	}
+	// A member who edits the rule and then deletes their account still reads as
+	// their usr- id on all three surfaces: deletion keeps their id under the
+	// marker it writes, so the marker stays in Postgres (w3-routine/379).
+	leaver := "sbcred-leaver-" + run
+	if err := st.AddMember(ctx, leaver, ws.ID, "developer"); err != nil {
+		t.Fatal(err)
+	}
+	seat(ws.ID, leaver, "developer")
+	if rec := call(session(leaver), http.MethodPatch, basePath+"/mcp-cred", `{"paths":["/v1/leaver"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("leaver PATCH = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	deletion, err := st.BeginAccountDeletion(ctx, leaver, leaver+"@example.test", nil)
+	if err != nil {
+		t.Fatalf("begin leaver's account deletion: %v", err)
+	}
+	if err := st.CleanupAccountSubject(ctx, leaver, deletion.DeletedMarker); err != nil {
+		t.Fatalf("clean up leaver's account: %v", err)
+	}
+	storedLeaver, err := st.GetSandboxGroupCredential(ctx, ws.ID, group.ID, "mcp-cred")
+	if err != nil || storedLeaver.CurrentVersion.UpdatedBy != deletion.DeletedMarker {
+		t.Fatalf("stored updated_by after account deletion = (%q, %v), want the marker %q", storedLeaver.CurrentVersion.UpdatedBy, err, deletion.DeletedMarker)
+	}
+	restLeaver := call(historyKey, http.MethodGet, basePath+"/mcp-cred/versions", "")
+	assertConform(t, "list-sandbox-group-credential-versions", restLeaver.Code, restLeaver.Body.Bytes())
+	gqlLeaver, _ := json.Marshal(graphqlDo(t, srv, historyKey, fmt.Sprintf(`{ sandboxGroupCredentialVersions(sandboxGroupId: %q, id: "mcp-cred", ownerId: %q) { updatedBy } }`, group.ID, ws.ID)))
+	mcpLeaver := mcpText(mcpCall(t, srv, historyKey, "list_sandbox_group_credential_versions", map[string]any{
+		"workspaceId": ws.ID, "sandboxGroupId": group.ID, "credentialId": "mcp-cred",
+	}))
+	wantLeaver := fmt.Sprintf(`"updatedBy":%q`, store.DeletedUserID(deletion.DeletedMarker))
+	for surface, body := range map[string]string{"REST": restLeaver.Body.String(), "GraphQL": string(gqlLeaver), "MCP": mcpLeaver} {
+		if !strings.Contains(body, wantLeaver) || strings.Contains(body, "deleted:") || strings.Contains(body, leaver) {
+			t.Errorf("%s versions after account deletion = %s, want %s and no marker", surface, body, wantLeaver)
+		}
+	}
 	// Clean up both credentials via GraphQL & MCP delete and confirm OpenBao is empty.
 	gqlDel := graphqlDo(t, srv, adminCredKey, fmt.Sprintf(`mutation { deleteSandboxGroupCredential(sandboxGroupId: %q, id: "gql-cred", ownerId: %q) }`, group.ID, ws.ID))
 	if code := graphqlCode(gqlDel); code != "" {

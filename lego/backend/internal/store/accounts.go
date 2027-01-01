@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -71,6 +72,18 @@ const deletedSubjectPrefix = "deleted:"
 // DeletedSubject reports whether subject is a deleted person's marker.
 func DeletedSubject(subject string) bool {
 	return strings.HasPrefix(subject, deletedSubjectPrefix)
+}
+
+// DeletedUserID is the usr- id of the person whose marker subject is, "" for
+// anything else. It reads the id in the marker and looks nothing up: an email
+// takes the marker when a deletion is accepted (cleanupAccountEmail), before
+// owner_ids knows it (CleanupAccountSubject).
+func DeletedUserID(subject string) string {
+	own, deleted := strings.CutPrefix(subject, deletedSubjectPrefix)
+	if kind, ok := ids.KindOf(own); !deleted || !ok || kind != ids.Owner {
+		return ""
+	}
+	return ids.UserPublicID(own)
 }
 
 type AccountDeletion struct {

@@ -26,6 +26,7 @@ limitations under the License.
 package audit
 
 import (
+	"cmp"
 	"context"
 	"log"
 	"maps"
@@ -102,7 +103,7 @@ type Event struct {
 	Verb              string
 	Resource          string
 	Target            string // the resource acted ON ("service:my-api"); Render's metadata carries it
-	TargetName        string // the target's display name (migration 0038); "" on pre-0038 rows
+	TargetName        string // the target's display name (migration 0038); "" on pre-0038 rows. A person's is their email, or their usr- id once they deleted their account
 	Outcome           string
 	At                time.Time
 	MaintenanceModeTo *bool
@@ -180,7 +181,7 @@ func view(r store.AuditRow) Event {
 		Verb:              r.Verb,
 		Resource:          r.Resource,
 		Target:            r.Target,
-		TargetName:        r.TargetName,
+		TargetName:        cmp.Or(store.DeletedUserID(r.TargetName), r.TargetName),
 		Outcome:           r.Outcome,
 		At:                r.At,
 		MaintenanceModeTo: r.MaintenanceModeTo,

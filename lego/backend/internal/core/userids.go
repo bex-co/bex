@@ -153,14 +153,15 @@ func IsInternalUUID(s string) bool {
 // read of each lookup:
 //
 //   - a person, or a live API key's creator who is one, reads as the person's
-//     usr- id (PersonUserIDs);
+//     usr- id (PersonUserIDs), also after they deleted their account: deletion
+//     moves their user id to the "deleted:own-…" marker it writes over them
+//     (store.CleanupAccountSubject);
 //   - a key with no recorded creator, a revoked one and any other internal UUID
 //     read empty once userIDs is wired, so no read carries a client or Kratos
 //     UUID;
-//   - anything else (a deleted person's "deleted:own-…" marker, a name such as
-//     "system") stays as stored, and so does everything when userIDs is nil
-//     (unit tests with no user-id table), except that a key reads as its
-//     creator.
+//   - anything else (a name such as "system") stays as stored, and so does
+//     everything when userIDs is nil (unit tests with no user-id table), except
+//     that a key reads as its creator.
 //
 // Every non-empty subject has an entry. A lookup that cannot answer fails the
 // call.
@@ -180,8 +181,8 @@ func ActorIDs(ctx context.Context, keys KeyCreatorResolver, userIDs UserIDLookup
 	if err != nil {
 		return nil, err
 	}
-	// A key's client id and a deleted person's marker never have a user id and
-	// a person already has one, so only the rest is asked of the key registry.
+	// A person has a user id, and so does a deleted one's marker, so only the
+	// rest is asked of the key registry, and never a marker: it is no key.
 	var unnamed []string
 	for _, subject := range asked {
 		if users[subject] == "" && !strings.HasPrefix(subject, "deleted:") {
