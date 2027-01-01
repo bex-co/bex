@@ -24,8 +24,8 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 )
 
-// IfRangeMatches follows what S3 answers (#777): a tag matches disregarding
-// quotes and a weak prefix, and a date matches Last-Modified to the second.
+// IfRangeMatches follows what S3 answers: a quoted tag matches disregarding a weak
+// prefix, and a date matches when the object has not changed since.
 func TestIfRangeMatches(t *testing.T) {
 	modified := time.Date(2026, 12, 30, 12, 0, 0, 500_000_000, time.UTC)
 	const etag = `"abc123"`
@@ -38,10 +38,12 @@ func TestIfRangeMatches(t *testing.T) {
 	}{
 		"strong tag":       {etag, etag, modified, true},
 		"weak tag":         {"W/" + etag, etag, modified, true},
-		"unquoted tag":     {"abc123", etag, modified, true},
+		"unquoted tag":     {"abc123", etag, modified, false},
 		"stale tag":        {`"other"`, etag, modified, false},
 		"matching date":    {second, etag, modified, true},
 		"stale date":       {modified.Add(-time.Hour).UTC().Format(http.TimeFormat), etag, modified, false},
+		"later date":       {modified.Add(time.Hour).UTC().Format(http.TimeFormat), etag, modified, true},
+		"any tag":          {"*", etag, modified, false},
 		"empty value":      {"", etag, modified, false},
 		"no etag to match": {`""`, "", modified, false},
 		"date, no modify":  {second, etag, time.Time{}, false},

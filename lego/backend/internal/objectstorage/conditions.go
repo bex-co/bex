@@ -49,19 +49,19 @@ func (o GetOptions) ConditionStatus(etag string, lastModified time.Time) int {
 }
 
 // IfRangeMatches reports whether an If-Range value names the object identified by
-// etag and lastModified, as S3 answers (#777): an entity tag matches with its
-// quotes or weak prefix disregarded, as a matching If-Match does, and an HTTP
-// date matches the object's Last-Modified to the second an HTTP date carries.
-// Anything else, including an empty value, matches nothing.
+// etag and lastModified, as S3 answers (measured on 2027-01-01): a quoted entity
+// tag matches with its weak prefix disregarded, and an HTTP date matches when the
+// object has not changed since, so a later date than its Last-Modified does too.
+// Anything else matches nothing, a tag without quotes included, which If-Match takes.
 func IfRangeMatches(ifRange, etag string, lastModified time.Time) bool {
 	v := strings.TrimSpace(ifRange)
 	if v == "" {
 		return false
 	}
 	if t, err := http.ParseTime(v); err == nil {
-		return !lastModified.IsZero() && t.Equal(lastModified.Truncate(time.Second))
+		return !lastModified.IsZero() && !lastModified.Truncate(time.Second).After(t)
 	}
-	return etag != "" && etagEqual(v, etag)
+	return etag != "" && strings.HasSuffix(v, `"`) && etagEqual(v, etag)
 }
 
 // etagListHas reports whether a comma-separated list of entity tags, as a client sends in

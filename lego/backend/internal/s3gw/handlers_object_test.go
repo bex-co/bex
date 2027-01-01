@@ -309,12 +309,14 @@ func TestARangeWithIfRangeAnswersAsS3Does(t *testing.T) {
 		t.Fatalf("HEAD validators = %q %q (%v)", etag, lastModified, err)
 	}
 	staleDate := lm.Add(-time.Hour).UTC().Format(http.TimeFormat)
+	laterDate := lm.Add(time.Hour).UTC().Format(http.TimeFormat)
 	for _, c := range []struct {
 		name, ifRange string
 		want          int
 	}{
 		{"a matching tag", etag, 206}, {"a weak matching tag", "W/" + etag, 206},
-		{"a matching date", lastModified, 206}, {"a stale tag", `"other"`, 200}, {"a stale date", staleDate, 200},
+		{"a matching date", lastModified, 206}, {"a later date", laterDate, 206},
+		{"a tag without quotes", strings.Trim(etag, `"`), 200}, {"a stale tag", `"other"`, 200}, {"a stale date", staleDate, 200},
 	} {
 		rec, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, func(r *http.Request) {
 			r.Header.Set("Range", "bytes=0-9")
