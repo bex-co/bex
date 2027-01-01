@@ -39,12 +39,24 @@ import (
 // every countryRefresh until the month's table is loaded, so a new month
 // arrives without a Traefik release. Until a table loads every address reads
 // XX, and a failed download keeps the table already loaded.
+//
+// Cloudflare sends T1 instead for a client that comes through Tor (w4/885).
+// The edge takes those addresses from the Tor Project's list of Tor's exits,
+// which it downloads the same way, apart from the table, once a day. Until a
+// list loads such a client reads its exit's country, and a failed download
+// keeps the list already loaded.
 
 // countryTableURL is DB-IP's monthly download; %s is the month, as 2006-01.
 var countryTableURL = "https://download.db-ip.com/free/dbip-country-lite-%s.csv.gz"
 
+// torExitsURL is the Tor Project's list, one address per line (1,346 in
+// 2027-01), all of them IPv4, the one family *.onbex.co resolves to. A visitor
+// whose exit reaches an install over IPv6 reads that address's country.
+var torExitsURL = "https://check.torproject.org/torbulkexitlist"
+
 var (
-	// countryRefresh is how often the loader looks for the month's table.
+	// countryRefresh is how often each loader looks for the month's table, or
+	// downloads Tor's exits again.
 	countryRefresh = 24 * time.Hour
 	// countryRetry is how soon it tries again after a failed download.
 	countryRetry = 10 * time.Minute
@@ -62,8 +74,16 @@ var (
 	maxCountryRanges       = 2000000
 )
 
-// unknownCountry is Cloudflare's code for an address it cannot place.
-const unknownCountry = "XX"
+// maxTorExits bounds the exit list in bytes (19 kB in 2027-01). A longer one is
+// refused whole, as an oversized table is.
+const maxTorExits = 1 << 20
+
+// Cloudflare's codes for an address it cannot place, and for a client that
+// comes through Tor, whatever country the exit is in.
+const (
+	unknownCountry = "XX"
+	torCountry     = "T1"
+)
 
 // countryTable is the two families' tables: the starts of contiguous ranges
 // in ascending order, each with its index into codes. A range runs to the
@@ -86,11 +106,18 @@ var countries struct {
 	once  sync.Once
 	mu    sync.RWMutex
 	table *countryTable
+	// torExits holds each exit's address as net.IP writes it. A refresh
+	// replaces the map and never changes one in use.
+	torExits map[string]bool
 }
 
-// startCountries starts the background loader once per process.
+// startCountries starts the two background loaders once per process. Each has
+// a goroutine of its own, so neither waits for the other's download.
 func startCountries() {
-	countries.once.Do(func() { go refreshCountries() })
+	countries.once.Do(func() {
+		go keepLoaded("CF-IPCountry table", func() error { return refreshCountriesOnce(time.Now()) })
+		go keepLoaded("Tor exit list", refreshTorExitsOnce)
+	})
 }
 
 func currentCountries() *countryTable {
@@ -105,36 +132,53 @@ func setCountries(t *countryTable) {
 	countries.mu.Unlock()
 }
 
-// country is CF-IPCountry for a client address.
+func setTorExits(exits map[string]bool) {
+	countries.mu.Lock()
+	countries.torExits = exits
+	countries.mu.Unlock()
+}
+
+// country is CF-IPCountry for a client address. It reads what is loaded and
+// never waits for a download.
 func country(ip net.IP) string {
-	t := currentCountries()
+	countries.mu.RLock()
+	t, exits := countries.table, countries.torExits
+	countries.mu.RUnlock()
+	if exits[ip.String()] {
+		return torCountry
+	}
 	if t == nil {
 		return unknownCountry
 	}
 	return t.lookup(ip)
 }
 
-// refreshCountries keeps the table current for the life of the process.
-func refreshCountries() {
+// keepLoaded runs refresh for the life of the process.
+func keepLoaded(what string, refresh func() error) {
 	for {
 		wait := countryRefresh
-		if err := refreshCountriesOnce(time.Now()); err != nil {
-			log.Printf("bex-client-ip-headers: CF-IPCountry table: %v (retrying in %v)", err, countryRetry)
+		if err := withoutPanic(refresh); err != nil {
+			log.Printf("bex-client-ip-headers: %s: %v (retrying in %v)", what, err, countryRetry)
 			wait = countryRetry
 		}
 		time.Sleep(wait)
 	}
 }
 
-// refreshCountriesOnce loads now's month's table, or the previous month's
-// while DB-IP has not published the new one. A panic is an error: the
-// interpreter would otherwise take the whole edge down with it.
-func refreshCountriesOnce(now time.Time) (err error) {
+// withoutPanic is refresh with a panic made an error: the interpreter would
+// otherwise take the whole edge down with it.
+func withoutPanic(refresh func() error) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("panic: %v", p)
 		}
 	}()
+	return refresh()
+}
+
+// refreshCountriesOnce loads now's month's table, or the previous month's
+// while DB-IP has not published the new one.
+func refreshCountriesOnce(now time.Time) error {
 	now = now.UTC()
 	months := []string{now.Format("2006-01"), time.Date(now.Year(), now.Month()-1, 1, 0, 0, 0, 0, time.UTC).Format("2006-01")}
 	var failures []string
@@ -156,17 +200,69 @@ func refreshCountriesOnce(now time.Time) (err error) {
 	return errors.New(strings.Join(failures, "; "))
 }
 
-func fetchCountries(url string) (*countryTable, error) {
+// refreshTorExitsOnce loads the Tor Project's current list of exits.
+func refreshTorExitsOnce() error {
+	list, err := download(torExitsURL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = list.Close() }()
+	exits, err := parseTorExits(list)
+	if err != nil {
+		return err
+	}
+	setTorExits(exits)
+	fmt.Fprintf(os.Stdout, "bex-client-ip-headers: Tor exit list loaded: %d addresses\n", len(exits))
+	return nil
+}
+
+// parseTorExits reads one address per line. Anything else, an error page or
+// an empty file, is refused whole, so the list already loaded stays.
+func parseTorExits(r io.Reader) (map[string]bool, error) {
+	// One byte past the bound tells a list that ends there from one cut there.
+	body := &io.LimitedReader{R: r, N: maxTorExits + 1}
+	exits := map[string]bool{}
+	sc := bufio.NewScanner(body)
+	for line := 1; sc.Scan(); line++ {
+		ip := net.ParseIP(sc.Text())
+		if ip == nil {
+			return nil, fmt.Errorf("line %d: not an address", line)
+		}
+		exits[ip.String()] = true
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if body.N == 0 {
+		return nil, fmt.Errorf("the list is larger than %d bytes", maxTorExits)
+	}
+	if len(exits) == 0 {
+		return nil, errors.New("the list is empty")
+	}
+	return exits, nil
+}
+
+// download is url's body, which the caller closes.
+func download(url string) (io.ReadCloser, error) {
 	client := &http.Client{Timeout: countryTimeout}
 	resp, err := client.Get(url)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
 	}
-	z, err := gzip.NewReader(resp.Body)
+	return resp.Body, nil
+}
+
+func fetchCountries(url string) (*countryTable, error) {
+	gz, err := download(url)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gz.Close() }()
+	z, err := gzip.NewReader(gz)
 	if err != nil {
 		return nil, err
 	}

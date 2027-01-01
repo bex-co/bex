@@ -93,7 +93,8 @@ func TestCloudflareHeadersFromAnOrdinaryPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	setCountries(table)
-	t.Cleanup(func() { setCountries(nil) })
+	setTorExits(map[string]bool{"46.4.0.9": true})
+	t.Cleanup(func() { setCountries(nil); setTorExits(nil) })
 	forgedCloudflare := http.Header{
 		"Cf-Ipcountry": {"KP"}, "Cf-Ray": {"0000000000000000-AAA"}, "Cf-Visitor": {`{"scheme":"http"}`},
 		"Cf-Connecting-Ipv6": {"2001:db8::9"}, "Cf-Worker": {"forged.example"},
@@ -109,6 +110,7 @@ func TestCloudflareHeadersFromAnOrdinaryPeer(t *testing.T) {
 		{"IPv6 from Japan", "https://web.onbex.co/", "[2001:200::1]:443", "", http.Header{}, "2001:200::1", "JP", "https"},
 		{"a v4-mapped peer", "https://web.onbex.co/", "[::ffff:46.4.0.1]:443", "", http.Header{}, "46.4.0.1", "DE", "https"},
 		{"an unallocated address", "https://web.onbex.co/", "198.51.100.20:1", "", http.Header{}, "198.51.100.20", "XX", "https"},
+		{"a Tor exit in Germany", "https://web.onbex.co/", "46.4.0.9:1", "", http.Header{"Cf-Ipcountry": {"KP"}}, "46.4.0.9", "T1", "https"},
 		{"another colo", "https://web.onbex.co/", "46.4.0.1:1", "HEL", http.Header{}, "46.4.0.1", "DE", "https"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

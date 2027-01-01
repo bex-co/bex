@@ -237,3 +237,147 @@ func TestCountryTableRefresh(t *testing.T) {
 		t.Errorf("requests %q, want March then February", got)
 	}
 }
+
+// torListServer answers the exit list's path with the handler under test.
+func torListServer(t *testing.T, serve http.HandlerFunc) {
+	t.Helper()
+	server := httptest.NewServer(serve)
+	saved := torExitsURL
+	torExitsURL = server.URL + "/torbulkexitlist"
+	t.Cleanup(func() {
+		server.Close()
+		torExitsURL = saved
+		setTorExits(nil)
+		setCountries(nil)
+	})
+}
+
+// w4/885: a client on the Tor Project's list of exits reads Cloudflare's T1,
+// and any other its country. A refresh takes the new list whole, so an exit
+// that has left it reads its country again.
+func TestTorExitReadsT1(t *testing.T) {
+	list := "46.4.0.1\n198.51.100.20\n2001:200::1\n"
+	torListServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(list)) })
+	table, err := parseCountries(strings.NewReader(fixtureCountries))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setCountries(table)
+	reads := func(when string, want map[string]string) {
+		t.Helper()
+		for ip, code := range want {
+			if got := country(net.ParseIP(ip)); got != code {
+				t.Errorf("%s: %s = %s, want %s", when, ip, got, code)
+			}
+		}
+	}
+	reads("before a list loads", map[string]string{"46.4.0.1": "DE", "198.51.100.20": "XX"})
+	if err := refreshTorExitsOnce(); err != nil {
+		t.Fatal(err)
+	}
+	reads("with the list", map[string]string{
+		"46.4.0.1":           "T1",
+		"::ffff:46.4.0.1":    "T1", // v4-mapped reads as IPv4
+		"198.51.100.20":      "T1", // no country needed
+		"2001:200:0:0::0:1":  "T1",
+		"46.4.0.2":           "DE",
+		"8.8.8.8":            "US",
+		"2001:200::2":        "JP",
+		"255.255.255.255":    "XX",
+		"2a01:4f8:fff2:7::1": "XX",
+	})
+	list = "8.8.8.8"
+	if err := refreshTorExitsOnce(); err != nil {
+		t.Fatal(err)
+	}
+	reads("with the next list", map[string]string{"46.4.0.1": "DE", "8.8.8.8": "T1"})
+	setCountries(nil)
+	reads("with no country table", map[string]string{"46.4.0.1": "XX", "8.8.8.8": "T1"})
+}
+
+// A download that fails, or brings anything but a whole list, keeps the list
+// already loaded.
+func TestTorExitsKeepTheLastListWhenARefreshFails(t *testing.T) {
+	answer := func(status int, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	var serve http.HandlerFunc
+	torListServer(t, func(w http.ResponseWriter, r *http.Request) { serve(w, r) })
+	serve = answer(http.StatusOK, "46.4.0.1\n")
+	if err := refreshTorExitsOnce(); err != nil {
+		t.Fatal(err)
+	}
+	line := "192.0.2.1\n"
+	for name, refused := range map[string]http.HandlerFunc{
+		"an error":              answer(http.StatusServiceUnavailable, "8.8.8.8\n"),
+		"an empty file":         answer(http.StatusOK, ""),
+		"a page":                answer(http.StatusOK, "<html>moved</html>\n"),
+		"a broken line":         answer(http.StatusOK, "8.8.8.8\n8.8.8\n"),
+		"more than it may hold": answer(http.StatusOK, strings.Repeat(line, maxTorExits/len(line)+1)),
+		"a connection cut after a line": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = w.Write([]byte("8.8.8.8\n"))
+		},
+	} {
+		serve = refused
+		if err := refreshTorExitsOnce(); err == nil {
+			t.Errorf("%s: loaded, want an error", name)
+		}
+		if got := country(net.ParseIP("46.4.0.1")); got != "T1" {
+			t.Errorf("%s: 46.4.0.1 = %s, want the last list's T1", name, got)
+		}
+		if got := country(net.ParseIP("8.8.8.8")); got != "XX" {
+			t.Errorf("%s: 8.8.8.8 = %s, want it left out", name, got)
+		}
+	}
+}
+
+// A download that hangs holds no request up: the country is the one sent
+// before it began.
+func TestTorExitsDownloadHoldsNoRequestUp(t *testing.T) {
+	asked, release := make(chan bool), make(chan bool)
+	torListServer(t, func(w http.ResponseWriter, r *http.Request) {
+		asked <- true
+		<-release
+		_, _ = w.Write([]byte("46.4.0.1\n"))
+	})
+	table, err := parseCountries(strings.NewReader(fixtureCountries))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setCountries(table)
+	done := make(chan error)
+	go func() { done <- refreshTorExitsOnce() }()
+	<-asked
+	answered := make(chan string)
+	go func() { answered <- country(net.ParseIP("46.4.0.1")) }()
+	select {
+	case got := <-answered:
+		if got != "DE" {
+			t.Errorf("during the download 46.4.0.1 = %s, want DE", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the country waited for the download")
+	}
+	release <- true
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := country(net.ParseIP("46.4.0.1")); got != "T1" {
+		t.Errorf("after it 46.4.0.1 = %s, want T1", got)
+	}
+}
+
+// A refresh that panics is a failed one: under Traefik it would otherwise end
+// the edge.
+func TestARefreshThatPanicsIsAnError(t *testing.T) {
+	if err := withoutPanic(func() error { panic("broken") }); err == nil || err.Error() != "panic: broken" {
+		t.Errorf("err %v, want the panic's", err)
+	}
+	if err := withoutPanic(func() error { return nil }); err != nil {
+		t.Errorf("err %v, want none", err)
+	}
+}

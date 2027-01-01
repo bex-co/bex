@@ -224,4 +224,4 @@ If you want a PaaS that agents can operate and developers can own, [star the rep
 
 Apache-2.0 licensed. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-The `CF-IPCountry` header the edge gives every app uses [IP Geolocation by DB-IP](https://db-ip.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The `CF-IPCountry` header the edge gives every app uses [IP Geolocation by DB-IP](https://db-ip.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its `T1` for a visitor coming through Tor uses the [Tor Project's list of exit relays](https://check.torproject.org/torbulkexitlist).
