@@ -39,6 +39,8 @@ are counted, and each failure's output is kept.
                          [--parts "PKG=N ..."] -- go test ARGS...
       the packages' test binaries, --jobs at once (go test's -p), each under exec
       (an -exec in ARGS, such as testdb, runs inside it), counted per top-level test
+  test-under-load.py run --suite NAME --out DIR [...] -- node --test ARGS... FILES...
+      the same for Node's tests, a file at a time; FILES may be a pattern (test/**/*.test.ts)
   test-under-load.py run --suite NAME --out DIR [...] -- CMD...
       any other command, all of it under exec, counted as one test; --plain runs
       either with no cgroup, counted the same (scripts/run-at-date.sh)
@@ -71,6 +73,7 @@ import concurrent.futures
 import contextlib
 import ctypes
 import datetime
+import glob
 import json
 import os
 import pathlib
@@ -88,6 +91,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 SELF = pathlib.Path(__file__).resolve()
 SKIP_FILE = HERE / "test-under-load.skip"
+NODE_REPORTER = HERE / "lib" / "node-test-events.mjs"  # node --test's results as go test -json's events
 # Every run's cgroup goes under this one. TEST_UNDER_LOAD_CGROUP moves it, and `off` runs the
 # command with no cgroup at all: the self-test's seams, never set in CI.
 CGROUP_ENV = "TEST_UNDER_LOAD_CGROUP"
@@ -545,6 +549,20 @@ def run_go(command: list[str], tally: Tally, number: int, deadline: float, **pop
     return not cut.is_set()
 
 
+def run_node(command: list[str], file: str, tally: Tally, number: int, deadline: float) -> bool:
+    """One run of a Node test file with NODE_REPORTER; whether it ended before the deadline."""
+    def events(proc):
+        for line in proc.stdout:
+            yield line if line.startswith('{"Action":') else json.dumps(
+                {"Action": "output", "Package": file, "Output": line})
+        if proc.wait():  # counted when no test of the file failed: it died between tests, or never started
+            yield json.dumps({"Action": "fail", "Package": file})
+
+    with bounded(command, deadline, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=tally.env()) as (proc, cut):
+        read_go_events(events(proc), tally, number, sys.stderr, cut)
+    return not cut.is_set()
+
+
 def run_units(tally: Tally, units: list[Unit], jobs: int, minutes: float, max_runs: int) -> None:
     """Keep jobs slots busy until every unit has max_runs runs or the budget ends.
 
@@ -662,12 +680,24 @@ def go_units(args, command: list[str], skipped: list[str], tally: Tally, scratch
     return units
 
 
+def node_units(args, command: list[str], tally: Tally) -> list[Unit]:
+    """A unit for each file node --test ARGS tests: what in ARGS names a file, or is a pattern of some."""
+    files = sorted({file for arg in command[2:] for file in glob.glob(arg, recursive=True)})
+    flags = [arg for arg in command[2:] if not glob.glob(arg, recursive=True)]
+    if not files:
+        raise ValueError(f"no file here to test in {shlex.join(command)}")
+    # A file that never ends would only use the budget up, and no one would read its name. A timeout in ARGS wins.
+    node = [*command[:2], "--test-timeout=1800000", f"--test-reporter={NODE_REPORTER}", *flags]
+    return [Unit(file, lambda number, _copy, slot, deadline, file=file: run_node(
+        [*exec_prefix(args, slot), *node, file], file, tally, number, deadline)) for file in files]
+
+
 def run_command(args) -> int:
     command = after_dashes(args.command)
     if not command:
         print("test-under-load: run needs a command after --", file=sys.stderr)
         return 2
-    go = command[:2] == ["go", "test"]
+    go, node = command[:2] == ["go", "test"], command[:2] == ["node", "--test"]
     # backend-integration-2's entries are backend-integration's: one list for every shard.
     skipped = skip_list(pathlib.Path(args.skip_file), re.sub(r"-[0-9]+$", "", args.suite))
     if skipped and not go:
@@ -678,11 +708,13 @@ def run_command(args) -> int:
     with tempfile.TemporaryDirectory(prefix="test-under-load-") as scratch:
         if go:
             units = go_units(args, command, skipped, tally, pathlib.Path(scratch))
+        elif node:
+            units = node_units(args, command, tally)
         else:
             name = shlex.join(command)
             units = [Unit(name, lambda number, _copy, slot, deadline: run_counted(
                 exec_prefix(args, slot) + command, name, tally, number, deadline, env=tally.env()))]
-        jobs = args.jobs or (int(flag(command, "p")[1] or os.cpu_count() or 1) if go else 1)
+        jobs = args.jobs or (int(flag(command, "p")[1] or os.cpu_count() or 1) if go or node else 1)
         if units:
             run_units(tally, units, jobs, args.minutes, args.max_passes)
     print(f"test-under-load: {tally.meta['passes']} to {max((len(u.seconds) for u in units), default=0)} runs of "
@@ -733,7 +765,7 @@ def run_scripts(args) -> int:
 
 LOAD_SUITES = {"backend-unit": ["backend-unit"],
                "backend-integration": [f"backend-integration-{n}" for n in (1, 2, 3)],
-               "operator": ["operator"], "scripts": ["scripts-1", "scripts-2"]}
+               "operator": ["operator"], "driver": ["driver"], "scripts": ["scripts-1", "scripts-2"]}
 CLOCK_DATES = ["+60d", "2027-01-31T23:50:00Z", "2028-02-29T12:00:00Z"]
 CLOCK_SUITES = ["backend-unit", "backend-integration-1", "backend-integration-2", "backend-integration-3",
                 "operator", "cli"]
@@ -857,7 +889,7 @@ def report(args) -> int:
             else:  # by package: thousands of lines tell no one anything
                 packages: dict[str, list[int]] = {}
                 for t, runs, _ in tests:
-                    packages.setdefault(t.rsplit(" ", 1)[0], []).append(runs)
+                    packages.setdefault(t.split(" ", 1)[0], []).append(runs)  # a Node test's name has spaces
                 lines += [f"- `{short(name)}`: {len(runs)} tests, {min(runs)} to {max(runs)} runs"
                           for name, runs in sorted(packages.items())]
             lines += ["", "</details>", ""]

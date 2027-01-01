@@ -329,6 +329,81 @@ class GoRunTest(unittest.TestCase):
         self.assertIn("demo: 2 tests ran fewer than 20 times", text)  # not TestSkip, which has no run to count
 
 
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class NodeRunTest(unittest.TestCase):
+    """Passes of a real node --test, each file run through exec (without a cgroup here)."""
+
+    FILES = {
+        "a.test.mjs": """
+            test("passes: a name with spaces", () => {});
+            test("needs a service", { skip: "none here" }, () => {});
+            test("needs a fast machine", { timeout: 50 }, () => new Promise((done) => setTimeout(done, 300)));
+            test("a parent", (t) => t.test("a child", () => { throw new Error("the child's reason"); }));
+        """,
+        "dies.test.mjs": """
+            test("before it", () => {});
+            test("takes its process down", () => { setImmediate(() => process.exit(7)); return new Promise(() => setTimeout(() => {}, 9999)); });
+        """,
+        "hangs.test.mjs": 'test("never ends", () => new Promise(() => setInterval(() => {}, 1000)));',
+        "loads/not.test.mjs": 'import "./missing.mjs"; test("never runs", () => {});',
+    }
+
+    def run_node(self, pattern, **env):
+        work = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        for name, text in self.FILES.items():
+            path = work / "test" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f'import test from "node:test";\n{text}')
+        done = subprocess.run([sys.executable, "-B", str(HERE / "test-under-load.py"), "run", "--suite", "demo",
+                               "--out", str(work / "out"), "--max-passes", "2", "--jobs", "4", "--",
+                               "node", "--test", "--test-timeout=3000", pattern], cwd=work,
+                              env=dict(os.environ, TEST_UNDER_LOAD_CGROUP="off", **env), capture_output=True, text=True)
+        return work / "out", done
+
+    def test_counts_each_test_by_name_and_keeps_what_it_failed_on(self):
+        out, done = self.run_node("test/**/*.test.mjs")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        result = json.loads((out / "demo.json").read_text())
+        self.assertEqual(sorted(result["units"]), [f"test/{name}" for name in self.FILES])
+        passed, failed, skipped = ({"runs": r, "fails": f, "skips": s} for r, f, s in ((2, 0, 0), (2, 2, 0), (0, 0, 2)))
+        self.assertEqual(result["tests"], {
+            "test/a.test.mjs passes: a name with spaces": passed,
+            "test/a.test.mjs needs a service": skipped,
+            "test/a.test.mjs needs a fast machine": failed,
+            "test/a.test.mjs a parent": failed,
+            "test/dies.test.mjs before it": passed,
+            "test/dies.test.mjs takes its process down": failed,
+            "test/hangs.test.mjs never ends": failed,
+            "test/loads/not.test.mjs (package)": failed,
+        })
+        output = {f["test"].split(" ", 1)[1]: (out / f["output"]).read_text() for f in result["failures"]}
+        self.assertIn("timed out after 50ms", output["needs a fast machine"])
+        self.assertIn("the child's reason", output["a parent"])
+        self.assertIn("ended with 7", output["takes its process down"])
+        self.assertIn("timed out after 3000ms", output["never ends"])
+        self.assertIn("missing.mjs", output["(package)"])
+
+    def test_a_node_that_cannot_start_is_a_failure(self):
+        out, done = self.run_node("test/a.test.mjs", NODE_OPTIONS="--no-such-flag")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        result = json.loads((out / "demo.json").read_text())
+        self.assertEqual(result["tests"], {"test/a.test.mjs (package)": {"runs": 2, "fails": 2, "skips": 0}})
+        self.assertIn("--no-such-flag", (out / result["failures"][0]["output"]).read_text())
+
+    def test_a_pattern_of_no_file_is_refused(self):
+        _, done = self.run_node("test/*.test.ts")
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("no file here to test", done.stderr)
+
+    def test_the_workflow_runs_the_driver_s_own_test_command(self):
+        root = HERE.parent
+        own = json.loads((root / "lego/agent-image/driver/package.json").read_text())["scripts"]["test"]
+        workflow = (root / ".github/workflows/test-under-load.yml").read_text()
+        # One file at a time is what a unit is.
+        self.assertIn(f"-- {own.replace(' --test-concurrency=1', '')}\n", workflow)
+
+
 class ScriptsTest(unittest.TestCase):
     def test_the_jobs_share_the_script_tests(self):
         out = pathlib.Path(tempfile.mkdtemp())
@@ -415,7 +490,8 @@ class PlanTest(unittest.TestCase):
         code, out = self.plan("--schedule")
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out["load"]), ["backend-unit", "backend-integration-1", "backend-integration-2",
-                                                   "backend-integration-3", "operator", "scripts-1", "scripts-2"])
+                                                   "backend-integration-3", "operator", "driver", "scripts-1",
+                                                   "scripts-2"])
         self.assertEqual(json.loads(out["dates"]), tul.CLOCK_DATES)
         self.assertEqual(json.loads(out["clock_suites"]), tul.CLOCK_SUITES)
         self.assertEqual(out["focus"], "false")
@@ -427,6 +503,8 @@ class PlanTest(unittest.TestCase):
         self.assertEqual((json.loads(out["load"]), out["dates"]), (tul.LOAD_SUITES["backend-integration"], "[]"))
         _, out = self.plan("--suites", "backend-integration-2,scripts-1")  # one of its jobs
         self.assertEqual(json.loads(out["load"]), ["backend-integration-2", "scripts-1"])
+        _, out = self.plan("--suites", "driver")
+        self.assertEqual((out["load"], out["dates"]), ('["driver"]', "[]"))
         _, out = self.plan("--suites", "operator,scripts", "--packages", "./internal/api")
         self.assertEqual((out["load"], out["dates"], out["focus"]), ("[]", "[]", "true"))
 

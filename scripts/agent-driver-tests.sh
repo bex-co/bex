@@ -6,8 +6,10 @@
 # It fails on a failed test, and when npm cannot install the agents, without
 # which those tests are skipped.
 #
-#   bash scripts/agent-driver-tests.sh   # needs Node 22 or later, npm, jq and Python 3
+#   bash scripts/agent-driver-tests.sh [COMMAND...]   # needs Node 22 or later, npm, Go, jq and Python 3
 #
+# COMMAND runs in the driver's directory in place of its npm test, with the
+# agents installed: test-under-load.yml runs the tests many times that way.
 # The agents (750 MB) go in a temporary directory, deleted at the end; npm's
 # own cache makes the next install one of seconds. DeepSeek Harness (1.3 GB) is
 # left out: no test runs it. A run still going after
@@ -66,9 +68,13 @@ agents=$(jq -r '.profiles[] | select(.id != "deepseek") | .npmPackage' "$profile
 npm_install "the driver's own packages" ci
 # shellcheck disable=SC2086 # one package per word
 npm_install "the pinned agents ($(xargs <<<"$agents"))" install --prefix "$work/agents" $agents
+export BEX_TEST_AGENT_BIN="$work/agents/node_modules/.bin"
+if [ $# -gt 0 ]; then
+  supervised "$@"
+  exit
+fi
 # shellcheck disable=SC2016 # the inner bash expands $1
-BEX_TEST_AGENT_BIN="$work/agents/node_modules/.bin" supervised \
-  bash -o pipefail -c 'npm test 2>&1 | tee "$1"' _ "$work/tests.log" || {
+supervised bash -o pipefail -c 'npm test 2>&1 | tee "$1"' _ "$work/tests.log" || {
   echo "agent-driver-tests: failed:" >&2
   grep -E '^(not ok|✖) ' "$work/tests.log" >&2 || echo "  npm test ended before it named a test (above)" >&2
   exit 1

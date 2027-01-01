@@ -1,10 +1,11 @@
 name: test under load
 
-# w6/m1172: the backend, operator and script tests with each test process in a
-# cgroup of its own at 30% of one CPU, over a period it draws from 200 to 400 ms
-# (w6/441), beside a busy loop that keeps it out of quota, as a ship gate's host
-# at load 80 runs them (scripts/test-under-load.py). Only the test processes
-# starve: compiling, linking and the services keep their speed. Each job runs
+# w6/m1172: the backend, operator, agent driver and script tests with each test
+# process in a cgroup of its own at 30% of one CPU, over a period it draws from
+# 200 to 400 ms (w6/441), beside a busy loop that keeps it out of quota, as a
+# ship gate's host at load 80 runs them (scripts/test-under-load.py). Only the
+# test processes starve: compiling, linking, installing the agents the driver's
+# tests run and the services keep their speed. Each job runs
 # until every test ran 20 times or its time budget ends (w6/442), and its
 # summary names every test that failed, how often, and its output, and every
 # test that ran fewer than 20 times. It gates no push or deploy.
@@ -25,8 +26,8 @@ on:
   workflow_dispatch:
     inputs:
       suites:
-        description: "Suites, comma-separated: backend-unit, backend-integration, operator, scripts, clock, or one job (scripts-1)"
-        default: backend-unit,backend-integration,operator,scripts
+        description: "Suites, comma-separated: backend-unit, backend-integration, operator, driver, scripts, clock, or one job (scripts-1)"
+        default: backend-unit,backend-integration,operator,driver,scripts
       minutes:
         description: Minutes of tests in each load job, at most
         default: "160"
@@ -118,7 +119,7 @@ jobs:
     env:
       GOWORK: "off"
       SUITE: ${{ matrix.suite }}
-      MODULE: ${{ startsWith(matrix.suite, 'backend') && 'backend' || 'operator' }}
+      MODULE: ${{ (startsWith(matrix.suite, 'backend') || matrix.suite == 'driver') && 'backend' || 'operator' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -141,6 +142,12 @@ jobs:
             lego/backend/go.sum
             lego/operator/go.sum
             lego/types/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.suite == 'driver'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: lego/agent-image/driver/package-lock.json
       # The tools scripts.yml gives the script tests, at its pins.
       - name: install ShellCheck
         if: startsWith(matrix.suite, 'scripts')
@@ -201,6 +208,7 @@ jobs:
             operator)
               ENVTEST_ASSETS_DIR="$HOME/.cache/bex-envtest" make -s setup-envtest | tail -n1 >"$RUNNER_TEMP/assets"
               go list ./... | grep -v /e2e ;;
+            driver) echo ./cmd/agent-toolchain ;;  # which python-select.test.ts builds
             *) echo "::error::no load suite $SUITE"; exit 1 ;;
           esac >"$RUNNER_TEMP/packages"
           mapfile -t packages <"$RUNNER_TEMP/packages"
@@ -220,6 +228,11 @@ jobs:
           if [[ "$SUITE" = scripts-[12] ]]; then
             exec python3 -B scripts/test-under-load.py scripts --shard "${SUITE#scripts-}/2" --out "$RUNNER_TEMP/load" \
               --minutes "$MINUTES" --max-passes "$PASSES"
+          fi
+          # The driver's own npm test, a file at a time. The job's time limit is its limit too.
+          if [ "$SUITE" = driver ]; then
+            BEX_AGENT_DRIVER_TESTS_TIMEOUT=11100 exec bash scripts/agent-driver-tests.sh \
+              "${run[@]}" --jobs 8 -- node --test --import tsx "test/**/*.test.ts"
           fi
           cd "lego/$MODULE" || exit 1
           mapfile -t packages <"$RUNNER_TEMP/packages"
