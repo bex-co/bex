@@ -318,14 +318,18 @@ func (b *Broker) checkGrant(ctx context.Context, namespace string, verified agen
 // target validates the requested authority and returns the one checked
 // address the proxy dials. Every refusal is a 403 except a resolution failure
 // and an unreadable node list.
-func (b *Broker) target(ctx context.Context, host, rawPort string) (netip.AddrPort, string, *refusal) {
+// target resolves host once, refuses when any resolved address is blocked,
+// and returns every checked address to dial: the preferred one first (the
+// first IPv4 when the answer has one, else the first address overall, as
+// before), then the rest in resolver order.
+func (b *Broker) target(ctx context.Context, host, rawPort string) ([]netip.AddrPort, string, *refusal) {
 	port, err := strconv.Atoi(rawPort)
 	if err != nil || port <= 0 || port > 65535 || !slices.Contains(b.ports(), port) {
-		return netip.AddrPort{}, "", refuse(http.StatusForbidden, "port", "bex egress proxy: only ports "+b.portList()+" are allowed")
+		return nil, "", refuse(http.StatusForbidden, "port", "bex egress proxy: only ports "+b.portList()+" are allowed")
 	}
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	if host == "" {
-		return netip.AddrPort{}, "", refuse(http.StatusBadRequest, "invalid", "bex egress proxy: missing host")
+		return nil, "", refuse(http.StatusBadRequest, "invalid", "bex egress proxy: missing host")
 	}
 	var candidates []netip.Addr
 	if literal, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
@@ -333,16 +337,16 @@ func (b *Broker) target(ctx context.Context, host, rawPort string) (netip.AddrPo
 		host = ""
 	} else {
 		if blockedName(host) {
-			return netip.AddrPort{}, "", refuse(http.StatusForbidden, "provider", "bex egress proxy: model-provider APIs are reachable only through the bex model proxy")
+			return nil, "", refuse(http.StatusForbidden, "provider", "bex egress proxy: model-provider APIs are reachable only through the bex model proxy")
 		}
 		if !strings.Contains(host, ".") || sessionegress.PrivateOrClusterHost(host) || strings.HasSuffix(host, ".svc") {
-			return netip.AddrPort{}, "", refuse(http.StatusForbidden, "private", "bex egress proxy: private and cluster-local names are not reachable")
+			return nil, "", refuse(http.StatusForbidden, "private", "bex egress proxy: private and cluster-local names are not reachable")
 		}
 		// The trailing dot makes the name absolute, so the gateway's cluster
 		// search domains never expand it into an in-cluster name.
 		addrs, err := b.resolver().LookupNetIP(ctx, "ip", host+".")
 		if err != nil || len(addrs) == 0 {
-			return netip.AddrPort{}, "", refuse(http.StatusBadGateway, "dns", "bex egress proxy: could not resolve "+host)
+			return nil, "", refuse(http.StatusBadGateway, "dns", "bex egress proxy: could not resolve "+host)
 		}
 		for _, addr := range addrs {
 			candidates = append(candidates, addr.Unmap())
@@ -351,24 +355,31 @@ func (b *Broker) target(ctx context.Context, host, rawPort string) (netip.AddrPo
 	nodes, err := b.Nodes.NodePrefixes(ctx)
 	if err != nil {
 		log.Printf("agent egress proxy: node addresses unavailable: %v", err)
-		return netip.AddrPort{}, "", refuse(http.StatusServiceUnavailable, "nodes_unavailable", "bex egress proxy unavailable")
+		return nil, "", refuse(http.StatusServiceUnavailable, "nodes_unavailable", "bex egress proxy unavailable")
 	}
 	deny := append(slices.Clip(b.DenyPrefixes), nodes...)
-	// Every resolved address must pass, not just the one dialed: a mixed
+	// Every resolved address must pass, not just the ones dialed: a mixed
 	// answer is how a rebinding name smuggles a private address in.
 	for _, addr := range candidates {
 		if sshgateway.BlockedEgressAddr(addr, deny) {
-			return netip.AddrPort{}, "", refuse(http.StatusForbidden, "private", "bex egress proxy: private, cluster, node and metadata addresses are not reachable")
+			return nil, "", refuse(http.StatusForbidden, "private", "bex egress proxy: private, cluster, node and metadata addresses are not reachable")
 		}
 	}
-	chosen := candidates[0]
-	for _, addr := range candidates {
+	preferred := 0
+	for i, addr := range candidates {
 		if addr.Is4() {
-			chosen = addr
+			preferred = i
 			break
 		}
 	}
-	return netip.AddrPortFrom(chosen, uint16(port)), host, nil
+	addrs := make([]netip.AddrPort, 0, len(candidates))
+	addrs = append(addrs, netip.AddrPortFrom(candidates[preferred], uint16(port)))
+	for i, addr := range candidates {
+		if i != preferred {
+			addrs = append(addrs, netip.AddrPortFrom(addr, uint16(port)))
+		}
+	}
+	return addrs, host, nil
 }
 
 func (b *Broker) serveConnect(w http.ResponseWriter, r *http.Request, usage *sessionUsage) {
@@ -377,12 +388,12 @@ func (b *Broker) serveConnect(w http.ResponseWriter, r *http.Request, usage *ses
 		b.fail(w, refuse(http.StatusBadRequest, "invalid", "bex egress proxy: CONNECT needs host:port"))
 		return
 	}
-	addr, name, refused := b.target(r.Context(), host, port)
+	addrs, name, refused := b.target(r.Context(), host, port)
 	if refused != nil {
 		b.fail(w, refused)
 		return
 	}
-	upstream, err := b.dial(r.Context(), usage.owner(), addr)
+	upstream, err := b.dialAny(r.Context(), usage.owner(), addrs)
 	if err != nil {
 		b.fail(w, refuse(http.StatusBadGateway, "dial", "bex egress proxy: could not connect to "+r.Host))
 		return
@@ -460,7 +471,7 @@ func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessio
 	if port == "" {
 		port = "80"
 	}
-	addr, _, refused := b.target(r.Context(), r.URL.Hostname(), port)
+	addrs, _, refused := b.target(r.Context(), r.URL.Hostname(), port)
 	if refused != nil {
 		b.fail(w, refused)
 		return
@@ -485,7 +496,7 @@ func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessio
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			conn, err := b.dial(ctx, usage.owner(), addr)
+			conn, err := b.dialAny(ctx, usage.owner(), addrs)
 			if err != nil {
 				return nil, err
 			}
@@ -575,6 +586,25 @@ func (b *Broker) chargeBytes(usage *sessionUsage, n int64, direction string) boo
 		return false
 	}
 	return true
+}
+
+// dialAny connects to the first checked address that accepts, in order:
+// the preferred address target put first, then the rest of the checked
+// answer. A refused preferred address does not refuse a destination the
+// other checked addresses serve.
+func (b *Broker) dialAny(ctx context.Context, owner sshgateway.RelayOwner, addrs []netip.AddrPort) (*sshgateway.RelayConn, error) {
+	var errs []error
+	for _, addr := range addrs {
+		conn, err := b.dial(ctx, owner, addr)
+		if err == nil {
+			return conn, nil
+		}
+		errs = append(errs, err)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, errors.Join(errs...)
 }
 
 // dial connects to addr for owner.

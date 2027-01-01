@@ -154,9 +154,9 @@ func TestSSRFGuard(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	addr, host, lit, err := guard.ResolveAndCheck(ctx, "PUBLIC.Example.COM", 443)
-	if err != nil || lit || host != "public.example.com" || addr != netip.MustParseAddrPort("93.184.216.34:443") {
-		t.Fatalf("public resolve = (%v, %q, %v, %v)", addr, host, lit, err)
+	addrs, host, lit, err := guard.ResolveAndCheck(ctx, "PUBLIC.Example.COM", 443)
+	if err != nil || lit || host != "public.example.com" || len(addrs) != 1 || addrs[0] != netip.MustParseAddrPort("93.184.216.34:443") {
+		t.Fatalf("public resolve = (%v, %q, %v, %v)", addrs, host, lit, err)
 	}
 
 	blockedHosts := []string{

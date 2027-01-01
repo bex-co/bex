@@ -417,18 +417,18 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, l
 	}
 	guard := SSRFGuard{Resolver: b.Resolver, DenyPrefixes: append(slices.Clip(b.DenyPrefixes), nodes...)}
 	var (
-		checkedAddr   netip.AddrPort
+		checkedAddrs  []netip.AddrPort
 		canonicalHost string
 		literalIP     bool
 	)
 	if originalDst.IsValid() {
-		checkedAddr, _, _, err = guard.ResolveAndCheck(r.Context(), originalDst.Addr().String(), int(originalDst.Port()))
+		checkedAddrs, _, _, err = guard.ResolveAndCheck(r.Context(), originalDst.Addr().String(), int(originalDst.Port()))
 		literalIP = isLiteral
 		if !literalIP {
 			canonicalHost = normHost
 		}
 	} else {
-		checkedAddr, canonicalHost, literalIP, err = guard.ResolveAndCheck(r.Context(), rawHost, port)
+		checkedAddrs, canonicalHost, literalIP, err = guard.ResolveAndCheck(r.Context(), rawHost, port)
 	}
 	if err != nil {
 		switch {
@@ -449,12 +449,12 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, l
 	// that currently has an enabled group credential. Everything else passes
 	// through raw TCP/TLS untouched.
 	if port == 443 && !literalIP && HasCredentialForHost(lookup.Credentials, canonicalHost) {
-		b.serveMITM(w, r, entry, lookupReq, canonicalHost, checkedAddr)
+		b.serveMITM(w, r, entry, lookupReq, canonicalHost, checkedAddrs)
 		return
 	}
 	// A transparent connection to an address: Envoy read no host for it.
 	if originalDst.IsValid() && literalIP {
-		b.serveUnnamed(w, r, entry, lookupReq, lookup.Credentials, checkedAddr)
+		b.serveUnnamed(w, r, entry, lookupReq, lookup.Credentials, checkedAddrs)
 		return
 	}
 	// A transparent connection's host is its TLS server name. A proxy
@@ -463,7 +463,7 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, entry string, l
 	if !originalDst.IsValid() && lookup.NetworkPolicy.Default != sandbox.NetworkPolicyAllowAll {
 		serverNames = &lookup.NetworkPolicy
 	}
-	b.servePassthrough(w, r, entry, relayOwner(lookupReq), checkedAddr, serverNames)
+	b.servePassthrough(w, r, entry, relayOwner(lookupReq), checkedAddrs, serverNames)
 }
 
 // policyAllowsConnect is the sandbox's networkPolicy for a CONNECT, its port
@@ -515,8 +515,8 @@ func (b *Broker) establish(w http.ResponseWriter, entry string, owner sshgateway
 // sandbox's direct connection (sessionegress.RenderSandboxPolicy). Like it,
 // this takes any listed name, not only the CONNECT's, and sees nothing inside
 // the TLS session, a request's Host included.
-func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry string, owner sshgateway.RelayOwner, addr netip.AddrPort, serverNames *sandbox.NetworkPolicy) {
-	upstream, err := b.dial(r.Context(), owner, addr)
+func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry string, owner sshgateway.RelayOwner, addrs []netip.AddrPort, serverNames *sandbox.NetworkPolicy) {
+	upstream, err := b.dialAny(r.Context(), owner, addrs)
 	if err != nil {
 		b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 		http.Error(w, "bex sandbox broker: upstream connection failed", http.StatusBadGateway)
@@ -543,20 +543,20 @@ func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, entry 
 	sshgateway.Splice(client, clientStream, upstream, upstream, b.idleTimeout())
 }
 
-func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
+func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddrs []netip.AddrPort) {
 	client, clientStream, ok := b.establish(w, entry, relayOwner(lookupReq))
 	if !ok {
 		return
 	}
 	defer client.Close()
-	b.terminate(r.Context(), client, clientStream, entry, lookupReq, connectHost, checkedAddr)
+	b.terminate(r.Context(), client, clientStream, entry, lookupReq, connectHost, checkedAddrs)
 }
 
 // terminate ends a sandbox's TLS to connectHost with the Broker CA's leaf
-// and forwards its requests to checkedAddr, injecting the winning credential.
+// and forwards its requests to checkedAddrs, injecting the winning credential.
 // clientReader is the sandbox's side of the established tunnel, client the
 // connection it reads.
-func (b *Broker) terminate(ctx context.Context, client *sshgateway.RelayConn, clientReader io.Reader, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
+func (b *Broker) terminate(ctx context.Context, client *sshgateway.RelayConn, clientReader io.Reader, entry string, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddrs []netip.AddrPort) {
 	account := b.memory.account(lookupReq.WorkspaceID, lookupReq.PodUID)
 	var (
 		sniMismatch  bool
@@ -615,7 +615,7 @@ func (b *Broker) terminate(ctx context.Context, client *sshgateway.RelayConn, cl
 	if tlsConn.ConnectionState().NegotiatedProtocol == "h2" {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		m.transport = b.upstreamH2Transport(ctx, connectHost, checkedAddr, share, account)
+		m.transport = b.upstreamH2Transport(ctx, connectHost, checkedAddrs, share, account)
 		defer m.transport.CloseIdleConnections()
 		m.serveH2(ctx, tlsConn, share)
 		return
@@ -625,7 +625,7 @@ func (b *Broker) terminate(ctx context.Context, client *sshgateway.RelayConn, cl
 	}
 	respHeader, releaseH1 := account.takeH1()
 	releaseShare = releaseH1
-	m.transport = b.upstreamTransport(account.owner(), connectHost, checkedAddr, respHeader)
+	m.transport = b.upstreamTransport(account.owner(), connectHost, checkedAddrs, respHeader)
 	defer m.transport.CloseIdleConnections()
 
 	headers := &headerReader{r: tlsConn, account: account}
@@ -674,9 +674,9 @@ func (b *Broker) terminate(ctx context.Context, client *sshgateway.RelayConn, cl
 // that sends anything else and a ClientHello for another host pass through
 // with every byte read so far. The destination is dialed once the client has
 // been silent for serverFirstGrace, so a server's greeting arrives then.
-func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, creds []sandbox.BrokerCredential, addr netip.AddrPort) {
+func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry string, lookupReq sandbox.BrokerLookupRequest, creds []sandbox.BrokerCredential, addrs []netip.AddrPort) {
 	if len(creds) == 0 {
-		b.servePassthrough(w, r, entry, relayOwner(lookupReq), addr, nil)
+		b.servePassthrough(w, r, entry, relayOwner(lookupReq), addrs, nil)
 		return
 	}
 	client, clientStream, ok := b.establish(w, entry, relayOwner(lookupReq))
@@ -697,7 +697,7 @@ func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry stri
 		}
 	}()
 	dial := func() bool {
-		conn, err := b.dial(r.Context(), relayOwner(lookupReq), addr)
+		conn, err := b.dialAny(r.Context(), relayOwner(lookupReq), addrs)
 		if err != nil {
 			b.Metrics.SandboxBrokerRequest(entry, outcomeError)
 			return false
@@ -738,7 +738,7 @@ func (b *Broker) serveUnnamed(w http.ResponseWriter, r *http.Request, entry stri
 				_ = upstream.Close()
 				upstream = nil
 			}
-			b.terminate(r.Context(), client, clientStream, entry, lookupReq, host, addr)
+			b.terminate(r.Context(), client, clientStream, entry, lookupReq, host, addrs)
 			return
 		}
 	}
@@ -868,14 +868,14 @@ func (c *helloConn) Close() error                { return nil }
 var mitmNextProtos = []string{"h2", "http/1.1"}
 
 // upstreamTransport forwards one terminated HTTP/1.1 connection's requests to
-// the resolve-once checked address. It bounds the time to response headers by
+// the resolve-once checked addresses. It bounds the time to response headers by
 // nothing but the request's own life, which lasts until the sandbox ends it
 // (w8-routine/m970, w8-routine/445).
-func (b *Broker) upstreamTransport(owner sshgateway.RelayOwner, connectHost string, checkedAddr netip.AddrPort, respHeader int64) *http.Transport {
+func (b *Broker) upstreamTransport(owner sshgateway.RelayOwner, connectHost string, checkedAddrs []netip.AddrPort, respHeader int64) *http.Transport {
 	return &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return b.dial(ctx, owner, checkedAddr)
+			return b.dialAny(ctx, owner, checkedAddrs)
 		},
 		TLSClientConfig: &tls.Config{
 			ServerName: connectHost,
@@ -895,8 +895,8 @@ func (b *Broker) upstreamTransport(owner sshgateway.RelayOwner, connectHost stri
 // HTTP/2 connection to the upstream counts its own (windowConn). Its
 // connections end with sandboxConn: a transport closes only the idle ones, and
 // a stream may still be ending when the sandbox's connection has.
-func (b *Broker) upstreamH2Transport(sandboxConn context.Context, connectHost string, checkedAddr netip.AddrPort, share h2Share, account memoryAccount) *http.Transport {
-	t := b.upstreamTransport(account.owner(), connectHost, checkedAddr, share.header)
+func (b *Broker) upstreamH2Transport(sandboxConn context.Context, connectHost string, checkedAddrs []netip.AddrPort, share h2Share, account memoryAccount) *http.Transport {
+	t := b.upstreamTransport(account.owner(), connectHost, checkedAddrs, share.header)
 	t.MaxConnsPerHost = share.upstreamConns
 	t.ForceAttemptHTTP2 = true
 	t.HTTP2 = &http.HTTP2Config{
@@ -907,7 +907,7 @@ func (b *Broker) upstreamH2Transport(sandboxConn context.Context, connectHost st
 	tlsCfg.NextProtos = mitmNextProtos
 	var first atomic.Bool
 	t.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-		raw, err := b.dial(ctx, account.owner(), checkedAddr)
+		raw, err := b.dialAny(ctx, account.owner(), checkedAddrs)
 		if err != nil {
 			return nil, err
 		}
@@ -1547,6 +1547,25 @@ func scrubErrorCause(err error) string {
 		return "upstream_tls_invalid_cert"
 	}
 	return "internal_error"
+}
+
+// dialAny connects to the first checked address that accepts, in order:
+// the preferred address ResolveAndCheck put first, then the rest of the
+// checked answer. A refused preferred address does not refuse a destination
+// the other checked addresses serve.
+func (b *Broker) dialAny(ctx context.Context, owner sshgateway.RelayOwner, addrs []netip.AddrPort) (*sshgateway.RelayConn, error) {
+	var errs []error
+	for _, addr := range addrs {
+		conn, err := b.dial(ctx, owner, addr)
+		if err == nil {
+			return conn, nil
+		}
+		errs = append(errs, err)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, errors.Join(errs...)
 }
 
 // dial connects to addr for owner.

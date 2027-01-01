@@ -295,15 +295,22 @@ func SafeDialContext(timeout time.Duration) func(context.Context, string, string
 // predicate, so an in-cluster client can block the metadata endpoint while still
 // reaching private ClusterIP services (pass UnsafeMetadataIP) instead of the
 // stricter UnsafeOriginIP. It resolves the host and refuses the connection when
-// any resolved address is unsafe (DNS-rebind safe).
+// any resolved address is unsafe (DNS-rebind safe); otherwise it dials the
+// checked addresses in resolver order until one accepts.
 func SafeDialContextFunc(timeout time.Duration, unsafe func(net.IP) bool) func(context.Context, string, string) (net.Conn, error) {
+	return safeDialFunc(timeout, unsafe, net.DefaultResolver.LookupIPAddr)
+}
+
+// safeDialFunc is SafeDialContextFunc over a caller-supplied resolver, so a
+// test can hand it the addresses a name resolved to.
+func safeDialFunc(timeout time.Duration, unsafe func(net.IP) bool, lookup func(context.Context, string) ([]net.IPAddr, error)) func(context.Context, string, string) (net.Conn, error) {
 	d := &net.Dialer{Timeout: timeout}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
 			return nil, err
 		}
-		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		addrs, err := lookup(ctx, host)
 		if err != nil {
 			return nil, err
 		}
@@ -315,6 +322,27 @@ func SafeDialContextFunc(timeout time.Duration, unsafe func(net.IP) bool) func(c
 				return nil, ErrBlockedAddress
 			}
 		}
-		return d.DialContext(ctx, network, net.JoinHostPort(addrs[0].IP.String(), port))
+		// Dial the checked addresses as an ordinary dialer would: the first
+		// that accepts wins, so one dead address of a name that resolved to
+		// several does not refuse a destination the others serve. Every
+		// attempt is to an address from the checked list, by IP and zone.
+		var errs []error
+		for _, a := range addrs {
+			conn, err := d.DialContext(ctx, network, net.JoinHostPort(a.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			errs = append(errs, err)
+			if ctx.Err() != nil {
+				break
+			}
+			// A refusal the caller cannot retry (an unsupported network)
+			// will not improve on the next address.
+			var addrErr *net.AddrError
+			if errors.As(err, &addrErr) {
+				break
+			}
+		}
+		return nil, errors.Join(errs...)
 	}
 }
