@@ -181,6 +181,8 @@ deploy/native-base/Dockerfile	${BASE_IMAGE}	publishing input: native-base-image.
 deploy/native-base/check.Dockerfile	${NATIVE_BASE}	CI-only regression check, never pushed: native-base-image.yml supplies the just-published native candidate BY DIGEST before signatures or discovery tags are published
 deploy/native-common/Dockerfile	${BASE_IMAGE}	publishing input: native-common/matrix.py reads this file's own `ARG BASE_IMAGE=buildpack-deps:bookworm@sha256:…` default, rejects anything else, and native-base-image.yml passes it back BY DIGEST
 deploy/native-common/check-local.Dockerfile	${COMMON_IMAGE}	local ARM64 smoke check, never pushed: native-common-image.yml supplies the just-built local-development candidate BY DIGEST from steps.build.outputs.digest; this exact placeholder does not permit tag-only images or other paths
+deploy/native-erlang/Dockerfile	${BASE}	publishing input: native-image-copies.yml passes nativeCommonBase, which toolchain-freshness.py missing-erlangs reads from nativebases.go only when it is pinned BY DIGEST
+deploy/native-erlang/Dockerfile	${OFFICIAL}	publishing input: native-image-copies.yml passes bex's copy of the official image BY DIGEST, as toolchain-freshness.py missing-erlangs names it
 deploy/pg-operand/Dockerfile	${BASE_IMAGE}	publishing input: pg-operand-image.yml supplies .base from deploy/pg-operand/matrix.json, where every base is a CNPG image pinned BY DIGEST
 deploy/pg-operand/Dockerfile	${DUCKDB_IMAGE}	publishing input: pg-operand-image.yml supplies .duckdb (else .base) from deploy/pg-operand/matrix.json, every value pinned BY DIGEST
 scripts/ops/verify-sandbox-isolation.sh	session_image=$(...)	read at run time from the run's own sandbox Pod, which bex-api started from a digest

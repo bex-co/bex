@@ -520,8 +520,8 @@ def pinned_native_images() -> set[str]:
             if parse_upstream(image["upstream"])[:2] in {("docker.io", repo) for repo in NATIVE_IMAGE_REPOS}}
 
 
-def native_image(image: str) -> dict:
-    """image's entry, read from a registry (FRESHNESS_NATIVE_IMAGES, digest → config document, in tests)."""
+def image_contents(image: str) -> dict:
+    """What a registry says image holds (FRESHNESS_NATIVE_IMAGES, digest → config document, in tests)."""
     upstream, digest = image.split("@")
     fixture = os.environ.get("FRESHNESS_NATIVE_IMAGES")
     if fixture:
@@ -533,6 +533,19 @@ def native_image(image: str) -> dict:
         raise RuntimeError(f"{image}: no linux/amd64 config with an environment")
     return {"image": image, "copy": copy_of(image), "env": env,
             "history": [step.get("created_by", "") for step in document.get("history") or []]}
+
+
+def native_image(image: str) -> dict:
+    """image's entry: what it holds, and the Erlang of bex's that a build takes in place of its own."""
+    entry = image_contents(image)
+    erlang = compiled_erlang(entry)
+    if erlang:
+        try:
+            entry["erlang"] = f"{erlang.tag}@{resolve_upstream(erlang.tag)}"
+        except NotFound:
+            raise RuntimeError(f"{image}: bex has not compiled its Erlang/OTP {erlang.release} for the common base; run "
+                               f"`gh workflow run native-image-copies.yml -f image={image}`") from None
+    return entry
 
 
 def read_native_images(path: Path) -> dict[str, dict]:
@@ -565,6 +578,66 @@ def check_native_images() -> None:
     if wrong:
         fail(f"{NATIVE_IMAGES} is not what these images hold; delete their entries and run native-images:\n  "
              + "\n  ".join(wrong))
+
+
+# An official Elixir or Erlang image on another Debian than the common base's
+# cannot give a build its Erlang: the libraries it was compiled against differ.
+# native-image-copies.yml compiles that Erlang/OTP release once, on the common
+# base, and a build copies it in seconds (docs/ADR060 D7, w8-routine/m1007).
+# Compiling it in the customer's build took five minutes.
+ERLANG_REPOS = frozenset({"library/elixir", "library/erlang"})
+COMMON_DEBIAN = "bookworm"
+COMMON_BASE_RE = re.compile(r'^var nativeCommonBase = "(\S+@sha256:[a-f0-9]{64})"$', re.MULTILINE)
+ERLANG_SOURCE_RE = re.compile(r'OTP_DOWNLOAD_SHA256="([a-f0-9]{64})"')
+
+
+class Erlang(NamedTuple):
+    release: str  # 28.3.3
+    source: str  # the sha256 of its source archive that the official image was compiled from
+
+    @property
+    def tag(self) -> str:
+        """Its image's tag in bex's package, which never moves."""
+        return f"{COPIES}:otp-{self.release}-{COMMON_DEBIAN}"
+
+
+def compiled_erlang(entry: dict) -> Erlang | None:
+    """The Erlang a build on entry's image needs compiled for the common base, None when it can take the image's own."""
+    if parse_upstream(entry["image"].split("@")[0])[1] not in ERLANG_REPOS or f"'{COMMON_DEBIAN}'" in entry["history"][0]:
+        return None
+    release = config_env({"Env": entry["env"]}, "OTP_VERSION")
+    sources = set(ERLANG_SOURCE_RE.findall("\n".join(entry["history"])))
+    if not release or not re.fullmatch(r"\d+(?:\.\d+){1,3}", release) or len(sources) != 1:
+        raise RuntimeError(f"{entry['image']}: names no one Erlang/OTP release and source checksum")
+    return Erlang(release, sources.pop())
+
+
+def require_published_source(erlang: Erlang) -> None:
+    """Fail unless the Erlang project publishes that checksum for the release's source itself."""
+    url = f"https://{GITHUB}/erlang/otp/releases/download/OTP-{erlang.release}/SHA256.txt"
+    if f"{erlang.source}  otp_src_{erlang.release}.tar.gz" not in http_text(url).splitlines():
+        raise RuntimeError(f"{url} does not list {erlang.source} for the source of Erlang/OTP {erlang.release}")
+
+
+def missing_erlangs(images: list[str]) -> list[dict[str, str]]:
+    """What native-image-copies.yml has to compile for images, or for every pinned one: a row for each release."""
+    entries = read_native_images(native_images_path())
+    base = COMMON_BASE_RE.search((repo_root() / "lego/operator/internal/build/nativebases.go").read_text(encoding="utf-8"))
+    if not base:
+        raise RuntimeError("nativebases.go names no nativeCommonBase")
+    rows: dict[str, dict[str, str]] = {}
+    for image in images or sorted(pinned_native_images()):
+        if parse_upstream(image.split("@")[0])[1] not in ERLANG_REPOS:
+            continue
+        erlang = compiled_erlang(entries.get(image) or image_contents(image))
+        if not erlang or erlang.release in rows:
+            continue
+        try:
+            resolve_upstream(erlang.tag)
+        except NotFound:
+            require_published_source(erlang)
+            rows[erlang.release] = {**erlang._asdict(), "tag": erlang.tag, "official": copy_of(image), "base": base.group(1)}
+    return list(rows.values())
 
 
 # Every image that a build or a Key Value's pod takes from Docker Hub under a pin
@@ -1177,6 +1250,7 @@ def main(argv: list[str]) -> None:
             "       toolchain-freshness.py issue-action <resolve.json>\n"
             "       toolchain-freshness.py native-images [--check]\n"
             "       toolchain-freshness.py copies --check|--publish [<name>:<tag>@<digest>...]\n"
+            "       toolchain-freshness.py missing-erlangs [<name>:<tag>@<digest>...]\n"
             "       toolchain-freshness.py go-release|rust-release [inventory]\n"
             "       toolchain-freshness.py go-apply|rust-apply <plan.json> [inventory]",
             file=sys.stderr,
@@ -1205,6 +1279,12 @@ def main(argv: list[str]) -> None:
         try:
             copies(rest)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as err:
+            fail(f"{cmd}: {err}")
+        return
+    if cmd == "missing-erlangs":
+        try:
+            print(json.dumps(missing_erlangs(rest)))
+        except (OSError, RuntimeError, KeyError, TypeError, ValueError) as err:
             fail(f"{cmd}: {err}")
         return
     if cmd == "native-images":

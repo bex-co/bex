@@ -688,6 +688,89 @@ else
   fails=$((fails + 1))
 fi
 
+# An official Elixir or Erlang image on another Debian than the common base's
+# needs its release compiled for that base (w8-routine/m1007): missing-erlangs
+# names each release once until it is published, from the source whose checksum
+# the Erlang project publishes, and native-images neither writes nor passes an
+# entry without it. So no pin can move and have customers' builds compile Erlang.
+mkdir -p "$tmp/erlangs"
+if erlangs_out="$(python3 - "$here/lib/toolchain-freshness.py" "$tmp/erlangs" <<'PY' 2>&1
+import contextlib, hashlib, importlib.util, io, json, os, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("freshness", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+root = Path(sys.argv[2])
+os.environ["FRESHNESS_ROOT"] = str(root)
+os.environ.pop("FRESHNESS_INVENTORY", None)
+build = root / "lego/operator/internal/build"
+build.mkdir(parents=True)
+base = "ghcr.io/bex-co/bex-cnb-run@sha256:" + "0" * 64
+(build / "nativebases.go").write_text(f'package build\n\nvar nativeCommonBase = "{base}"\n')
+documents = {}
+def image(name, suite, otp, source):
+    document = {"config": {"Env": ["OTP_VERSION=" + otp]}, "history": [
+        {"created_by": f"# debian.sh --arch 'amd64' out/ '{suite}' '@1797552000'"},
+        {"created_by": f'RUN OTP_DOWNLOAD_SHA256="{source}" && make'}]}
+    digest = "sha256:" + hashlib.sha256((name + json.dumps(document)).encode()).hexdigest()
+    documents[digest] = document
+    return name + "@" + digest
+lines = [image("elixir:1.18", "trixie", "28.5.0.11", "a" * 64), image("elixir:1.19", "trixie", "28.5.0.11", "a" * 64)]
+pair = image("erlang:28.3.3.0", "trixie", "28.3.3", "b" * 64)
+ready = [image("elixir:1.17", "bookworm", "27.3.4.21", "c" * 64), image("node:26-bookworm", "bookworm", "", "d" * 64)]
+(root / "documents.json").write_text(json.dumps(documents))
+os.environ["FRESHNESS_NATIVE_IMAGES"] = str(root / "documents.json")
+def pin(images):
+    m.inventory_path(None).write_text(json.dumps({"schema": m.SCHEMA, "images": [
+        {"id": "cnb-builder" if i == 0 else f"image-{i}", "kind": "native-base", "upstream": "docker.io/library/" + name.split("@")[0],
+         "committed": name, "resolved_at": "2026-08-18T00:00:00Z", "source": "fixture", "files": ["lego/x"]} for i, name in enumerate(images)]}))
+published, sums = {}, {"28.5.0.11": "a" * 64, "28.3.3": "b" * 64}
+def resolve_upstream(ref):
+    if ref not in published:
+        raise m.NotFound(ref)
+    return published[ref]
+def http_text(url):
+    release = url.split("/OTP-")[1].split("/")[0]
+    assert url == f"https://github.com/erlang/otp/releases/download/OTP-{release}/SHA256.txt", url
+    return f"{'e' * 64}  otp_doc_html_{release}.tar.gz\n{sums[release]}  otp_src_{release}.tar.gz\n"
+m.resolve_upstream, m.http_text, m.missing_copies = resolve_upstream, http_text, lambda images: []
+def run(*args):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            m.main(["x", *args])
+        except SystemExit:
+            return None, err.getvalue()
+    return out.getvalue(), err.getvalue()
+def missing(*images):
+    out, err = run("missing-erlangs", *images)
+    assert out is not None, err
+    return json.loads(out)
+pin(ready + lines)
+tag = "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.11-bookworm"
+assert missing() == [{"release": "28.5.0.11", "source": "a" * 64, "tag": tag, "official": m.copy_of(lines[0]), "base": base}], missing()
+assert [row["release"] for row in missing(pair)] == ["28.3.3"] and missing(*ready) == []
+out, err = run("native-images")
+assert out is None and "native-image-copies.yml -f image=" + lines[0] in err, err
+sums["28.5.0.11"] = "f" * 64
+assert run("missing-erlangs")[0] is None, "a source the Erlang project does not publish was accepted"
+published[tag] = "sha256:" + "1" * 64
+assert missing() == [], "compiled again"
+assert run("native-images")[0] is not None
+entries = {entry["image"]: entry for entry in json.loads(m.native_images_path().read_text())}
+assert {name: entry.get("erlang") for name, entry in entries.items()} == dict.fromkeys(ready) | dict.fromkeys(lines, tag + "@" + published[tag]), entries
+assert run("native-images", "--check")[0] is not None
+published.clear()
+out, err = run("native-images", "--check")
+assert out is None and lines[0] in err, "the weekly check passed a line with no compiled Erlang"
+PY
+)"; then
+  echo "ok: a pinned Elixir or Erlang image has its Erlang compiled for the common base"
+else
+  echo "FAIL: compiled Erlang releases — $erlangs_out" >&2
+  fails=$((fails + 1))
+fi
+
 # What moved decides when it is reported (w37/m1151): a new release or a
 # missing line at once, a same-release rebuild only once its pin is over 30
 # days old, and a tag bex republishes itself only when it is the

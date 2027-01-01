@@ -13,12 +13,21 @@ name: native image copies (Docker Hub → ghcr.io)
 # write the pin's entry before that. go-line-bump.yml and rust-line-bump.yml
 # copy the image they pin themselves. A push that changes the inventory makes
 # whatever copy is still missing.
+#
+# A build on an official Elixir or Erlang image that is not on the common base's
+# Debian needs its Erlang compiled for that base (w8-routine/m1007). Copying such
+# an image also compiles its release, once: from the source the official image
+# was compiled from, whose checksum has to be the one the Erlang project
+# publishes, on the common base. The result has to have everything the official
+# image's Erlang has (deploy/native-erlang/Dockerfile) and is signed before its
+# tag exists. native-images writes its digest beside the official image.
 
 on:
   push:
     branches: [main]
     paths:
       - "lego/operator/internal/build/toolchain-freshness.json"
+      - "deploy/native-erlang/**"
       - ".github/workflows/native-image-copies.yml"
   workflow_dispatch:
     inputs:
@@ -62,3 +71,99 @@ jobs:
         env:
           IMAGE: ${{ inputs.image }}
         run: python3 scripts/lib/toolchain-freshness.py copies --publish ${IMAGE:+"$IMAGE"}
+
+  missing-erlangs:
+    needs: copy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    outputs:
+      rows: ${{ steps.rows.outputs.rows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts
+            lego/operator/internal/build
+          persist-credentials: false
+      - name: Name the Erlang releases bex has yet to compile
+        id: rows
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          rows="$(python3 scripts/lib/toolchain-freshness.py missing-erlangs ${IMAGE:+"$IMAGE"})"
+          echo "$rows"
+          echo "rows=$rows" >> "$GITHUB_OUTPUT"
+
+  erlang:
+    needs: missing-erlangs
+    if: github.ref == 'refs/heads/main' && needs.missing-erlangs.outputs.rows != '[]'
+    name: erlang ${{ matrix.erlang.release }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    # Compiles for production's linux/amd64, the common base's only platform.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Takes no file from a cache another job wrote (github-actions-validate.sh
+    # check 18).
+    cache-mode: none
+    strategy:
+      fail-fast: false
+      matrix:
+        erlang: ${{ fromJSON(needs.missing-erlangs.outputs.rows) }}
+    steps:
+      # The base and the official image are several gigabytes unpacked.
+      - name: free preinstalled toolchains
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts
+            deploy/native-erlang
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: build
+        name: Compile it on the common base and compare it with the official image's
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/native-erlang
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            BASE=${{ matrix.erlang.base }}
+            OFFICIAL=${{ matrix.erlang.official }}
+            RELEASE=${{ matrix.erlang.release }}
+            SOURCE_SHA256=${{ matrix.erlang.source }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ matrix.erlang.release }}
+          tags: ${{ matrix.erlang.tag }}-${{ github.sha }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Install reviewed Syft with bounded transport retries
+        timeout-minutes: 15
+        run: python3 scripts/ops/install-syft.py
+      - name: Sign it, then give it its tag
+        env:
+          TAG: ${{ matrix.erlang.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          bash scripts/ops/sign-image.sh "${TAG%:*}@$DIGEST"
+          docker buildx imagetools create --tag "$TAG" "${TAG%:*}@$DIGEST"
+          tagged="$(docker buildx imagetools inspect "$TAG" --format '{{.Manifest.Digest}}')"
+          if [ "$tagged" != "$DIGEST" ]; then
+            echo "::error::$TAG names $tagged, not the signed $DIGEST"
+            exit 1
+          fi
+          echo "$TAG@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
