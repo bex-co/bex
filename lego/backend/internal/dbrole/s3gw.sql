@@ -18,10 +18,15 @@ GRANT SELECT ON schema_migrations TO __ROLE__;
 GRANT SELECT, UPDATE (last_used_at, revoked_at, broken) ON object_access_keys TO __ROLE__;
 
 -- The login requirements of the key's workspace and of its organization, and
--- the workspace's row a usage row is written for. A request acts in its key's
--- workspace alone, so the gateway reads no membership.
+-- the workspace's row a usage row is written for.
 GRANT SELECT (id, organization_id, require_two_factor, require_google_login) ON tenants TO __ROLE__;
 GRANT SELECT (id, name, require_two_factor, allowed_login_methods) ON organizations TO __ROLE__;
+
+-- Whether OpenFGA is still owed the role of the key's creator, and the role their
+-- membership has (core.Base.QueuedRole). Nothing else of either table: a request
+-- acts in its key's workspace, so no membership says which.
+GRANT SELECT (tenant_id, subject) ON membership_role_reconciliations TO __ROLE__;
+GRANT SELECT (tenant_id, subject, role) ON tenant_members TO __ROLE__;
 
 -- A write that grows a workspace under billing enforcement is refused.
 GRANT SELECT (workspace_id, status) ON billing_lifecycles TO __ROLE__;

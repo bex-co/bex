@@ -57,6 +57,14 @@ func TestTheS3GatewaysLoginHoldsWhatItNeedsAndNothingMore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, member := range []string{key.CreatedBy, "usr-another-admin"} {
+		if err := owner.AddMember(ctx, member, ws, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := owner.UpdateMemberRole(ctx, ws, key.CreatedBy, "viewer"); err != nil {
+		t.Fatal(err)
+	}
 	region := string(objectstorage.Oregon)
 	now := time.Now().UTC()
 
@@ -95,6 +103,20 @@ func TestTheS3GatewaysLoginHoldsWhatItNeedsAndNothingMore(t *testing.T) {
 				return err
 			}},
 			{"OrganizationLoginRequirements", func() error { _, err := st.OrganizationLoginRequirements(ctx, org); return err }},
+			{"AnyRoleQueued", func() error {
+				queued, err := st.AnyRoleQueued(ctx)
+				if err == nil && !queued {
+					err = errors.New("the queued role is not seen")
+				}
+				return err
+			}},
+			{"QueuedRole", func() error {
+				role, queued, err := st.QueuedRole(ctx, ws, key.CreatedBy)
+				if err == nil && (role != "viewer" || !queued) {
+					err = fmt.Errorf("role %q, queued %t, want the queued viewer", role, queued)
+				}
+				return err
+			}},
 			{"CheckBillingMutationAllowed", func() error { return st.CheckBillingMutationAllowed(ctx, ws) }},
 			{"Record", func() error { return st.Record(ctx, audited()) }},
 			{"RecordAll", func() error { return st.RecordAll(ctx, []core.AuditEvent{audited(), audited()}) }},
@@ -149,11 +171,13 @@ func TestTheS3GatewaysLoginHoldsWhatItNeedsAndNothingMore(t *testing.T) {
 		reflect.TypeFor[objectstorage.Repository](), reflect.TypeFor[objectstorage.WriteCounter](), reflect.TypeFor[objectstorage.EgressReader](),
 		reflect.TypeFor[objectstorage.MultipartBytes](), reflect.TypeFor[objectstorage.MultipartRepository](), reflect.TypeFor[objectstorage.UsageSink](),
 		reflect.TypeFor[objectstorage.AccessKeyRepository](), reflect.TypeFor[twofactor.Settings](), reflect.TypeFor[core.BillingMutationGate](),
-		reflect.TypeFor[core.AuditBatchSink]())
+		reflect.TypeFor[core.AuditBatchSink](), reflect.TypeFor[core.RoleQueue]())
 
 	refusesTheRest(t, scoped,
 		`UPDATE apps SET image = image`, `INSERT INTO tenants (id, name, plan) VALUES ('tea-x', 'x', 'pro')`, `DELETE FROM tenants`,
-		`UPDATE tenant_members SET role = 'admin'`, `SELECT 1 FROM tenant_members`, `SELECT billing_email FROM tenants`,
+		`UPDATE tenant_members SET role = 'admin'`, `SELECT created_by FROM tenant_members`, `DELETE FROM tenant_members`,
+		`SELECT role FROM membership_role_reconciliations`, `SELECT last_error FROM membership_role_reconciliations`,
+		`DELETE FROM membership_role_reconciliations`, `SELECT billing_email FROM tenants`,
 		`UPDATE object_access_keys SET permission = 'readwrite'`, `UPDATE object_access_keys SET workspace_id = workspace_id`,
 		`INSERT INTO object_access_keys (id) VALUES ('x')`, `UPDATE object_buckets SET public = true`, `UPDATE object_buckets SET workspace_id = workspace_id`,
 		`UPDATE usage_hourly SET billing_export_state = 'exported'`, `DELETE FROM usage_hourly`, `SELECT 1 FROM audit_events`, `DELETE FROM audit_events`,

@@ -168,7 +168,13 @@ const openBaoRole = "bex-s3gw"
 func build(ctx context.Context, cfg *config, registry *prometheus.Registry, st *store.PGStore) (*s3gw.Gateway, func()) {
 	// Billing: a write that grows what a workspace under billing enforcement
 	// stores is refused, as bex-api refuses it (ADR112 D3, w22/m1211).
-	base := &core.Base{Namespace: cfg.Namespace, Authz: authz.NewOpenFGAChecker(cfg.OpenFGAURL, cfg.OpenFGAToken), Audit: st, Billing: st}
+	//
+	// QueuedRole: a key acts with no more than its creator's role, also while
+	// OpenFGA has yet to take it (ADR024 § Guardrails).
+	base := &core.Base{
+		Namespace: cfg.Namespace, Authz: authz.NewOpenFGAChecker(cfg.OpenFGAURL, cfg.OpenFGAToken), Audit: st, Billing: st,
+		QueuedRole: core.QueuedRoleAfterGlance(st),
+	}
 
 	// The workspace's login requirements (two-factor, Google login, an org's
 	// login methods) hold for an S3 key as they do for an SSH key. They need

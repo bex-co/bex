@@ -1758,21 +1758,15 @@ func wireNewServerMemberWorkspaces(base *core.Base, d Deps) {
 		}); ok {
 			base.CanSeeOrgWorkspace = orgVis.CanSeeOrgWorkspace
 		}
-		if queue, ok := d.WorkspaceStore.(roleQueue); ok {
+		if queue, ok := d.WorkspaceStore.(core.RoleQueue); ok {
 			base.QueuedRole = queue.QueuedRole
 			base.AnyRoleQueued = core.GlanceAtRoleQueue(queue.AnyRoleQueued)
 		}
 	}
 }
 
-// roleQueue answers core.Base.QueuedRole and AnyRoleQueued.
-type roleQueue interface {
-	QueuedRole(ctx context.Context, tenantID, subject string) (role string, queued bool, err error)
-	AnyRoleQueued(ctx context.Context) (bool, error)
-}
-
 // A store that stopped matching would leave the question unasked.
-var _ roleQueue = (*store.PGStore)(nil)
+var _ core.RoleQueue = (*store.PGStore)(nil)
 
 // wireNewServerDeployProgress gives the logs service its platform progress
 // lines from the deploy store.

@@ -91,9 +91,35 @@ func (b *Base) holds(ctx context.Context, subject, whose, relation, object strin
 	return nil
 }
 
+// RoleQueue answers Base.QueuedRole and, before GlanceAtRoleQueue,
+// Base.AnyRoleQueued from the database (store.PGStore).
+type RoleQueue interface {
+	QueuedRole(ctx context.Context, workspaceID, subject string) (role string, queued bool, err error)
+	AnyRoleQueued(ctx context.Context) (bool, error)
+}
+
+// QueuedRoleAfterGlance is Base.QueuedRole for a program that decides nearly
+// every request uncached and serves many a second, the S3 gateway: even a fresh
+// decision reads the member's row only while a look (GlanceAtRoleQueue) says
+// that some role is queued. So it misses a role queued since the last look, for
+// up to roleQueueGlanceTTL.
+func QueuedRoleAfterGlance(queue RoleQueue) func(ctx context.Context, workspaceID, subject string) (role string, queued bool, err error) {
+	return queuedRoleAfterGlance(queue, time.Now)
+}
+
+func queuedRoleAfterGlance(queue RoleQueue, now func() time.Time) func(ctx context.Context, workspaceID, subject string) (role string, queued bool, err error) {
+	anyQueued := glanceAtRoleQueue(queue.AnyRoleQueued, now)
+	return func(ctx context.Context, workspaceID, subject string) (string, bool, error) {
+		if some, err := anyQueued(ctx); err != nil || !some {
+			return "", false, err
+		}
+		return queue.QueuedRole(ctx, workspaceID, subject)
+	}
+}
+
 const (
 	// roleQueueGlanceTTL is how long one look at the role queue serves a
-	// replica's cached decisions, which are up to PositiveTTL old themselves.
+	// replica's decisions. The cached ones are up to PositiveTTL old themselves.
 	roleQueueGlanceTTL = 5 * time.Second
 	// roleQueueGlanceTimeout bounds that look: an ordinary read waits for it.
 	roleQueueGlanceTimeout = time.Second

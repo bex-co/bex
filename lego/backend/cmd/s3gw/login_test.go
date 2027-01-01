@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -149,8 +150,26 @@ func TestTheGatewayWaitsForItsLoginsGrantsAndServesWithThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, member := range []string{key.CreatedBy, "usr-another-admin"} {
+		if err := owner.AddMember(ctx, member, tenant.ID, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	client := s3client.New(s3client.Config{Endpoint: "http://" + on.s3, Region: "oregon", AccessKey: key.ID, SecretKey: "the-secret", MaxAttempts: 1})
 	bucket := "photos"
+	// A key does no more than its creator's role, whatever OpenFGA still says.
+	if err := owner.UpdateMemberRole(ctx, tenant.ID, key.CreatedBy, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &bucket}); !isAccessDenied(err) {
+		t.Errorf("CreateBucket for a creator queued as viewer = %v, want AccessDenied", err)
+	}
+	if got, err := client.ListBuckets(ctx, &s3.ListBucketsInput{}); err != nil || len(got.Buckets) != 0 {
+		t.Errorf("ListBuckets for a creator queued as viewer = %+v, %v, want it answered", got, err)
+	}
+	if err := owner.UpdateMemberRole(ctx, tenant.ID, key.CreatedBy, "developer"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &bucket}); err != nil {
 		t.Errorf("CreateBucket: %v", err)
 	}
@@ -160,9 +179,14 @@ func TestTheGatewayWaitsForItsLoginsGrantsAndServesWithThem(t *testing.T) {
 	var used bool
 	var rows int
 	if err := db.QueryRow(ctx, `SELECT last_used_at IS NOT NULL, (SELECT count(*) FROM audit_events WHERE workspace_id = $2 AND verb = $3)
-		FROM object_access_keys WHERE id = $1`, key.ID, tenant.ID, objectstorage.AuditVerbCreateBucket).Scan(&used, &rows); err != nil || !used || rows != 1 {
-		t.Errorf("the key's use recorded %t, %d audit rows, %v; want true and 1: the gateway logs a write its login refuses and goes on", used, rows, err)
+		FROM object_access_keys WHERE id = $1`, key.ID, tenant.ID, objectstorage.AuditVerbCreateBucket).Scan(&used, &rows); err != nil || !used || rows != 2 {
+		t.Errorf("the key's use recorded %t, %d audit rows, %v; want true and 2, the refused create and the one done: the gateway logs a write its login refuses and goes on", used, rows, err)
 	}
+}
+
+func isAccessDenied(err error) bool {
+	var answer interface{ ErrorCode() string } // smithy.APIError, without importing it
+	return errors.As(err, &answer) && answer.ErrorCode() == "AccessDenied"
 }
 
 // A refused password does not end by waiting, so the pod restarts, and reads the

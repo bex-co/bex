@@ -540,8 +540,7 @@ type Base struct {
 	// QueuedRole answers whether OpenFGA is still owed subject's role in
 	// workspaceID, and the role their membership has. Every relation that some
 	// role lacks asks it (queuedrole.go). nil => nothing is asked: the store-off
-	// mode, where no role is queued, or a program whose database login does not
-	// read the queue (internal/dbrole).
+	// mode, where no role is queued.
 	QueuedRole func(ctx context.Context, workspaceID, subject string) (role string, queued bool, err error)
 	// AnyRoleQueued answers from memory whether any role is queued
 	// (GlanceAtRoleQueue), so that a cached decision reads the member's row

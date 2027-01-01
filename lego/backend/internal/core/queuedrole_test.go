@@ -254,6 +254,44 @@ func TestACachedDecisionReadsAMembersRowOnlyWhileARoleIsQueued(t *testing.T) {
 	}
 }
 
+// The S3 gateway's fresh decisions read no member's row while nothing is queued
+// either. One made after the next look follows the queue, and an outage of the
+// database is a refusal only once the last look is too old to stand.
+func TestAProgramThatGlancesFirstReadsAMembersRowOnlyWhileARoleIsQueued(t *testing.T) {
+	m := newRoleModel()
+	m.grant("person-a", "tea-a", "developer")
+	m.grant("person-b", "tea-a", "developer")
+	q := &roleQueue{}
+	now := time.Now()
+	b := &Base{Authz: m, QueuedRole: queuedRoleAfterGlance(q, func() time.Time { return now })}
+	expect := func(when string, after time.Duration, person string, want error, looks, asked int) {
+		t.Helper()
+		now = now.Add(after)
+		q.looks, q.asked = 0, nil
+		for _, relation := range []string{RelCanViewSensitive, RelCanCreate} {
+			if err := b.AuthorizeOn(asPerson(person), relation, WorkspaceObject("tea-a")); !errors.Is(err, want) {
+				t.Errorf("%s: %s = %v, want %v", when, relation, err, want)
+			}
+		}
+		if q.looks != looks || len(q.asked) != asked {
+			t.Errorf("%s: %d looks and %d rows read, want %d and %d", when, q.looks, len(q.asked), looks, asked)
+		}
+	}
+	expect("nothing queued", 0, "person-a", nil, 1, 0)
+	expect("nothing queued, again", roleQueueGlanceTTL-1, "person-a", nil, 0, 0)
+	q.owed = map[string]string{"person-a": "viewer"}
+	expect("the next look", 1, "person-a", ErrForbidden, 1, 2)
+	expect("somebody else", 0, "person-b", nil, 0, 2)
+	q.owed = map[string]string{"person-a": "admin"}
+	expect("a role on its way up", 0, "person-a", nil, 0, 2)
+	q.owed = nil
+	expect("the role applied", 0, "person-a", nil, 0, 2)
+	expect("nothing queued any more", roleQueueGlanceTTL, "person-a", nil, 1, 0)
+	q.err = errors.New("db down")
+	expect("a short outage", roleQueueGlanceTTL, "person-a", nil, 1, 0)
+	expect("a long one", PositiveTTL, "person-a", ErrAuthzUnavailable, 2, 0)
+}
+
 // An ordinary read outlives a short outage of the database as it does without
 // the question: the last answer stands as long as a cached decision may, and
 // the database is not asked again at once.
