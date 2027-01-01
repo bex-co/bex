@@ -54,8 +54,9 @@ if [ -z "$version" ]; then
   # bex-cli/v* tag in the list. /release only publishes stable CLI tags, so
   # publish order is version order; the 100-release horizon is accepted.
   if [ -n "${GITHUB_TOKEN:-}" ]; then
-    curl -fsSL -H 'Accept: application/vnd.github+json' \
-      -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+    # curl reads the header on stdin, so the token is never one of its arguments.
+    printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" |
+      curl --config - -fsSL -H 'Accept: application/vnd.github+json' \
       "${api_url}/repos/${repo}/releases?per_page=100" > "${workdir}/releases.json" ||
       fail "listing releases failed (${api_url})"
   else

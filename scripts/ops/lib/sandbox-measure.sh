@@ -17,6 +17,8 @@ set -Eeuo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/require-bash.sh"
 # shellcheck source=scripts/ops/lib/port-forward.sh
 . "$(dirname "${BASH_SOURCE[0]}")/port-forward.sh"
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/curl-auth.sh"
 # A leg that stops on an unhandled error says where, so a failed run is diagnosable.
 trap 'echo "ERR line $LINENO of ${BASH_SOURCE[1]:-?}: $BASH_COMMAND" >&2' ERR
 
@@ -96,10 +98,8 @@ printf 'header = "Authorization: Bearer %s"\n' "$BEX_WS_A_OWNER_TOKEN" >"$fixtur
 refresh_owner_token() {
   [ -n "${BEX_HYDRA_PUBLIC_URL:-}" ] && [ -n "${BEX_WS_A_OWNER_CLIENT_ID:-}" ] || return 1
   local out="$fixture_dir/token-refresh.json" code token
-  code="$(curl --silent --show-error --output "$out" --write-out '%{http_code}' \
-    --header 'Content-Type: application/x-www-form-urlencoded' \
-    --data-urlencode "grant_type=client_credentials" --data-urlencode "client_id=$BEX_WS_A_OWNER_CLIENT_ID" \
-    --data-urlencode "client_secret=$BEX_WS_A_OWNER_CLIENT_SECRET" "$BEX_HYDRA_PUBLIC_URL/oauth2/token")"
+  code="$(bex_hydra_token_request BEX_WS_A_OWNER_CLIENT_SECRET "$BEX_WS_A_OWNER_CLIENT_ID" \
+    "$BEX_HYDRA_PUBLIC_URL/oauth2/token" --output "$out" --write-out '%{http_code}')"
   [ "$code" = 200 ] || return 1
   token="$(jq -er '.access_token' "$out")" || return 1
   printf 'header = "Authorization: Bearer %s"\n' "$token" >"$fixture_dir/owner.curl"

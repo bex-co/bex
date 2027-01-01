@@ -837,6 +837,8 @@ A Billing member and their API key get the same 403 on each one, `FORBIDDEN` on 
 3. **Negative** — a wrong client secret yields an OAuth2 error and no token; a garbage token introspects `active: false`.
 4. **Durability** — after `kubectl rollout restart` of both Deployments, the identity still exists and the same client still gets tokens: state is in the CNPG clusters, not the pods.
 
+It restarts Kratos and Hydra, so it refuses a cluster whose apiserver is not on loopback before it sends a request; `BEX_AUTH_VERIFY_ALLOW_REMOTE=I-understand-this-restarts-kratos-and-hydra` allows one. On exit, pass or fail, it deletes the identity and the client it made.
+
 Local bring-up order (what Argo's waves do in prod): mock cluster → local-path provisioner → CNPG operator → DB Clusters → `scripts/ops/auth-secrets.sh` → Kratos/Hydra charts (base values + the local overlay's inline overrides) → `scripts/auth-verify.sh`.
 
 Local-CAPD quirks (mock cluster only, none apply to prod):

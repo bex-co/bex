@@ -98,12 +98,17 @@ cat > "$srv/repos/bex-co/bex/releases" <<EOF
 ]
 EOF
 
-python3 - "$srv" > "$tmp/port" <<'PY' &
+python3 - "$srv" "$tmp/authorization" > "$tmp/port" <<'PY' &
 import http.server, os, sys
 os.chdir(sys.argv[1])
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
+    def do_GET(self):
+        if "Authorization" in self.headers:
+            with open(sys.argv[2], "a") as log:
+                print(self.path.partition("?")[0], self.headers["Authorization"], file=log)
+        super().do_GET()
 httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
 print(httpd.server_address[1], flush=True)
 httpd.serve_forever()
@@ -139,6 +144,18 @@ for mode in fail silent; do
   [ -x "$tmp/bin-notice-$mode/bex" ] || fail "installer ($mode notice) did not install bex"
   grep -q "Error:" <<<"$out" && fail "installer surfaced the notice command's output ($mode):\n$out"
 done
+
+# ── installer: GITHUB_TOKEN reaches the API, and is no argument of curl ──────
+mkdir -p "$tmp/logged"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$tmp/curl-args" "$(command -v curl)" > "$tmp/logged/curl"
+chmod +x "$tmp/logged/curl"
+out="$(PATH="$tmp/logged:$PATH" GITHUB_TOKEN=synthetic-token BEX_API_URL="$base" BEX_DOWNLOAD_URL="$base/dl" BEX_INSTALL_DIR="$tmp/bin-token" sh "$INSTALL" 2>&1)" ||
+  fail "installer (GITHUB_TOKEN) exited nonzero:\n$out"
+[ -x "$tmp/bin-token/bex" ] || fail "installer (GITHUB_TOKEN) did not install bex"
+[ "$(cat "$tmp/authorization" 2>/dev/null)" = "/repos/bex-co/bex/releases Bearer synthetic-token" ] ||
+  fail "the release list alone should get the token as a bearer, got: $(cat "$tmp/authorization" 2>/dev/null)"
+grep -q "/repos/bex-co/bex/releases" "$tmp/curl-args" || fail "the logging curl was not used"
+grep -q "synthetic-token" "$tmp/curl-args" && fail "GITHUB_TOKEN is an argument of curl"
 
 # ── installer: pinned version skips the API entirely ────────────────────────
 mv "$srv/repos" "$tmp/repos-hidden"

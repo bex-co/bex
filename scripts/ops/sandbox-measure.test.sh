@@ -81,6 +81,20 @@ expect "a row that never appears reads empty after twelve tries, and the leg goe
 expect "pod_cpu reads the pod cgroup's row, not the pause container's or another pod's" \
   "$(run 1 'echo "c=$(pod_cpu new-0 node-a) other=$(pod_cpu other-0 node-a)"' | tr '\n' ' ')" "c=0.947664 other=7.5 status=0 reads=2 "
 
+# A 401 refreshes the owner's token from its client credentials, which curl reads
+# on stdin.
+expect "refresh_owner_token stores the new token and passes the client secret on stdin" \
+  "$(run 1 'export BEX_HYDRA_PUBLIC_URL=http://hydra BEX_WS_A_OWNER_CLIENT_ID=owner BEX_WS_A_OWNER_CLIENT_SECRET=synthetic-secret
+    curl() {
+      echo "$*" >"$STATE/args"; cat >"$STATE/body"
+      while [ "$1" != --output ]; do shift; done
+      echo "{\"access_token\":\"new-token\"}" >"$2"; printf 200
+    }
+    refresh_owner_token </dev/null && cat "$fixture_dir/owner.curl" "$STATE/body"
+    grep -q synthetic-secret "$STATE/args" && echo "secret in the arguments"
+    grep -o "http://hydra.*token" "$STATE/args"' | tr '\n' ' ')" \
+  'header = "Authorization: Bearer new-token" grant_type=client_credentials&client_id=owner&client_secret=synthetic-secret http://hydra/oauth2/token status=0 reads=0 '
+
 # The cpu leg's runc reference pod (w22/019). Run 43696023922's pod named no
 # securityContext and PodSecurity `restricted` refused it in opensandbox-system.
 expect "the runc reference pod carries what PodSecurity restricted requires, the node's default runtime and the sandbox's CPU limit" \

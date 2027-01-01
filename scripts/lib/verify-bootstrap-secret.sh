@@ -23,13 +23,14 @@
 # bex-api it starts.
 
 bex_verify_bootstrap_secret() {
-  local secret="${BEX_BOOTSTRAP_CLIENT_SECRET:-}" server
+  local secret="${BEX_BOOTSTRAP_CLIENT_SECRET:-}"
   if [ -z "$secret" ] && [ -f .env ]; then
     secret="$(. scripts/ops/lib/env-file.sh && bex_load_env ./.env && printf '%s' "${BEX_BOOTSTRAP_CLIENT_SECRET:-}")" || return 1
   fi
   if [ -z "$secret" ]; then
-    server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)"
-    if ! [[ "$server" =~ ^https?://(127\.[0-9]+\.[0-9]+\.[0-9]+|localhost|0\.0\.0\.0|\[::1\])(:[0-9]+)?(/.*)?$ ]]; then
+    # shellcheck source=scripts/lib/local-cluster.sh
+    . "$(dirname "${BASH_SOURCE[0]}")/local-cluster.sh"
+    if ! bex_cluster_is_local; then
       echo "error: BEX_BOOTSTRAP_CLIENT_SECRET is not set (environment or .env) and the current kubeconfig cluster is not local." >&2
       echo "       Seeding bex-bootstrap replaces that platform client's live secret: export the secret this cluster was deployed with, or point KUBECONFIG at the local mock cluster." >&2
       return 1

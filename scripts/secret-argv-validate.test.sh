@@ -95,6 +95,7 @@ printf 'curl -H "Authorization: Bearer $%s" "$@"\n' "$hc" > "$repo/scripts/ops/l
   printf 'kubectl create secret generic s --from-file=private="$dir/private" --dry-run=client -o yaml\n'
   printf 'kubectl create secret generic s --from-env-file="$env_file" --dry-run=client -o yaml\n'
   printf 'kubectl -n "$ns" create configmap bex-ssh %s=host="$host" --dry-run=client -o yaml\n' "$fl"
+  printf 'kubectl create cm bex-ssh %s host="$(a | b; c)" \\\n  %s=port="$port"\n' "$fl" "$fl"
 } > "$repo/scripts/kube-clean.sh"
 printf 'kubectl create secret generic kratos %s=dsn="$(dsn)" \\\n  %s=cookie="$(openssl rand -hex 16)"\n' "$fl" "$fl" \
   > "$repo/scripts/dev-env.sh"
@@ -117,8 +118,8 @@ printf 'kubectl create secret generic bex %s=token="$token"\n' "$fl" > "$repo/sc
   printf 'put() { kubectl exec -i "$pod" -- sh -c "cat > /x" <<< "$1"; }\nput "$%s"\n' "$bao"
 } > "$repo/scripts/exec-clean.sh"
 # A document whose shell blocks are clean, and one that spells the refused forms
-# where nobody runs them: in a sentence, in a block of another language or of no
-# language, in the shell block a longer fence quotes, and on the board.
+# where nobody runs them: in a sentence, in a block of another language, in the
+# shell block a longer fence quotes, and on the board.
 mkdir -p "$repo/docs" "$repo/.pm"
 {
   printf 'Send it with the helper:\n\n```sh\nbex_curl_bearer %s "$url"\n```\n' "$hc"
@@ -127,7 +128,7 @@ mkdir -p "$repo/docs" "$repo/.pm"
 {
   printf 'Never `curl -H "X: $%s"`, nor ```curl -H "X: $%s"``` in a sentence.\n' "$hc" "$hc"
   printf 'curl -H "X: $%s"\n%s=x=y\n' "$hc" "$fl"
-  printf '```text\ncurl -H "X: $%s"\n```\n~~~\ncurl -H "X: $%s"\n~~~\n' "$hc" "$hc"
+  printf '```text\ncurl -H "X: $%s"\n```\n~~~ yaml\ncurl -H "X: $%s"\n~~~\n' "$hc" "$hc"
   printf '````markdown\n```sh\ncurl -H "X: $%s"\n```\n````\n' "$hc"
 } > "$repo/docs/prose.md"
 printf '```sh\ncurl -H "X: $%s"\nkubectl create secret generic s %s=x="$x"\n```\n' "$hc" "$fl" > "$repo/.pm/note.md"
@@ -219,6 +220,21 @@ expect_hit "a Secret value as a literal flag in an argument array" \
   "$(printf 'args+=(%s="$kv")' "$fl")"
 expect_hit "a Secret value as a literal flag and a separate argument" \
   "$(printf 'kubectl create secret generic s %s key="$value"' "$fl")"
+expect_hit "a literal flag whose argument is in single quotes" \
+  "$(printf "kubectl create secret generic s %s 'key=value'" "$fl")"
+expect_hit "a literal flag whose argument is on the next line" \
+  "$(printf 'kubectl create secret generic s %s \\\n  key="$value"' "$fl")"
+expect_hit "a literal flag in quotes" \
+  "$(printf 'args=("%s" "key=$value")' "$fl")"
+expect_hit "a literal flag at the end of an array's line" \
+  "$(printf 'args=(%s\n  "key=$value")' "$fl")"
+# Only the command that creates the ConfigMap passes, not a line that says so.
+expect_hit "a Secret whose name says configmap" \
+  "$(printf 'kubectl -n configmap create secret generic my-configmap %s=key="$value"' "$fl")"
+expect_hit "a Secret beside a comment about a ConfigMap" \
+  "$(printf 'kubectl create secret generic s %s=key="$value" # not create configmap x' "$fl")"
+expect_hit "a Secret after a ConfigMap on one line" \
+  "$(printf 'kubectl create configmap c %s=a=b; kubectl create secret generic s %s=key="$value"' "$fl" "$fl")"
 
 # A secret in a kubectl exec command line: the pre-fix auth-bootstrap-client.sh
 # form (a variable assigned from the listed name, a one-line wrapper around
@@ -295,9 +311,10 @@ expect_hit "a token read back from a file in a directory, whatever else was redi
 expect_hit "a private key read from a node's pki directory" \
   "$(printf 'jq -n --arg crt "$(ssh "$host" cat /etc/kubernetes/pki/ca.crt)" \\\n  --arg key "$(ssh "$host" cat %s | base64)" "{}"' "$pki")" 4
 
-# A document's shell blocks, whatever marks them, by the document's own lines.
+# A document's shell blocks, whatever marks them or nothing does, by the document's
+# own lines.
 expect_doc_hit() { expect_hit "$1" "$2" "$3" docs/planted.md; }
-for mark in '```sh' '```bash' '```shell' '``` zsh' '~~~sh' '````bash title="x"'; do
+for mark in '```sh' '```bash' '```shell' '``` zsh' '~~~sh' '````bash title="x"' '```' '~~~'; do
   expect_doc_hit "a document's block opened by $mark" "$(printf '%s\ncurl -H "X: $%s" "$url"' "$mark" "$hc")" 4
 done
 expect_doc_hit "a block inside a list" "$(printf -- '- Run it:\n\n  ```sh\n  curl -H "X: $%s" "$url"\n  ```' "$hc")" 6
@@ -309,11 +326,11 @@ expect_doc_hit "a Secret value as a literal flag in a document" \
   "$(printf '```sh\nkubectl create secret generic s %s=k="$v"\n```' "$fl")" 4
 
 # The operator-held names no table lists, and the names that are not secrets.
-for name in HCLOUD CLOUDFLARE_API BEX_CP BAO; do
+for name in HCLOUD CLOUDFLARE_API BEX_CP BAO BEX_GITHUB; do
   expect_hit "${name}_TOKEN, though no table lists it" "$(printf 'curl -H "Authorization: Bearer $%s_TOKEN" "$url"' "$name")"
 done
 for name in BEX_STRIPE_SECRET_KEY BEX_STRIPE_WEBHOOK_SECRET BEX_CP_DB_URI BEX_CP_ADMIN_URI \
-  WASABI_ROOT_SECRET_KEY BEX_REGISTRY_BUILDER_PASSWORD; do
+  WASABI_ROOT_SECRET_KEY BEX_REGISTRY_BUILDER_PASSWORD BEX_WS_A_OWNER_CLIENT_SECRET; do
   expect_hit "$name, though no table lists it" "$(printf 'psql "$%s"' "$name")"
 done
 for name in "${public_names[@]}" "${user_names[@]}"; do
@@ -364,4 +381,4 @@ if [ "$fails" -ne 0 ]; then
   echo "$fails check(s) failed" >&2
   exit 1
 fi
-echo "PASS: secret-argv-validate refuses a production secret in a curl header, user or request body, an argument of jq, psql, awk or env, or a kubectl exec command line, and a Secret value as kubectl --from-literal, in scripts and in the shell blocks of documents"
+echo "PASS: secret-argv-validate refuses a production secret in a curl header, user or request body, an argument of jq, psql, awk or env, or a kubectl exec command line, and a Secret value as kubectl --from-literal, in scripts and in the shell and unmarked blocks of documents"

@@ -42,10 +42,10 @@
 #
 # Scope:
 #   * a document (*.md) is read as its fenced blocks marked sh, bash, shell or
-#     zsh, because an operator runs them like a script's lines. They count as
-#     one script, since a later step uses what an earlier one set. A block with
-#     no mark is mostly output and is not read, nor is the board (.pm), which
-#     records commands that were run.
+#     zsh, or not marked at all, because an operator runs them like a script's
+#     lines. They count as one script, since a later step uses what an earlier
+#     one set. A block marked as anything else (text, yaml ...) is not read, nor
+#     is the board (.pm), which records commands that were run.
 #   * .github/workflows are not scanned. They run on ephemeral GitHub-hosted
 #     runners, one job per VM, where any process that can read argv already
 #     runs as the job's user with the secret in its environment, so argv adds
@@ -57,14 +57,15 @@
 #     file, a secret read from any other file, or a Python script, and it reads a
 #     string or a $( ) that goes on over a line end one line at a time.
 #
-# It also fails on any `--from-literal` outside a ConfigMap: `kubectl create
-# secret ... --from-literal=KEY=VALUE` puts the value in kubectl's argv, and
-# every value of a Secret is a secret, whatever its name (the disk-snapshot age
-# key went that way, 2026-12-22). Pass it as --from-file or --from-env-file
-# (mode 600), or as secret_manifest ... | kubectl apply -f -
-# (scripts/ops/lib/secret-install.sh). A ConfigMap on the same line passes, and
-# so do the two local-cluster harnesses, scripts/dev-env.sh and
-# scripts/mock-cluster.sh, whose Secrets hold random development values.
+# It also fails on any `--from-literal`, whatever its argument looks like, outside
+# a ConfigMap: `kubectl create secret ... --from-literal=KEY=VALUE` puts the value
+# in kubectl's argv, and every value of a Secret is a secret, whatever its name
+# (the disk-snapshot age key went that way, 2026-12-22). Pass it as --from-file or
+# --from-env-file (mode 600), or as secret_manifest ... | kubectl apply -f -
+# (scripts/ops/lib/secret-install.sh). Only the flags of a `create configmap` or
+# `create cm` command pass, and the two local-cluster harnesses,
+# scripts/dev-env.sh and scripts/mock-cluster.sh, whose Secrets hold random
+# development values.
 #
 # Usage: bash scripts/secret-argv-validate.sh [<tree-ish>]
 #   no argument  the working tree's tracked files (CI, local runs)
@@ -79,18 +80,20 @@ rev="${1:-}"
 list=scripts/production-secrets.txt
 helper=scripts/ops/lib/curl-auth.sh
 self=scripts/secret-argv-validate.sh
-# Production secrets that an operator holds, checked whether or not the table
-# lists them.
+# Live secrets that an operator or a production run holds, checked whether or not
+# the table lists them.
 operator_held=(
   HCLOUD_TOKEN CLOUDFLARE_API_TOKEN
   BEX_STRIPE_SECRET_KEY BEX_STRIPE_WEBHOOK_SECRET
   BEX_CP_DB_URI BEX_CP_ADMIN_URI BEX_CP_TOKEN
   BAO_TOKEN WASABI_ROOT_SECRET_KEY BEX_REGISTRY_BUILDER_PASSWORD
+  BEX_GITHUB_TOKEN BEX_WS_A_OWNER_CLIENT_SECRET
 )
 not_secret='_(CLIENT_ID|KEY_ID|ISSUER_ID|PUBLIC_KEY|KNOWN_HOSTS|BUCKET|ENDPOINT|REGION)$'
 minted='SecretAccessKey|client_token|root_token|keys_base64|unseal_keys_b64|[[:space:]]create token |/etc/kubernetes/pki/[A-Za-z0-9_/-]+[.]key'
-# The flag with its argument, joined by = or a space.
-literal='--from-literal(=|[[:space:]]+["$A-Za-z0-9_])'
+# The flag, quoted or not, with its argument after an = or as the next word, which
+# may be on the next line.
+literal="--from-literal(=|[\"']?([[:space:]]|\$))"
 
 if [ -n "$rev" ]; then
   table="$(git show "$rev:$list")" || {
@@ -238,14 +241,25 @@ function execs(s,    nm, from, found) {
   HIT = 0
   return found
 }
+# unmapped(s): s with each `create configmap` or `create cm` command blanked: a
+# ConfigMap's values are not secret.
+function unmapped(s,    from, p, m) {
+  from = 1
+  while (wordat(s, "create", from)) {
+    p = POS; from = p + 1; scan(s, p, 0)
+    if (WORDS !~ /^ +create +(configmap|cm) /) continue
+    m = substr(s, p, STOP - p); gsub(/./, " ", m)
+    s = substr(s, 1, p - 1) m substr(s, STOP)
+  }
+  return s
+}
 # add(set, key): put key in set; the fixed point below runs until nothing is new.
 function add(set, key) { if (!(key in set)) { set[key] = 1; grew = 1 } }
 # report(sink, pos): print the physical line that index pos of line L is on.
 function report(sink, pos,    k) {
   for (k = parts[L]; k > 1 && begin[L, k] > pos; k--) ;
-  report_line(sink, lineno[L, k])
+  k = lineno[L, k]; print sink ":" file ":" k ":" raw[k]
 }
-function report_line(sink, k) { print sink ":" file ":" k ":" raw[k] }
 # check(): one file, in raw[1..lines].
 function check(    n, r, l, k, j, s, from, m, p, q, a, f, shut, calls) {
   split(names, listed, "|"); for (k in listed) secret[listed[k]] = 1
@@ -318,6 +332,10 @@ function check(    n, r, l, k, j, s, from, m, p, q, a, f, shut, calls) {
   } while (grew)
   for (L = 1; L <= n; L++) {
     s = text[L]
+    if (s ~ literal && file !~ /^scripts\/(dev-env|mock-cluster)[.]sh$/) {
+      m = unmapped(s); from = 1
+      while (match(substr(m, from), literal)) { q = from + RSTART - 1; from = q + RLENGTH; report("literal", q) }
+    }
     if (!index(s, "$")) continue
     if (execs(s)) { if (HIT) report("exec", HIT); s = podless(s) }
     from = 1
@@ -338,14 +356,14 @@ function check(    n, r, l, k, j, s, from, m, p, q, a, f, shut, calls) {
 }
 # command(s): line s of a document when it stands in a shell block, else "", so
 # that line numbers hold. fence is what opened the block s is in, shell whether
-# that is a shell block.
+# that is a shell block: one marked so, or not marked.
 function command(s,    t, mark) {
   t = s; sub(/^[ \t]+/, "", t)
   if (match(t, /^(```+|~~~+)/)) {
     mark = substr(t, 1, RLENGTH); t = substr(t, RLENGTH + 1); sub(/[ \t]+$/, "", t)
     if (fence == "") {
       # ```text``` on one line is code in a sentence, not a block.
-      if (t !~ /`/) { fence = mark; shell = (t ~ /^[ \t]*((ba|z)?sh|shell)([ \t{].*)?$/) }
+      if (t !~ /`/) { fence = mark; shell = (t == "" || t ~ /^[ \t]*((ba|z)?sh|shell)([ \t{].*)?$/) }
       return ""
     }
     if (t == "" && index(mark, fence) == 1) { fence = ""; return "" }
@@ -361,7 +379,6 @@ function reset() {
 BEGIN { split("jq psql awk gawk mawk env", tool, " ") }
 FNR == 1 { check(); reset(); file = FILENAME }
 { raw[++lines] = (file ~ /[.]md$/) ? command($0) : $0 }
-raw[lines] ~ literal && raw[lines] !~ /^[ \t]*#|configmap/ && file !~ /^scripts\/(dev-env|mock-cluster)[.]sh$/ { report_line("literal", lines) }
 END { check() }
 AWK
 
@@ -399,7 +416,7 @@ fi
 
 [ -n "$hits" ] || exit 0
 
-literals="$(sed -n 's/^literal://p' <<< "$hits")"
+literals="$(sed -n 's/^literal://p' <<< "$hits" | awk '!seen[$0]++')"
 hits="$(sed '/^literal:/d' <<< "$hits")"
 if [ -n "$literals" ]; then
   echo "FAIL: a Secret value is passed to kubectl as --from-literal, where ps shows it to every local user:" >&2

@@ -14,10 +14,10 @@ The local mock (`../local-capd`) and this differ only in the **infrastructure pr
 
 **bex is byte-for-byte identical** on both — it only creates k8s Deployments/Services and reads `Node`s (see `operator/`). To go live:
 
-```
+```sh
 export HCLOUD_TOKEN=...                 # via SOPS/sealed-secrets in real use
 clusterctl init --infrastructure hetzner
-kubectl create secret generic hetzner --from-literal=hcloud=$HCLOUD_TOKEN
+printf %s "$HCLOUD_TOKEN" | kubectl create secret generic hetzner --from-file=hcloud=/dev/stdin
 kubectl apply -f cluster.yaml
 # then point bex at the new cluster's kubeconfig (BEX_RUNTIME=kubernetes), unchanged.
 ```

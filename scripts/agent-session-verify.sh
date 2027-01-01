@@ -51,6 +51,8 @@ set -euo pipefail
 #   BEX_VERIFY_KUBE_CONTEXT=<context> # additionally assert prod logs/reclamation
 
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 
 [ "${BEX_LIVE_VERIFY:-0}" = 1 ] || {
   echo "error: set BEX_LIVE_VERIFY=1 to authorize a live agent-session verification run" >&2
@@ -164,7 +166,7 @@ ok "agent-opened draft PR ${pr_url} recorded (head ${head_sha})"
 
 # github_pr NUMBER -> the PR's GitHub JSON (needs BEX_GITHUB_TOKEN).
 github_pr() {
-  curl -sS -H "Authorization: token ${BEX_GITHUB_TOKEN}" \
+  bex_curl_bearer BEX_GITHUB_TOKEN -sS \
     "https://api.github.com/repos/${BEX_VERIFY_REPO}/pulls/$1"
 }
 # assert_pr_shape NUMBER: a draft whose body ends with exactly one bex footer.
