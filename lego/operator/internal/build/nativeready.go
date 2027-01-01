@@ -116,8 +116,8 @@ type nativeReadyShape struct {
 // shared.
 //
 // Left out: Python 3.12 to 3.10, which split over patches, with and without uv;
-// Ruby's default, Node 18 and Bun, which few ask for; Rust, 1.3 GB that moves
-// with each release; and Elixir, whose Erlang w8-routine/m1007 is moving.
+// Ruby's default, Node 18, Bun and Elixir, which few ask for; and Rust, 1.3 GB
+// that moves with each release.
 func nativeReadyShapes() []nativeReadyShape {
 	node := Options{Runtime: nativeNodeRuntime}
 	// Any repository: its name is taken out (nativeGoSource).
