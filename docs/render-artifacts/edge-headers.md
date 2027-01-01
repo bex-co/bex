@@ -436,7 +436,7 @@ On production (`bex.39`, the same minutes, `sbx-00000000000000000000--8080.onbex
 | `MAX_FRAME_SIZE` | 16,777,215 | 1,048,576 |
 | `MAX_HEADER_LIST_SIZE`, `HEADER_TABLE_SIZE`, `NO_RFC7540_PRIORITIES` | not sent | 1,048,896, 4,096 and 1 |
 
-So a client may have 256 requests open on one connection. **bex's edge** announces the same 256 on both entrypoints since `http2.maxConcurrentStreams` is set in `traefik.values.yaml`; `TestHTTP2StreamsOnTheDeployedTraefik` reads it with the flags that file passes, and `scripts/gitops-validate.sh` checks them as rendered. The other values are how each server takes a request's bytes, and bex keeps Go's. On port 80 `httpbin.onrender.com` speaks no HTTP/2 (09:03 UTC): a client that opens it there by prior knowledge reads Cloudflare's `400` page, where bex's edge serves it.
+So a client may have 256 requests open on one connection. **bex's edge** announces the same 256 on both entrypoints since `http2.maxConcurrentStreams` is set in `traefik.values.yaml`; `TestHTTP2StreamsOnTheDeployedTraefik` reads it with the flags that file passes, and `scripts/gitops-validate.sh` checks them as rendered. Production announced it on 2027-01-01 from 09:39 UTC, five minutes after the push (`4b69e13d51`), on 85 fresh connections over TLS and 5 to port 80, beside `httpbin.onrender.com`'s 256. The other values are how each server takes a request's bytes, and bex keeps Go's. On port 80 `httpbin.onrender.com` speaks no HTTP/2 (09:03 UTC): a client that opens it there by prior knowledge reads Cloudflare's `400` page, where bex's edge serves it.
 
 ## Plain HTTP sent to port 443 (w8-routine/512)
 
