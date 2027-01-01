@@ -103,18 +103,17 @@ export function useEnvGroupContentsDraft({
     !envVars.some((variable) => blankEnvVarRefused(variable, envVars)) &&
     contentsDistinct;
 
-  function addEnvVar() {
-    setEnvVars((current) => [
-      ...current,
-      { id: nextRowId.current++, key: "", value: "" },
-    ]);
+  // Both return the new row's id.
+  function addEnvVar(): number {
+    const id = nextRowId.current++;
+    setEnvVars((current) => [...current, { id, key: "", value: "" }]);
+    return id;
   }
 
-  function addSecretFile() {
-    setSecretFiles((current) => [
-      ...current,
-      { id: nextRowId.current++, name: "", content: "" },
-    ]);
+  function addSecretFile(): number {
+    const id = nextRowId.current++;
+    setSecretFiles((current) => [...current, { id, name: "", content: "" }]);
+    return id;
   }
 
   // Every variable becomes a row of its own, a key the page already holds

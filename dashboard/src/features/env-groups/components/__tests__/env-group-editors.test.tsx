@@ -11,6 +11,7 @@ import {
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import userEvent from "@testing-library/user-event";
 import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
+import { press } from "@/test/press";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -930,6 +931,16 @@ describe("EnvGroupEditors overlapping file uploads (w4/m205)", () => {
     await late.land();
     expect(screen.queryByDisplayValue("late.txt")).not.toBeInTheDocument();
   });
+});
+
+it("on a group's page, Add goes on in the row it adds (w3-routine/375)", async () => {
+  const user = userEvent.setup();
+  renderEditors();
+  await press(user, await editVars());
+  await press(user, screen.getByRole("button", { name: "Add variable" }));
+  expect(screen.getAllByRole("textbox", { name: "Key" })[1]).toHaveFocus();
+  await press(user, screen.getByRole("button", { name: "Add secret file" }));
+  expect(screen.getByRole("textbox", { name: "File name" })).toHaveFocus();
 });
 
 // w4/286 through the group adapter, which asks the server for the value.

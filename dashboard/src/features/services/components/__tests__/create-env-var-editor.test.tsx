@@ -4,7 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CreateEnvVarEditor } from "../create-env-var-editor";
 import { CreateSecretFileEditor } from "../create-secret-file-editor";
-import type { EnvVarEntry } from "@/features/services/hooks/use-create-service";
+import type {
+  EnvVarEntry,
+  SecretFileEntry,
+} from "@/features/services/hooks/use-create-service";
+import { press } from "@/test/press";
 
 function Harness({
   initial,
@@ -270,5 +274,38 @@ describe("CreateEnvVarEditor as Render's card", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "must start with a letter or '.'",
     );
+  });
+});
+
+// Render's Key field takes the focus as its row is added, and its Secret File
+// dialog opens on the Filename, whatever the press was made with
+// (NewEnvVarsArray-CHYd70NG.js, read 2027-01-01).
+describe("Add goes on in the row it adds (w3-routine/375)", () => {
+  function FilesHarness() {
+    const [rows, setRows] = useState<SecretFileEntry[]>([
+      { name: "cert.pem", content: "pem" },
+    ]);
+    return (
+      <CreateSecretFileEditor rows={rows} onChange={setRows} access="default" />
+    );
+  }
+
+  it.each(["keyboard", "mouse"])("by %s", async (by) => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <Harness initial={[]} onRows={() => {}} />
+        <FilesHarness />
+      </>,
+    );
+    for (const [add, field] of [
+      ["Add Variable", "Variable 2 key"],
+      ["Add Variable", "Variable 3 key"],
+      ["Add Secret File", "File name for secret file 2"],
+    ]) {
+      const button = screen.getByRole("button", { name: add });
+      await (by === "mouse" ? user.click(button) : press(user, button));
+      expect(screen.getByRole("textbox", { name: field })).toHaveFocus();
+    }
   });
 });

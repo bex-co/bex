@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { FileUp, Plus, Trash2, WandSparkles } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
@@ -56,6 +57,11 @@ export function EnvGroupContentsFields({
     importEnvVars,
     pasteEnvVars,
   } = draft;
+  // Render's page goes on in the row it adds, after a press by mouse too.
+  function addRow(add: () => number, field: "var-key" | "file-name") {
+    const id = flushSync(add);
+    document.getElementById(`env-group-${field}-${id}`)?.focus();
+  }
   return (
     <>
       <div className="space-y-2">
@@ -238,7 +244,12 @@ export function EnvGroupContentsFields({
           );
         })}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={addEnvVar}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => addRow(addEnvVar, "var-key")}
+          >
             <Plus />
             {t("envGroups.addInitialVar")}
           </Button>
@@ -354,7 +365,7 @@ export function EnvGroupContentsFields({
           type="button"
           variant="outline"
           size="sm"
-          onClick={addSecretFile}
+          onClick={() => addRow(addSecretFile, "file-name")}
         >
           <Plus />
           {t("envGroups.addInitialFile")}

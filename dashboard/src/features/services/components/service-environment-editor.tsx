@@ -8,6 +8,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
@@ -1016,6 +1017,17 @@ export function EnvironmentEditor({
     );
   }
 
+  // Puts the focus in the first field of the last row added, a variable's key
+  // or a file's name, as Render's form does after a press by mouse too
+  // (w3-routine/375).
+  function addRows(card: EnvListKind, add: () => void) {
+    flushSync(add);
+    const list = document.getElementById(
+      (card === "env" ? envList : filesList).id,
+    );
+    [...(list?.querySelectorAll("input") ?? [])].at(-1)?.focus();
+  }
+
   function setCardFlag(
     setter: React.Dispatch<React.SetStateAction<Record<EnvListKind, boolean>>>,
     card: EnvListKind,
@@ -1393,7 +1405,10 @@ export function EnvironmentEditor({
     } catch {
       // The rest of the selection is left out, as on Render.
     }
-    setFilesEdit((state) => admitUploadedFiles(state, session, decoded));
+    if (!decoded.length || liveFilesSession.current !== session) return;
+    addRows("files", () =>
+      setFilesEdit((state) => admitUploadedFiles(state, session, decoded)),
+    );
   }
 
   async function exportEnvironment(kind: "copy" | "download" | "group") {
@@ -1720,7 +1735,9 @@ export function EnvironmentEditor({
                 addRef={envAddRef}
                 disabled={createDenied || cardsLoading}
                 reason={createReason}
-                onAdd={() => addVariable(false)}
+                onAdd={() => addRows("env", () => addVariable(false))}
+                // The closed menu hands the focus back to its split button,
+                // as Render's does.
                 onGenerate={() => addVariable(true)}
                 onImport={() => setImportOpen(true)}
                 datastoreUrlScope={datastoreUrlScope}
@@ -1857,7 +1874,7 @@ export function EnvironmentEditor({
                   size="sm"
                   variant="outline"
                   disabled={createDenied || cardsLoading}
-                  onClick={() => addSecretFile()}
+                  onClick={() => addRows("files", addSecretFile)}
                 >
                   <FilePlus2 /> {t("services.secretFileAdd")}
                 </Button>
@@ -2596,6 +2613,29 @@ function StagedDeleteRow({
   );
 }
 
+/**
+ * Whether a field was left, by someone who clicked or pressed a key in it, and
+ * the handlers that tell. Add puts the focus in the new row's field, and a
+ * click elsewhere is not leaving it: an error shown as the mouse goes down
+ * would move the button under the pointer, and lose the click
+ * (w3-routine/375).
+ */
+function useTouched() {
+  const [touched, setTouched] = useState(false);
+  const used = useRef(false);
+  const use = () => {
+    used.current = true;
+  };
+  return [
+    touched,
+    {
+      onPointerDown: use,
+      onKeyDown: use,
+      onBlur: () => setTouched(used.current),
+    },
+  ] as const;
+}
+
 // eslint-disable-next-line complexity -- one memoized row of the editor: the score counts its per-cell render conditions, and a split would put memo boundaries inside a row
 const EnvDraftItem = memo(function EnvDraftItem({
   row,
@@ -2645,7 +2685,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
   // A pristine new row's empty key is invalid but hasn't been gotten *wrong*
   // yet: the rule renders as neutral helper text until the user types or
   // leaves the field, as a secret file's name does (w6/057, w4/543).
-  const [touched, setTouched] = useState(false);
+  const [touched, touch] = useTouched();
   // Render's value field (`H` in its `evcommon` chunk, w1/207, w1/255): a
   // saved value starts masked, unless the read view showed it; Show, or a
   // click or focus on the mask, shows it, loading it first. Focusing the key
@@ -2725,7 +2765,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
             if (entries.length > 0) onPasteEntries(row.id, entries);
           }}
           onFocus={() => void loadValue()}
-          onBlur={() => setTouched(true)}
+          {...touch}
           className="min-w-0 font-mono text-sm"
           // Key keeps the generic column name — its own value *is* the
           // variable identity; interpolating would be circular (m101/t013).
@@ -2997,7 +3037,7 @@ const FileDraftItem = memo(function FileDraftItem({
   // A pristine new row's empty name is invalid but hasn't been gotten *wrong*
   // yet — the rule renders as neutral helper text until the user types or
   // leaves the field, and only then in error styling (w6/057).
-  const [touched, setTouched] = useState(false);
+  const [touched, touch] = useTouched();
   if (row.deleted) {
     return (
       <StagedDeleteRow
@@ -3028,7 +3068,7 @@ const FileDraftItem = memo(function FileDraftItem({
             if (entries.length > 0) onPasteEntries(row.id, entries);
           }}
           onFocus={() => onLoadContent(row)}
-          onBlur={() => setTouched(true)}
+          {...touch}
           className="min-w-0 font-mono text-sm"
           // File name keeps the generic column name, same decision as Key.
           aria-label={t("services.secretFileColName")}

@@ -790,6 +790,19 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     );
   });
 
+  it("Add goes on in the row it adds (w3-routine/375)", async () => {
+    const user = userEvent.setup();
+    renderTab(<BuildSourceEnvironmentTab />);
+    for (const [edit, add, field] of [
+      [await editVars(), "Add variable", "Key"],
+      [await editFiles(), "Add secret file", "File name"],
+    ] as const) {
+      await press(user, edit);
+      await press(user, screen.getByRole("button", { name: add }));
+      expect(screen.getAllByRole("textbox", { name: field })[1]).toHaveFocus();
+    }
+  });
+
   // A build source's builds get no OIDC token (ADR116 D12), so its tab
   // never recommends OIDC, whatever it holds, and reads no provider list
   // (w1/m701).

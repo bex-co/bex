@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { flushSync } from "react-dom";
 import { Plus, Trash2 } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/common/components/ui/button";
@@ -40,8 +41,10 @@ export function CreateSecretFileEditor({
   const overLimit = secretFilesOverLimit(submittableSecretFiles(rows));
   const limitId = `${baseId}-limit`;
 
+  // Render's dialog for a new file opens on its Filename, by mouse too.
   function addRow() {
-    onChange([...rows, { name: "", content: "" }]);
+    flushSync(() => onChange([...rows, { name: "", content: "" }]));
+    document.getElementById(`${baseId}-${rows.length}-name`)?.focus();
   }
 
   function patchRow(i: number, patch: Partial<SecretFileEntry>) {
@@ -69,6 +72,7 @@ export function CreateSecretFileEditor({
             <div className="flex items-start gap-2">
               <div className="flex-1 space-y-2">
                 <Input
+                  id={`${baseId}-${i}-name`}
                   value={row.name}
                   onChange={(e) => patchRow(i, { name: e.target.value })}
                   placeholder={t(

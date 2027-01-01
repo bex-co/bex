@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { flushSync } from "react-dom";
 import { FileUp, Plus, Trash2, Sparkles } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/common/components/ui/button";
@@ -57,8 +58,10 @@ export function CreateEnvVarEditor({
   const shown = rows.length > 0 ? rows : [EMPTY_ROW];
   const repeats = repeatedRows(rows, (row) => row.key);
 
+  // Render's focuses the Key of the row it adds, after a press by mouse too.
   function addRow() {
-    onChange([...shown, { key: "", value: "" }]);
+    flushSync(() => onChange([...shown, { key: "", value: "" }]));
+    document.getElementById(`${baseId}-${shown.length}-key`)?.focus();
   }
 
   function patchRow(i: number, patch: Partial<EnvVarEntry>) {

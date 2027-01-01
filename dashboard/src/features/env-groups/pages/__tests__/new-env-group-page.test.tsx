@@ -50,6 +50,7 @@ import {
 } from "@/features/env-groups/hooks/use-handed-env-group-contents";
 import { NewEnvGroupPage } from "@/features/env-groups/pages/new-env-group-page";
 import { EnvGroupsDocument, EnvironmentsDocument } from "@/graphql/definitions";
+import { press } from "@/test/press";
 
 const scope = { projectId: "prj-1", environmentId: "evm-staging" };
 const submit = () =>
@@ -483,6 +484,24 @@ describe("NewEnvGroupPage (w1/m684)", () => {
       environmentId: null,
     });
   });
+
+  // Render's page is its create form's editors, which go on in the new row
+  // whatever the press was made with.
+  it.each(["keyboard", "mouse"])(
+    "by %s, Add goes on in the row it adds (w3-routine/375)",
+    async (by) => {
+      const user = userEvent.setup();
+      render(<NewEnvGroupPage />);
+      for (const [add, field] of [
+        ["Add Environment Variable", "Variable 2 key"],
+        ["Add Secret File", "File name for secret file 1"],
+      ]) {
+        const button = screen.getByRole("button", { name: add });
+        await (by === "mouse" ? user.click(button) : press(user, button));
+        expect(screen.getByRole("textbox", { name: field })).toHaveFocus();
+      }
+    },
+  );
 
   // w3-routine/227: section headings sit directly under the h1 page header,
   // matching /env-groups/$groupId and /web/new without skipping h2.

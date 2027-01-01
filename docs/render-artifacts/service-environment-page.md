@@ -149,6 +149,22 @@ Re-read 2026-12-08 for w4/808 (`ne` in `VariablesActionButtons-C_zppbk7.js`, unc
 
 Read 2026-12-09 for w4/814, with no write to a Render account: Render's users and its CLI answer whether its server stores a NUL. The feature request [Support for secret binary files](https://feedback.render.com/features/p/support-for-secret-binary-files) (2025-12-04, 3 votes, no reply) says a PKCS#12 store uploaded as a secret file "is corrupted": the save took it and did not refuse it, and a PKCS#12 file's DER encoding holds NUL bytes, which `readAsText` keeps. Render's CLI `services create --secret-file NAME:LOCAL_PATH` sends `string(data)` of the file it reads, with no check of the bytes (`readInput` in [render-oss/cli `pkg/service/secretfiles.go`](https://github.com/render-oss/cli/blob/main/pkg/service/secretfiles.go), since 2026-03-09). Render's public OpenAPI (`api-docs.render.com/openapi/render-public-api-1.json`, re-read 2026-12-09) gives `secretFile.content` no rule beyond `type: string`, and [render.com/docs](https://render.com/docs/configure-environment-variables#secret-files) calls secret files "plaintext files". Whether Render keeps the NUL itself or drops it was not observed.
 
+### Where the focus goes after an add (read 2027-01-01, w3-routine/375)
+
+Read without sign-in from `VariablesActionButtons-85zb4W-_.js` (sha256 `fd99b02eaf14…`), `NewEnvVarsArray-CHYd70NG.js`, which the create forms and New Environment Group share, and `evcommon-Ophk5rSu.js`. No handler asks whether the press came from the keyboard or the mouse.
+
+| Press | Where Render puts the focus |
+| --- | --- |
+| Create form, Add Environment Variable | the new row's Key: the field's own effect (`B`) focuses it, though `append` is called with `shouldFocus: !1` |
+| Create form, Add Secret File | the Filename of the dialog it opens (`initialFocus`) |
+| Environment editor, Add variable or Add file | the new row's Key or File name: `ADD` is react-hook-form's `append`, which focuses the row's first field |
+| Its menu, Generated secret | the split button: the row's Key has it for a moment, and then the closed menu (`FloatingFocusManager`) hands it back |
+| Its menu, Upload files | the last file's name: each file is an `ADD`, and the menu has long closed |
+
+The last three were also walked in Chromium on a small copy of that structure, on the same public libraries, since no Render account was available.
+
+**What bex does:** the same, by keyboard and by mouse, in the create forms, New Environment Group and the editor that a service, a build source and an environment group share. Two differences in form: bex's create form adds a secret file as a row, so its name field has the focus, and the closed menu hands the focus to its own half of the split button, More ways to add a variable. A new row's field left blank says Required once the person has clicked or pressed a key in it and gone on. A click elsewhere right after Add leaves the neutral rule in place. Code: `create-env-var-editor.tsx`, `create-secret-file-editor.tsx`, `env-group-contents-fields.tsx` and `service-environment-editor.tsx` (`addRows`, `useTouched`).
+
 ### Validation (`VariablesActionButtons-YFeL-feZ.js`, yup schema `vt`)
 
 | Field | Rule | Message |

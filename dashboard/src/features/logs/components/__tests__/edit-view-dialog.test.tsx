@@ -3,6 +3,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { EditViewDialog, type EditViewTarget } from "../edit-view-dialog";
+import { FocusKeeper } from "@/common/components/focus-keeper";
+import { press } from "@/test/press";
 import type { SavedSearch } from "@/features/projects/hooks/use-saved-searches";
 import { SavedSearchType } from "@/graphql/definitions";
 
@@ -1224,6 +1226,25 @@ describe("EditViewDialog", () => {
         ],
       },
     );
+  });
+
+  // Render's Add filter moves no focus (SavedViewGate-CjwvAZbW.js, read
+  // 2027-01-01). It is above its rows, so Tab goes on into them. Once every
+  // field has a row it has gone, and the keyboard is where that Tab would be.
+  it("keeps the keyboard on Add filter, and on the first filter once Add filter has gone (w3-routine/375)", async () => {
+    const user = userEvent.setup();
+    render(<FocusKeeper />);
+    const { dialog } = open({ kind: "edit", view: view() });
+    const add = within(dialog).getByRole("button", { name: "Add filter" });
+    const fields = () =>
+      within(dialog).getAllByRole("combobox", { name: "Field" });
+    for (let rows = 2; add.isConnected; rows++) {
+      expect(rows).toBeLessThan(20);
+      await press(user, add);
+      expect(fields()).toHaveLength(rows);
+      if (add.isConnected) expect(add).toHaveFocus();
+    }
+    await waitFor(() => expect(fields()[0]).toHaveFocus());
   });
 
   it("refuses a blank name before writing", async () => {

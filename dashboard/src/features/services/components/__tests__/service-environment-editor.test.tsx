@@ -4748,6 +4748,102 @@ describe("ServiceEnvironmentEditor: where the keyboard goes (w3-routine/327)", (
     expect(card.getByRole("button", { name: "Delete BETA" })).toHaveFocus();
   });
 
+  // Render's form focuses the first field of a row it adds, whatever the press
+  // was made with, and of each uploaded file, so the last one keeps it. Its
+  // closed menu takes the focus back to the split button after a generated
+  // secret (VariablesActionButtons-85zb4W-_.js, read 2027-01-01).
+  describe("Add (w3-routine/375)", () => {
+    const button = (name: string) => screen.getByRole("button", { name });
+    const last = (name: string) =>
+      screen.getAllByRole("textbox", { name }).at(-1);
+
+    async function edit(user: ReturnType<typeof userEvent.setup>) {
+      const view = renderEditor();
+      await press(user, await editVars());
+      await press(user, await editFiles());
+      return view.container.querySelector<HTMLInputElement>(
+        'input[type="file"][multiple]',
+      )!;
+    }
+
+    it.each(["keyboard", "mouse"])("by %s goes on in the row", async (by) => {
+      const user = userEvent.setup();
+      await edit(user);
+      for (const [add, field, rows] of [
+        ["Add variable", "Key", 3],
+        ["Add variable", "Key", 4],
+        ["Add secret file", "File name", 3],
+      ] as const) {
+        await (by === "mouse"
+          ? user.click(button(add))
+          : press(user, button(add)));
+        expect(screen.getAllByRole("textbox", { name: field })).toHaveLength(
+          rows,
+        );
+        expect(last(field)).toHaveFocus();
+        expect(last(field)).toHaveValue("");
+      }
+    });
+
+    it("a generated secret leaves it on the menu's button", async () => {
+      const user = userEvent.setup();
+      await edit(user);
+      const options = button("More ways to add a variable");
+      await press(user, options);
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Generated secret" }),
+      );
+      expect(last("Key")).toHaveValue("NEW_SECRET");
+      await waitFor(() => expect(options).toHaveFocus());
+    });
+
+    it("Upload files goes on to the last file's name, or stays when none was read", async () => {
+      const user = userEvent.setup();
+      const input = await edit(user);
+      const file = (name: string, read: () => Promise<ArrayBuffer>) =>
+        Object.defineProperty(new File([], name), "arrayBuffer", {
+          value: read,
+        });
+      const upload = button("Upload files");
+      act(() => upload.focus());
+
+      const unread = vi.fn().mockRejectedValue(new Error("gone"));
+      fireEvent.change(input, { target: { files: [file("c.txt", unread)] } });
+      await act(async () => {});
+      expect(unread).toHaveBeenCalled();
+      expect(upload).toHaveFocus();
+
+      const read = async () => new ArrayBuffer(0);
+      fireEvent.change(input, {
+        target: { files: [file("a.txt", read), file("b.txt", read)] },
+      });
+      await waitFor(() => expect(last("File name")).toHaveValue("b.txt"));
+      expect(last("File name")).toHaveFocus();
+    });
+
+    // "Required" in place of the longer rule moves what is under it, so the
+    // mouse would come up beside the button it went down on.
+    it.each([
+      ["Add variable", "Key"],
+      ["Add secret file", "File name"],
+    ])(
+      "%s calls its field blank once the person leaves it, not when the mouse is pressed elsewhere",
+      async (add, field) => {
+        const user = userEvent.setup();
+        await edit(user);
+        await user.click(button(add));
+        await user.click(button("Upload files"));
+        expect(last(field)).not.toHaveFocus();
+        expect(screen.queryByRole("alert")).toBeNull();
+
+        await user.click(button(add));
+        await user.tab();
+        expect(last(field)).not.toHaveFocus();
+        expect(screen.getByRole("alert")).toHaveTextContent(/^Required$/);
+      },
+    );
+  });
+
   // Reveal is off while the value loads (w3-routine/331).
   describe("Reveal", () => {
     const button = (name: string) => screen.getByRole("button", { name });
