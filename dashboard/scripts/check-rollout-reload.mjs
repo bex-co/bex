@@ -32,6 +32,8 @@ import { fileURLToPath } from "node:url";
 const OUTPUT = fileURLToPath(new URL("../.output", import.meta.url));
 const ASSETS = "_assets";
 const LOADS = 12;
+/** How often entry-reload-script.js.txt reloads a page for one entry address. */
+const RELOADS = 3;
 // A public page that reads no backend, and a link to another route's chunk.
 const PAGE = "/auth/error";
 
@@ -377,29 +379,35 @@ test("a tab left open across a deploy: a hover never reloads it, a click arrives
   await tab.close();
 });
 
-test("a page whose entry script came from the other pod reloads and hydrates", async () => {
-  edge.clear();
-  const loaded = documents.length;
-  // The document is the old pod's until it has been asked for twice.
-  route = (req) =>
-    req.headers["sec-fetch-dest"] === "document" &&
-    documents.length === loaded + 1
-      ? 0
-      : 1;
-  const tab = await openTab(PAGE);
-  await until("the page hydrates", () => tab.run(HYDRATED));
-  assert.deepEqual(documents.slice(loaded), [PAGE, PAGE]);
-  await tab.close();
-});
+for (let meets = 1; meets <= RELOADS; meets++) {
+  test(`a page whose entry script came from the other pod ${meets} time(s) running reloads and hydrates`, async () => {
+    edge.clear();
+    const loaded = documents.length;
+    // The document is the old pod's until it has been asked for once more.
+    route = (req) =>
+      req.headers["sec-fetch-dest"] === "document" &&
+      documents.length <= loaded + meets
+        ? 0
+        : 1;
+    const tab = await openTab(PAGE);
+    await until("the page hydrates", () => tab.run(HYDRATED));
+    assert.deepEqual(documents.slice(loaded), Array(meets + 1).fill(PAGE));
+    await tab.close();
+  });
+}
 
-test("an entry script neither pod has reloads the page once, not forever", async () => {
+test(`an entry script neither pod has reloads the page ${RELOADS} times, not forever`, async () => {
   edge.clear();
   const loaded = documents.length;
   route = (req) => (req.headers["sec-fetch-dest"] === "document" ? 0 : 1);
   const tab = await openTab(PAGE);
-  await until("the page reloads", async () => documents.length > loaded + 1);
-  await delay(2_000);
-  assert.deepEqual(documents.slice(loaded), [PAGE, PAGE]);
+  await until(
+    "the page reloads",
+    async () => documents.length > loaded + RELOADS,
+  );
+  // Longer than the longest wait before a reload.
+  await delay(5_000);
+  assert.deepEqual(documents.slice(loaded), Array(RELOADS + 1).fill(PAGE));
   await tab.close();
 });
 

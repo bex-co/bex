@@ -1,4 +1,5 @@
 (function () {
+  var waits = [0, 1000, 3000];
   addEventListener(
     "error",
     function (event) {
@@ -11,14 +12,18 @@
       ) {
         return;
       }
+      var reloads;
       try {
         var key = "bex:entry-error-reload:" + script.src;
-        if (sessionStorage.getItem(key)) return;
-        sessionStorage.setItem(key, "1");
+        reloads = Number(sessionStorage.getItem(key));
+        if (!(reloads < waits.length)) return;
+        sessionStorage.setItem(key, String(reloads + 1));
       } catch {
         return;
       }
-      location.reload();
+      setTimeout(function () {
+        location.reload();
+      }, waits[reloads]);
     },
     true,
   );

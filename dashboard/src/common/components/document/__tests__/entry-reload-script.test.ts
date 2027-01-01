@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { memoryStorage } from "@/test/mocks/storage";
 import { entryReloadScript } from "../entry-reload-script";
 
@@ -13,7 +13,8 @@ const script = (path: string, type = "module") => ({
 });
 
 beforeEach(() => {
-  reload.mockClear();
+  vi.useFakeTimers();
+  reload.mockReset();
   const listen = (type: string, listener: typeof fail, options: unknown) => {
     expect(type).toBe("error");
     fail = listener;
@@ -27,15 +28,27 @@ beforeEach(() => {
   )(listen, memoryStorage(), location);
 });
 
-it("reloads once for each entry script that would not load", () => {
+afterEach(() => vi.useRealTimers());
+
+/** How long after this failure the page reloads; undefined when it never does. */
+function reloadsAfter(path: string) {
+  const failed = Date.now();
+  let at: number | undefined;
+  reload.mockImplementation(() => (at = Date.now() - failed));
+  fail(script(path));
+  vi.runAllTimers();
+  return at;
+}
+
+it("reloads three times for each entry script that would not load, waiting longer each time", () => {
   // An element's error event reaches window only while it is captured.
   expect(capture).toBe(true);
-  fail(script("/_assets/index-old.js"));
-  fail(script("/_assets/index-old.js"));
-  expect(reload).toHaveBeenCalledTimes(1);
-  fail(script("/_assets/index-new.js"));
-  fail(script("/_assets/index-old.js"));
-  expect(reload).toHaveBeenCalledTimes(2);
+  expect(reloadsAfter("/_assets/index-old.js")).toBe(0);
+  expect(reloadsAfter("/_assets/index-old.js")).toBe(1000);
+  expect(reloadsAfter("/_assets/index-new.js")).toBe(0);
+  expect(reloadsAfter("/_assets/index-old.js")).toBe(3000);
+  expect(reloadsAfter("/_assets/index-old.js")).toBeUndefined();
+  expect(reloadsAfter("/_assets/index-new.js")).toBe(1000);
 });
 
 it("ignores every other error", () => {
@@ -50,5 +63,6 @@ it("ignores every other error", () => {
       src: "https://x.test/_assets/a.js",
     },
   });
+  vi.runAllTimers();
   expect(reload).not.toHaveBeenCalled();
 });

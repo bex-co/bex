@@ -11,8 +11,9 @@ export const entryReloadScript = source;
  * its script with a 404: the page paints and never responds. The app's own
  * recovery (preload-error-reload.ts) is in the script that is missing. A script
  * element's error event does not bubble, so this listens while it is captured;
- * a chunk the entry imports fails the entry's element too. Each address reloads
- * a tab once, so two builds answering in turn cannot loop.
+ * a chunk the entry imports fails the entry's element too. The reload can meet
+ * the other pod again, so an address reloads a tab three times, the later ones
+ * after a wait, and then never again: two builds answering in turn cannot loop.
  */
 export function EntryReloadScript() {
   const nonce = useRouter().options.ssr?.nonce;
