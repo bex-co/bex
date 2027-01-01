@@ -72,7 +72,8 @@
 #            paid plan, which never hibernates, so it has no wake to report
 #
 # Nothing secret is printed: the API key is exchanged through a private file and
-# the bearer rides in curl's -K header file (scripts/ops/lib/canary-api.sh).
+# the bearer rides in curl's -K header file (scripts/ops/lib/canary-api.sh). No
+# caller's address is printed either, only how many addresses called.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -382,7 +383,7 @@ poll_events() {
 # would have let the service hibernate, and a feed that recorded no
 # service_hibernated for it is exactly the stall exit 6 reports.
 held_awake_check() {
-  local start="$EVENTS_START" end summary count longest median ua ip page
+  local start="$EVENTS_START" end summary count longest median ua addresses page
   end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   : >"$TMP_DIR/held.jsonl"
   # Page forward through the whole window (a caller every 10s, the w1/m173
@@ -403,10 +404,11 @@ held_awake_check() {
     start="$(jq -r '.nextStartTime' "$TMP_DIR/held.json")"
     end="$(jq -r '.nextEndTime' "$TMP_DIR/held.json")"
   done
-  # <requests>\t<longest gap s>\t<median gap s>\t<userAgent>\t<clientIP> over
-  # every request but the probe's own (any run's /bexProbe/ line). The caller
-  # chooses its userAgent, and this output reaches a public log and an issue:
-  # both names print in plain characters only, at most 80 of them.
+  # <requests>\t<longest gap s>\t<median gap s>\t<userAgent>\t<addresses> over
+  # every request but the probe's own (any run's /bexProbe/ line). This output
+  # reaches a public log and an issue, so the callers' addresses are counted and
+  # never printed (ADR019 §Decision 5), and the userAgent, which the caller
+  # chooses, prints in plain characters only, at most 80 of them.
   summary="$(jq -rs --arg from "$EVENTS_START" --arg to "$end" '
     def epoch: sub("\\.[0-9]+"; "") | fromdateiso8601;
     def field($k): ((.message // "") | capture($k + "=\"(?<v>[^\"]*)\"").v) // "unknown";
@@ -420,18 +422,20 @@ held_awake_check() {
         ([$from | epoch] + ($r | map(.t)) + [$to | epoch] | sort) as $t
         | ([range(1; $t | length) as $i | $t[$i] - $t[$i - 1]] | sort) as $g
         | [($r | length), ($g | last | floor), ($g[($g | length) / 2 | floor] | floor),
-           ($r | map(.ua) | commonest | plain), ($r | map(.ip) | commonest | plain)] | @tsv
+           ($r | map(.ua) | commonest | plain), ($r | map(.ip) | unique | length)] | @tsv
       end' "$TMP_DIR/held.jsonl" 2>/dev/null)" || return 0
   [ -n "$summary" ] || return 0
-  IFS=$'\t' read -r count longest median ua ip <<<"$summary"
+  IFS=$'\t' read -r count longest median ua addresses <<<"$summary"
   [ "$longest" -lt "$IDLE_WINDOW" ] || return 0
   echo "HELD(4/4 events): no event in the last ${EVENT_WINDOW}s, and the canary fixture"
-  echo "      was held awake by $ua from $ip every ${median}s"
-  echo "      (${count} requests besides this probe's, longest gap ${longest}s, under the"
-  echo "      ${IDLE_WINDOW}s idle window), so it never hibernated and woke: the events"
-  echo "      stage could not run. This is not an events outage. Stop the caller (an"
-  echo "      uptime monitor such as OpenStatus at openstatus.blockeden.xyz) from"
-  echo "      requesting the canary host, or give it an interval over ${IDLE_WINDOW}s."
+  echo "      was held awake by $ua every ${median}s"
+  echo "      (${count} requests besides this probe's, from ${addresses} address(es), longest gap"
+  echo "      ${longest}s, under the ${IDLE_WINDOW}s idle window), so it never hibernated and woke:"
+  echo "      the events stage could not run, and this run says nothing about the events"
+  echo "      feed. To see who called, read each line's clientIP in the canary's request"
+  echo "      logs (GET /v1/logs?type=request). Stop the caller (an uptime monitor such as"
+  echo "      OpenStatus at openstatus.blockeden.xyz) from requesting the canary host, or"
+  echo "      give it an interval over ${IDLE_WINDOW}s."
   exit 7
 }
 # A paid plan never auto-sleeps (autoSleepWindow, app_controller.go), so a
@@ -444,9 +448,9 @@ paid_fixture_check() {
   [ -n "$plan" ] && [ "$plan" != free ] || return 0
   echo "HELD(4/4 events): no event in the last ${EVENT_WINDOW}s, and the canary fixture"
   echo "      $SERVICE_ID is on the $plan plan, which never hibernates: it cannot wake,"
-  echo "      so the events stage could not run. This is not an events outage. Point"
-  echo "      BEX_CANARY_SERVICE_ID and BEX_CANARY_URL at a free web service built from"
-  echo "      examples/hello-go, or move this one back to free."
+  echo "      so the events stage could not run, and this run says nothing about the"
+  echo "      events feed. Point BEX_CANARY_SERVICE_ID and BEX_CANARY_URL at a free web"
+  echo "      service built from examples/hello-go, or move this one back to free."
   exit 9
 }
 if [ "$wake_seconds" -ge "$WAKE_THRESHOLD" ]; then

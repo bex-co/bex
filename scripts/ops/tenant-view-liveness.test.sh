@@ -52,12 +52,14 @@ case "$url" in
     fi
     # The probe's own line, plus STUB_REQ_GAPS: space-separated seconds between
     # earlier requests from a repeating caller, newest first, that calls itself
-    # STUB_REQ_UA.
+    # STUB_REQ_UA and comes from the addresses in STUB_REQ_IPS in turn.
     now=$(date -u +%s)
     body='{"logs":[{"message":"requestID=\"r\" responseTimeMS=1","timestamp":"'"$(iso "$now")"'","labels":[{"name":"path","value":"/bexProbe/'"${STUB_NONCE_ANY:-x}"'"}]}'
     t=$((now - 30))
+    read -ra ips <<<"$STUB_REQ_IPS"
+    i=0
     for gap in ${STUB_REQ_GAPS:-}; do
-      body+=',{"message":"clientIP=\"85.239.239.149\" requestID=\"q\" responseTimeMS=1 userAgent=\"'"${STUB_REQ_UA-OpenStatus/1.0}"'\"","timestamp":"'"$(iso "$t")"'","labels":[{"name":"path","value":"/"}]}'
+      body+=',{"message":"clientIP=\"'"${ips[i++ % ${#ips[@]}]}"'\" requestID=\"q\" responseTimeMS=1 userAgent=\"'"${STUB_REQ_UA-OpenStatus/1.0}"'\"","timestamp":"'"$(iso "$t")"'","labels":[{"name":"path","value":"/"}]}'
       t=$((t - gap))
     done
     body+=']}'
@@ -91,6 +93,8 @@ chmod +x "$tmp/bin/curl"
 
 # Cases that want a fast (under-threshold) answer pass BEX_CANARY_WAKE_THRESHOLD=5:
 # the stub's own startup can push a 0s hold across a 1s threshold.
+# The stub's callers come from $caller_net, and no output may hold an address of it.
+caller_net=203.0.113.
 # run <label> <want-rc> <needle> VAR=value… — runs the probe with the stub.
 run() {
   local label="$1" want="$2" needle="$3" out got
@@ -100,7 +104,8 @@ run() {
   out="$(env PATH="$tmp/bin:$PATH" STUB_STATE="$tmp/state" \
     BEX_CANARY_API_KEY=token BEX_CANARY_SERVICE_ID=srv-test \
     BEX_CANARY_URL=https://canary.example BEX_CANARY_REQUIRE_NONCE=0 \
-    BEX_CANARY_WAKE_THRESHOLD=1 BEX_CANARY_POLL_INTERVAL=1 "$@" bash "$SCRIPT" 2>&1)"
+    BEX_CANARY_WAKE_THRESHOLD=1 BEX_CANARY_POLL_INTERVAL=1 \
+    STUB_REQ_IPS="${caller_net}7" "$@" bash "$SCRIPT" 2>&1)"
   got=$?
   set -e
   if [ "$got" -ne "$want" ]; then
@@ -108,6 +113,9 @@ run() {
     fails=$((fails + 1))
   elif ! grep -qF "$needle" <<<"$out"; then
     echo "FAIL: $label — output lacks '$needle': $out" >&2
+    fails=$((fails + 1))
+  elif grep -qF "$caller_net" <<<"$out"; then
+    echo "FAIL: $label — output names a caller's address: $out" >&2
     fails=$((fails + 1))
   else
     echo "ok: $label"
@@ -130,9 +138,14 @@ run "fast 200 with an empty feed fails after polling" 6 "after 2s of polling" \
 # empty by design — name the caller (exit 7) instead of blaming the feed.
 every60="$(printf '60 %.0s' $(seq 1 62))"
 run "fast 200, empty feed, a caller every 60s is held awake" 7 \
-  "held awake by OpenStatus/1.0 from 85.239.239.149 every 60s" \
+  "held awake by OpenStatus/1.0 every 60s" \
   STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_EMPTY=99 STUB_EVENT_TYPE=x BEX_CANARY_WOKEN_BUDGET=1 \
   STUB_REQ_GAPS="$every60"
+# The output is public: it counts the addresses that called and names none.
+run "held awake, each address is counted once" 7 \
+  "(62 requests besides this probe's, from 3 address(es)," \
+  STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_EMPTY=99 STUB_EVENT_TYPE=x BEX_CANARY_WOKEN_BUDGET=1 \
+  STUB_REQ_GAPS="$every60" STUB_REQ_IPS="${caller_net}7 ${caller_net}8 ${caller_net}9"
 # The caller chooses that name, and the output reaches a run's log and an
 # issue: it prints in plain characters only, cut to 80.
 held_as() { # <label> <needle> <userAgent>
@@ -140,14 +153,14 @@ held_as() { # <label> <needle> <userAgent>
     BEX_CANARY_WOKEN_BUDGET=1 STUB_REQ_GAPS="$every60" STUB_REQ_UA="$3"
 }
 held_as "a caller's name prints in plain characters" \
-  "held awake by error titlexy from 85.239.239.149 every 60s" '##[error title=x]y'
+  "held awake by error titlexy every 60s" '##[error title=x]y'
 held_as "a caller's name keeps its product, version and comment" \
-  "held awake by Mozilla/5.0 (compatible; Up-Time_Bot/2.0; +https://example.com/bot) from" \
+  "held awake by Mozilla/5.0 (compatible; Up-Time_Bot/2.0; +https://example.com/bot) every" \
   'Mozilla/5.0 (compatible; Up-Time_Bot/2.0; +https://example.com/bot)'
 held_as "a caller's name is cut to 80 characters" \
-  "held awake by $(printf 'a%.0s' $(seq 1 80)) from" "$(printf 'a%.0s' $(seq 1 300))"
-held_as "a caller without a name is still reported, with its address" \
-  "held awake by unknown from 85.239.239.149 every 60s" ''
+  "held awake by $(printf 'a%.0s' $(seq 1 80)) every" "$(printf 'a%.0s' $(seq 1 300))"
+held_as "a caller without a name is still reported" \
+  "held awake by unknown every 60s" ''
 # A paid fixture never sleeps: say so (exit 9), even with a caller every 60s,
 # rather than blaming the caller; on free, the caller is still named.
 run "fast 200, empty feed, a fixture on a paid plan is named" 9 \

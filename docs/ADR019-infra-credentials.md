@@ -151,6 +151,7 @@ All workflows target operator-custodied ARM64 self-hosted runners. Since 2026-09
   - service, pod or workload names;
   - image references or repositories;
   - node names or addresses;
+  - a visitor's address, also when the service they called is bex's own canary;
   - tenant event text or logs.
 - **How:**
   - `scripts/ops/lib/public_log.py` replaces bex ids and every name built on one, Kubernetes object UIDs, node and Machine names, IP addresses, tenant hostnames, and Hetzner server and volume ids with short hashes. The hashes are keyed by the cluster's kube-system namespace UID, so a name keeps one hash across runs, and the public cannot confirm a guessed name. It also breaks any workflow command in the text, so the runner prints the line and acts on none of it.
