@@ -1,6 +1,6 @@
 # w8-routine · m1007 — An Elixir service that names its versions no longer compiles Erlang in its first build
 
-**Worker:** worker8 **Goal:** a first build of an Elixir service on any version bex has reviewed reaches the customer's build command in about the time the default version takes, as on Render. **Status:** todo (t001, t002, t003, t006 and t007 done)
+**Worker:** worker8 **Goal:** a first build of an Elixir service on any version bex has reviewed reaches the customer's build command in about the time the default version takes, as on Render. **Status:** blocked (t001, t002, t003, t006 and t007 done; pin must carry `a9d32d5efe`)
 
 ## Tasks (in order)
 
@@ -69,8 +69,8 @@ The Phoenix service's `mix assets.deploy` then failed on bex: its pinned `tailwi
 
 ## Source + Goal linkage
 
-- **Source:** routine `cli-qa` sweep `b5e2`, 2027-01-01. Searched `.pm` (open, blocked and done) and `docs/` for `build-otp`, `Elixir` and `Erlang`: [w8-routine/m91](../done/m91/README.md) chose the same-release source build as a fallback so that no Erlang application is lost, and no record says that it runs every time or how long it takes. [w8-routine/477](../done/477.md) is the silence of the other runtimes, and [ADR060's ready copy](../../../docs/ADR060-build-worker-reliability-and-performance.md) holds no Elixir.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)).
+- **Source:** routine `cli-qa` sweep `b5e2`, 2027-01-01. Searched `.pm` (open, blocked and done) and `docs/` for `build-otp`, `Elixir` and `Erlang`: [w8-routine/m91](../../done/m91/README.md) chose the same-release source build as a fallback so that no Erlang application is lost, and no record says that it runs every time or how long it takes. [w8-routine/477](../../done/477.md) is the silence of the other runtimes, and [ADR060's ready copy](../../../../docs/ADR060-build-worker-reliability-and-performance.md) holds no Elixir.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** the first deploy of an Elixir service that names its versions takes about a minute and a half, not six.
 - **Why now:** Render's page tells people to set exactly these variables, so a team that moves over meets this on its first deploy. Minor, parity.
 - **Render parity task:** included for the build log and the two version variables, which REST, GraphQL, MCP, Blueprints and the dashboard all pass through unchanged.
