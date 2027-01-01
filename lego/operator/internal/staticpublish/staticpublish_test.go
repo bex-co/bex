@@ -687,8 +687,9 @@ func TestCopyRestoresTheRetainedPublicationInTheStore(t *testing.T) {
 	}
 	reqs := store.requests()
 	for _, r := range reqs {
-		// It reads the manifest alone, for the images its publish left.
-		if strings.HasPrefix(r, "GET ") && r != "GET "+sourceEncoded+"manifest.gz" || strings.HasPrefix(r, "PUT ") {
+		// It reads the two manifests alone, for the images still left.
+		manifests := []string{"GET " + sourceEncoded + "manifest.gz", "GET " + sourceEncoded + "late.gz"}
+		if strings.HasPrefix(r, "GET ") && !slices.Contains(manifests, r) || strings.HasPrefix(r, "PUT ") {
 			t.Errorf("copy moved bytes through itself: %q", r)
 		}
 	}

@@ -27,6 +27,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -34,6 +35,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/operator/internal/listedfile"
 	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 )
 
@@ -41,11 +43,18 @@ import (
 // docs/ADR029-static-sites.md § Images left) is a pod of three steps in turn. The
 // two here hold the store's credential and decode nothing: fetchLeft reads
 // the images into a volume, and storeLate stores what the step between them
-// (static-variants late) made of them.
+// (static-variants late) made of them. Where that step ran out of time, the late
+// manifest lists the rest as left, and another pass begins with those
+// (w8-routine/620).
 
-// maxLeftBytes bounds the images one pass reads: all a site can hold, whose
-// publish stages it in a volume of that size (publish.publishEmptyDirLimit).
-const maxLeftBytes = 2 << 30
+const (
+	// maxLeftBytes bounds the images one pass reads: all a site can hold, whose
+	// publish stages it in a volume of that size (publish.publishEmptyDirLimit).
+	maxLeftBytes = 2 << 30
+	// maxFormsBytes bounds the forms of a revision's images, over all of its
+	// passes. Each alone writes no more (publish.ImagesJob's -max-bytes).
+	maxFormsBytes = 2 << 30
+)
 
 // leftImage is an image a revision's manifest lists as left, by its path, with
 // the size it was published at.
@@ -54,14 +63,13 @@ type leftImage struct {
 	size int64
 }
 
-// fetchLeft is the fetch-left mode: it writes the images the manifest of the
-// revision under c.prefix lists as left into c.site, the largest first within
-// maxLeftBytes. A revision with no manifest, or none it can read, has none
-// left. An image that is not in the store as listed is not written.
+// fetchLeft is the fetch-left mode: it writes the images left of the revision
+// under c.prefix (manifests.left) into c.site. An image that is not in the store
+// as listed is not written.
 func fetchLeft(ctx context.Context, s *store, c config, stderr io.Writer) int {
-	manifest, err := s.manifest(ctx, c.prefix)
+	revision, err := s.manifests(ctx, c.prefix)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "static-publish: read the revision's manifest: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "static-publish: read the revision's manifests: %v\n", err)
 		return 1
 	}
 	if err := os.MkdirAll(c.site, 0o755); err != nil {
@@ -76,7 +84,7 @@ func fetchLeft(ctx context.Context, s *store, c config, stderr io.Writer) int {
 	defer func() { _ = dir.Close() }()
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(workers)
-	for _, image := range imagesLeft(manifest) {
+	for _, image := range revision.left() {
 		g.Go(func() error {
 			err := s.fetch(gctx, c.prefix+image.path, dir, image)
 			if errors.Is(err, errNotAsListed) {
@@ -93,17 +101,31 @@ func fetchLeft(ctx context.Context, s *store, c config, stderr io.Writer) int {
 	return 0
 }
 
-// imagesLeft is what manifest lists as left and as a file of the revision of
-// the same size, the largest first, within maxLeftBytes. A path that would
-// leave the directory it is written to is refused, though no publish lists
-// one: the step that writes the manifest reads a customer's files.
-func imagesLeft(manifest *staticmanifest.Index) []leftImage {
-	if manifest == nil {
+// manifests are the two a revision may have in the store. One that is missing, or
+// cannot be read, is nil, as the static server serves it.
+type manifests struct {
+	first, late *staticmanifest.Index
+	// lateGz is the late one as stored, nil when the store holds none.
+	lateGz []byte
+}
+
+// left is the images of the revision that still have to get their forms: those
+// its late manifest lists as left, or its first one where no pass has ended yet.
+// Each is a file of the revision, by the first, of the same size, and they come
+// the largest first, within maxLeftBytes. A path that would leave the directory
+// it is written to is refused, though no publish lists one: the step that writes
+// the manifest reads a customer's files.
+func (m manifests) left() []leftImage {
+	lists := m.first
+	if m.lateGz != nil {
+		lists = m.late
+	}
+	if m.first == nil || lists == nil {
 		return nil
 	}
 	var images []leftImage
-	for sitePath, size := range manifest.ImagesLeft() {
-		if published, ok := manifest.Size(staticmanifest.Name("", sitePath)); ok && published == size && fs.ValidPath(sitePath) {
+	for sitePath, size := range lists.ImagesLeft() {
+		if published, ok := m.first.Size(staticmanifest.Name("", sitePath)); ok && published == size && fs.ValidPath(sitePath) {
 			images = append(images, leftImage{sitePath, size})
 		}
 	}
@@ -117,25 +139,31 @@ func imagesLeft(manifest *staticmanifest.Index) []leftImage {
 	return images
 }
 
-// manifest is the manifest of the revision under prefix, or nil when it has
-// none that can be read.
-func (s *store) manifest(ctx context.Context, prefix string) (*staticmanifest.Index, error) {
-	var gz []byte
-	err := s.get(ctx, identity.StaticManifestKey(prefix), func(out *s3.GetObjectOutput) (err error) {
+// manifests reads the manifests of the revision under prefix.
+func (s *store) manifests(ctx context.Context, prefix string) (m manifests, err error) {
+	if _, m.first, err = s.manifest(ctx, identity.StaticManifestKey(prefix)); err != nil {
+		return manifests{}, err
+	}
+	if m.lateGz, m.late, err = s.manifest(ctx, identity.StaticLateManifestKey(prefix)); err != nil {
+		return manifests{}, err
+	}
+	return m, nil
+}
+
+// manifest is the manifest at key, as stored and as read.
+func (s *store) manifest(ctx context.Context, key string) (gz []byte, m *staticmanifest.Index, err error) {
+	err = s.get(ctx, key, func(out *s3.GetObjectOutput) (err error) {
 		gz, err = io.ReadAll(io.LimitReader(out.Body, staticmanifest.MaxBytes))
 		return err
 	})
 	if errors.Is(err, errMissing) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	m, err := staticmanifest.Parse(gz, staticmanifest.MaxBytes, func(int64) bool { return true })
-	if err != nil {
-		return nil, nil //nolint:nilerr // the static server serves such a revision as one with none
-	}
-	return m, nil
+	m, _ = staticmanifest.Parse(gz, staticmanifest.MaxBytes, func(int64) bool { return true })
+	return gz, m, nil
 }
 
 // errNotAsListed is an image the store does not hold as the manifest lists it.
@@ -191,11 +219,14 @@ func (s *store) get(ctx context.Context, key string, read func(*s3.GetObjectOutp
 	})
 }
 
-// storeLate is the store-late mode: it stores the image forms of c.variants,
-// laid out as staticmanifest.VariantPath, beside the revision under c.prefix,
-// and then the late manifest that lists what it stored, so that manifest never
-// names a form that is not there. It lists nothing when there was nothing to
-// store, which says that nothing more will come. No other key is touched.
+// storeLate is the store-late mode: it stores the forms in c.variants, laid out as
+// staticmanifest.VariantPath, of the images that were left of the revision under
+// c.prefix, and then the late manifest that lists them and those of the passes
+// before, so that manifest never names a form that is not there. An image the
+// step before names as not reached (staticmanifest.LeftFile) gets no form yet and
+// is listed as left again, and c.terminationLog says how many are. A late
+// manifest that lists none says that nothing more will come. No other key is
+// touched.
 func storeLate(ctx context.Context, s *store, c config, stderr io.Writer) int {
 	fail := func(err error) int {
 		_, _ = fmt.Fprintf(stderr, "static-publish: store the images' forms: %v\n", err)
@@ -211,11 +242,37 @@ func storeLate(ctx context.Context, s *store, c config, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	revision, err := s.manifests(ctx, c.prefix)
+	if err != nil {
+		return fail(err)
+	}
+	notReached, err := readLeft(dir, files)
+	if err != nil {
+		return fail(err)
+	}
 	var manifest staticmanifest.Manifest
+	room := int64(maxFormsBytes)
+	if revision.late != nil {
+		for _, form := range staticmanifest.ImageForms {
+			for sitePath, size := range revision.late.Variants(form) {
+				manifest.AddVariant(form, sitePath, size)
+				room -= size
+			}
+		}
+	}
+	reached, left := map[string]bool{}, 0
+	for _, image := range revision.left() {
+		if reached[image.path] = !notReached[image.path]; notReached[image.path] {
+			manifest.AddImageStillLeft(image.path, image.size)
+			left++
+		}
+	}
 	var forms []localFile
 	for _, f := range files {
-		if form, sitePath, ok := staticmanifest.CutImageForm(f.rel); ok {
-			manifest.AddVariant(form, sitePath, f.listed.Size())
+		form, sitePath, ok := staticmanifest.CutImageForm(f.rel)
+		if size := f.listed.Size(); ok && reached[sitePath] && size <= room {
+			manifest.AddVariant(form, sitePath, size)
+			room -= size
 			forms = append(forms, f)
 		}
 	}
@@ -229,5 +286,40 @@ func storeLate(ctx context.Context, s *store, c config, stderr io.Writer) int {
 	if err := s.putObject(ctx, identity.StaticLateManifestKey(c.prefix), bytes.NewReader(gz.Bytes()), int64(gz.Len())); err != nil {
 		return fail(err)
 	}
+	reportImagesLeft(c, left, stderr)
 	return 0
+}
+
+// readLeft is the images that dir's staticmanifest.LeftFile names, where there is
+// one among files.
+func readLeft(dir *os.Root, files []localFile) (map[string]bool, error) {
+	i := slices.IndexFunc(files, func(f localFile) bool { return f.rel == staticmanifest.LeftFile })
+	if i < 0 {
+		return nil, nil
+	}
+	src, err := listedfile.Open(dir, files[i].rel, files[i].listed)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = src.Close() }()
+	b, err := io.ReadAll(io.LimitReader(src, staticmanifest.MaxBytes))
+	if err != nil {
+		return nil, err
+	}
+	images := map[string]bool{}
+	for name := range strings.SplitSeq(string(b), "\x00") {
+		images[name] = true
+	}
+	return images, nil
+}
+
+// reportImagesLeft says on c.terminationLog how many images of the revision a
+// step left without their forms, for the operator to start the next pass.
+func reportImagesLeft(c config, n int, stderr io.Writer) {
+	if n == 0 || c.terminationLog == "" {
+		return
+	}
+	if err := os.WriteFile(c.terminationLog, []byte(identity.ImagesLeftReport(n)), 0o644); err != nil {
+		_, _ = fmt.Fprintf(stderr, "static-publish: report the images left: %v\n", err)
+	}
 }

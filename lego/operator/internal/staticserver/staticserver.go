@@ -150,8 +150,8 @@ type Object struct {
 	// every request, and from letting those misses exhaust the per-site fetch
 	// slots real objects need.
 	negative bool
-	// expires is when a cached object stops holding, zero for one that never
-	// does (lateManifestOf).
+	// expires is when a cached object is to be asked for again, zero for one
+	// that holds for good (lateManifestOf).
 	expires time.Time
 	// file holds the body of an object the cache keeps on disk (cache.go),
 	// opened for the one request that read it, which closes it once it is

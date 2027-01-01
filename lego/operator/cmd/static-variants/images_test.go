@@ -436,7 +436,7 @@ func TestAnImageWaitsForItsMemory(t *testing.T) {
 // every form made with it: what is left between them is the step's.
 func TestTheImagePassFitsTheStepsContainer(t *testing.T) {
 	job := publish.ImagesJob(publish.Options{AppID: "web", Revision: "rev-1", HelperImage: "bex",
-		Store: publish.Store{Bucket: "b", Endpoint: "https://s3", Secret: "s"}}, time.Now())
+		Store: publish.Store{Bucket: "b", Endpoint: "https://s3", Secret: "s"}}, 1, time.Now())
 	for _, c := range job.Spec.Template.Spec.InitContainers {
 		if !slices.Contains(c.Command, lateMode) {
 			continue

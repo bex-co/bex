@@ -237,7 +237,7 @@ func publishPods(t *testing.T) map[string]corev1.PodSpec {
 		pods[source+" with bex's image"] = variantsJob(o)
 	}
 	pods["a carrier's extract with bex's image"] = variantsJob(carrierOptions())
-	pods["image pass"] = ImagesJob(imagesOptions(), time.Now()).Spec.Template.Spec
+	pods["image pass"] = ImagesJob(imagesOptions(), 1, time.Now()).Spec.Template.Spec
 	return pods
 }
 

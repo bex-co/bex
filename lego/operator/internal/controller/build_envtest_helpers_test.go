@@ -75,8 +75,8 @@ func failEnvtestJob(j *batchv1.Job, reason, message string) {
 	now := metav1.Now()
 	j.Status.StartTime = &now
 	j.Status.Conditions = []batchv1.JobCondition{
-		{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue, Reason: reason, Message: message},
-		{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: reason, Message: message},
+		{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue, Reason: reason, Message: message, LastTransitionTime: now},
+		{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: reason, Message: message, LastTransitionTime: now},
 	}
 	Expect(k8sClient.Status().Update(context.Background(), j)).To(Succeed())
 }

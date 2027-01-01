@@ -55,7 +55,7 @@ The gate cleared by itself: production runs pin `6a7307d2dd9f`, which carries `9
 
 - **200 photos of 1.1 MB** are live in the time they took before, and all in their smaller forms about a minute later.
 - **For [w8-routine/611](../611.md):** a deploy waits about the five seconds for its images, even for 14 of them that weigh 2.7 MB, and the pass after it has a small site's forms stored 6 to 7 s after live.
-- **Left:** a site of several hundred large photos does not fit the pass's 15 minutes: [w8-routine/620](../../620.md).
+- **Left:** a site of several hundred large photos does not fit the pass's 15 minutes: [w8-routine/620](../620.md).
 
 ## Source + Goal linkage
 

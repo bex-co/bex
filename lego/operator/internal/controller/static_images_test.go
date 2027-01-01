@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
 	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -61,7 +62,7 @@ func imagesPass(app, uid, rev string, phase corev1.PodPhase) (*batchv1.Job, *cor
 
 // workspaceImagesPass is imagesPass for an App of the workspace.
 func workspaceImagesPass(workspace, app, uid, rev string, phase corev1.PodPhase) (*batchv1.Job, *corev1.Pod) {
-	job := publish.ImagesJob(publish.Options{AppID: app, AppUID: uid, Workspace: workspace, AppNamespace: workspace, Namespace: imagesNS, Revision: rev}, time.Now())
+	job := publish.ImagesJob(publish.Options{AppID: app, AppUID: uid, Workspace: workspace, AppNamespace: workspace, Namespace: imagesNS, Revision: rev}, 1, time.Now())
 	if phase == corev1.PodSucceeded {
 		job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
 	}
@@ -70,6 +71,9 @@ func workspaceImagesPass(workspace, app, uid, rev string, phase corev1.PodPhase)
 	pod.Labels[batchv1.JobNameLabel] = job.Name
 	return job, pod
 }
+
+// passName is the name of the Job of web's image pass number pass over rev-7.
+func passName(pass int) string { return publish.ImagesJobName("web", "rev-7", pass) }
 
 type imagesHarness struct {
 	*testing.T
@@ -154,29 +158,199 @@ func (h *imagesHarness) release(pod *corev1.Pod) {
 	}
 }
 
-// A revision whose publish left images gets one pass, and no other once its
-// Job was removed, by a restarted operator either.
+// restart has the operator read the App again, as one that has just started does.
+func (h *imagesHarness) restart() {
+	h.Helper()
+	stored := &appv1alpha1.App{}
+	h.must(h.r.Get(h.Context(), client.ObjectKeyFromObject(h.app), stored))
+	h.app = stored
+}
+
+// end has web's pass number pass end ago, its last step having said that it left
+// left images, or as a failure with left below 0.
+func (h *imagesHarness) end(pass, left int, ago time.Duration) {
+	h.Helper()
+	job := &batchv1.Job{}
+	h.must(h.r.Get(h.Context(), client.ObjectKey{Namespace: imagesNS, Name: passName(pass)}, job))
+	ended := metav1.NewTime(time.Now().Add(-ago))
+	pod := &corev1.Pod{ObjectMeta: *job.Spec.Template.ObjectMeta.DeepCopy(), Status: corev1.PodStatus{Phase: corev1.PodSucceeded}}
+	pod.Name, pod.Namespace, pod.Labels[batchv1.JobNameLabel] = job.Name+"-x7k2p", imagesNS, job.Name
+	store := &corev1.ContainerStateTerminated{}
+	condition := batchv1.JobCondition{Type: batchv1.JobComplete, Status: corev1.ConditionTrue, LastTransitionTime: ended}
+	if left < 0 {
+		condition.Type, store.ExitCode, pod.Status.Phase = batchv1.JobFailed, 1, corev1.PodFailed
+	} else {
+		job.Status.CompletionTime = &ended
+		if left > 0 {
+			store.Message = identity.ImagesLeftReport(left)
+		}
+	}
+	job.Status.Conditions = []batchv1.JobCondition{condition}
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: job.Spec.Template.Spec.Containers[0].Name, State: corev1.ContainerState{Terminated: store}}}
+	h.must(h.r.Status().Update(h.Context(), job))
+	h.must(h.r.Create(h.Context(), pod))
+}
+
+// followed has the operator go on from a pass that ended, and fails unless the
+// pass number next, and no other, starts.
+func (h *imagesHarness) followed(next int) {
+	h.Helper()
+	before := h.jobs()
+	if again := h.follow(false); again != settleRequeue {
+		h.Fatalf("before pass %d: asks to run again in %v, want %v", next, again, settleRequeue)
+	}
+	h.restart()
+	if again := h.follow(false); again != 0 {
+		h.Fatalf("with pass %d started: asks to run again in %v", next, again)
+	}
+	want := append(before, passName(next))
+	slices.Sort(want)
+	h.wantJobs(want...)
+}
+
+// A revision whose publish left images gets one pass where that reaches all of
+// them, and no other once its Job was removed, by a restarted operator either.
 func TestARevisionsImagePassStartsOnce(t *testing.T) {
 	h := newImagesHarness(t, imagesApp("web", time.Now()))
-	name := publish.ImagesJobName("web", "rev-7")
 	if again := h.follow(true); again != 0 {
 		t.Errorf("a pass that started asks to run again in %v", again)
 	}
-	h.wantJobs(name)
+	h.wantJobs(passName(1))
 	job := &batchv1.Job{}
-	h.must(h.r.Get(t.Context(), client.ObjectKey{Namespace: imagesNS, Name: name}, job))
+	h.must(h.r.Get(t.Context(), client.ObjectKey{Namespace: imagesNS, Name: passName(1)}, job))
 	if job.Labels[execution.LabelAppUID] != "uid-app" || job.Labels[execution.LabelAppNamespace] != "tea-x" || job.Spec.Template.Spec.Containers[0].Image != "bex" {
 		t.Errorf("Job = %+v", job.ObjectMeta)
 	}
+	for range 2 {
+		if again := h.follow(false); again != 0 {
+			t.Errorf("a pass that runs asks to run again in %v", again)
+		}
+		h.restart()
+	}
+	h.wantJobs(passName(1))
+
+	h.end(1, 0, 0)
+	if again := h.follow(false); again != 0 {
+		t.Errorf("a pass that left nothing asks to run again in %v", again)
+	}
 	h.must(h.r.Delete(t.Context(), job))
-	stored := &appv1alpha1.App{}
-	h.must(h.r.Get(t.Context(), client.ObjectKeyFromObject(h.app), stored))
-	for _, app := range []*appv1alpha1.App{h.app, stored} {
+	ended := h.app
+	h.restart()
+	for _, app := range []*appv1alpha1.App{ended, h.app} {
 		h.app = app
 		h.follow(false)
 		h.follow(true)
 	}
 	h.wantJobs()
+}
+
+// As long as a pass leaves images another follows it, each with the time of its
+// number, up to the last one allowed. One whose pod is gone is taken to have
+// left some: the next one finds out.
+func TestAPassThatLeftImagesIsFollowedByAnother(t *testing.T) {
+	h := newImagesHarness(t, imagesApp("web", time.Now()))
+	h.follow(true)
+	for pass := 1; pass < publish.MaxImagesPasses; pass++ {
+		h.end(pass, 100, 0)
+		if pass == 2 {
+			h.must(h.r.DeleteAllOf(t.Context(), &corev1.Pod{}, client.InNamespace(imagesNS)))
+		}
+		h.followed(pass + 1)
+		job := &batchv1.Job{}
+		h.must(h.r.Get(t.Context(), client.ObjectKey{Namespace: imagesNS, Name: passName(pass + 1)}, job))
+		if encode := job.Spec.Template.Spec.InitContainers[1].Command; !slices.Contains(encode, publish.ImagesEncodeTime(pass+1).String()) {
+			t.Errorf("pass %d encodes by %q", pass+1, encode)
+		}
+	}
+	h.end(publish.MaxImagesPasses, 100, 0)
+	for range 2 {
+		if again := h.follow(false); again != 0 {
+			t.Errorf("the last pass allowed asks to run again in %v", again)
+		}
+		h.restart()
+	}
+	if got := len(h.jobs()); got != publish.MaxImagesPasses || h.app.Annotations[annotStaticImagesLeft] != "" {
+		t.Errorf("%d passes, and the note %q", got, h.app.Annotations[annotStaticImagesLeft])
+	}
+}
+
+// A pass that failed is followed by another, but not before the time it had to
+// encode has passed, so a store that is out does not use the passes up.
+func TestAFailedImagePassIsTriedAgainLater(t *testing.T) {
+	for _, pass := range []int{1, 4} {
+		app := imagesApp("web", time.Now())
+		app.Annotations[annotStaticImagesLeft] += fmt.Sprintf(" %d", pass)
+		h := newImagesHarness(t, app)
+		h.follow(false)
+		h.end(pass, -1, 20*time.Second)
+		if again, want := h.follow(false), publish.ImagesEncodeTime(pass)-20*time.Second; again > want || again < want-10*time.Second {
+			t.Errorf("after pass %d: asks to run again in %v, want %v", pass, again, want)
+		}
+		h.wantJobs(passName(pass))
+
+		h = newImagesHarness(t, app)
+		h.follow(false)
+		h.end(pass, -1, publish.ImagesEncodeTime(pass))
+		h.followed(pass + 1)
+	}
+}
+
+// A site whose pass left images has its next one at once while there is a place
+// for another site's too. When there is none, it leaves its own for long enough
+// that whoever waits has tried.
+func TestASiteLeavesItsPlaceBetweenTwoPasses(t *testing.T) {
+	if staticImagesPause <= staticImagesRequeue {
+		t.Errorf("a site pauses for %v, and one that waits tries every %v", staticImagesPause, staticImagesRequeue)
+	}
+	for name, tc := range map[string]struct {
+		workspace string
+		running   int
+		waits     bool
+	}{
+		"a place for all":                    {"tea-other", maxStaticImagePasses - 2, false},
+		"the last place of all":              {"tea-other", maxStaticImagePasses - 1, true},
+		"a place for the workspace":          {"tea-x", maxWorkspaceImagePasses - 2, false},
+		"the last place of its workspace's ": {"tea-x", maxWorkspaceImagePasses - 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			held := make([]client.Object, 0, tc.running)
+			for i := range tc.running {
+				job, _ := workspaceImagesPass(tc.workspace, fmt.Sprintf("site-%d", i), fmt.Sprintf("uid-%d", i), "rev-1", corev1.PodRunning)
+				held = append(held, job)
+			}
+			h := newImagesHarness(t, imagesApp("web", time.Now()), held...)
+			h.follow(true)
+			if !tc.waits {
+				h.end(1, 9, 0)
+				h.followed(2)
+				return
+			}
+			h.end(1, 9, 5*time.Second)
+			if again := h.follow(false); again > staticImagesPause-5*time.Second || again < staticImagesPause-15*time.Second {
+				t.Errorf("asks to run again in %v, want what is left of %v", again, staticImagesPause)
+			}
+			if slices.Contains(h.jobs(), passName(2)) {
+				t.Error("took its place again at once")
+			}
+
+			h = newImagesHarness(t, imagesApp("web", time.Now()), held...)
+			h.follow(true)
+			h.end(1, 9, staticImagesPause)
+			h.followed(2)
+		})
+	}
+}
+
+// A suspended site's images wait until it is resumed.
+func TestASuspendedSiteStartsNoImagePass(t *testing.T) {
+	h := newImagesHarness(t, imagesApp("web", time.Now()))
+	h.app.Spec.Suspended = true
+	if again := h.follow(false); again != 0 || h.calls != 0 {
+		t.Errorf("asked the API server %d times, and to run again in %v", h.calls, again)
+	}
+	h.app.Spec.Suspended = false
+	h.follow(false)
+	h.wantJobs(passName(1))
 }
 
 // A site with no image left starts nothing, and a pass over one that is live
@@ -186,9 +360,14 @@ func TestNoImageLeftStartsNothing(t *testing.T) {
 	stale.Annotations[annotStaticImagesLeft] = "rev-6 " + time.Now().UTC().Format(time.RFC3339)
 	unreadable := imagesApp("web", time.Now())
 	unreadable.Annotations[annotStaticImagesLeft] = "rev-7 yesterday"
+	numbered := imagesApp("web", time.Now().Add(-staticImagesStartWindow-time.Second))
+	numbered.Annotations[annotStaticImagesLeft] += " 3"
+	miscounted := imagesApp("web", time.Now())
+	miscounted.Annotations[annotStaticImagesLeft] += " third"
 	for name, app := range map[string]*appv1alpha1.App{
 		"none left": imagesApp("web", time.Time{}), "an earlier revision's": stale, "no time": unreadable,
 		"a publish too long ago": imagesApp("web", time.Now().Add(-staticImagesStartWindow-time.Second)),
+		"a later pass of it":     numbered, "no number": miscounted,
 	} {
 		h := newImagesHarness(t, app)
 		if again := h.follow(false); again != 0 || h.calls != 0 {
@@ -215,7 +394,7 @@ func TestANewRevisionReplacesTheImagePass(t *testing.T) {
 	}
 	h.release(oldPod)
 	h.follow(false)
-	h.wantJobs(otherJob.Name, namesake.Name, publish.ImagesJobName("web", "rev-7"))
+	h.wantJobs(otherJob.Name, namesake.Name, passName(1))
 
 	h = newImagesHarness(t, imagesApp("web", time.Time{}), oldJob.DeepCopy(), otherJob.DeepCopy())
 	if again := h.follow(true); again != 0 {
@@ -242,14 +421,14 @@ func TestImagePassesWaitTheirTurn(t *testing.T) {
 				held = append(held, job, ended)
 			}
 			h := newImagesHarness(t, imagesApp("web", time.Now()), held...)
-			if again := h.follow(true); again != staticImagesRequeue || slices.Contains(h.jobs(), publish.ImagesJobName("web", "rev-7")) {
+			if again := h.follow(true); again != staticImagesRequeue || slices.Contains(h.jobs(), passName(1)) {
 				t.Fatalf("a pass past the cap: %q, again in %v", h.jobs(), again)
 			}
 			if sooner := h.r.followWithStaticImages(t.Context(), h.app, "rev-7", false, ctrl.Result{RequeueAfter: time.Second}).RequeueAfter; sooner != time.Second {
 				t.Errorf("a pass that waits put the next one off to %v", sooner)
 			}
 			h.must(h.r.Delete(t.Context(), held[0]))
-			if again := h.follow(false); again != 0 || !slices.Contains(h.jobs(), publish.ImagesJobName("web", "rev-7")) {
+			if again := h.follow(false); again != 0 || !slices.Contains(h.jobs(), passName(1)) {
 				t.Errorf("after one ended: %q, again in %v", h.jobs(), again)
 			}
 		})
@@ -265,7 +444,7 @@ func TestOneWorkspaceLeavesAPlaceForAnothersImages(t *testing.T) {
 		held = append(held, job)
 	}
 	h := newImagesHarness(t, imagesApp("web", time.Now()), held...)
-	if again := h.follow(true); again != 0 || !slices.Contains(h.jobs(), publish.ImagesJobName("web", "rev-7")) {
+	if again := h.follow(true); again != 0 || !slices.Contains(h.jobs(), passName(1)) {
 		t.Errorf("image passes = %q, again in %v", h.jobs(), again)
 	}
 }
@@ -286,7 +465,7 @@ func TestAnImagePassThatCannotStartLeavesTheSiteAsItWas(t *testing.T) {
 	}
 	h.refuse = nil
 	h.follow(false)
-	h.wantJobs(publish.ImagesJobName("web", "rev-7"))
+	h.wantJobs(passName(1))
 }
 
 // The publish's note is written once a revision, so a pass repeated before the
@@ -300,7 +479,7 @@ func TestTheNoteOfImagesLeft(t *testing.T) {
 		t.Errorf("a publish that left none is noted: %q", note)
 	}
 	h.must(h.r.recordStaticImagesLeft(ctx, h.app, "rev-8", 3))
-	if !staticImagesWanted(h.app, "rev-8") || staticImagesWanted(h.app, "rev-7") {
+	if staticImagesPass(h.app, "rev-8") != 1 || staticImagesPass(h.app, "rev-7") != 0 {
 		t.Errorf("note = %q", h.app.Annotations[annotStaticImagesLeft])
 	}
 	h.app.Annotations[annotStaticImagesLeft] = "rev-8 2026-12-31T00:00:00Z"

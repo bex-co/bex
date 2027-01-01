@@ -62,6 +62,49 @@ func manifestOf(t *testing.T, files, left map[string]int64) []byte {
 	return b.Bytes()
 }
 
+// lateManifestOf is a late manifest of forms, by VariantPath with their sizes,
+// with those at left listed as still left at the sizes it gives.
+func lateManifestOf(t *testing.T, forms, left map[string]int64) []byte {
+	t.Helper()
+	var m staticmanifest.Manifest
+	for variantPath, size := range forms {
+		form, sitePath, ok := staticmanifest.CutImageForm(variantPath)
+		if !ok {
+			t.Fatalf("%q is no form", variantPath)
+		}
+		m.AddVariant(form, sitePath, size)
+	}
+	for rel, size := range left {
+		m.AddImageStillLeft(rel, size)
+	}
+	var b bytes.Buffer
+	if err := m.Write(&b); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// listedLate is what the late manifest in store lists: the forms, by
+// VariantPath, and the images left.
+func listedLate(t *testing.T, store *fakeStore) (forms, left map[string]int64) {
+	t.Helper()
+	o := store.object(lateKey)
+	if o == nil {
+		t.Fatal("there is no late manifest")
+	}
+	m, err := staticmanifest.Parse(o.body, staticmanifest.MaxBytes, func(int64) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	forms = map[string]int64{}
+	for _, form := range append([]string{"br"}, staticmanifest.ImageForms...) {
+		for sitePath, size := range m.Variants(form) {
+			forms[staticmanifest.VariantPath(form, sitePath)] = size
+		}
+	}
+	return forms, maps.Collect(m.ImagesLeft())
+}
+
 // filesUnder is every file of dir, by its slash path.
 func filesUnder(t *testing.T, dir string) map[string]string {
 	t.Helper()
@@ -111,6 +154,34 @@ func TestFetchLeftReadsTheImagesLeftAlone(t *testing.T) {
 	}
 }
 
+// Once a pass has ended, the next reads the images its late manifest lists as
+// left, and a repeat of the last one nothing.
+func TestFetchLeftGoesOnFromTheLateManifest(t *testing.T) {
+	sizes := map[string]int64{"a.png": 4, "b.png": 2, "c.png": 1}
+	for name, tc := range map[string]struct {
+		late []byte
+		want map[string]string
+	}{
+		"one that left two":      {lateManifestOf(t, map[string]int64{"webp/a.png": 3}, map[string]int64{"b.png": 2, "c.png": 1, "other.png": 7}), map[string]string{"b.png": "bb", "c.png": "c"}},
+		"one that left none":     {lateManifestOf(t, map[string]int64{"webp/a.png": 3}, nil), map[string]string{}},
+		"one that is unreadable": {[]byte("not a manifest at all, just some bytes"), map[string]string{}},
+	} {
+		store, server := newFakeStore(t)
+		for rel, body := range map[string]string{"a.png": "aaaa", "b.png": "bb", "c.png": "c", "other.png": "no file"} {
+			store.seed(sitePrefix+rel, "", []byte(body))
+		}
+		store.seed(manifestKey, "", manifestOf(t, sizes, sizes))
+		store.seed(lateKey, "", tc.late)
+		dir := t.TempDir()
+		if code, said := runPublish(t, server.URL, "fetch-left", "-prefix", sitePrefix, "-site", dir); code != 0 {
+			t.Fatalf("%s: fetch-left = %d, %s", name, code, said)
+		}
+		if got := filesUnder(t, dir); !maps.Equal(got, tc.want) {
+			t.Errorf("%s: read %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 // A revision with no manifest, or bytes that are none, has no image left. A
 // store that cannot be read fails the step, for the Job to try again.
 func TestFetchLeftWithoutAManifest(t *testing.T) {
@@ -124,7 +195,7 @@ func TestFetchLeftWithoutAManifest(t *testing.T) {
 			t.Errorf("%s: fetch-left = %d, %s", name, code, said)
 		}
 	}
-	for _, refused := range []string{manifestKey, sitePrefix + "a.png"} {
+	for _, refused := range []string{manifestKey, lateKey, sitePrefix + "a.png"} {
 		store, server := newFakeStore(t)
 		store.seed(sitePrefix+"a.png", "", []byte("aaaa"))
 		store.seed(manifestKey, "", manifestOf(t, map[string]int64{"a.png": 4}, map[string]int64{"a.png": 4}))
@@ -142,7 +213,7 @@ func TestFetchLeftIsBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	images := imagesLeft(index)
+	images := manifests{first: index}.left()
 	got := make([]string, len(images))
 	for i := range images {
 		got[i] = images[i].path
@@ -152,21 +223,27 @@ func TestFetchLeftIsBounded(t *testing.T) {
 	}
 }
 
-// The forms go beside the revision and the late manifest after them all. No
-// other key is written or removed, whatever the step before left in its
-// volume, and storing them again stores the same.
+// The forms of the images left go beside the revision and the late manifest after
+// them all. No other key is written or removed, whatever the step before left in
+// its volume, and storing them again lists the same.
 func TestStoreLateStoresTheFormsAndThenTheirManifest(t *testing.T) {
 	store, server := newFakeStore(t)
-	kept := map[string]string{sitePrefix + "a.png": "a", variantPrefix + "br/big.json": "B", variantPrefix + "webp/first.png": "W", manifestKey: "M"}
+	sizes := map[string]int64{"a.png": 10, "d/b c.jpg": 20}
+	kept := map[string]string{sitePrefix + "a.png": "a", variantPrefix + "br/big.json": "B", variantPrefix + "webp/first.png": "W",
+		manifestKey: string(manifestOf(t, map[string]int64{"a.png": 10, "d/b c.jpg": 20, "first.png": 5}, sizes))}
 	for key, body := range kept {
 		store.seed(key, "", []byte(body))
 	}
 	forms := writeTree(t, map[string]string{"webp/a.png": "WEBP", "smaller/a.png": "SMALL", "webp/d/b c.jpg": "W2",
-		"manifest.gz": "forged", "br/big.json": "forged", "late.gz": "forged", "other/x": "x"})
+		"manifest.gz": "forged", "br/big.json": "forged", "late.gz": "forged", "other/x": "x", "webp/first.png": "forged", "webp/none.png": "forged"})
+	term := filepath.Join(t.TempDir(), "termination-log")
 	for range 2 {
-		if code, said := runPublish(t, server.URL, "store-late", "-prefix", sitePrefix, "-variants", forms); code != 0 {
+		if code, said := runPublish(t, server.URL, "store-late", "-prefix", sitePrefix, "-variants", forms, "-termination-log", term); code != 0 {
 			t.Fatalf("store-late = %d, %s", code, said)
 		}
+	}
+	if b, err := os.ReadFile(term); err == nil {
+		t.Errorf("reported %q with no image left", b)
 	}
 	for key, body := range kept {
 		if o := store.object(key); o == nil || string(o.body) != body {
@@ -177,21 +254,90 @@ func TestStoreLateStoresTheFormsAndThenTheirManifest(t *testing.T) {
 	if got := store.keys(variantPrefix); !slices.Equal(got, want) {
 		t.Errorf("keys = %q, want %q", got, want)
 	}
-	m, err := staticmanifest.Parse(store.object(lateKey).body, staticmanifest.MaxBytes, func(int64) bool { return true })
-	if err != nil {
-		t.Fatal(err)
+	listed, left := listedLate(t, store)
+	if want := map[string]int64{"webp/a.png": 4, "smaller/a.png": 5, "webp/d/b c.jpg": 2}; !maps.Equal(listed, want) || len(left) != 0 {
+		t.Errorf("the late manifest lists %v and %v as left, want %v", listed, left, want)
 	}
-	for name, size := range map[string]int64{"/webp/a.png": 4, "/smaller/a.png": 5, "/webp/d/b c.jpg": 2} {
-		if got, ok := m.Size(name); !ok || got != size {
-			t.Errorf("the late manifest lists %s at %d (%t), want %d", name, got, ok, size)
+	var puts []string
+	for _, r := range store.requests() {
+		if key, ok := strings.CutPrefix(r, "PUT "); ok {
+			puts = append(puts, key)
 		}
 	}
-	if _, ok := m.Size("/br/big.json"); ok {
-		t.Error("the late manifest lists what is no form")
+	if len(puts) != 5 || puts[3] != lateKey || puts[4] != lateKey {
+		t.Errorf("stored %q, want three forms and then the late manifest, and that alone when it is done again", puts)
 	}
-	reqs := store.requests()
-	if len(reqs) != 8 || reqs[3] != "PUT "+lateKey || reqs[7] != "PUT "+lateKey {
-		t.Errorf("requests = %q, want three forms and then the late manifest, twice", reqs)
+}
+
+// A pass whose time did not reach every image lists the forms it made, those of
+// the passes before and the images still left, and says how many. Only images
+// that were left count, whatever the step that decodes them names.
+func TestStoreLateListsWhatIsStillLeft(t *testing.T) {
+	store, server := newFakeStore(t)
+	sizes := map[string]int64{"a.png": 10, "b.png": 20, "c/d.png": 30, "e.png": 40, "f.png": 50}
+	files := maps.Clone(sizes)
+	files["page.html"] = 6
+	store.seed(manifestKey, "", manifestOf(t, files, sizes))
+	pass := func(made map[string]string, notReached ...string) string {
+		t.Helper()
+		made = maps.Clone(made)
+		made["left"] = strings.Join(append(notReached, ""), "\x00")
+		term := filepath.Join(t.TempDir(), "termination-log")
+		if code, said := runPublish(t, server.URL, "store-late", "-prefix", sitePrefix, "-variants", writeTree(t, made), "-termination-log", term); code != 0 {
+			t.Fatalf("store-late = %d, %s", code, said)
+		}
+		b, _ := os.ReadFile(term)
+		return string(b)
+	}
+	want := func(said, wantSaid string, wantForms, wantLeft map[string]int64) {
+		t.Helper()
+		forms, left := listedLate(t, store)
+		if said != wantSaid || !maps.Equal(forms, wantForms) || !maps.Equal(left, wantLeft) {
+			t.Errorf("said %q and listed %v with %v left, want %q, %v and %v", said, forms, left, wantSaid, wantForms, wantLeft)
+		}
+		for form := range forms {
+			if store.object(variantPrefix+form) == nil {
+				t.Errorf("%s is listed and not there", form)
+			}
+		}
+	}
+
+	// b.png was in hand when the time ended, with one form made.
+	said := pass(map[string]string{"webp/a.png": "WA", "smaller/a.png": "SSA", "webp/b.png": "half"}, "b.png", "c/d.png", "e.png", "page.html", "none.png")
+	want(said, identity.ImagesLeftReport(3), map[string]int64{"webp/a.png": 2, "smaller/a.png": 3}, map[string]int64{"b.png": 20, "c/d.png": 30, "e.png": 40})
+	if store.object(variantPrefix+"webp/b.png") != nil {
+		t.Error("a form of an image that is still left was stored")
+	}
+
+	// The next one makes two, and names as left one that was done.
+	said = pass(map[string]string{"webp/b.png": "WWWB", "webp/c/d.png": "C", "webp/a.png": "forged"}, "e.png", "a.png")
+	want(said, identity.ImagesLeftReport(1), map[string]int64{"webp/a.png": 2, "smaller/a.png": 3, "webp/b.png": 4, "webp/c/d.png": 1}, map[string]int64{"e.png": 40})
+	if got := string(store.object(variantPrefix + "webp/a.png").body); got != "WA" {
+		t.Errorf("a form of a pass before is now %q", got)
+	}
+
+	// The last image has no smaller form.
+	said = pass(map[string]string{})
+	want(said, "", map[string]int64{"webp/a.png": 2, "smaller/a.png": 3, "webp/b.png": 4, "webp/c/d.png": 1}, map[string]int64{})
+}
+
+// The passes of a revision together store no more forms than one may.
+func TestTheFormsOfAllPassesAreBounded(t *testing.T) {
+	store, server := newFakeStore(t)
+	sizes := map[string]int64{"a.png": maxFormsBytes, "b.png": 10, "c.png": 10}
+	store.seed(manifestKey, "", manifestOf(t, sizes, sizes))
+	store.seed(lateKey, "", lateManifestOf(t, map[string]int64{"webp/a.png": maxFormsBytes - 6}, map[string]int64{"b.png": 10, "c.png": 10}))
+	forms := writeTree(t, map[string]string{"webp/b.png": "WWWW", "webp/c.png": "WWW", "smaller/c.png": "SS"})
+	if code, said := runPublish(t, server.URL, "store-late", "-prefix", sitePrefix, "-variants", forms); code != 0 {
+		t.Fatalf("store-late = %d, %s", code, said)
+	}
+	listed, left := listedLate(t, store)
+	var total int64
+	for _, size := range listed {
+		total += size
+	}
+	if total > maxFormsBytes || total < maxFormsBytes-3 || len(left) != 0 {
+		t.Errorf("%v are listed, %d bytes, and %v left, want %d bytes at most", listed, total, left, int64(maxFormsBytes))
 	}
 }
 
@@ -199,6 +345,8 @@ func TestStoreLateStoresTheFormsAndThenTheirManifest(t *testing.T) {
 // none to store says so with an empty one.
 func TestStoreLateNamesNoFormThatIsNotThere(t *testing.T) {
 	store, server := newFakeStore(t)
+	sizes := map[string]int64{"a.png": 5, "b.png": 5, "c.png": 5}
+	store.seed(manifestKey, "", manifestOf(t, sizes, sizes))
 	store.fail = func(op, key string) bool { return op == "PUT" && key == variantPrefix+"webp/b.png" }
 	forms := writeTree(t, map[string]string{"webp/a.png": "A", "webp/b.png": "B", "webp/c.png": "C"})
 	if code, _ := runPublish(t, server.URL, "store-late", "-prefix", sitePrefix, "-variants", forms); code != 1 || store.object(lateKey) != nil {
@@ -208,25 +356,26 @@ func TestStoreLateNamesNoFormThatIsNotThere(t *testing.T) {
 	if code, said := runPublish(t, server.URL, "store-late", "-prefix", sitePrefix, "-variants", t.TempDir()); code != 0 {
 		t.Fatalf("store-late with nothing to store = %d, %s", code, said)
 	}
-	m, err := staticmanifest.Parse(store.object(lateKey).body, staticmanifest.MaxBytes, func(int64) bool { return true })
-	if err != nil || m.FormOfImageLeft("/webp/a.png") {
-		t.Errorf("the empty late manifest reads as %v (%v)", m, err)
+	if forms, left := listedLate(t, store); len(forms) != 0 || len(left) != 0 {
+		t.Errorf("the empty late manifest lists %v and %v", forms, left)
 	}
 }
 
-// A rollback copies what its source's pass had stored. One whose pass had
-// ended brings the late manifest, after the forms and before the first, and
-// has nothing left; one whose pass was running, or never ended, says how many
-// images still are.
+// A rollback copies what its source's passes had stored. One with a late manifest
+// brings it, after the forms and before the first, and says how many images it
+// lists as left; one whose first pass was running, or never ended, how many its
+// publish left.
 func TestACopyCarriesOrReportsTheImagesLeft(t *testing.T) {
+	sizes := map[string]int64{"a.png": 4, "b.png": 5}
 	for name, tc := range map[string]struct {
-		ended bool
-		left  map[string]int64
-		want  string
+		late []byte
+		left map[string]int64
+		want string
 	}{
-		"the pass had ended": {true, map[string]int64{"a.png": 4, "b.png": 5}, ""},
-		"it had not":         {false, map[string]int64{"a.png": 4, "b.png": 5}, identity.ImagesLeftReport(2)},
-		"nothing was left":   {false, nil, ""},
+		"the last pass had ended": {lateManifestOf(t, map[string]int64{"webp/000.png": 1}, nil), sizes, ""},
+		"another was to come":     {lateManifestOf(t, map[string]int64{"webp/000.png": 1}, map[string]int64{"b.png": 5}), sizes, identity.ImagesLeftReport(1)},
+		"no pass had ended":       {nil, sizes, identity.ImagesLeftReport(2)},
+		"nothing was left":        {nil, nil, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, server := newFakeStore(t)
@@ -239,9 +388,11 @@ func TestACopyCarriesOrReportsTheImagesLeft(t *testing.T) {
 				store.seed(sourceEncoded+forms[i], "", []byte("W"))
 			}
 			store.seed(sourceEncoded+"manifest.gz", "", manifestOf(t, map[string]int64{"a.png": 4, "b.png": 5}, tc.left))
-			if tc.ended {
-				store.seed(sourceEncoded+"late.gz", "", []byte("L"))
+			if tc.late != nil {
+				store.seed(sourceEncoded+"late.gz", "", tc.late)
 			}
+			// An earlier attempt's, of a source that has none.
+			store.seed(lateKey, "", []byte("stale"))
 			term := filepath.Join(t.TempDir(), "termination-log")
 			if code, said := runPublish(t, server.URL, "copy", "-source", sourcePrefix, "-prefix", sitePrefix, "-termination-log", term); code != 0 {
 				t.Fatalf("copy = %d, %s", code, said)
@@ -249,24 +400,59 @@ func TestACopyCarriesOrReportsTheImagesLeft(t *testing.T) {
 			if b, _ := os.ReadFile(term); string(b) != tc.want {
 				t.Errorf("reported %q, want %q", b, tc.want)
 			}
-			if got := store.object(lateKey) != nil; got != tc.ended {
-				t.Errorf("the late manifest was copied: %t, want %t", got, tc.ended)
+			if o := store.object(lateKey); (o != nil) != (tc.late != nil) || o != nil && !bytes.Equal(o.body, tc.late) {
+				t.Errorf("the late manifest is there: %t, want %t, as it was", o != nil, tc.late != nil)
 			}
 			var copies []string
 			for _, r := range store.requests() {
 				if key, ok := strings.CutPrefix(r, "COPY "+variantPrefix); ok {
 					copies = append(copies, key)
+				} else if r == "PUT "+lateKey {
+					copies = append(copies, "late.gz")
 				}
 			}
 			slices.Sort(copies[:min(len(forms), len(copies))])
 			want := append(forms, "manifest.gz")
-			if tc.ended {
+			if tc.late != nil {
 				want = append(forms, "late.gz", "manifest.gz")
 			}
 			if !slices.Equal(copies, want) {
 				t.Errorf("copied %q, want %q", copies, want)
 			}
 		})
+	}
+}
+
+// A pass over the source that stores more while it is copied changes nothing of
+// the copy: its late manifest names the forms that came with it, and the rest as
+// left.
+func TestACopyBesideAPassNamesNoFormItLacks(t *testing.T) {
+	store, server := newFakeStore(t)
+	sizes := map[string]int64{"a.png": 4, "b.png": 5}
+	store.seed(sourcePrefix+"a.png", "", []byte("aaaa"))
+	store.seed(sourcePrefix+"b.png", "", []byte("bbbbb"))
+	store.seed(sourceEncoded+"webp/a.png", "", []byte("W"))
+	store.seed(sourceEncoded+"manifest.gz", "", manifestOf(t, sizes, sizes))
+	store.seed(sourceEncoded+"late.gz", "", lateManifestOf(t, map[string]int64{"webp/a.png": 1}, map[string]int64{"b.png": 5}))
+	// It stores them as soon as the forms to copy were listed, which is before the
+	// late manifest is read if that comes after, and else before they are copied.
+	listed, passed := false, false
+	store.fail = func(op, key string) bool {
+		listed = listed || op == "LIST" && key == sourceEncoded
+		if !passed && listed && (key == sourceEncoded+"late.gz" || key == variantPrefix+"webp/a.png") {
+			passed = true
+			store.objects[sourceEncoded+"webp/b.png"] = &fakeObject{body: []byte("W")}
+			store.objects[sourceEncoded+"late.gz"] = &fakeObject{body: lateManifestOf(t, map[string]int64{"webp/a.png": 1, "webp/b.png": 1}, nil)}
+		}
+		return false
+	}
+	term := filepath.Join(t.TempDir(), "termination-log")
+	if code, said := runPublish(t, server.URL, "copy", "-source", sourcePrefix, "-prefix", sitePrefix, "-termination-log", term); code != 0 || !passed {
+		t.Fatalf("copy = %d, %s, beside a pass: %t", code, said, passed)
+	}
+	forms, left := listedLate(t, store)
+	if b, _ := os.ReadFile(term); string(b) != identity.ImagesLeftReport(1) || !maps.Equal(forms, map[string]int64{"webp/a.png": 1}) || !maps.Equal(left, map[string]int64{"b.png": 5}) {
+		t.Errorf("reported %q and listed %v with %v left", b, forms, left)
 	}
 }
 
@@ -290,8 +476,8 @@ func (s oneSite) Resolve(string) (staticserver.Site, bool) { return s.Site, true
 
 // The whole way of a site's image, by the command lines of the Jobs' own steps,
 // against one store: it goes out as published once the publish is stored, and
-// as a WebP once the image pass has run; a rollback to that revision has it at
-// once, and one made before the pass is told to run its own.
+// as a WebP once an image pass has had the time to run; a rollback to that
+// revision has it at once, and one made before that is told to run its own.
 func TestAnImageLeftGoesOutAsAWebPAfterItsPass(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "static-variants")
 	if out, err := exec.Command("go", "build", "-tags", "noasm", "-o", bin, "../../cmd/static-variants").CombinedOutput(); err != nil {
@@ -386,10 +572,25 @@ func TestAnImageLeftGoesOutAsAWebPAfterItsPass(t *testing.T) {
 	}
 	wantType("rev-4", "image/jpeg")
 
-	pass := publish.ImagesJob(o, time.Now()).Spec.Template.Spec
-	volumes = map[string]string{"/left": t.TempDir(), "/forms": t.TempDir()}
-	for _, c := range append(slices.Clone(pass.InitContainers), pass.Containers...) {
-		runStep(c, volumes)
+	runPass := func(number int, created time.Time) (said string) {
+		t.Helper()
+		pass := publish.ImagesJob(o, number, created).Spec.Template.Spec
+		volumes := map[string]string{"/left": t.TempDir(), "/forms": t.TempDir()}
+		for _, c := range append(slices.Clone(pass.InitContainers), pass.Containers...) {
+			said = runStep(c, volumes)
+		}
+		return said
+	}
+	// The pod of the first pass waited for a node until its time was over.
+	if got := runPass(1, time.Now().Add(-publish.ImagesTimeout)); identity.ParseImagesLeftReport(got) != 1 {
+		t.Errorf("a pass with no time reported %q, want one image left", got)
+	}
+	wantType("rev-3", "image/jpeg")
+	if got := rollback("rev-6"); identity.ParseImagesLeftReport(got) != 1 {
+		t.Errorf("a rollback between two passes reported %q, want one image left", got)
+	}
+	if got := runPass(2, time.Now()); got != "" {
+		t.Errorf("the next pass reported %q, want nothing left", got)
 	}
 	wantType("rev-3", "image/webp")
 	if got := rollback("rev-5"); got != "" {

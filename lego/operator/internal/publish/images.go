@@ -33,7 +33,8 @@ import (
 // The image pass after a deploy (w8-routine/m1003, docs/ADR029-static-sites.md
 // § Images left). No deploy waits for its site's images (w8-routine/611): the
 // publish's manifest lists them, and once the revision is live the App
-// reconciler starts one ImagesJob that makes their forms.
+// reconciler starts an ImagesJob that makes their forms, and another as long as
+// one leaves some (w8-routine/620).
 
 // ImagesComponent is the execution component label of an image pass's Job and
 // pod. It is not Component: a pass is no publish, so nothing takes one for a
@@ -48,11 +49,14 @@ const BackgroundPriorityClass = "bex-background"
 const (
 	// ImagesTimeout bounds one image pass, its wait for a node included.
 	ImagesTimeout = 25 * time.Minute
-	// imagesEncodeTimeout is what the step that encodes may spend of it, and
-	// imagesStoreTime what it leaves of it to the step after it, however late
-	// the pod started.
+	// imagesEncodeTimeout is the most the step that encodes may spend of it
+	// (ImagesEncodeTime), and imagesStoreTime what it leaves of it to the step
+	// after it, however late the pod started.
 	imagesEncodeTimeout = 15 * time.Minute
 	imagesStoreTime     = 3 * time.Minute
+	// MaxImagesPasses bounds the passes over one revision. Together they may
+	// encode for two and a quarter hours.
+	MaxImagesPasses = 12
 	// imagesMaxBytes bounds the forms one pass writes, within
 	// imagesFormsLimit with room for filesystem overhead. The images it reads
 	// are some of the site's, which a publish stages within
@@ -67,7 +71,18 @@ const (
 	imagesMemoryLimit = "1Gi"
 )
 
+// ImagesEncodeTime is how long a revision's pass number pass, from 1, may encode:
+// a minute, then twice as long each time, up to imagesEncodeTimeout. A pass
+// stores what it made only at its end, so a site whose images take long has the
+// first of them soon.
+func ImagesEncodeTime(pass int) time.Duration {
+	return min(time.Minute<<(pass-1), imagesEncodeTimeout)
+}
+
 const (
+	// imagesStoreStep is the step that says what a pass left (ImagesPassDone).
+	imagesStoreStep = "store"
+
 	leftVolume   = "left"
 	leftMount    = "/left"
 	formsVolume  = "forms"
@@ -76,10 +91,11 @@ const (
 	formsStaging = formsMount + "/partial"
 )
 
-// ImagesJob is the image pass over o.Revision, created now: it makes the forms of the images
-// the revision's manifest lists as left, stores them beside the revision and
-// then lists them in its late manifest (identity.StaticLateManifestKey), which
-// the static server asks for.
+// ImagesJob is pass number pass over o.Revision, created now: it makes the forms
+// of the images the revision's manifests list as left, stores them beside the
+// revision and then lists them in its late manifest
+// (identity.StaticLateManifestKey), which the static server asks for. The images
+// its time does not reach are listed there as left (ImagesPassDone).
 //
 // Its steps run in turn, each a container of its own: "fetch" reads the images
 // from the store into a volume, "images" encodes them into another, and
@@ -87,8 +103,8 @@ const (
 // publish's steps they need not run beside each other, and the store's
 // credential is in no process while a customer's image is decoded: the first
 // and the last hold it, and the one between them has none. A repeated pass
-// stores the same thing.
-func ImagesJob(o Options, now time.Time) *batchv1.Job {
+// stores the same thing, or goes on from what it stored.
+func ImagesJob(o Options, pass int, now time.Time) *batchv1.Job {
 	step := func(name string, command []string, mounts ...corev1.VolumeMount) corev1.Container {
 		return corev1.Container{Name: name, Image: o.HelperImage, Command: command, VolumeMounts: mounts,
 			SecurityContext: helperSecurityContext(), Resources: imagesResources()}
@@ -106,20 +122,20 @@ func ImagesJob(o Options, now time.Time) *batchv1.Job {
 			withStore(step("fetch", o.storeStep("fetch-left", "-site", leftMount),
 				corev1.VolumeMount{Name: leftVolume, MountPath: leftMount})),
 			step("images", []string{VariantsBinary, "late", "-site", leftMount, "-out", formsTree, "-staging", formsStaging,
-				prefixFlag, o.Prefix(), "-max-bytes", strconv.Itoa(imagesMaxBytes), "-max-duration", imagesEncodeTimeout.String(),
+				prefixFlag, o.Prefix(), "-max-bytes", strconv.Itoa(imagesMaxBytes), "-max-duration", ImagesEncodeTime(pass).String(),
 				"-until", now.Add(ImagesTimeout - imagesStoreTime).UTC().Format(time.RFC3339)},
 				corev1.VolumeMount{Name: leftVolume, MountPath: leftMount, ReadOnly: true},
 				corev1.VolumeMount{Name: formsVolume, MountPath: formsMount}),
 		},
 		Containers: []corev1.Container{
-			withStore(step("store", o.storeStep("store-late", "-variants", formsTree),
+			withStore(step(imagesStoreStep, o.storeStep("store-late", "-variants", formsTree, "-termination-log", "/dev/termination-log"),
 				corev1.VolumeMount{Name: formsVolume, MountPath: formsMount, ReadOnly: true})),
 		},
 	}
 	execution.HardenPod(&pod)
 
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: ImagesJobName(o.AppID, o.Revision), Namespace: o.Namespace, Labels: o.labels(ImagesComponent, false)},
+		ObjectMeta: metav1.ObjectMeta{Name: ImagesJobName(o.AppID, o.Revision, pass), Namespace: o.Namespace, Labels: o.labels(ImagesComponent, false)},
 		Spec: batchv1.JobSpec{
 			BackoffLimit: new(int32(1)),
 			// A pod that gave its room up is not a pass that failed.
@@ -144,9 +160,20 @@ func imagesResources() corev1.ResourceRequirements {
 	return r
 }
 
-// ImagesJobName is the deterministic name of a revision's image pass.
-func ImagesJobName(appID, revision string) string {
-	return appv1alpha1.RevisionJobName("img-", appID, revision)
+// ImagesJobName is the deterministic name of a revision's image pass number pass.
+func ImagesJobName(appID, revision string, pass int) string {
+	return appv1alpha1.RevisionJobName("img-", appID, revision+"-"+strconv.Itoa(pass))
+}
+
+// ImagesPassDone reports whether pod, of an image pass, ended with no image left
+// to another: the step that stores said so by ending well and naming none.
+func ImagesPassDone(pod *corev1.Pod) bool {
+	for _, cs := range pod.Status.ContainerStatuses {
+		if t := cs.State.Terminated; cs.Name == imagesStoreStep && t != nil {
+			return t.ExitCode == 0 && identity.ParseImagesLeftReport(t.Message) == 0
+		}
+	}
+	return false
 }
 
 // imagesLeft is how many images the publish of pod, the pod that stored the

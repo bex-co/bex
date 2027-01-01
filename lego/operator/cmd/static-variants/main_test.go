@@ -106,7 +106,7 @@ func (d dirs) runStep(t *testing.T, extra ...string) string {
 }
 
 // written lists the variants under the output directory, slash-separated:
-// every file there but the manifest.
+// every file there but the manifest and what names the images left.
 func (d dirs) written(t *testing.T) []string {
 	t.Helper()
 	var files []string
@@ -114,7 +114,8 @@ func (d dirs) written(t *testing.T) []string {
 		if err != nil {
 			return err
 		}
-		if rel, _ := filepath.Rel(d.out, p); !e.IsDir() && rel != identity.StaticManifestName {
+		rel, _ := filepath.Rel(d.out, p)
+		if !e.IsDir() && rel != identity.StaticManifestName && rel != staticmanifest.LeftFile {
 			files = append(files, filepath.ToSlash(rel))
 		}
 		return nil

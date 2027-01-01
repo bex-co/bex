@@ -6206,8 +6206,8 @@ func (r *AppReconciler) holdFailedPublish(ctx context.Context, app *appv1alpha1.
 		res, _ := r.fail(ctx, app, failure.Reason, errors.New(failure.Message))
 		return res, nil
 	}
-	if held, _, err := r.holdPendingStaticArtifact(ctx, app, ctrl.Result{}); held {
-		return ctrl.Result{}, err
+	if held, res, err := r.holdPendingStaticArtifact(ctx, app, ctrl.Result{}); held {
+		return res, err
 	}
 	// With no host to route (staticHostMissing), only the phase is left to settle.
 	r.settlePriorRelease(ctx, app, heldReleaseFailure(app), app.Spec.Suspended)
@@ -9756,7 +9756,8 @@ func (r *AppReconciler) holdServingRelease(ctx context.Context, app *appv1alpha1
 // following the App while its newer release is pending or failed (w32/003,
 // w3-routine/281). The active revision keeps serving unpublished-over. The
 // phase is the release's own while it is on its way; once it failed, the phase
-// is the served release's, Running or suspended.
+// is the served release's, Running or suspended. The served release's images go
+// on getting their forms (followWithStaticImages).
 func (r *AppReconciler) holdPendingStaticArtifact(ctx context.Context, app *appv1alpha1.App, buildHalt ctrl.Result) (bool, ctrl.Result, error) {
 	hosts := app.Spec.EffectiveHosts(app.Name, r.BaseDomain)
 	if !releaseHasServed(app) || staticHostMissing(app, hosts) {
@@ -9772,7 +9773,7 @@ func (r *AppReconciler) holdPendingStaticArtifact(ctx context.Context, app *appv
 	} else {
 		r.updateStatusRetrying(ctx, app, "releaseHeld")
 	}
-	return true, buildHalt, nil
+	return true, r.followWithStaticImages(ctx, app, app.Status.ActiveRevision, false, buildHalt), nil
 }
 
 // heldReleaseFailure names the failed step that ended the release a hold keeps
@@ -10139,9 +10140,9 @@ func (r *AppReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&appsv1.Deployment{}, crbuilder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(appPodRequests),
 			crbuilder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
-		// A build's push, a publish's last step and a build or publish
-		// Job's end wake the App at once, before its poll would
-		// (plane_wake.go, w37/m1139, w37/045).
+		// A build's push, a publish's last step and the end of a Job the App
+		// waits on wake it at once, before its poll would (plane_wake.go,
+		// w37/m1139, w37/045).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(planeObjectApp),
 			crbuilder.WithPredicates(planePodDone)).
 		Watches(&batchv1.Job{}, handler.EnqueueRequestsFromMapFunc(planeObjectApp),

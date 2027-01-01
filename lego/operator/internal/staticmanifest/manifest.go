@@ -52,8 +52,14 @@ var ImageForms = []string{ImageWebP, ImageSmaller}
 // imageLeft names, as a coding does, an image left to the pass after the deploy
 // (w8-routine/m1003), which is every one a publish lists since w8-routine/611:
 // the revision's late manifest (identity.StaticLateManifestKey) lists its forms,
-// once there is one. Nothing is stored under it.
+// once there is one, or lists it as left again where another pass is to make
+// them (w8-routine/620). Nothing is stored under it.
 const imageLeft = "left"
+
+// LeftFile is the file beside the forms in which the step of a pass that makes
+// them tells the step that stores them which images it did not get to: their
+// paths, each ended by a NUL.
+const LeftFile = imageLeft
 
 // MaxBytes bounds what a manifest costs the server to hold: its decompressed
 // bytes and four bytes of index a record. The publish writes none past it, and
@@ -62,10 +68,10 @@ const imageLeft = "left"
 const MaxBytes = 8 << 20
 
 // LateWindow is the longest after a publish that a revision's late manifest may
-// come. The operator starts no pass that could still store one after it
+// change. The operator starts no pass that could still store one after it
 // (controller.staticImagesStartWindow, publish.ImagesTimeout), and the server
 // then asks for none any more.
-const LateWindow = time.Hour
+const LateWindow = 6 * time.Hour
 
 // header starts a manifest's decompressed bytes. Each record follows as name
 // NUL size LF, sorted by name: a file's path under the revision
@@ -147,6 +153,13 @@ func (m *Manifest) AddImageLeft(sitePath string, size int64) bool {
 	m.late = late
 	m.add(name, size)
 	return !m.unwritable
+}
+
+// AddImageStillLeft lists the image at sitePath, size bytes published, in a late
+// manifest, as one that a pass did not get to and the next one is to. It has the
+// room AddImageLeft kept for the image's forms.
+func (m *Manifest) AddImageStillLeft(sitePath string, size int64) {
+	m.add(Name(imageLeft, sitePath), size)
 }
 
 func record(name string, size int64) string {
@@ -241,9 +254,22 @@ func (m *Index) sizeAt(i int, name string) int64 {
 
 // ImagesLeft is every image m lists as left, by its path under the revision,
 // with the size it was published at.
-func (m *Index) ImagesLeft() iter.Seq2[string, int64] {
+func (m *Index) ImagesLeft() iter.Seq2[string, int64] { return m.Variants(imageLeft) }
+
+// HasImagesLeft reports whether m lists an image as left. A late manifest that
+// does is not the revision's last.
+func (m *Index) HasImagesLeft() bool {
+	for range m.ImagesLeft() {
+		return true
+	}
+	return false
+}
+
+// Variants is every file m lists a coding variant of, by its path under the
+// revision, with the variant's size.
+func (m *Index) Variants(coding string) iter.Seq2[string, int64] {
 	return func(yield func(string, int64) bool) {
-		prefix := Name(imageLeft, "")
+		prefix := Name(coding, "")
 		for i, _ := m.search(prefix); i < len(m.starts); i++ {
 			name := m.name(m.starts[i])
 			sitePath, ok := strings.CutPrefix(name, prefix)

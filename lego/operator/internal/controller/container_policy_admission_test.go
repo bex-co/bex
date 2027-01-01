@@ -1362,7 +1362,7 @@ func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJo
 		{"publish of a built image with aws-cli", publish.PublishJob(built)},
 		{"publish of a clone with aws-cli", publish.PublishJob(cloned)},
 		{"restore of a retained publication with aws-cli", publish.PublishJob(retained)},
-		{admissionImagePass, publish.ImagesJob(left, time.Now())},
+		{admissionImagePass, publish.ImagesJob(left, 1, time.Now())},
 		{"purge", purge},
 	}
 }

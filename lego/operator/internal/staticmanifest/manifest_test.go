@@ -274,8 +274,36 @@ func TestImagesLeftNeverCostTheManifest(t *testing.T) {
 	}
 }
 
+// A late manifest lists the forms made so far and the images still left, each
+// read back by what it is, and says whether another is to come.
+func TestALateManifestListsWhatIsStillLeft(t *testing.T) {
+	var m Manifest
+	m.AddVariant(ImageWebP, "a.png", 10)
+	m.AddVariant(ImageSmaller, "a.png", 20)
+	m.AddVariant(ImageWebP, "d/b.png", 30)
+	m.AddImageStillLeft("c.png", 400)
+	late, err := Parse(writeManifest(t, &m), MaxBytes, anyRoom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for form, want := range map[string]map[string]int64{ImageWebP: {"a.png": 10, "d/b.png": 30}, ImageSmaller: {"a.png": 20}, "br": {}} {
+		if got := maps.Collect(late.Variants(form)); !maps.Equal(got, want) {
+			t.Errorf("%s forms = %v, want %v", form, got, want)
+		}
+	}
+	if got := maps.Collect(late.ImagesLeft()); !maps.Equal(got, map[string]int64{"c.png": 400}) || !late.HasImagesLeft() {
+		t.Errorf("images left = %v, and there are some: %t", got, late.HasImagesLeft())
+	}
+	m = Manifest{}
+	m.AddVariant(ImageWebP, "a.png", 10)
+	if last, err := Parse(writeManifest(t, &m), MaxBytes, anyRoom); err != nil || last.HasImagesLeft() {
+		t.Errorf("a manifest that lists no image left says that it does (%v)", err)
+	}
+}
+
 // The images listed as left are as many as the late manifest has room for the
-// forms of, beside the first in the server's budget for both.
+// forms of, beside the first in the server's budget for both, and for an image
+// that is still left in place of its forms.
 func TestTheLateManifestHasRoomForEveryImageLeft(t *testing.T) {
 	const size = 1_234_567
 	var m Manifest
@@ -304,5 +332,12 @@ func TestTheLateManifestHasRoomForEveryImageLeft(t *testing.T) {
 	}
 	if room := MaxBytes - first.Charge() - second.Charge(); images < 20000 || room > 1<<10 {
 		t.Errorf("%d images are listed, with %d bytes to spare", images, room)
+	}
+	late = Manifest{}
+	for name, size := range first.ImagesLeft() {
+		late.AddImageStillLeft(name, size)
+	}
+	if still, err := Parse(writeManifest(t, &late), MaxBytes-first.Charge(), anyRoom); err != nil || len(maps.Collect(still.ImagesLeft())) != images {
+		t.Errorf("a late manifest with all %d images still left does not fit (%v)", images, err)
 	}
 }

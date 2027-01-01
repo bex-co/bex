@@ -23,7 +23,7 @@ limitations under the License.
 //	static-publish upload -endpoint E -bucket B -prefix P -site DIR [-staged FIFO] [-variants DIR [-variants-running F]] [-termination-log F]
 //	static-publish copy   -endpoint E -bucket B -prefix P -source S [-termination-log F]
 //	static-publish fetch-left -endpoint E -bucket B -prefix P -site DIR
-//	static-publish store-late -endpoint E -bucket B -prefix P -variants DIR
+//	static-publish store-late -endpoint E -bucket B -prefix P -variants DIR [-termination-log F]
 //
 // upload stores the staged site under the revision prefix P as the sync did:
 // every regular file, symlinks skipped, and every other key under P removed.
@@ -51,8 +51,9 @@ limitations under the License.
 // -termination-log, as the fetch it replaces did. A copy that leaves images
 // without their forms says how many there (identity.ImagesLeftReport).
 //
-// fetch-left and store-late are the first and the last step of the pass over
-// the images a publish left (late.go, w8-routine/m1003).
+// fetch-left and store-late are the first and the last step of a pass over
+// the images a publish left (late.go, w8-routine/m1003). A store-late that leaves
+// some to another pass says how many on -termination-log, as the copy does.
 //
 // Credentials come from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and
 // AWS_SESSION_TOKEN, and the region from AWS_DEFAULT_REGION, all from the
@@ -135,7 +136,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	flags.StringVar(&c.variants, "variants", "", "upload: the variants step's output; store-late: the forms")
 	flags.StringVar(&c.variantsRunning, "variants-running", "", "upload: the file the variants step holds locked while it runs")
 	flags.StringVar(&c.source, "source", "", "copy: the retained publication's prefix, ending in /")
-	flags.StringVar(&c.terminationLog, "termination-log", "", "copy: where a failure's sentence, or the number of images left, is written; upload: where the files left out are listed")
+	flags.StringVar(&c.terminationLog, "termination-log", "", "copy: where a failure's sentence, or the number of images left, is written; store-late: where that number is; upload: where the files left out are listed")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1
 	}

@@ -21,8 +21,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 	"time"
 
+	"github.com/bex-co/bex/lego/operator/internal/staticmanifest"
 	"github.com/bex-co/bex/lego/operator/internal/staticserver"
 )
 
@@ -30,7 +32,8 @@ import (
 // w8-routine/611, docs/ADR029-static-sites.md § Images left), in a pod of their
 // own (publish.ImagesJob): one step reads them from the store into -site, this
 // one encodes them, and a third stores what is in -out. This one holds no store
-// credential.
+// credential. The images it has not got to by the end of its time are named in
+// -out too (staticmanifest.LeftFile), for another pass (w8-routine/620).
 //
 // Usage: static-variants late -site <dir> -out <dir> -staging <dir> -prefix <revision prefix>
 // [-max-bytes N] [-max-duration D] [-until T]
@@ -39,7 +42,8 @@ import (
 const lateMode = "late"
 
 // late runs the step and returns its exit status: 0 whatever happens to the
-// images, so that the forms it made are stored.
+// images, so that the forms it made are stored, unless it cannot say which are
+// left.
 func late(args []string, stderr io.Writer) int {
 	flags := flag.NewFlagSet("static-variants late", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -76,8 +80,21 @@ func late(args []string, stderr io.Writer) int {
 	if !until.IsZero() && until.Before(deadline) {
 		deadline = until
 	}
-	if err := all.encodeThrough(&budget{left: *maxBytes}, deadline); err != nil {
+	notReached, err := all.encodeThrough(&budget{left: *maxBytes}, deadline)
+	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "static-variants: stopped: %v\n", err)
+	}
+	// Written when none is left too: the process that decodes writes in -out.
+	if err := place(filepath.Join(*out, staticmanifest.LeftFile), *staging, func(w io.Writer) error {
+		for _, f := range notReached {
+			if _, err := io.WriteString(w, f.rel+"\x00"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		_, _ = fmt.Fprintf(stderr, "static-variants: say which images are left: %v\n", err)
+		return 1
 	}
 	return 0
 }
@@ -86,9 +103,9 @@ func late(args []string, stderr io.Writer) int {
 // after each crash of it: over the images it had yet to begin, and then over
 // each it had in hand alone, so that an image that ends the pass costs no other
 // its forms. One that ends it alone is taken once more without its WebP. It
-// returns why the pass stopped, or the last crash.
-func (i images) encodeThrough(b *budget, deadline time.Time) error {
-	var stopped error
+// returns the images it did not get to, or was not done with, before something
+// other than an image ended it, and why the pass stopped, or the last crash.
+func (i images) encodeThrough(b *budget, deadline time.Time) (left []siteFile, stopped error) {
 	for queue := []images{i}; len(queue) > 0; {
 		batch := queue[0]
 		queue = queue[1:]
@@ -102,8 +119,12 @@ func (i images) encodeThrough(b *budget, deadline time.Time) error {
 		}
 		stopped = err
 		inHand := batch.only(done, stageBegun)
-		if errors.Is(err, errImageDeadline) || len(inHand.files) == 0 {
-			return err // out of time, or no image's doing
+		if errors.Is(err, errImageDeadline) || len(inHand.files) == 0 { // out of time, or no image's doing
+			left = append(batch.only(done, stageWaiting).files, inHand.files...)
+			for _, later := range queue {
+				left = append(left, later.files...)
+			}
+			return left, err
 		}
 		if len(batch.files) == 1 {
 			if !batch.ownOnly { // its doing; else it stays as published
@@ -119,5 +140,5 @@ func (i images) encodeThrough(b *budget, deadline time.Time) error {
 			queue = append(queue, alone)
 		}
 	}
-	return stopped
+	return nil, stopped
 }

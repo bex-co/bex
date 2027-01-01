@@ -65,6 +65,12 @@ var _ = Describe("a static site's image pass (w8-routine/m1003)", func() {
 		}
 		return names
 	}
+	pass := func(revision string, number int) *batchv1.Job {
+		GinkgoHelper()
+		job := &batchv1.Job{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: publish.ImagesJobName(nn.Name, revision, number), Namespace: ns}, job)).To(Succeed())
+		return job
+	}
 	// finishPublish has the current release's publish end as the kubelet
 	// reports it, its variants step having said said.
 	finishPublish := func(said string) {
@@ -92,7 +98,7 @@ var _ = Describe("a static site's image pass (w8-routine/m1003)", func() {
 		Expect(k8sClient.Update(ctx, app)).To(Succeed())
 	}
 
-	It("follows a revision that went live, once, and gives way to the next one's", func() {
+	It("follows a revision that went live, as often as it takes, and gives way to the next one's", func() {
 		credential := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "static-s3-images", Namespace: ns},
 			Data: map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("a"), "AWS_SECRET_ACCESS_KEY": []byte("s")}}
 		Expect(k8sClient.Create(ctx, credential)).To(Succeed())
@@ -110,37 +116,83 @@ var _ = Describe("a static site's image pass (w8-routine/m1003)", func() {
 		first := live.Status.ActiveRevision
 		Expect(live.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
 		Expect(first).To(Equal(releaseRevision(live)))
-		Expect(passes()).To(ConsistOf(publish.ImagesJobName(nn.Name, first)))
-		Expect(live.Annotations).NotTo(HaveKey(annotStaticImagesLeft))
+		Expect(passes()).To(ConsistOf(publish.ImagesJobName(nn.Name, first, 1)))
 
-		By("leaving the App as it was when the pass fails, and starting no other once its Job is gone")
-		var pass batchv1.Job
-		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: publish.ImagesJobName(nn.Name, first), Namespace: ns}, &pass)).To(Succeed())
-		failEnvtestJob(&pass, "DeadlineExceeded", "")
+		By("leaving the App as it was when the pass fails, and not trying again at once")
+		failEnvtestJob(pass(first, 1), "DeadlineExceeded", "")
 		reconcileSite(2)
-		Expect(k8sClient.Delete(ctx, &pass, client.PropagationPolicy(metav1.DeletePropagationBackground))).To(Succeed())
-		reconcileSite(2)
-		Expect(passes()).To(BeEmpty())
+		Expect(passes()).To(ConsistOf(publish.ImagesJobName(nn.Name, first, 1)))
 		after := envtestApp(nn)
 		Expect(after.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
 		Expect(meta.IsStatusConditionTrue(after.Status.Conditions, appv1alpha1.ConditionReady)).To(BeTrue())
 		Expect(after.Status.Conditions).To(Equal(live.Status.Conditions))
 
-		By("following the next deploy, and stopping when the one after leaves no image")
+		By("following the next deploy")
 		deploy("1111111111111111111111111111111111111111")
 		reconcileSite(3)
-		Expect(passes()).To(BeEmpty(), "the second publish still runs")
+		Expect(passes()).To(ConsistOf(publish.ImagesJobName(nn.Name, first, 1)), "the second publish still runs")
 		finishPublish(identity.ImagesLeftReport(1))
 		reconcileSite(3)
 		second := envtestApp(nn).Status.ActiveRevision
 		Expect(second).NotTo(Equal(first))
-		Expect(passes()).To(ConsistOf(publish.ImagesJobName(nn.Name, second)))
+		Expect(passes()).To(ConsistOf(publish.ImagesJobName(nn.Name, first, 1), publish.ImagesJobName(nn.Name, second, 1)))
+
+		By("starting another when a pass left images, while the next deploy is on its way too")
+		completeEnvtestJob(pass(second, 1), metav1.Now())
+		reconcileSite(2)
+		Expect(passes()).To(ContainElement(publish.ImagesJobName(nn.Name, second, 2)))
 		deploy("2222222222222222222222222222222222222222")
 		reconcileSite(3)
-		Expect(passes()).To(ConsistOf(publish.ImagesJobName(nn.Name, second)), "the second revision still serves")
+		Expect(envtestApp(nn).Status.ActiveRevision).To(Equal(second))
+		completeEnvtestJob(pass(second, 2), metav1.Now())
+		reconcileSite(2)
+		Expect(envtestApp(nn).Status.ActiveRevision).To(Equal(second), "the third publish still runs")
+		Expect(passes()).To(ContainElement(publish.ImagesJobName(nn.Name, second, 3)), "the second revision still serves")
+
+		By("going on once that deploy has failed")
+		var third batchv1.Job
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: publish.JobName(nn.Name, releaseRevision(envtestApp(nn))), Namespace: ns}, &third)).To(Succeed())
+		failEnvtestJob(&third, "BackoffLimitExceeded", "")
+		reconcileSite(2)
+		Expect(failedPublish(envtestApp(nn))).NotTo(BeNil())
+		completeEnvtestJob(pass(second, 3), metav1.Now())
+		reconcileSite(2)
+		Expect(passes()).To(ContainElement(publish.ImagesJobName(nn.Name, second, 4)))
+
+		By("stopping when the deploy after that leaves no image")
+		deploy("3333333333333333333333333333333333333333")
+		reconcileSite(3)
 		finishPublish("")
 		reconcileSite(3)
 		Expect(envtestApp(nn).Status.ActiveRevision).NotTo(Equal(second))
-		Expect(passes()).To(BeEmpty())
+		Expect(passes()).NotTo(ContainElement(publish.ImagesJobName(nn.Name, second, 4)))
+		ended := passes()
+		reconcileSite(2)
+		Expect(passes()).To(ConsistOf(ended))
+	})
+
+	It("starts no pass of a site that is deleted between two", func() {
+		now := metav1.Now()
+		app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: nn.Name + "-gone", Namespace: ns, Finalizers: []string{"test/hold"},
+			Annotations: map[string]string{annotStaticImagesLeft: "rev-1 " + now.UTC().Format(time.RFC3339) + " 2"}},
+			Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/bex-co/bex", PublishPath: "dist", Expose: true}}
+		gone := types.NamespacedName{Name: app.Name, Namespace: ns}
+		Expect(k8sClient.Create(ctx, app)).To(Succeed())
+		DeferCleanup(func() {
+			if held := envtestApp(gone); held != nil {
+				held.Finalizers = nil
+				_ = k8sClient.Update(ctx, held)
+			}
+		})
+		app.Status.ActiveRevision, app.Status.Phase = "rev-1", appv1alpha1.PhaseRunning
+		Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, app)).To(Succeed())
+		r := &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes, BaseDomain: "onbex.co", BackupHelperImage: "ghcr.io/bex-co/bex:test"}
+		for range 3 {
+			_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: gone})
+		}
+		var jobs batchv1.JobList
+		Expect(k8sClient.List(ctx, &jobs, client.InNamespace(ns), client.MatchingLabels{"app.bex.co/component": publish.ImagesComponent, "app.bex.co/app": gone.Name})).To(Succeed())
+		Expect(jobs.Items).To(BeEmpty())
 	})
 })

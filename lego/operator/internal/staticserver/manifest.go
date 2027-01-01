@@ -140,7 +140,8 @@ func (h *Handler) withManifestRead(ctx context.Context) context.Context {
 // readManifest reads the manifest at key, of site's revision, within budget: an
 // Object with it and when the store got it. One that is not there reads as
 // miss, and is cached so. One that is unreadable, or past budget, is cached as
-// a miss for good.
+// a miss for good. One that lists images as left holds for as long as miss does:
+// a late manifest with any is not the last.
 func (h *Handler) readManifest(ctx context.Context, site Site, key string, budget int64, miss Object) (Object, error) {
 	read := storeRead{site: site, key: key, size: -1, miss: miss,
 		finish: func(ctx context.Context, obj Object) (Object, error) {
@@ -151,16 +152,20 @@ func (h *Handler) readManifest(ctx context.Context, site Site, key string, budge
 			case err != nil:
 				return missing, nil
 			}
-			return Object{manifest: m, LastModified: obj.LastModified}, nil
+			read := Object{manifest: m, LastModified: obj.LastModified}
+			if m.HasImagesLeft() {
+				read.expires = miss.expires
+			}
+			return read, nil
 		}}
 	obj, _, err := h.cachedOrShared(ctx, site.cacheKeyOf(key), func(recheck bool) (Object, error) { return h.fetchKey(ctx, read, recheck) })
 	return obj, err
 }
 
 const (
-	// lateManifestSoonest and lateManifestEvery bound how long the server takes
-	// a late manifest that is not there yet for missing before it asks for it
-	// again (lateManifestAgain).
+	// lateManifestSoonest and lateManifestEvery bound how long the server goes by
+	// a late manifest that is not there yet, or not the last, before it asks for
+	// it again (lateManifestAgain).
 	lateManifestSoonest = 3 * time.Second
 	lateManifestEvery   = 30 * time.Second
 	// lateManifestWait is the longest a request waits for that answer: the
@@ -168,8 +173,9 @@ const (
 	lateManifestWait = time.Second
 )
 
-// lateManifestAgain is how long after a request found no late manifest the
-// server asks for it again, for a revision published age ago: a quarter of that.
+// lateManifestAgain is how long after a request found no late manifest, or one
+// that is not the last, the server asks for it again, for a revision published
+// age ago: a quarter of that.
 // Most passes end seconds after their deploy, and a long one is found late by a
 // part of the time it took.
 func lateManifestAgain(age time.Duration) time.Duration {
@@ -178,28 +184,39 @@ func lateManifestAgain(age time.Duration) time.Duration {
 
 // lateManifestOf is the late manifest of the revision site serves
 // (w8-routine/m1003, ADR029 § Images left), or nil: the forms of the images left
-// to the pass after the deploy, which its manifest, in first, lists. It is asked
+// to the passes after the deploy, which its manifest, in first, lists. It is asked
 // for only for such an image, by all requests together at most once every
 // lateManifestAgain, or lateManifestEvery where the store failed or took too
-// long, and once more when no pass that makes it can still be running
-// (staticmanifest.LateWindow). Once read it stays, as first does, and the two
-// share one manifest's budget.
+// long, and once more when no pass that writes it can still be running
+// (staticmanifest.LateWindow). The last one stays once read, as first does, and
+// the two share one manifest's budget.
 //
-// While there is none an empty one is cached in its place. Unlike a negative
-// entry it always finds room, so a full cache does not have every request ask.
+// Until there is another, the one read before holds (w8-routine/620), or an
+// empty one cached in its place. Unlike a negative entry that always finds room,
+// so a full cache does not have every request ask.
 func (h *Handler) lateManifestOf(ctx context.Context, site Site, first Object) *staticmanifest.Index {
-	none := Object{manifest: &staticmanifest.Index{}}
-	now := time.Now()
-	if age := now.Sub(first.LastModified); age < staticmanifest.LateWindow {
-		none.expires = now.Add(lateManifestAgain(age))
-	}
 	key := identity.StaticLateManifestKey(site.revisionPrefix())
+	held, ok := h.cache.get(site.cacheKeyOf(key))
+	now := time.Now()
+	switch {
+	case ok && !held.over(now):
+		return held.manifest
+	case !ok:
+		held = Object{manifest: &staticmanifest.Index{}}
+	}
+	held.expires = time.Time{}
+	if age := now.Sub(first.LastModified); age < staticmanifest.LateWindow {
+		held.expires = now.Add(lateManifestAgain(age))
+	}
 	waiting, cancel := context.WithTimeout(ctx, lateManifestWait)
 	defer cancel()
-	late, err := h.readManifest(waiting, site, key, h.cache.manifestBudget()-first.manifest.Charge(), none)
-	if err != nil && ctx.Err() == nil {
-		none.expires = time.Now().Add(lateManifestEvery)
-		h.cache.put(site.AppID, site.cacheKeyOf(key), none)
+	late, err := h.readManifest(waiting, site, key, h.cache.manifestBudget()-first.manifest.Charge(), held)
+	if err == nil {
+		return late.manifest
 	}
-	return late.manifest
+	if ctx.Err() == nil {
+		held.expires = time.Now().Add(lateManifestEvery)
+		h.cache.put(site.AppID, site.cacheKeyOf(key), held)
+	}
+	return held.manifest
 }

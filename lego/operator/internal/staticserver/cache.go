@@ -36,8 +36,8 @@ import (
 // cache is a byte-budgeted object cache. Keys are Site.cacheKey: the App's
 // UID, then "<appID>/<revision>/<path>". Within one App a revision prefix is
 // immutable, so an entry is never stale and needs no TTL (a new deploy is a
-// new revision => a new key), but for a late manifest that is not there yet
-// (Object.expires); the UID keeps a site recreated under the same
+// new revision => a new key), but for a late manifest until the last one is
+// there (Object.expires), which the next one read replaces; the UID keeps a site recreated under the same
 // name, whose revisions restart at rev-1, off its predecessor's entries
 // (w8/146). When an insert would exceed a budget, the least recently used
 // entries are evicted until it fits, then the object is stored if it fits at
@@ -266,7 +266,7 @@ func (c *cache) get(key string) (Object, bool) {
 		return Object{}, false
 	}
 	c.mu.Lock()
-	e := c.entry(key)
+	e := c.entries[key]
 	if e == nil {
 		c.mu.Unlock()
 		return Object{}, false
@@ -302,26 +302,18 @@ func (c *cache) manifestBudget() int64 {
 	return min(staticmanifest.MaxBytes, c.perSiteBudget/4)
 }
 
-// has reports whether key is cached, without opening its file.
+// over reports whether o has to be asked for again.
+func (o Object) over(now time.Time) bool { return !o.expires.IsZero() && !now.Before(o.expires) }
+
+// has reports whether key is cached and still holds, without opening its file.
 func (c *cache) has(key string) bool {
 	if c == nil || c.budget <= 0 {
 		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.entry(key) != nil
-}
-
-// entry is the entry under key, or nil. One that holds only for a while is
-// dropped once that is over.
-func (c *cache) entry(key string) *cacheEntry {
 	e := c.entries[key]
-	if e == nil || e.obj.expires.IsZero() || time.Now().Before(e.obj.expires) {
-		return e
-	}
-	c.evict(e, nil) // it has no file to remove
-	c.report()
-	return nil
+	return e != nil && !e.obj.over(time.Now())
 }
 
 func (c *cache) put(site, key string, obj Object) {
@@ -348,7 +340,13 @@ func (c *cache) reserve(site string, e *cacheEntry) (name string, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	defer c.report()
-	if c.entries[e.key] != nil || !c.makeRoom(site, e, &removed) {
+	if old := c.entries[e.key]; old != nil {
+		if !old.obj.over(time.Now()) {
+			return "", false
+		}
+		c.evict(old, &removed)
+	}
+	if !c.makeRoom(site, e, &removed) {
 		return "", false
 	}
 	c.charge(site, e)
@@ -636,7 +634,7 @@ var errCachedMeanwhile = errors.New("staticserver: cached since the lookup")
 // errCachedMeanwhile.
 func (h *Handler) cachedOrShared(ctx context.Context, key string, miss func(recheck bool) (Object, error)) (obj Object, hit bool, err error) {
 	for try := range 3 {
-		if obj, ok := h.cached(ctx, key); ok {
+		if obj, ok := h.cached(ctx, key); ok && !obj.over(time.Now()) {
 			return obj, true, nil
 		}
 		if obj, err = miss(try == 0); !errors.Is(err, errCachedMeanwhile) {

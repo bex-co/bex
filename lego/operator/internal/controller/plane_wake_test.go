@@ -42,9 +42,9 @@ func planeJob(component string, conditions ...batchv1.JobConditionType) *batchv1
 	return job
 }
 
-// Only a build or publish Job's end wakes the App: its status on the way
-// there, another kind of Job, and a Job that had already ended do not.
-func TestPlaneJobEndedPassesOnlyABuildOrPublishJobsEnd(t *testing.T) {
+// Only the end of a build, a publish or an image pass wakes the App: its status
+// on the way there, another kind of Job, and a Job that had already ended do not.
+func TestPlaneJobEndedPassesOnlyTheEndOfAJobTheAppWaitsOn(t *testing.T) {
 	active := func(j *batchv1.Job) *batchv1.Job { j.Status.Active = 1; return j }
 	for name, tc := range map[string]struct {
 		old, cur *batchv1.Job
@@ -53,6 +53,8 @@ func TestPlaneJobEndedPassesOnlyABuildOrPublishJobsEnd(t *testing.T) {
 		"a build Job completing":        {planeJob("build"), planeJob("build", batchv1.JobSuccessCriteriaMet, batchv1.JobComplete), true},
 		"a build Job failing":           {planeJob("build", batchv1.JobFailureTarget), planeJob("build", batchv1.JobFailureTarget, batchv1.JobFailed), true},
 		"a publish Job completing":      {planeJob(publish.Component), planeJob(publish.Component, batchv1.JobComplete), true},
+		"an image pass completing":      {planeJob(publish.ImagesComponent), planeJob(publish.ImagesComponent, batchv1.JobComplete), true},
+		"an image pass failing":         {planeJob(publish.ImagesComponent), planeJob(publish.ImagesComponent, batchv1.JobFailed), true},
 		"a build Job's pod starting":    {planeJob("build"), active(planeJob("build")), false},
 		"success criteria met, not yet": {planeJob("build"), planeJob("build", batchv1.JobSuccessCriteriaMet), false},
 		"an ended Job's later update":   {planeJob("build", batchv1.JobComplete), planeJob("build", batchv1.JobComplete), false},

@@ -45,7 +45,7 @@ func imagesOptions() Options {
 func TestTheImagePassDecodesAwayFromTheStoresCredential(t *testing.T) {
 	o := imagesOptions()
 	o.Store.Region = "eu-central-2"
-	job := ImagesJob(o, time.Now())
+	job := ImagesJob(o, 1, time.Now())
 	pod := job.Spec.Template.Spec
 	if pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken || pod.ServiceAccountName != "" {
 		t.Error("the pod mounts a ServiceAccount token")
@@ -102,7 +102,7 @@ func TestTheImagePassDecodesAwayFromTheStoresCredential(t *testing.T) {
 // it, and it ends while the static server still asks for what it makes.
 func TestTheImagePassIsBoundedAndYields(t *testing.T) {
 	now := time.Date(2026, 12, 31, 23, 50, 0, 0, time.FixedZone("", 8*3600))
-	job := ImagesJob(imagesOptions(), now)
+	job := ImagesJob(imagesOptions(), 1, now)
 	pod := job.Spec.Template.Spec
 	if pod.PriorityClassName != BackgroundPriorityClass || len(pod.Tolerations) != 0 {
 		t.Errorf("the pod runs under class %q with tolerations %+v", pod.PriorityClassName, pod.Tolerations)
@@ -138,11 +138,32 @@ func TestTheImagePassIsBoundedAndYields(t *testing.T) {
 	}
 }
 
+// A site has the first of its forms soon, however long all of them take, and each
+// pass has longer than the one before, up to the quarter of an hour that leaves
+// its last step time. All of them together are bounded.
+func TestImagePassesGrowWithinABound(t *testing.T) {
+	now, before, total := time.Now(), time.Duration(0), time.Duration(0)
+	for pass := 1; pass <= MaxImagesPasses; pass++ {
+		encode := ImagesJob(imagesOptions(), pass, now).Spec.Template.Spec.InitContainers[1].Command
+		took, err := time.ParseDuration(encode[slices.Index(encode, "-max-duration")+1])
+		if err != nil || took != ImagesEncodeTime(pass) {
+			t.Fatalf("pass %d encodes for %v (%v), want %v", pass, took, err, ImagesEncodeTime(pass))
+		}
+		if want := min(2*before, imagesEncodeTimeout); pass > 1 && took != want || pass == 1 && took != time.Minute {
+			t.Errorf("pass %d encodes for %v after %v", pass, took, before)
+		}
+		before, total = took, total+took
+	}
+	if before != imagesEncodeTimeout || total != 135*time.Minute {
+		t.Errorf("the last pass encodes for %v, all for %v", before, total)
+	}
+}
+
 // The Job and its pod are known for what they are: no publish, build or
-// service, and one Job a revision.
+// service, and one Job a pass of a revision.
 func TestTheImagePassIsLabelledAsItself(t *testing.T) {
 	o := imagesOptions()
-	job := ImagesJob(o, time.Now())
+	job := ImagesJob(o, 1, time.Now())
 	for _, labels := range []map[string]string{job.Labels, job.Spec.Template.Labels} {
 		if labels[execution.LabelComponent] != ImagesComponent || labels["app.bex.co/publish"] != "" || labels["app.bex.co/build"] != "" {
 			t.Errorf("labels = %v", labels)
@@ -154,8 +175,38 @@ func TestTheImagePassIsLabelledAsItself(t *testing.T) {
 	}
 	next := o
 	next.Revision = "rev-4"
-	if job.Name == JobName(o.AppID, o.Revision) || job.Name == ImagesJobName(o.AppID, next.Revision) || job.Name != ImagesJob(o, time.Now().Add(time.Hour)).Name {
-		t.Errorf("Job name %q is not the revision's own", job.Name)
+	if job.Name == JobName(o.AppID, o.Revision) || job.Name == ImagesJobName(o.AppID, next.Revision, 1) || job.Name == ImagesJobName(o.AppID, o.Revision, 2) ||
+		job.Name != ImagesJob(o, 1, time.Now().Add(time.Hour)).Name {
+		t.Errorf("Job name %q is not the pass's own", job.Name)
+	}
+	if !strings.HasPrefix(job.Name, "img-") {
+		t.Errorf("Job name %q is not one the admission policy takes for a pass's", job.Name)
+	}
+}
+
+// A pass is done only when its last step ended well and named no image left.
+func TestAnImagePassIsDoneWhenItsLastStepNamesNoneLeft(t *testing.T) {
+	store := ImagesJob(imagesOptions(), 1, time.Now()).Spec.Template.Spec.Containers[0]
+	if i := slices.Index(store.Command, "-termination-log"); i < 0 || store.Command[i+1] != "/dev/termination-log" {
+		t.Errorf("the last step runs %q, want it to say what is left", store.Command)
+	}
+	ended := func(name string, code int32, message string) []corev1.ContainerStatus {
+		return []corev1.ContainerStatus{{Name: name, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Message: message}}}}
+	}
+	for name, tc := range map[string]struct {
+		steps []corev1.ContainerStatus
+		want  bool
+	}{
+		"none left":     {ended(store.Name, 0, ""), true},
+		"some left":     {ended(store.Name, 0, identity.ImagesLeftReport(3)), false},
+		"it failed":     {ended(store.Name, 1, ""), false},
+		"another step":  {ended("fetch", 0, ""), false},
+		"still running": {[]corev1.ContainerStatus{{Name: store.Name}}, false},
+		"not begun":     {nil, false},
+	} {
+		if got := ImagesPassDone(&corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: tc.steps}}); got != tc.want {
+			t.Errorf("%s: done = %t, want %t", name, got, tc.want)
+		}
 	}
 }
 

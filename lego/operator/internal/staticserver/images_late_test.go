@@ -58,7 +58,17 @@ func leftObjects(t *testing.T, published time.Time, left ...string) map[string]O
 // manifest that lists them, as a pass that has ended does.
 func storeLate(t *testing.T, origin *fakeOrigin, rels ...string) {
 	t.Helper()
+	storeLateLeaving(t, origin, nil, rels...)
+}
+
+// storeLateLeaving is storeLate for a pass that left the images at left to
+// another.
+func storeLateLeaving(t *testing.T, origin *fakeOrigin, left []string, rels ...string) {
+	t.Helper()
 	var m staticmanifest.Manifest
+	for _, rel := range left {
+		m.AddImageStillLeft(rel, int64(len(publishedImage)))
+	}
 	origin.mu.Lock()
 	defer origin.mu.Unlock()
 	for _, rel := range rels {
@@ -143,13 +153,94 @@ func TestLateFormsAreFoundInAPartOfTheTimeTheyTook(t *testing.T) {
 	}
 }
 
+// A site has the forms of each pass soon after it has ended, while the images
+// still left go out as published, and keeps those it has whatever becomes of the
+// next answer. Once a pass has left none, nothing is asked any more.
+func TestEachPassAddsItsForms(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, origin := lateHandler(t, leftObjects(t, time.Now(), "a.png", "b.png", "c.png"))
+		assertPublished(t, h, "/a.png")
+		storeLateLeaving(t, origin, []string{"b.png", "c.png"}, "a.png")
+		time.Sleep(time.Minute)
+		assertLateForms(t, h, "/a.png")
+		assertPublished(t, h, "/b.png")
+		assertPublished(t, h, "/c.png")
+
+		refuse := func(err error) {
+			origin.mu.Lock()
+			defer origin.mu.Unlock()
+			if origin.errs[testLateKey] = err; err == nil {
+				delete(origin.errs, testLateKey)
+			}
+		}
+		refuse(errors.New("the store is down"))
+		asked := storeGets(origin)[testLateKey]
+		time.Sleep(lateManifestEvery)
+		assertLateForms(t, h, "/a.png")
+		assertPublished(t, h, "/b.png")
+		if got := storeGets(origin)[testLateKey]; got != asked+1 {
+			t.Errorf("a store that fails was asked %d times at once, want once", got-asked)
+		}
+		refuse(ErrNotFound)
+		time.Sleep(lateManifestEvery)
+		assertLateForms(t, h, "/a.png")
+
+		refuse(nil)
+		storeLateLeaving(t, origin, []string{"c.png"}, "a.png", "b.png")
+		time.Sleep(lateManifestEvery)
+		assertLateForms(t, h, "/a.png")
+		assertLateForms(t, h, "/b.png")
+		assertPublished(t, h, "/c.png")
+
+		storeLate(t, origin, "a.png", "b.png") // c.png gets no smaller
+		time.Sleep(lateManifestEvery)
+		assertPublished(t, h, "/c.png")
+		asked = storeGets(origin)[testLateKey]
+		for range 20 {
+			assertLateForms(t, h, "/b.png")
+			assertPublished(t, h, "/c.png")
+			time.Sleep(lateManifestEvery)
+		}
+		if got := storeGets(origin)[testLateKey]; got != asked {
+			t.Errorf("asked %d times after the last pass", got-asked)
+		}
+	})
+}
+
+// A store that does not answer holds up nobody who can have the forms the server
+// knows of for longer than it does without any.
+func TestAStuckLateManifestKeepsTheFormsThereAre(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, origin := lateHandler(t, leftObjects(t, time.Now(), "a.png", "b.png"))
+		storeLateLeaving(t, origin, []string{"b.png"}, "a.png")
+		assertLateForms(t, h, "/a.png")
+		time.Sleep(lateManifestEvery)
+		h.origin = stuckOrigin{origin, testLateKey}
+		start := time.Now()
+		for range 10 {
+			assertLateForms(t, h, "/a.png")
+		}
+		if waited := time.Since(start); waited > lateManifestWait {
+			t.Errorf("30 requests waited %v, want %v at most", waited, lateManifestWait)
+		}
+	})
+}
+
 // What asking costs the store: nothing for a revision with no image left, or
 // for its other images; for one that has one a known number of requests in the
 // time a pass may take, however many visitors come; one more at the end of it,
 // and none after that.
 func TestTheLateManifestIsAskedForAtAKnownCost(t *testing.T) {
+	t.Run("there is none", func(t *testing.T) { lateManifestCost(t, false) })
+	t.Run("the last pass left some", func(t *testing.T) { lateManifestCost(t, true) })
+}
+
+func lateManifestCost(t *testing.T, stored bool) {
 	synctest.Test(t, func(t *testing.T) {
 		h, origin := lateHandler(t, leftObjects(t, time.Now(), "left.png"))
+		if stored {
+			storeLateLeaving(t, origin, []string{"left.png"})
+		}
 		visit := func(path string) { doWith(h, http.MethodGet, path, accept(browserAccept)) }
 		visit("/done.png")
 		visit("/missing.png")
@@ -183,7 +274,7 @@ func TestAServerThatStartsLateAsksOnce(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h, origin := lateHandler(t, leftObjects(t, time.Now().Add(-30*24*time.Hour), "left.png"))
 			if stored {
-				storeLate(t, origin, "left.png")
+				storeLateLeaving(t, origin, []string{"done.png"}, "left.png")
 			}
 			for range 3 {
 				if stored {

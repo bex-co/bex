@@ -69,16 +69,17 @@ func isPublishObject(obj client.Object) bool {
 }
 
 // wakesOnJobEnd reports whether job is one the App waits on to end: a build
-// Job or a publish Job.
+// Job, a publish Job or an image pass, which another may have to follow.
 func wakesOnJobEnd(job client.Object) bool {
-	return build.IsBuildObject(job) || isPublishObject(job)
+	return build.IsBuildObject(job) || isPublishObject(job) || job.GetLabels()[execution.LabelComponent] == publish.ImagesComponent
 }
 
 func jobEnded(job *batchv1.Job) bool {
 	return execution.JobHasCondition(job, batchv1.JobComplete) || execution.JobHasCondition(job, batchv1.JobFailed)
 }
 
-// planeJobEnded passes a build or publish Job's update that ends it.
+// planeJobEnded passes the update that ends a Job the App waits on
+// (wakesOnJobEnd).
 var planeJobEnded = predicate.Funcs{
 	CreateFunc:  func(event.CreateEvent) bool { return false },
 	DeleteFunc:  func(event.DeleteEvent) bool { return false },
