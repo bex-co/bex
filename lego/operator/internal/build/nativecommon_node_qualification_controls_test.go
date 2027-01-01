@@ -407,7 +407,7 @@ func TestCommonNodeDonorMatchesDatedPrimaryRecipe(t *testing.T) {
 	must(t, err)
 	executed, overlay, err := commonNodeQualificationRecipe(string(canonical), node)
 	must(t, err)
-	const admitted = "bfb69e89663dca857603313450eda728baaa89e1215d517bb84be1f800e9690e"
+	const admitted = "e57598804901bf7e4dada15a1cde91757375e3317799737c6776938a3f5648bd"
 	// The recipe was admitted under Docker Hub's names. bex's copies have the
 	// same digests (w8-routine/m1004), so only the names are set back.
 	asAdmitted := strings.NewReplacer(nativeDockerfileFrontend, "docker/dockerfile:1.7", nativeFFmpegImage, upstreamOfCopy(nativeFFmpegImage),
