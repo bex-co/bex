@@ -26,7 +26,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -69,9 +68,7 @@ func TestRenderMetricsReadNamingAServiceAndAResource(t *testing.T) {
 	podOf := func(app *appv1alpha1.App, id string) *corev1.Pod {
 		return &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: app.Name + "-6f7d9c-x2x7k", Namespace: app.Namespace, Labels: map[string]string{core.PodLabelApp: app.Name, core.LabelAppID: id}},
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
-				corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("2Gi"),
-			}}}}},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Resources: planResources("1", "2Gi")}}},
 		}
 	}
 	h, srv := serverWith(t, &core.Base{

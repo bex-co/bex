@@ -885,6 +885,7 @@ spec:
                     "bex-operator-platform-aliases",
                     "bex-operator-platform-hosts",
                     "bex-operator-pod-labels",
+                    "bex-operator-pod-resize",
                     "bex-operator-render-v1-user-namespace",
                     "bex-operator-service-exposure",
                     "bex-operator-service-namespaces",

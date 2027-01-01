@@ -34,7 +34,7 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
+	apiresource "k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -456,7 +456,7 @@ var _ = Describe("Operator object admission", func() {
 			create(account(namespace))
 		}
 		cpuLimit := func(value string) func(*corev1.Container) {
-			return func(c *corev1.Container) { c.Resources.Limits[corev1.ResourceCPU] = resource.MustParse(value) }
+			return func(c *corev1.Container) { c.Resources.Limits[corev1.ResourceCPU] = apiresource.MustParse(value) }
 		}
 		resized := func(pod *corev1.Pod, change func(*corev1.Container)) func() error {
 			return func() error {
@@ -477,10 +477,10 @@ var _ = Describe("Operator object admission", func() {
 		for scenario, write := range map[string]func() error{
 			"above the plan's limit": resized(running, cpuLimit("401m")),
 			"the memory limit": resized(running, func(c *corev1.Container) {
-				c.Resources.Limits[corev1.ResourceMemory] = resource.MustParse("1Gi")
+				c.Resources.Limits[corev1.ResourceMemory] = apiresource.MustParse("1Gi")
 			}),
 			"the CPU request": resized(running, func(c *corev1.Container) {
-				c.Resources.Requests[corev1.ResourceCPU] = resource.MustParse("200m")
+				c.Resources.Requests[corev1.ResourceCPU] = apiresource.MustParse("200m")
 			}),
 			"a pod outside the tenant namespaces": resized(misplaced, cpuLimit("101m")),
 			"a pod that is no service's":          resized(unlabelled, cpuLimit("101m")),
@@ -499,8 +499,8 @@ var _ = Describe("Operator object admission", func() {
 		// The pass itself, on a node with little CPU left.
 		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "full"}}
 		create(node)
-		node.Status.Allocatable = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"),
-			corev1.ResourceMemory: resource.MustParse("16Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("100Gi"), corev1.ResourcePods: resource.MustParse("110")}
+		node.Status.Allocatable = corev1.ResourceList{corev1.ResourceCPU: apiresource.MustParse("1"),
+			corev1.ResourceMemory: apiresource.MustParse("16Gi"), corev1.ResourceEphemeralStorage: apiresource.MustParse("100Gi"), corev1.ResourcePods: apiresource.MustParse("110")}
 		Expect(admin.Status().Update(ctx, node)).To(Succeed())
 		Expect(admin.SubResource("binding").Create(ctx, running, &corev1.Binding{Target: corev1.ObjectReference{Kind: "Node", Name: node.Name}})).To(Succeed())
 		Expect(admin.Get(ctx, client.ObjectKeyFromObject(running), running)).To(Succeed())

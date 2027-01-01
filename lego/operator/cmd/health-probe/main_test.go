@@ -244,8 +244,11 @@ func TestCheckWithWaitLooksAgainUntilItPasses(t *testing.T) {
 			for _, check := range [][]string{{"open-port"}, {"check", "--ports", "", "--path", "/health"}} {
 				looks, clock = 0, start
 				out.Reset()
-				if code := runCheck(append(check, tc.wait...)); code != tc.code || looks != tc.looks || clock.Sub(start) != tc.took {
-					t.Errorf("%s: exit %d after %d looks and %s, want %d after %d and %s", check[0], code, looks, clock.Sub(start), tc.code, tc.looks, tc.took)
+				code := runCheck(append(check, tc.wait...))
+				took := clock.Sub(start)
+				if code != tc.code || looks != tc.looks || took != tc.took {
+					t.Errorf("%s: exit %d after %d looks and %s, want %d after %d and %s",
+						check[0], code, looks, took, tc.code, tc.looks, tc.took)
 				}
 				if got := strings.Count(out.String(), "\n"); got != tc.code {
 					t.Errorf("%s: printed %q, want %d line", check[0], out.String(), tc.code)

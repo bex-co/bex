@@ -25,7 +25,6 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -71,9 +70,7 @@ func TestRenderMetricsLabelAServiceInstanceSeriesWithItsService(t *testing.T) {
 		}
 		objects = append(objects, app, &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: name + "-6f7d9c-x2x7k", Namespace: ws, Labels: map[string]string{core.PodLabelApp: name}},
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
-				corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("2Gi"),
-			}}}}},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Resources: planResources("1", "2Gi")}}},
 		})
 		return id
 	}

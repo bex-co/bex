@@ -35,6 +35,12 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 )
 
+// planResources is a paid plan's: what the container requests is its limit.
+func planResources(cpu, memory string) corev1.ResourceRequirements {
+	plan := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(cpu), corev1.ResourceMemory: resource.MustParse(memory)}
+	return corev1.ResourceRequirements{Requests: plan, Limits: plan}
+}
+
 // w6/456: the unit of each /metrics series Render was read for, live
 // 2026-12-27 and 2026-12-28 with the reference account's Render CLI login,
 // read-only, on a running web service and a running Postgres. Its counts are
@@ -50,9 +56,7 @@ func TestRenderMetricsUnitsAnswerRendersLiveRead(t *testing.T) {
 	// A service's limits are its running pods'.
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: app.Name + "-6f7d9c-x2x7k", Namespace: app.Namespace, Labels: map[string]string{core.PodLabelApp: app.Name, core.LabelAppID: web}},
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
-			corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("2Gi"),
-		}}}}},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Resources: planResources("1", "2Gi")}}},
 	}
 	// The sources are production's, over a Prometheus that answers every
 	// query one instance's series, so each unit is the one they name.
