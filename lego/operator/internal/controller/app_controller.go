@@ -4243,8 +4243,9 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 	// when the resume created it (w34-routine/657).
 	originServer := ""
 	if len(hosts) > 0 && app.Spec.Type != appv1alpha1.TypeStaticSite {
+		edgeCache := svc == edgeCacheTierName(app.Name)
 		originServer, err = r.reconcileOwnedMiddleware(ctx, app, app.Name+"-origin-server",
-			originServerSpec(!maintenanceEnabled(app) && svc != edgeCacheTierName(app.Name)), true)
+			originServerSpec(!maintenanceEnabled(app) && !edgeCache, edgeCache), true)
 		if err != nil {
 			return reasonMiddlewareFailed, err
 		}
@@ -5636,9 +5637,12 @@ const (
 // Traefik can observe the Middleware before the Ingress, while the direct
 // Service is empty. Actual activator responses have an upstream byte and
 // pass through, including the 503 loading page.
-func originServerSpec(noDeploy bool) map[string]any {
+// edgeCache says that the route leads to the service's edge cache, whose pages
+// have hints as the service's own do, where a maintenance page, the route with
+// neither, has none (w8-routine/m1006). A plugin from before it ignores it.
+func originServerSpec(noDeploy, edgeCache bool) map[string]any {
 	return map[string]any{traefikPluginKey: map[string]any{
-		clientIPHeadersPluginKey: map[string]any{"originServer": true, "noDeploy": noDeploy},
+		clientIPHeadersPluginKey: map[string]any{"originServer": true, "noDeploy": noDeploy, "edgeCache": edgeCache},
 	}}
 }
 

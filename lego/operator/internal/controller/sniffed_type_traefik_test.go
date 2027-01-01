@@ -103,7 +103,7 @@ func TestSniffedTypeOnTheDeployedTraefik(t *testing.T) {
 	for i, name := range names {
 		middlewares[name] = specs[i]
 	}
-	middlewares["probe-origin-server"] = originServerSpec(true)
+	middlewares["probe-origin-server"] = originServerSpec(true, false)
 	dockerArgs, traefikArgs := tenantEdgeArgs(t)
 	base, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{
 		label: "sniffed-type", chain: append(names, "probe-origin-server"), middlewares: middlewares,

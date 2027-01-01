@@ -292,7 +292,9 @@ func TestHeaderOrderOnTheDeployedTraefik(t *testing.T) {
 // encodes, and a HEAD's, reads as over HTTP/1.1 but for where its
 // cf-cache-status goes (w8-routine/568), which bex.52 fails. Of an answer's
 // Location values the last that does not start with a slash leads the app's
-// fields, and each other stands by name (w8-routine/599), which bex.71 fails.
+// fields, and each other stands by name (w8-routine/599), which bex.71 fails. An
+// answer a 103 Early Hints came before ends with server-timing, or names it in
+// the app's own (w8-routine/m1006), which bex.72 fails.
 // Opt-in: needs Docker.
 func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -451,6 +453,25 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 			t.Errorf("%s: %s %s:\n got %q\nwant %q", row.what, row.method, row.path, got, row.want)
 		}
 	}
+	// httpbin-1.onrender.com's /response-headers once it has sent a Link, with no
+	// Server-Timing of the app's and with one (w8-routine/m1006).
+	for path, want := range map[string][]string{
+		"/hinted":       {"link", "rndr-id", "server", "x-render-origin-server", "cf-cache-status", "cf-ray", "server-timing"},
+		"/hinted-timed": {"link", "rndr-id", "server", "server-timing", "x-render-origin-server", "cf-cache-status", "cf-ray"},
+	} {
+		h2HeaderNames(t, tlsBase, "GET", path)
+		c := h2Dial(t, tlsBase)
+		c.request(t, 1, true, "GET", path)
+		if got := fieldNames(c.answer(t, 1, path)); !slices.Equal(got, []string{":status", "link"}) {
+			t.Errorf("GET %s: no 103 Early Hints first, but %q", path, got)
+			_ = c.conn.Close()
+			continue
+		}
+		if got := fieldNames(c.answer(t, 1, path)); !slices.Equal(got, slices.Concat([]string{":status"}, sized, acao, want)) {
+			t.Errorf("GET %s after a 103:\n got %q\nwant %q", path, got, want)
+		}
+		_ = c.conn.Close()
+	}
 }
 
 // h2HeaderNames sends one request over HTTP/2 to tlsBase for probe.onbex.co,
@@ -459,7 +480,10 @@ func TestHTTP2HeaderOrderOnTheDeployedTraefik(t *testing.T) {
 // client reads them into a map, which has no order.
 func h2HeaderNames(t *testing.T, tlsBase, method, path string, header ...string) []string {
 	t.Helper()
-	fields := h2AnswerFields(t, tlsBase, method, path, header...)
+	return fieldNames(h2AnswerFields(t, tlsBase, method, path, header...))
+}
+
+func fieldNames(fields []hpack.HeaderField) []string {
 	names := make([]string, 0, len(fields))
 	for _, hf := range fields {
 		names = append(names, hf.Name)
@@ -618,6 +642,12 @@ func runHeaderOrderEdge(t *testing.T, label string) (base, tlsBase string) {
 			h.Set("Content-Type", "image/png")
 			if req.URL.Query().Has("vary") {
 				h.Set("Vary", "Accept-Encoding")
+			}
+		case "/hinted", "/hinted-timed":
+			h.Set("Content-Type", "image/png")
+			h.Set("Link", "</a.css>; rel=preload; as=style")
+			if req.URL.Path == "/hinted-timed" {
+				h.Set("Server-Timing", "db;dur=5")
 			}
 		case "/fields":
 			h.Set("Content-Type", "image/png")

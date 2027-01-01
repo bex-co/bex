@@ -473,6 +473,44 @@ It is nginx's answer to its `497` code, and it comes from the port: plain HTTP t
 
 - The web service's request log lists the `520` (read on production). Whether Render's lists it was not read.
 
+### Early Hints (w8-routine/m1006)
+
+**Captured:** 2027-01-01 07:07–07:46 UTC with `curl` 8.5.0 `--http2`, on two httpbins, `httpbin-1.onrender.com` and `go-httpbin.onrender.com`, whose `/response-headers` answers with the fields its query names (about 200 requests), and with 3 `GET`s on a static site's own domain whose header rule sends `Link: <https://…>; rel=preconnect; crossorigin` for `/p/*` (found through its public `render.yaml`, name left out).
+
+Render's edge keeps the links of a page's last answer and sends them in a `103 Early Hints` before it asks the app again, with one `link` field and nothing else. This is [Cloudflare's Early Hints](https://developers.cloudflare.com/cache/advanced-configuration/early-hints/), on for `onrender.com` and for a custom domain. Render's docs do not name it. Rails sends such links by default, from `stylesheet_link_tag` and `javascript_include_tag`.
+
+| Request or answer | Render's edge | Read |
+| --- | --- | --- |
+| the first `GET` of a page whose answer names links, then the next ones | `200` alone, then `103` and `200` | both httpbins, over 60 pages; the static site, on a `HIT` too |
+| the same path with another query | the `103`: the query is no part of the key | both, every row below |
+| `HEAD` | the `103`, and its answer's links are kept | `httpbin-1`, 2 |
+| `POST`, HTTP/1.1 | no `103`, and neither keeps nor forgets links | `httpbin-1`, 2 each, and 1 each to forget |
+| a request with a `Cookie`, an `Authorization`, a `Range` or an `If-None-Match` | the `103` | `httpbin-1`, 1 each |
+| an answer to a request with a `Cookie`, an `Authorization` or a `Range` | kept, and sent to a request with none | `httpbin-1`, 1 each |
+| an answer with `Cache-Control: private`, `no-store` or `no-cache`, a `Set-Cookie` or `Vary: Cookie` | kept, and sent to everyone | `httpbin-1`, 1 each |
+| an answer that names no link | the last answer's links once more, then none | both, every row |
+| 26 min after the last answer, with nothing in between | still the `103` | `httpbin-1`, 1 |
+| 200 links, and one link of 12 KB | all of it | `go-httpbin`, 1 each |
+| the answer after a `103` | `server-timing: earlyhints` as the last field, after `alt-svc`, or `, earlyhints` after the last value of the app's own `Server-Timing` | both, 5 |
+
+**How a link is written** (52 spellings, 1 read each): every `Link` line in one field, joined with `, `. Each link is its target, with a fragment (`#x`) taken off, then its parameters by name, the last of each name, without the quotes around a value: `</b.woff2>; as=font; crossorigin; rel=preload`. Only `rel=preload`, `preconnect` and `prefetch`, in lower case and alone, are kept: `PRELOAD`, `"preload stylesheet"`, `modulepreload`, `dns-prefetch`, `next` and `canonical` are left out, and so is a link whose parameters hold a `%`, `*`, `'`, `!` or a brace. A value is split at each `;`, quoted or not, and an `imagesrcset` loses the quotes its commas need.
+
+**Not read on Render**, and taken from Cloudflare's page: hints are kept for a path with no extension or with `.html`, `.htm` or `.php`, on a `200`, `301` or `302`, and some crawlers' user agents get none. No httpbin answers a path of its own, or another status, with a `Link`. Also not read: what the request log lists for such a request, since no service on Render is ours, and what a `404` or a `500` does to the links kept.
+
+**What it means for a visitor.** That edge keeps any answer's links for everyone, so a URL an app gives one signed-in visitor, in a `Link` of a page behind a cookie, goes to the next one who asks for that path, signed in or not, and a `Link` a query put in an answer goes to those who sent none.
+
+**bex answered** with no `103` of its own, and kept an app's from the client as that edge does (above).
+
+**bex answers** as the table says since its Traefik build's `bex.73` index ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)), on a web service, its edge cache and a static site, but for whose links it keeps: **one visitor's link reaches no other.** An edge pod keeps a link once the app has given it to a visitor it could not tell from others:
+
+- to a request with no query, no `Referer` that names a page, and no field but those a browser and the edge send of themselves, so no `Cookie`, `Authorization` or API key;
+- where the answer says it is one visitor's own (`private`, `no-store`, a `Set-Cookie` or `Vary: *`, and Rails marks every page `private`), only once visitors of two networks have been given it so;
+- an answer to any other request keeps of its links those the page, or the host's `/`, already sends, and adds none.
+
+So these read otherwise than on Render, by design ([ADR018 services lifecycle](../ADR018/services-lifecycle.md)): a page only signed-in visitors are given has no hints but those the host's `/` gives anyone, a link only ever sent to a request with a query has none (every row of an httpbin's `/response-headers`), and a page marked `private` has them from its third visitor on. A `200` alone names links, as the two redirects were not read on Render; a redirect or a refusal (`401`, `404`) to a `GET` forgets them. Every user agent is sent them.
+
+The links are kept by service, host and path, apart for each service, so none reads or writes another's. They take 64 KiB a service at most, 16 KiB a field and 32 MiB in all, in each edge pod, which learns a page by itself as each of Cloudflare's data centers does; the page asked for longest ago goes first. A request the edge refuses or answers in the service's place reads no `103`: an IP rule, a suspended service and a maintenance page. `TestEarlyHintsOnTheDeployedTraefik` pins it on bex's build.
+
 ## An answer the edge cannot pass on (w8-routine/517)
 
 **Captured:** 2026-12-25 18:22–18:35 UTC with `curl` 8.5.0 over HTTP/1.1 and HTTP/2, with and without `Accept-Encoding: gzip`, on `httpbin.onrender.com` (`/status/102` and `/status/600`, for which its uvicorn writes no byte) and `httpbin-1.onrender.com` (`/status/101`, gunicorn's final `101`, no upgrade asked). Each read Render's proxy's own answer, in this order:

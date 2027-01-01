@@ -152,7 +152,7 @@ func startOriginServerTraefik(t *testing.T, originPort int) string {
 		middlewares[name] = specs[i]
 	}
 	middlewares["probe-ws-egress"] = websocketMeterSpec(app)
-	middlewares["probe-origin-server"] = originServerSpec(true)
+	middlewares["probe-origin-server"] = originServerSpec(true, false)
 	dockerArgs, traefikArgs := edgePluginArgs(t, clientIPHeadersPlugin, websocketEgressPlugin)
 	base, _ := runEdgeTraefik(t, originPort, edgeTraefikConfig{
 		label: "origin-server", chain: append(names, "probe-ws-egress", "probe-origin-server"), middlewares: middlewares, readyPath: "/",

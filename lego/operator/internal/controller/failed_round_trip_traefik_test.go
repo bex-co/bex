@@ -97,7 +97,7 @@ func TestFailedRoundTripsOnTheDeployedTraefik(t *testing.T) {
 	for i, name := range names {
 		middlewares[name] = specs[i]
 	}
-	middlewares["probe-origin-server"] = originServerSpec(true)
+	middlewares["probe-origin-server"] = originServerSpec(true, false)
 	dockerArgs, traefikArgs := tenantEdgeArgs(t)
 	cfg := edgeTraefikConfig{
 		label: "failed", chain: append(names, "probe-origin-server"), middlewares: middlewares,

@@ -42,7 +42,7 @@ import (
 // edgeTraefikImage is the Traefik the deployed chart runs: the `image` pin in
 // deploy/gitops/base/values/traefik.values.yaml (w8/m145), bex's own build
 // since w8-routine/m993.
-const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:4f37156c6fa1438cb9780d63045398c692c0080082cdf9dde99a17290b9131e6"
+const edgeTraefikImage = "ghcr.io/bex-co/bex-operator:v3.7.17@sha256:323405c72198fa54bb56bfb47b88739e6752809bfee3854389a3b29ba4de72ec"
 
 // edgeTraefikRunImage is the image the actual-proxy gates run:
 // edgeTraefikImage, or BEX_TRAEFIK_IMAGE, as scripts/test_edge_websocket.py
@@ -331,7 +331,7 @@ func runWebServiceEdge(t *testing.T, label, readyPath string, origin http.Handle
 	app := &appv1alpha1.App{}
 	app.Name = "probe"
 	names, specs := edgeCompressionMiddlewares(app)
-	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true)})
+	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true, false)})
 	for i, name := range names {
 		middlewares[name] = specs[i]
 	}

@@ -99,3 +99,47 @@ func TestStaticSiteMarksHTTP2AndNamesItsOrder(t *testing.T) {
 		}
 	}
 }
+
+// w8-routine/m1006: a route that leads to a service's own answers names that
+// service, by its Middleware, for an HTTP/2 GET or HEAD, which a 103 Early Hints
+// may answer; one to a maintenance page (neither NoDeploy nor EdgeCache) and a
+// suspended static site's, whose redirect took the Rndr-Id out, name none.
+func TestRoutesNameTheServiceWhosePagesHaveHints(t *testing.T) {
+	direct, cached, site := &Config{OriginServer: true, NoDeploy: true}, &Config{OriginServer: true, EdgeCache: true}, &Config{StaticSite: true}
+	for _, tc := range []struct {
+		name   string
+		config *Config
+		method string
+		major  int
+		rndrID bool
+		want   bool
+	}{
+		{"a web service", direct, http.MethodGet, 2, true, true},
+		{"a web service's HEAD", direct, http.MethodHead, 2, true, true},
+		{"a web service's edge cache", cached, http.MethodGet, 2, true, true},
+		{"a static site", site, http.MethodGet, 2, true, true},
+		{"a POST", direct, http.MethodPost, 2, true, false},
+		{"over HTTP/1.1", direct, http.MethodGet, 1, true, false},
+		{"a static site over HTTP/1.1", site, http.MethodGet, 1, true, false},
+		{"a maintenance page", &Config{OriginServer: true}, http.MethodGet, 2, true, false},
+		{"a suspended static site", site, http.MethodGet, 2, false, false},
+	} {
+		var got []string
+		h, err := New(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			got = w.Header()["Edge Hints"]
+		}), tc.config, "tea-a-srv-b@kubernetescrd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(tc.method, "https://a.onbex.co/", nil)
+		r.ProtoMajor = tc.major
+		w := httptest.NewRecorder()
+		if tc.rndrID {
+			w.Header().Set("Rndr-Id", "0123abcd-4567-89ab")
+		}
+		h.ServeHTTP(w, r)
+		if named := len(got) == 1 && got[0] == "tea-a-srv-b@kubernetescrd"; named != tc.want || len(got) > 0 && !named {
+			t.Errorf("%s: named %q, want named %v", tc.name, got, tc.want)
+		}
+	}
+}

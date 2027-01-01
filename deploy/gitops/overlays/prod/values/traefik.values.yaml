@@ -38,7 +38,8 @@ deployment:
 # an edge pod used at its peak in the week to 2026-12-28 (266 MiB of it RSS, the
 # rest page cache), the 256 MiB of request bodies the edge plugin's hold.go
 # keeps in memory, the 256 MiB the build's codecs hold (deploy/traefik/
-# traefik-patches/0013) and room for connections and garbage; the chart sets
+# traefik-patches/0013), the 32 MiB of its early hints (traefik-patches/0030)
+# and room for connections and garbage; the chart sets
 # GOMEMLIMIT to 90% of it. EdgeMemoryNearLimit fires at 80%. The request stays
 # small, since a roll puts a second pod on every node and an old one drains for
 # up to an hour. No CPU limit: it would throttle every tenant's requests.

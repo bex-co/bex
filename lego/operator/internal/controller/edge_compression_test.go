@@ -172,6 +172,29 @@ func TestOriginServerMiddlewareIsWebServiceOnly(t *testing.T) {
 	if fallback, _, _ := unstructured.NestedBool(mw.Object, "spec", "plugin", "bexClientIPHeaders", "noDeploy"); !fallback {
 		t.Fatal("switching to the activator dropped the fallback while Traefik can still use the direct Ingress")
 	}
+	// w8-routine/m1006: the plugin gives the service's pages early hints on its
+	// own routes, the edge cache's among them, and none on a maintenance page's.
+	for _, route := range []struct {
+		svc                             string
+		maintenance, noDeploy, hasCache bool
+	}{
+		{edgeCacheTierName(web.Name), false, false, true},
+		{"maintenance", true, false, false},
+		{web.Name, false, true, false},
+	} {
+		web.Spec.MaintenanceMode = &appv1alpha1.MaintenanceModeSpec{Enabled: route.maintenance}
+		if _, err := r.reconcileIngressWithMiddlewares(ctx, web, []string{"osweb.onbex.co"}, route.svc, 8080); err != nil {
+			t.Fatal(err)
+		}
+		if err := cl.Get(ctx, types.NamespacedName{Name: "osweb-origin-server", Namespace: "default"}, mw); err != nil {
+			t.Fatal(err)
+		}
+		noDeploy, _, _ := unstructured.NestedBool(mw.Object, "spec", "plugin", "bexClientIPHeaders", "noDeploy")
+		hasCache, _, _ := unstructured.NestedBool(mw.Object, "spec", "plugin", "bexClientIPHeaders", "edgeCache")
+		if noDeploy != route.noDeploy || hasCache != route.hasCache {
+			t.Errorf("the route to %s: noDeploy %v, edgeCache %v, want %v, %v", route.svc, noDeploy, hasCache, route.noDeploy, route.hasCache)
+		}
+	}
 	if err := cl.Get(ctx, types.NamespacedName{Name: "osstatic-origin-server", Namespace: "default"}, mw); !apierrors.IsNotFound(err) {
 		t.Fatalf("static site origin-server middleware: %v, want none", err)
 	}

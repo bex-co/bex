@@ -61,7 +61,7 @@ func TestAnswerWaitOnTheDeployedTraefik(t *testing.T) {
 	app := &appv1alpha1.App{}
 	app.Name = "probe"
 	names, specs := edgeCompressionMiddlewares(app)
-	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true)})
+	middlewares := tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec, "probe-origin-server": originServerSpec(true, false)})
 	for i, name := range names {
 		middlewares[name] = specs[i]
 	}

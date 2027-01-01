@@ -61,7 +61,8 @@
 // such instance, as Render's static sites carry no such header. It also
 // answers with the request's cf-ray whatever the app sent, and with
 // cf-cache-status DYNAMIC when the service's edge cache did not set one, as
-// Render's edge does (w4/m687).
+// Render's edge does (w4/m687). It names the service whose pages have hints
+// (edgeHintsKey, w8-routine/m1006).
 //
 // A third, configured with httpsRedirect, leads every tenant host's route
 // and the unknown-host fallback (w8/357): it redirects plain HTTP to HTTPS
@@ -82,7 +83,8 @@
 // Accept-Encoding, which Traefik's forwarder otherwise hides by asking for
 // gzip itself, and which came over HTTP/2, and has bex's Traefik build write
 // each answer in the order the static server lists, as Render's static sites'
-// cache writes it (w8-routine/537). With the static site's redirect, it also
+// cache writes it (w8-routine/537), and names the site whose pages have hints
+// (w8-routine/m1006). With the static site's redirect, it also
 // refuses a request carrying as many header fields as Render's static sites
 // refuse, one fewer than its web services take (staticSiteFieldsRefused).
 package bex_client_ip_headers
@@ -214,6 +216,9 @@ type Config struct {
 	OriginServer bool `json:"originServer,omitempty"`
 	// NoDeploy translates a direct route's empty load balancer response.
 	NoDeploy bool `json:"noDeploy,omitempty"`
+	// EdgeCache says that the route leads to the service's edge cache, which
+	// has no such response. A route with neither leads to the maintenance page.
+	EdgeCache bool `json:"edgeCache,omitempty"`
 	// HTTPSRedirect makes this instance a route's HTTP-to-HTTPS redirect
 	// (w8/357) instead.
 	HTTPSRedirect bool `json:"httpsRedirect,omitempty"`
@@ -261,7 +266,7 @@ type sanitizer struct {
 	colo       string
 }
 
-func New(_ context.Context, next http.Handler, config *Config, _ string) (http.Handler, error) {
+func New(_ context.Context, next http.Handler, config *Config, name string) (http.Handler, error) {
 	if config != nil && config.HTTPSRedirect {
 		startHold()
 		if config.StaticSite {
@@ -277,10 +282,14 @@ func New(_ context.Context, next http.Handler, config *Config, _ string) (http.H
 		}, nil
 	}
 	if config != nil && config.OriginServer {
-		return &originServer{next: next, noDeploy: config.NoDeploy}, nil
+		o := &originServer{next: next, noDeploy: config.NoDeploy}
+		if config.NoDeploy || config.EdgeCache {
+			o.hints = name
+		}
+		return o, nil
 	}
 	if config != nil && config.StaticSite {
-		return &staticSite{next: next}, nil
+		return &staticSite{next: next, hints: name}, nil
 	}
 	s := &sanitizer{next: next, colo: defaultColo}
 	if config != nil && config.Colo != "" {
@@ -1275,6 +1284,25 @@ const edgeOrderHeader = "X-Bex-Edge-Order"
 // app's own X-Bex-Edge-Order reaches its client as any other field.
 const edgeOriginOrderKey = "Edge Origin Order"
 
+// edgeHintsKey is the key under which a route that leads to a service's own
+// answers names that service, so that bex's Traefik build sends the links its
+// pages named last in a 103 Early Hints before it asks the service, as Render's
+// edge does (its traefik-patches/0030, w8-routine/m1006). The name is the one
+// Traefik gives the route's own Middleware, by its workspace's namespace and its
+// service, so no other service reads or writes its hints. The IP rules stand
+// ahead of the plugin's instance, and the routes of a suspended service and of a
+// maintenance page name none. Like edgeOrderKey it holds a space: no client or
+// app can send it, and no server writes it.
+const edgeHintsKey = "Edge Hints"
+
+// markHints names service, if any, for a request a 103 may answer: Render's edge
+// sends one over HTTP/2 alone, to a GET or a HEAD.
+func markHints(w http.ResponseWriter, r *http.Request, service string) {
+	if service != "" && r.ProtoMajor == 2 && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		w.Header()[edgeHintsKey] = []string{service}
+	}
+}
+
 // staticSite marks a request with no Accept-Encoding for the static server,
 // and drops a caller's own marker. Traefik's forwarder, Go's http.Transport,
 // asks for gzip on a GET with no Accept-Encoding and no Range and decodes the
@@ -1286,8 +1314,13 @@ const edgeOriginOrderKey = "Edge Origin Order"
 // It marks a request that came over HTTP/2 for the static server too, and
 // names the field its answer lists its order in (edgeOriginOrderKey). It
 // refuses a request with too many header fields for a static site, where its
-// route has no redirect ahead of it.
-type staticSite struct{ next http.Handler }
+// route has no redirect ahead of it. hints is the site's name for
+// edgeHintsKey, which a suspended site's answer, the one with no Rndr-Id
+// (DropRndrID), does not carry.
+type staticSite struct {
+	next  http.Handler
+	hints string
+}
 
 func (s *staticSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if staticSiteFieldsRefused(w, r) {
@@ -1302,6 +1335,9 @@ func (s *staticSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(edgeHTTP2Header, "1")
 	}
 	w.Header()[edgeOriginOrderKey] = []string{edgeOrderHeader}
+	if len(w.Header()["Rndr-Id"]) > 0 {
+		markHints(w, r, s.hints)
+	}
 	s.next.ServeHTTP(w, r)
 }
 
@@ -1328,6 +1364,7 @@ const streamHeadWait = 10 * time.Millisecond
 type originServer struct {
 	next     http.Handler
 	noDeploy bool
+	hints    string // the service's name for edgeHintsKey
 }
 
 // edgeWebSocketKey is the key under which a web service's route marks the
@@ -1356,6 +1393,7 @@ func (o *originServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if asksForWebSocket(r) {
 		w.Header()[edgeWebSocketKey] = []string{"1"}
 	}
+	markHints(w, r, o.hints)
 	ow := &originServerWriter{
 		ResponseWriter: w, rc: http.NewResponseController(w), ray: r.Header.Get("Cf-Ray"),
 		head: r.Method == http.MethodHead,
