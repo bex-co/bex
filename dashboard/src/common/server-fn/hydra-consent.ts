@@ -956,6 +956,13 @@ const GRANT_REPORT_WAITS_MS = [0, 1_000, 2_000, 4_000, 8_000, 15_000];
  * a caller it does not take one from. */
 const GRANT_REPORT_REFUSED = [400, 401, 403];
 
+/** The most reports one member has running at a time, far above what a person
+ * approves while one runs. A further one is logged and not sent. */
+const GRANT_REPORTS_PER_MEMBER = 10;
+
+/** How many reports each member has running, by Kratos identity id. */
+const grantReportsRunning = new Map<string, number>();
+
 /**
  * Report an accepted consent to bex-api (`POST /v1/oauth/grants`, w4/m454),
  * which records Render's GrantOAuthAccessEvent in each of the member's
@@ -968,46 +975,74 @@ const GRANT_REPORT_REFUSED = [400, 401, 403];
  * without an answer included, may have recorded nothing, and a repeat of one
  * that did adds no second row. It forwards the member's cookie (bex-api accepts
  * only a session) and where they are (the rows' source_ip and user_agent,
- * w9/m450), as an SSR query does. Callers do not await it: the redirect never
+ * w9/m450), as an SSR query does. Nothing waits for it: the redirect never
  * waits on the audit, and a report that never gets its 204 is logged.
  */
-async function reportGrant(
-  request: Request,
-  consent: OAuth2ConsentRequest,
-): Promise<void> {
+function reportGrant(request: Request, consent: OAuth2ConsentRequest): void {
   const clientId = consent.client?.client_id;
-  const consentRequestId = consent.consent_request_id;
-  const cookie = request.headers.get("cookie");
-  if (!clientId || !cookie || rememberedOrPlatform(consent)) return;
+  if (
+    !clientId ||
+    !request.headers.get("cookie") ||
+    rememberedOrPlatform(consent)
+  ) {
+    return;
+  }
+  void sendGrantReport(
+    consent.subject ?? "",
+    clientId,
+    {
+      "content-type": "application/json",
+      ...ssrForwardedHeaders((name) => request.headers.get(name) ?? undefined),
+    },
+    JSON.stringify({ clientId, consentRequestId: consent.consent_request_id }),
+  );
+}
+
+/** Send reportGrant's report until it is settled. It takes the strings to send,
+ * never the request or the consent, which would live as long as it runs. */
+async function sendGrantReport(
+  member: string,
+  clientId: string,
+  headers: Record<string, string>,
+  body: string,
+): Promise<void> {
   const attempt = async (): Promise<number> => {
     const res = await fetch(`${config.ssrApiBaseUrl}/v1/oauth/grants`, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...ssrForwardedHeaders(
-          (name) => request.headers.get(name) ?? undefined,
-        ),
-      },
-      body: JSON.stringify({ clientId, consentRequestId }),
+      headers,
+      body,
       signal: AbortSignal.timeout(GRANT_REPORT_TIMEOUT_MS),
     });
     // Release the connection: an unread undici body pins the socket until GC.
     await res.body?.cancel();
     return res.status;
   };
-  let failure: unknown;
-  for (const wait of GRANT_REPORT_WAITS_MS) {
-    if (wait > 0) await sleep(wait);
-    try {
-      const status = await attempt();
-      if (status === 204) return;
-      failure = `answered ${status}`;
-      if (GRANT_REPORT_REFUSED.includes(status)) break;
-    } catch (err) {
-      failure = err;
-    }
+  const failed = (why: unknown) =>
+    console.warn(`consent: grant report for ${clientId} failed:`, why);
+  const running = grantReportsRunning.get(member) ?? 0;
+  if (running >= GRANT_REPORTS_PER_MEMBER) {
+    return failed(`${running} others of this member are still running`);
   }
-  console.warn(`consent: grant report for ${clientId} failed:`, failure);
+  grantReportsRunning.set(member, running + 1);
+  try {
+    let failure: unknown;
+    for (const wait of GRANT_REPORT_WAITS_MS) {
+      if (wait > 0) await sleep(wait);
+      try {
+        const status = await attempt();
+        if (status === 204) return;
+        failure = `answered ${status}`;
+        if (GRANT_REPORT_REFUSED.includes(status)) break;
+      } catch (err) {
+        failure = err;
+      }
+    }
+    failed(failure);
+  } finally {
+    const left = (grantReportsRunning.get(member) ?? 1) - 1;
+    if (left > 0) grantReportsRunning.set(member, left);
+    else grantReportsRunning.delete(member);
+  }
 }
 
 /** Hydra bounces the agent back to its redirect_uri with `error=access_denied`
@@ -1263,7 +1298,7 @@ export async function handleConsent(
     }
     // Only an operator-trusted third-party client's first grant is reported
     // here: every other trusted consent is a remembered or a platform one.
-    void reportGrant(request, consent);
+    reportGrant(request, consent);
     return Response.redirect(redirectTo, 302);
   }
 
@@ -1464,7 +1499,7 @@ export async function handleConsentDecision(
   } catch {
     return retry();
   }
-  if (!refused) void reportGrant(request, consent);
+  if (!refused) reportGrant(request, consent);
   // A device login has no client redirect to take the refusal to: Hydra answers
   // it as bare JSON and tells the waiting device nothing.
   const answer =

@@ -1779,6 +1779,72 @@ describe("grant report (GrantOAuthAccessEvent, w4/m454)", () => {
         expect(warn).toHaveBeenCalledOnce();
       },
     );
+
+    it("sends every repeat as the member approved it", async () => {
+      const calls = mockUpstreams({
+        lookupBody: consentRequest({ consent_request_id: "consent-1" }),
+        grantStatus: 404,
+      });
+      const request = decisionReq(approve);
+      await handleConsentDecision(request);
+      request.headers.set("cookie", "ory_kratos_session=later");
+      await vi.advanceTimersByTimeAsync(300_000);
+      const sent = grantReports(calls).map(({ init }) => [
+        new Headers(init?.headers).get("cookie"),
+        init?.body,
+      ]);
+      expect(sent).toHaveLength(6);
+      expect(new Set(sent.map(String)).size).toBe(1);
+      expect(sent[0][0]).toBe("ory_kratos_session=live");
+    });
+
+    describe("a member's reports at one time", () => {
+      const OTHER = "identity-other";
+      const approveAs = async (member: string, times: number) => {
+        const calls = mockUpstreams({
+          lookupBody: consentRequest({ subject: member }),
+          sessionBody: session(member),
+          grantStatus: 404,
+        });
+        for (let i = 0; i < times; i++) {
+          const res = await handleConsentDecision(
+            decisionReq({
+              ...approve,
+              csrf_token: csrf(CHALLENGE, session(member).id),
+            }),
+          );
+          // Every approval counts, reported or not.
+          expect(res.status).toBe(303);
+          expect(res.headers.get("Location")).toBe(
+            "https://oauth.bex.co/continue",
+          );
+        }
+        expect(accepts(calls)).toHaveLength(times);
+        return grantReports(calls).length;
+      };
+
+      const allEnd = () => vi.advanceTimersByTimeAsync(300_000);
+      // The count outlives a test: leave none running.
+      afterEach(allEnd);
+
+      it("are at most ten, and one more is logged instead", async () => {
+        expect(await approveAs(SUBJECT, 10)).toBe(10);
+        expect(warn).not.toHaveBeenCalled();
+        expect(await approveAs(SUBJECT, 1)).toBe(0);
+        expect(warn).toHaveBeenCalledOnce();
+      });
+
+      it("leave another member's approval its report", async () => {
+        await approveAs(SUBJECT, 11);
+        expect(await approveAs(OTHER, 1)).toBe(1);
+      });
+
+      it("make room for new ones as they end", async () => {
+        await approveAs(SUBJECT, 11);
+        await allEnd();
+        expect(await approveAs(SUBJECT, 11)).toBe(10);
+      });
+    });
   });
 
   it("reports nothing for a remembered consent or a platform client", async () => {
