@@ -74,11 +74,10 @@ vi.mock("@/features/notifications/hooks/use-slack-destination", () => ({
     busy: false,
   }),
 }));
+// No service overrides the default, so there is no card.
 vi.mock(
   "@/features/notifications/components/notification-overrides-card",
-  () => ({
-    NotificationOverridesCard: () => <div data-slot="card">Overrides card</div>,
-  }),
+  () => ({ NotificationOverridesCard: () => null }),
 );
 vi.mock(
   "@/features/registry-credentials/components/registry-credentials-panel",
@@ -429,7 +428,7 @@ describe("Workspace Settings and its loading frame", () => {
       "two-factor",
       "google-login",
       "team",
-      "notifications (2 cards)",
+      "notifications",
       "agents (4 cards)",
       "registry-credentials",
       "audit-logs",

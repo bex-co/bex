@@ -2518,6 +2518,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
       };
     }
     case "Services":
+    case "NotificationOverrides":
       // Every field the dashboard's list selects, or Apollo keeps a partial
       // row and a cache-only read (a loading frame's) finds nothing (w1/247).
       return {

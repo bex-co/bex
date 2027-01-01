@@ -6,7 +6,6 @@ import { AgentRepoEnvironmentsCardSkeleton } from "@/features/agent-environment/
 import { AgentSecretsCardSkeleton } from "@/features/agent-environment/components/agent-secrets-card-skeleton";
 import { AgentSkillsCardSkeleton } from "@/features/agent-environment/components/agent-skills-card-skeleton";
 import { AuditLogPanelSkeleton } from "@/features/audit/components/audit-log-panel-skeleton";
-import { NotificationOverridesCardSkeleton } from "@/features/notifications/components/notification-overrides-card-skeleton";
 import { WorkspaceNotificationsCardSkeleton } from "@/features/notifications/components/workspace-notifications-card-skeleton";
 import { RegistryCredentialsPanelSkeleton } from "@/features/registry-credentials/components/registry-credentials-panel-skeleton";
 import { TeamPanelSkeleton } from "@/features/team/components/team-panel-skeleton";
@@ -66,11 +65,10 @@ export function WorkspaceSettingsSectionsSkeleton({
         team: (
           <TeamPanelSkeleton canManage={canManage} hobbyWall={frame.belowPro} />
         ),
+        // Notification Overrides is drawn only once the list is read and has a
+        // service in it, so the frame holds no room for it.
         notifications: (
-          <div className="space-y-6">
-            <WorkspaceNotificationsCardSkeleton readOnly={readOnly} />
-            <NotificationOverridesCardSkeleton />
-          </div>
+          <WorkspaceNotificationsCardSkeleton readOnly={readOnly} />
         ),
         agents: (
           <div className="space-y-6">

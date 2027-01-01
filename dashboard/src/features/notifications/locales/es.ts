@@ -207,8 +207,6 @@ const esNotifications: Record<string, string> = {
   "notifications.overridesTitle": "Excepciones de notificaciones",
   "notifications.overridesDescription":
     "Servicios con su propia configuración de notificaciones, que se aplica en lugar del valor predeterminado del espacio de trabajo.",
-  "notifications.overridesEmpty":
-    "Ningún servicio anula el valor predeterminado del espacio de trabajo.",
   "notifications.overridesError":
     "No se pudieron cargar los servicios que anulan el valor predeterminado.",
 };

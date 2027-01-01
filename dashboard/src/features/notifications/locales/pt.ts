@@ -206,8 +206,6 @@ const ptNotifications: Record<string, string> = {
   "notifications.overridesTitle": "Substituições de notificação",
   "notifications.overridesDescription":
     "Serviços com uma configuração de notificação própria, usada em vez do padrão do workspace.",
-  "notifications.overridesEmpty":
-    "Nenhum serviço substitui o padrão do workspace.",
   "notifications.overridesError":
     "Não foi possível carregar os serviços que substituem o padrão.",
 };

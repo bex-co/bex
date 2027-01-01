@@ -204,8 +204,6 @@ const ruNotifications: Record<string, string> = {
   "notifications.overridesTitle": "Переопределения уведомлений",
   "notifications.overridesDescription":
     "Сервисы с собственной настройкой уведомлений, которая действует вместо значения по умолчанию для рабочего пространства.",
-  "notifications.overridesEmpty":
-    "Ни один сервис не переопределяет значение по умолчанию для рабочего пространства.",
   "notifications.overridesError":
     "Не удалось загрузить сервисы, переопределяющие значение по умолчанию.",
 };

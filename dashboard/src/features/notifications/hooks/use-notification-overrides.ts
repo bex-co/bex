@@ -13,9 +13,8 @@ export interface NotificationOverride {
 }
 
 export interface UseNotificationOverridesResult {
+  /** Empty until the list is read. */
   overrides: NotificationOverride[];
-  /** Loading with no data yet — the skeleton gate. */
-  loading: boolean;
   error: Error | undefined;
 }
 
@@ -26,7 +25,7 @@ export interface UseNotificationOverridesResult {
 export function useNotificationOverrides(
   ownerId: string,
 ): UseNotificationOverridesResult {
-  const { data, loading, error } = useQuery(NotificationOverridesDocument, {
+  const { data, error } = useQuery(NotificationOverridesDocument, {
     variables: { ownerId },
     // SetNotificationsToSend returns the service's id and value, so the cache
     // stays current after an edit without a refetch on every visit.
@@ -55,5 +54,5 @@ export function useNotificationOverrides(
         .sort((a, b) => a.name.localeCompare(b.name)),
     [data],
   );
-  return { overrides, loading: loading && !data, error };
+  return { overrides, error };
 }

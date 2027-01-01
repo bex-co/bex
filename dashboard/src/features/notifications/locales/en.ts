@@ -624,10 +624,6 @@ const enNotifications: Record<string, TranslationEntry> = {
       "Services with their own notification setting, used instead of the workspace default.",
     description: "Workspace notifications: overrides list description",
   },
-  "notifications.overridesEmpty": {
-    message: "No service overrides the workspace default.",
-    description: "Workspace notifications: no overrides",
-  },
   "notifications.overridesError": {
     message: "Couldn't load the services that override the default.",
     description: "Workspace notifications: overrides failed to load",

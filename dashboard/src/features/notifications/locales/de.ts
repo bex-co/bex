@@ -211,8 +211,6 @@ const deNotifications: Record<string, string> = {
   "notifications.overridesTitle": "Benachrichtigungs-Ausnahmen",
   "notifications.overridesDescription":
     "Services mit einer eigenen Benachrichtigungseinstellung, die anstelle des Workspace-Standards gilt.",
-  "notifications.overridesEmpty":
-    "Kein Service überschreibt den Workspace-Standard.",
   "notifications.overridesError":
     "Die Services, die den Standard überschreiben, konnten nicht geladen werden.",
 };

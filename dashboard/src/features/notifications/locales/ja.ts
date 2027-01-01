@@ -196,8 +196,6 @@ const jaNotifications: Record<string, string> = {
   "notifications.overridesTitle": "通知の上書き",
   "notifications.overridesDescription":
     "ワークスペースの既定値の代わりに、独自の通知設定を使うサービスです。",
-  "notifications.overridesEmpty":
-    "ワークスペースの既定値を上書きしているサービスはありません。",
   "notifications.overridesError":
     "既定値を上書きしているサービスを読み込めませんでした。",
 };

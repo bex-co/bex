@@ -78,13 +78,15 @@ The per-service notification override **is already wired in the dashboard** — 
 
 ## Notification Overrides, the workspace's list
 
-Read 2027-01-01 from Render's public bundle (entry `index-Df17s-O2.js`, chunk `Notifications-DC8VJdZV.js`; search `` `Notification Overrides` ``).
+Read 2027-01-01 from Render's public bundle (entry `index-Df17s-O2.js`, chunk `Notifications-DC8VJdZV.js`, later that day `Notifications-CZKXqyE5.js`; search `` `Notification Overrides` ``).
 
 - Under the heading "Notification Overrides" stands "These services have notification overrides configured." Each service, sorted by name, carries a "View settings" link to its own `/settings#notifications`.
 - The services are those of `notificationSettings.overrides`. The page does not compare their settings with the workspace's.
-- The section is drawn only when there is at least one override.
+- The section is drawn only when there is at least one override, and not while its services are read. The overrides come with the workspace's notification settings; when those cannot be read, the page says "An error occurred."
 
-bex's card keeps the heading and the meaning ([w3-routine/376](../../.pm/w3-routine/done/376.md)): "Services with their own notification setting, used instead of the workspace default." A service set to None under a default of None is in the list. It is a phrase, not Render's "These services", because the card also stands over an empty list ("No service overrides the workspace default.").
+bex does the same ([w3-routine/381](../../.pm/w3-routine/done/381.md)). A service's name links to its `/settings#notifications`, and there is no card while nothing is overridden or the list is not read yet. When the list cannot be read, the card says "Couldn't load the services that override the default."
+
+The card keeps the heading and the meaning ([w3-routine/376](../../.pm/w3-routine/done/376.md)): "Services with their own notification setting, used instead of the workspace default." A service set to None under a default of None is in the list. It is a phrase, not Render's "These services", because it also stands over that error.
 
 ## Divergences from Render, stated
 
