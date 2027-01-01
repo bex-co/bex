@@ -13,7 +13,7 @@ require (
 	github.com/aws/smithy-go v1.28.13
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/coreos/go-oidc/v3 v3.21.0
-	github.com/creack/pty v1.1.25
+	github.com/creack/pty v1.1.24
 	github.com/distribution/reference v0.6.0
 	github.com/getkin/kin-openapi v0.153.0
 	github.com/go-jose/go-jose/v4 v4.1.9

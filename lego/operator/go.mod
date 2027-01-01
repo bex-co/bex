@@ -7,7 +7,7 @@ go 1.26.12
 godebug multipathtcp=0
 
 require (
-	filippo.io/age v1.4.0
+	filippo.io/age v1.3.2
 	github.com/andybalholm/brotli v1.3.0
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.25
