@@ -189,6 +189,16 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 			return
 		}
 
+		// The App's inbound IP rules come before everything it may answer or be
+		// woken for, as they do on its own route.
+		if admitted, err := admitsSource(app, r); !admitted {
+			if err != nil {
+				log.Error(err, "judging the inbound IP rules", "app", app.Name, "host", host)
+			}
+			writeForbidden(w, r)
+			return
+		}
+
 		// Maintenance routing is a public interstitial only. Do not touch the App,
 		// Deployment, or wake annotations: its workload remains exactly as it was.
 		// Render's default maintenance response carries no X-Render-Routing header
