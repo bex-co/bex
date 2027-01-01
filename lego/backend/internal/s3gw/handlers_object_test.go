@@ -278,6 +278,17 @@ func TestConditionalReadsAnswer304And412AsS3Does(t *testing.T) {
 			t.Errorf("%s: a 304 carries a body", c.name)
 		}
 	}
+	// RFC 7232 precedence: with If-Match present and matching,
+	// If-Unmodified-Since is not judged, on GET and HEAD alike.
+	both := func(r *http.Request) {
+		r.Header.Set("If-Match", etag)
+		r.Header.Set("If-Unmodified-Since", past)
+	}
+	get, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, both))
+	head, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil, both))
+	if get.Code != http.StatusOK || head.Code != http.StatusOK {
+		t.Errorf("If-Match matches with If-Unmodified-Since in the past: GET %d, HEAD %d, want 200, 200", get.Code, head.Code)
+	}
 }
 
 func TestCopyObjectRunsInsideTheStoreKeepsOrReplacesMetadataAndNeedsTheSourceRead(t *testing.T) {
