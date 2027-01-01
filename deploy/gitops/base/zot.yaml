@@ -89,7 +89,7 @@ spec:
             mountPath: /etc/zot
           # htpasswd — bcrypt credentials for bex-builder (push) and per-App pull
           # users (app-<name>); managed by the operator (w7/m36) with bex-builder
-          # seeded by scripts/registry-secrets.sh.
+          # and bex-kpack-builder seeded by scripts/registry-secrets.sh.
           - secretName: zot-htpasswd
             mountPath: /secret
         # w1/m19 t003: platform pool

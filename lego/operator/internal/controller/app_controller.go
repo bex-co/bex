@@ -549,10 +549,11 @@ type AppReconciler struct {
 	TenantSignKeySecret    string
 	// TenantSignImage overrides the cosign image used by the signing container.
 	TenantSignImage string
-	// RegistryPushSecret names the bootstrap/shared-fallback docker-config Secret
-	// in the build namespace. PerAppRegistry supersedes it for tenant build
-	// push/sign phases; the webhook may still use it to verify every tenant repo.
-	// Empty => unauthenticated registry (dev default).
+	// RegistryPushSecret names the docker-config Secret of the platform's own
+	// registry user, which reaches every repository (RegistryPushSecretKey says
+	// in which namespace). With PerAppRegistry only the operator reads it; without
+	// it, build push/sign phases share it. Empty => unauthenticated registry (dev
+	// default).
 	RegistryPushSecret string
 	// RegistryPullSecret names a docker-config Secret (in the apps namespace) the
 	// operator attaches as an imagePullSecret to tenant Deployments/CronJobs so
@@ -560,13 +561,11 @@ type AppReconciler struct {
 	// => no imagePullSecret attached. Superseded by PerAppRegistry when set.
 	RegistryPullSecret string
 	// RegistryBuildPullSecret names a dockerconfigjson Secret in the BUILD namespace
-	// used as the imagePullSecret for build-plane Jobs that pull the just-built
-	// tenant image from Zot — today the static-site publish Job's extract
-	// initContainer. The tenant pull secret (per-App reg-pull-<name> / shared
-	// RegistryPullSecret) lives in the App namespace and is unreachable when the
-	// build Job runs in a separate BEX_BUILD_NAMESPACE, so this is a distinct
-	// build-ns credential (scripts/registry-secrets.sh's bex-registry-pull,
-	// bex-builder with wildcard read). Empty => anonymous pull (dev default).
+	// that the static-site publish Job pulls the just-built image with when Apps
+	// share one credential and builds run in a separate BEX_BUILD_NAMESPACE, where
+	// RegistryPullSecret (in the App namespace) is unreachable. PerAppRegistry
+	// supersedes it, and such an install has no Secret of this name. Empty =>
+	// anonymous pull (dev default).
 	RegistryBuildPullSecret string
 	// BuildCache turns on the per-App layer cache for source builds
 	// (BEX_BUILD_CACHE=registry or s3, docs/ADR060 D3). False => the build Job
@@ -3050,7 +3049,9 @@ func (r *AppReconciler) refuseReleaseCopy(source string, src *corev1.Secret) err
 // registry-hosted tenant image from Zot. When the build Job runs in a separate
 // BEX_BUILD_NAMESPACE, the tenant pull secret (per-App reg-pull-<name> or shared
 // RegistryPullSecret) lives in the App namespace and is NOT reachable from the
-// build namespace, so use the build-namespace credential (RegistryBuildPullSecret).
+// build namespace: a per-App one is mirrored there
+// (mirrorPerAppRegistryCredential), a shared one has a counterpart there
+// (RegistryBuildPullSecret).
 // When the build and App namespaces coincide, the tenant pull secret is right
 // here. Empty => anonymous pull (dev's unauthenticated Zot). This is the pull
 // counterpart to the build Job's own build-namespace RegistryPushSecret.
@@ -10467,7 +10468,7 @@ func (r *AppReconciler) reclaimAppExternalArtifacts(ctx context.Context, app *ap
 // done, goes on.
 func (r *AppReconciler) reconcileStaticPurge(ctx context.Context, app *appv1alpha1.App, namespace string, cl client.Client, storeWriter string) (bool, error) {
 	job, err := publish.PurgeJob(app.Name, string(app.UID), app.Labels[labelWorkspace],
-		app.Namespace, r.StaticStore, namespace, r.RegistryBuildPullSecret, "",
+		app.Namespace, r.StaticStore, namespace, "",
 		appIdentity(app).PurgePrefixes(app.Status.StaticPrefix)...)
 	if err != nil {
 		return false, err
@@ -10970,22 +10971,33 @@ func (r *AppReconciler) registryAuthHeader(ctx context.Context, app *appv1alpha1
 	return header, err == nil, err
 }
 
-// builderAuthHeader is the platform builder's credential — the shared push
-// Secret in app's build namespace — or anonymous when none is configured.
-// Unlike a per-App credential, it is never pending activation.
+// RegistryPushSecretKey locates RegistryPushSecret: beside Zot's own Secrets
+// where each App has a credential of its own, so that nothing in the build
+// namespace holds one that reaches every repository, and otherwise in
+// appNamespace's build namespace, where the builds that share it mount it. The
+// Name is empty when none is configured.
+func (r *AppReconciler) RegistryPushSecretKey(appNamespace string) client.ObjectKey {
+	if r.PerAppRegistry != nil {
+		return client.ObjectKey{Namespace: r.PerAppRegistry.ZotNamespace, Name: r.RegistryPushSecret}
+	}
+	return client.ObjectKey{Namespace: r.buildNamespace(appNamespace), Name: r.RegistryPushSecret}
+}
+
+// builderAuthHeader is the platform builder's credential (RegistryPushSecret),
+// or anonymous when none is configured. Unlike a per-App credential, it is
+// never pending activation.
 func (r *AppReconciler) builderAuthHeader(ctx context.Context, app *appv1alpha1.App) (string, error) {
-	if r.RegistryPushSecret == "" {
+	key := r.RegistryPushSecretKey(app.Namespace)
+	if key.Name == "" {
 		return "", nil
 	}
-	ns := r.buildNamespace(app.Namespace)
-	cl := r.buildPlaneClient()
 	var sec corev1.Secret
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: r.RegistryPushSecret}, &sec); err != nil {
-		return "", fmt.Errorf("read configured push Secret %s/%s: %w", ns, r.RegistryPushSecret, err)
+	if err := r.buildPlaneClient().Get(ctx, key, &sec); err != nil {
+		return "", fmt.Errorf("read configured push Secret %s: %w", key, err)
 	}
 	header, err := dockerConfigAuthHeader(sec.Data, r.Registry)
 	if err != nil {
-		return "", fmt.Errorf("push Secret %s/%s: %w", ns, r.RegistryPushSecret, err)
+		return "", fmt.Errorf("push Secret %s: %w", key, err)
 	}
 	return header, nil
 }

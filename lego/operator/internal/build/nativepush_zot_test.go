@@ -201,72 +201,51 @@ func TestSnapshotCommitterActsOnSnapshotRepositoriesOnly(t *testing.T) {
 	}
 	zot := startOperatorZot(t, t.TempDir(), "web")
 	image := ociImage(t, randomLayer(t, "disk"))
-	const manifestType = "application/vnd.oci.image.manifest.v1+json"
 
-	// send answers a request's status and Location as auth's user.
-	send := func(auth, method, target, contentType string, body []byte) (int, string) {
-		t.Helper()
-		if strings.HasPrefix(target, "/") {
-			target = "http://" + zot.host + target
-		}
-		req, err := http.NewRequest(method, target, bytes.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Authorization", auth)
-		if contentType != "" {
-			req.Header.Set("Content-Type", contentType)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		return resp.StatusCode, resp.Header.Get("Location")
-	}
-	expect := func(auth, method, path, contentType string, body []byte, want int) {
-		t.Helper()
-		if got, _ := send(auth, method, path, contentType, body); got != want {
-			t.Errorf("%s %s = %d, want %d", method, path, got, want)
-		}
-	}
-	save := func(auth, repo string, tags ...string) {
-		t.Helper()
-		for _, blob := range append([]testBlob{image.config}, image.layers...) {
-			status, upload := send(auth, http.MethodPost, "/v2/"+repo+"/blobs/uploads/", "", nil)
-			if status != http.StatusAccepted {
-				t.Fatalf("start an upload to %s = %d, want 202", repo, status)
-			}
-			if status, _ = send(auth, http.MethodPut, upload+"?digest="+url.QueryEscape(blob.digest), "application/octet-stream", blob.data); status != http.StatusCreated {
-				t.Fatalf("upload to %s = %d, want 201", repo, status)
-			}
-		}
-		for _, tag := range tags {
-			expect(auth, http.MethodPut, "/v2/"+repo+"/manifests/"+tag, manifestType, image.manifest.data, http.StatusCreated)
-		}
-	}
-
-	expect(zot.committerAuth, http.MethodGet, "/v2/", "", nil, http.StatusOK) // nerdctl login
+	zot.expect(t, zot.committerAuth, http.MethodGet, "/v2/", "", nil, http.StatusOK) // nerdctl login
 	for _, repo := range []string{
 		"snapshots/" + zot.workspace + "-sandbox/sbx-1-sandbox",    // the workspace has its own pattern
 		"snapshots/tea-d4m985zot00000000001-sandbox/sbx-2-sandbox", // snapshots/** alone matches
 	} {
-		save(zot.committerAuth, repo, "pending-snap-gen1", "snap-gen1", "snap-gen1")
-		expect(zot.committerAuth, http.MethodGet, "/v2/"+repo+"/manifests/pending-snap-gen1", "", nil, http.StatusOK)
-		expect(zot.committerAuth, http.MethodDelete, "/v2/"+repo+"/manifests/pending-snap-gen1", "", nil, http.StatusAccepted)
-		expect(zot.committerAuth, http.MethodGet, "/v2/"+repo+"/manifests/snap-gen1", "", nil, http.StatusOK)
+		zot.save(t, zot.committerAuth, repo, image, "pending-snap-gen1", "snap-gen1", "snap-gen1")
+		zot.expect(t, zot.committerAuth, http.MethodGet, "/v2/"+repo+"/manifests/pending-snap-gen1", "", nil, http.StatusOK)
+		zot.expect(t, zot.committerAuth, http.MethodDelete, "/v2/"+repo+"/manifests/pending-snap-gen1", "", nil, http.StatusAccepted)
+		zot.expect(t, zot.committerAuth, http.MethodGet, "/v2/"+repo+"/manifests/snap-gen1", "", nil, http.StatusOK)
 	}
 
 	app := identity.ForApp("web", zot.workspace)
 	for _, repo := range []string{app.Repo(), app.CacheRepo(), registry.PlatformBaseRepository, "bex-cnb-builder"} {
-		save(zot.builderAuth, repo, "rev-1")
+		zot.save(t, zot.builderAuth, repo, image, "rev-1")
 		if repo != "bex-cnb-builder" { // every authenticated user reads the shared builder
-			expect(zot.committerAuth, http.MethodGet, "/v2/"+repo+"/manifests/rev-1", "", nil, http.StatusForbidden)
-			expect(zot.committerAuth, http.MethodGet, "/v2/"+repo+"/tags/list", "", nil, http.StatusForbidden)
+			zot.refusesReads(t, zot.committerAuth, repo, "rev-1")
 		}
-		expect(zot.committerAuth, http.MethodPost, "/v2/"+repo+"/blobs/uploads/", "", nil, http.StatusForbidden)
-		expect(zot.committerAuth, http.MethodPut, "/v2/"+repo+"/manifests/rev-1", manifestType, image.manifest.data, http.StatusForbidden)
-		expect(zot.committerAuth, http.MethodDelete, "/v2/"+repo+"/manifests/"+image.manifest.digest, "", nil, http.StatusForbidden)
+		zot.refusesWrites(t, zot.committerAuth, repo, image, "rev-1")
+	}
+}
+
+// kpack's controller publishes the shared builder image as its own user: it
+// pushes the image, moves its tag and nothing more, an App's build reads it,
+// and no other repository answers that user.
+func TestKpackBuilderUserPushesTheSharedBuilderOnly(t *testing.T) {
+	if os.Getenv("BEX_TEST_ZOT") != "1" {
+		t.Skip("set BEX_TEST_ZOT=1 to push to the pinned Zot with the pinned skopeo in Docker")
+	}
+	zot := startOperatorZot(t, t.TempDir(), "web")
+	const builder = "bex-cnb-builder"
+	first, second := ociImage(t, randomLayer(t, "builder-1")), ociImage(t, randomLayer(t, "builder-2"))
+
+	zot.save(t, zot.kpackAuth, builder, first, "latest")
+	zot.save(t, zot.kpackAuth, builder, second, "latest")
+	zot.expect(t, zot.kpackAuth, http.MethodGet, "/v2/"+builder+"/manifests/latest", "", nil, http.StatusOK)
+	zot.expect(t, zot.kpackAuth, http.MethodDelete, "/v2/"+builder+"/manifests/"+second.manifest.digest, "", nil, http.StatusForbidden)
+	zot.expect(t, zot.appAuth["web"], http.MethodGet, "/v2/"+builder+"/manifests/latest", "", nil, http.StatusOK)
+	zot.refusesWrites(t, zot.appAuth["web"], builder, second, "latest")
+
+	app := identity.ForApp("web", zot.workspace)
+	for _, repo := range []string{app.Repo(), app.CacheRepo(), registry.PlatformBaseRepository, "snapshots/" + zot.workspace + "-sandbox/sbx-1-sandbox"} {
+		zot.save(t, zot.builderAuth, repo, first, "rev-1")
+		zot.refusesReads(t, zot.kpackAuth, repo, "rev-1")
+		zot.refusesWrites(t, zot.kpackAuth, repo, first, "rev-1")
 	}
 }
 
@@ -274,22 +253,91 @@ type operatorZot struct {
 	name, host    string
 	builderAuth   string
 	committerAuth string            // the snapshot commit Jobs' user
+	kpackAuth     string            // kpack's controller
 	appAuth       map[string]string // App → Basic header
 	workspace     string
 }
 
 func (z *operatorZot) repo(app string) string { return identity.ForApp(app, z.workspace).Repo() }
 
+const ociManifestType = "application/vnd.oci.image.manifest.v1+json"
+
+// send answers a request's status and Location as auth's user.
+func (z *operatorZot) send(t *testing.T, auth, method, target, contentType string, body []byte) (int, string) {
+	t.Helper()
+	if strings.HasPrefix(target, "/") {
+		target = "http://" + z.host + target
+	}
+	req, err := http.NewRequest(method, target, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", auth)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Location")
+}
+
+func (z *operatorZot) expect(t *testing.T, auth, method, path, contentType string, body []byte, want int) {
+	t.Helper()
+	if got, _ := z.send(t, auth, method, path, contentType, body); got != want {
+		t.Errorf("%s %s = %d, want %d", method, path, got, want)
+	}
+}
+
+// save pushes image to repo under each of tags as auth's user.
+func (z *operatorZot) save(t *testing.T, auth, repo string, image testImage, tags ...string) {
+	t.Helper()
+	for _, blob := range append([]testBlob{image.config}, image.layers...) {
+		status, upload := z.send(t, auth, http.MethodPost, "/v2/"+repo+"/blobs/uploads/", "", nil)
+		if status != http.StatusAccepted {
+			t.Fatalf("start an upload to %s = %d, want 202", repo, status)
+		}
+		if status, _ = z.send(t, auth, http.MethodPut, upload+"?digest="+url.QueryEscape(blob.digest), "application/octet-stream", blob.data); status != http.StatusCreated {
+			t.Fatalf("upload to %s = %d, want 201", repo, status)
+		}
+	}
+	for _, tag := range tags {
+		z.expect(t, auth, http.MethodPut, "/v2/"+repo+"/manifests/"+tag, ociManifestType, image.manifest.data, http.StatusCreated)
+	}
+}
+
+func (z *operatorZot) refusesReads(t *testing.T, auth, repo, tag string) {
+	t.Helper()
+	z.expect(t, auth, http.MethodGet, "/v2/"+repo+"/manifests/"+tag, "", nil, http.StatusForbidden)
+	z.expect(t, auth, http.MethodGet, "/v2/"+repo+"/tags/list", "", nil, http.StatusForbidden)
+}
+
+// refusesWrites tries to upload to repo, move tag and delete image, which repo
+// holds under tag.
+func (z *operatorZot) refusesWrites(t *testing.T, auth, repo string, image testImage, tag string) {
+	t.Helper()
+	z.expect(t, auth, http.MethodPost, "/v2/"+repo+"/blobs/uploads/", "", nil, http.StatusForbidden)
+	z.expect(t, auth, http.MethodPut, "/v2/"+repo+"/manifests/"+tag, ociManifestType, image.manifest.data, http.StatusForbidden)
+	z.expect(t, auth, http.MethodDelete, "/v2/"+repo+"/manifests/"+image.manifest.digest, "", nil, http.StatusForbidden)
+}
+
 // startOperatorZot runs the pinned Zot with the config and htpasswd the
 // operator writes for apps (EnsureCredsFor) and for sandbox snapshots, the
-// workspace's own included, beside the builder's entry.
+// workspace's own included, beside the two entries scripts/registry-secrets.sh
+// writes.
 func startOperatorZot(t *testing.T, dir string, apps ...string) *operatorZot {
 	t.Helper()
 	ctx := context.Background()
-	builderPassword := "builder-" + randomHex(t, 8)
-	hash, err := bcrypt.GenerateFromPassword([]byte(builderPassword), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
+	builderPassword, kpackPassword := "builder-"+randomHex(t, 8), "kpack-"+randomHex(t, 8)
+	var htpasswd strings.Builder
+	for _, entry := range [][2]string{{"bex-builder", builderPassword}, {"bex-kpack-builder", kpackPassword}} {
+		hash, err := bcrypt.GenerateFromPassword([]byte(entry[1]), bcrypt.MinCost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&htpasswd, "%s:%s\n", entry[0], hash)
 	}
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
@@ -297,13 +345,14 @@ func startOperatorZot(t *testing.T, dir string, apps ...string) *operatorZot {
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "bex-registry", Name: "zot-htpasswd"},
-		Data:       map[string][]byte{"htpasswd": []byte("bex-builder:" + string(hash) + "\n")},
+		Data:       map[string][]byte{"htpasswd": []byte(htpasswd.String())},
 	}).Build()
 	const registryHost = "zot.bex-registry.svc:5000"
 	creds := &registry.Creds{Client: cl, ZotNamespace: "bex-registry", HTPasswdName: "zot-htpasswd", ConfigName: "zot-config", Registry: registryHost}
 	z := &operatorZot{
 		name:        fmt.Sprintf("bex-m985-zot-%d", time.Now().UnixNano()),
 		builderAuth: basicAuth("bex-builder", builderPassword),
+		kpackAuth:   basicAuth("bex-kpack-builder", kpackPassword),
 		appAuth:     map[string]string{},
 		workspace:   "tea-d4m985zot00000000000",
 	}

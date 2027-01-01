@@ -54,7 +54,10 @@ import (
 // manager's cache gate is untouched. Sources are fixed public dashboard and
 // Node API commits (the latter uses the platform native Node runtime). Supply a fresh name minted through backend/internal/id; output repos
 // must not already exist. Registry inspection/retirement is recorded separately
-// after the run, since the footprint is part of the benchmark evidence.
+// after the run, since the footprint is part of the benchmark evidence. Its
+// builds share one credential, so it needs a bex-registry-push and a
+// bex-registry-pull in the build namespace, which an install with per-App
+// credentials does not have.
 func TestRegistryBuildCacheDrill(t *testing.T) {
 	name := os.Getenv("BEX_CACHE_DRILL_NAME")
 	if name == "" {

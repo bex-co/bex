@@ -27,7 +27,9 @@ limitations under the License.
 // "reg-pull-<tea-id>-<name>" / repo "<tea-id>/<name>".
 //
 // The operator manages two Secrets in the Zot namespace:
-//   - zot-htpasswd: htpasswd file (bcrypt) with bex-builder + per-App entries.
+//   - zot-htpasswd: htpasswd file (bcrypt) with the entries of
+//     scripts/registry-secrets.sh (bex-builder, bex-kpack-builder) and the
+//     operator's own.
 //   - zot-config:   full Zot config.json with a global builder admin policy and
 //     per-App repo ACL entries.
 //
@@ -118,8 +120,8 @@ const (
 	zotHTPasswdPath = "/secret/htpasswd"
 	zotHTTPPort     = "5000"
 	// platformBuilderRepository is the shared kpack ClusterBuilder image. Every
-	// authenticated App build must be able to pull it, but only bex-builder may
-	// create, update, or delete it (through the global adminPolicy).
+	// authenticated App build must be able to pull it, but only
+	// zotKpackBuilderUser may push it, besides the global adminPolicy.
 	platformBuilderRepository = "bex-cnb-builder"
 )
 

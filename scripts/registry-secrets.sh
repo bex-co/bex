@@ -3,47 +3,48 @@
 # docs/ADR022-tenant-isolation.md § Registry access control) — no secret material
 # in git or Argo-managed manifests (repo rule; same posture as auth-secrets.sh).
 #
-# Per-App pull credentials (w7/m36): the bex-puller shared credential is no longer
-# used. Each App gets its own htpasswd user and a per-repo Zot ACL
-# entry, managed dynamically by the operator (legacy "app-<name>"; labeled
-# Apps "app-<tea-id>-<name>" per docs/ADR073). This script:
-#   - refreshes bex-builder while preserving the operator-managed users
-#     already present in zot-htpasswd: app-* (Apps), snap-* (sandbox
-#     namespaces) and bex-sandbox-* (the platform's users on sandbox
-#     snapshots); bex-puller remains removed;
-#   - does NOT create bex-registry-pull (deprecated; superseded by per-App
-#     "reg-pull-<name>" / "reg-pull-<tea-id>-<name>" Secrets in the apps
-#     namespace created by the operator).
-#   - creates bex-registry-pull in the BUILD namespace only (for the static-site
-#     publish Job's extract initContainer which uses the push credential path).
-#
+# This script owns two Zot users and keeps every other one the operator minted
+# in zot-htpasswd: app-* (Apps), snap-* (sandbox namespaces) and bex-sandbox-*
+# (the platform's users on sandbox snapshots). The operator also writes what
+# each user may do (zot-config, lego/operator/internal/registry/zotconfig.go).
+#   bex-builder        every repository. Only the operator reads it, from
+#                      bex-registry; no Secret in the build namespace holds it.
+#                      Builds, publishes and kubelet pulls use their App's own
+#                      user, scoped by Zot to that App's repositories.
+#   bex-kpack-builder  pushes bex-cnb-builder, the shared kpack builder image,
+#                      and nothing else. kpack's controller publishes the
+#                      ClusterBuilder with it.
 # Zot denies anonymous catalog/pull/push (accessControl defaultPolicy []). The
-# htpasswd holds only bcrypt HASHES (safe); the matching plaintext rides:
-#   bex-builder  bootstrap Secret — registry seeding, webhook reads, and the
-#                                   legacy shared-auth fallback only
-#   app-<name> / app-<tea-id>-<name>
-#                per-App Secret   — post-build push/sign plus kubelet pulls,
-#                                   scoped by Zot to that App's repository
+# htpasswd holds only bcrypt HASHES (safe).
 #
 # Reads the repo-local .env (gitignored — never commit or print it). Required keys
 # (names only; values are never echoed):
-#   BEX_REGISTRY_BUILDER_PASSWORD  push credential         (>= 12 chars; hex/alnum is safest)
+#   BEX_REGISTRY_BUILDER_PASSWORD  bex-builder's password  (>= 12 chars; hex/alnum is safest)
 # Optional (defaults match deploy/gitops/base + lego/operator/config/manager):
 #   BEX_REGISTRY             registry host the docker-config `auths` key targets
 #                             (default zot.bex-registry.svc:5000)
 #   BEX_KPACK_REGISTRY       kpack alias of the same registry; *.local selects
 #                             plain HTTP in upstream kpack (default zot.local:5000)
-#   BEX_BUILD_NAMESPACE      ns the build Job runs in → where the push Secret lives
+#   BEX_BUILD_NAMESPACE      ns of the builds, where an install from before
+#                             bex-kpack-builder kept its copies of bex-builder
 #                             (default bex-build; manager.yaml BEX_BUILD_NAMESPACE)
 #   BEX_KPACK_NAMESPACE      ns of the cluster-scoped builder ServiceAccount
 #                             (default bex-system; charts/kpack/platform.yaml)
 #
-# Secrets created (idempotent — re-run to rotate):
-#   bex-registry/zot-htpasswd        key htpasswd   (bcrypt, bex-builder + preserved operator users)
-#   <build-ns>/bex-registry-push     key config.json  (docker-config, bex-builder)
-#   <build-ns>/bex-registry-push-kpack type dockerconfigjson (same credential + alias)
-#   <build-ns>/bex-registry-pull     type dockerconfigjson (bex-builder cred for publish Job)
-#   <kpack-ns>/bex-registry-push-kpack type dockerconfigjson (ClusterBuilder push credential)
+# Secrets created (idempotent — re-run with a new password in .env to rotate
+# bex-builder; bex-kpack-builder's is generated here and kept, and deleting its
+# Secret before a re-run rotates it):
+#   bex-registry/zot-htpasswd          key htpasswd (bcrypt, the two users + the preserved ones)
+#   bex-registry/bex-registry-push     key config.json (docker-config, bex-builder)
+#   <kpack-ns>/bex-registry-push-kpack type dockerconfigjson (bex-kpack-builder)
+#
+# An operator from before bex-kpack-builder reads <build-ns>/bex-registry-push
+# and grants the new user nothing. To upgrade such an install:
+#   1. copy <build-ns>/bex-registry-push to bex-registry, where the new operator
+#      reads it;
+#   2. roll the new operator, which grants bex-kpack-builder in zot-config on its
+#      first pass over an App (this script stops until it has);
+#   3. run this script, then delete the copies it names in <build-ns>.
 #
 # The registry volume's LUKS passphrase is not made here: the deploy mints it once
 # with scripts/ops/registry-volume-secret.sh, which never rewrites it.
@@ -77,6 +78,7 @@ require() {
 
 require BEX_REGISTRY_BUILDER_PASSWORD 12
 
+KPACK_USER=bex-kpack-builder
 REGISTRY="${BEX_REGISTRY:-zot.bex-registry.svc:5000}"
 KPACK_REGISTRY="${BEX_KPACK_REGISTRY:-zot.local:5000}"
 BUILD_NS="${BEX_BUILD_NAMESPACE:-bex-build}"
@@ -91,12 +93,16 @@ command -v "$HTPASSWD_BIN" >/dev/null || {
   exit 1
 }
 
-# bcrypt is the only hash algorithm Zot's htpasswd accepts (-B). Read the
-# password from stdin so it never appears in htpasswd's argv; -n prints the
-# `user:$2y$…` record to stdout (no file written).
-htpasswd_line() {
-	local user="$1" pass="$2"
-	printf '%s\n' "$pass" | "$HTPASSWD_BIN" -nB -i "$user"
+# own_entry USER PASSWORD — USER's htpasswd record on stdout. bcrypt is the only
+# hash algorithm Zot's htpasswd accepts (-B). The password is read from stdin so
+# it never appears in htpasswd's argv; -n prints the `user:$2y$…` record (no file
+# written). Without a record there is no complete file to write: an error.
+own_entry() {
+	local line
+	line="$(printf '%s\n' "$2" | "$HTPASSWD_BIN" -nB -i "$1")" || line=""
+	[[ "$line" == "$1":?* ]] \
+	  || { echo "error: $HTPASSWD_BIN made no entry for $1; no credential was changed" >&2; return 1; }
+	printf '%s\n' "$line"
 }
 
 # Docker config with both names of the same Zot endpoint. BuildKit uses the
@@ -117,70 +123,68 @@ registry_config() {
 }
 
 if [ "${DRY_RUN:-}" = "1" ]; then
-  echo "would ensure namespace $REGISTRY_NS"
-  echo "would apply secret $REGISTRY_NS/zot-htpasswd (key htpasswd, refresh bex-builder + preserve the operator's app-*, snap-* and bex-sandbox-* users)"
-  echo "would apply secret $BUILD_NS/bex-registry-push (key config.json, user bex-builder → $REGISTRY)"
-  echo "would apply secret $BUILD_NS/bex-registry-push-kpack (dockerconfigjson, user bex-builder → $KPACK_REGISTRY)"
-  echo "would apply secret $BUILD_NS/bex-registry-pull (dockerconfigjson, bex-builder for publish Job)"
-  if [ "$KPACK_NS" != "$BUILD_NS" ]; then
-    echo "would apply secret $KPACK_NS/bex-registry-push-kpack (dockerconfigjson, ClusterBuilder user bex-builder → $KPACK_REGISTRY)"
-  fi
-  echo "NOTE: bex-registry-pull in apps namespace is no longer created — operator mints reg-pull-<name> per App"
+  echo "would ensure namespaces $REGISTRY_NS and $KPACK_NS"
+  echo "would apply secret $REGISTRY_NS/zot-htpasswd (key htpasswd, refresh bex-builder and $KPACK_USER + preserve the operator's app-*, snap-* and bex-sandbox-* users)"
+  echo "would apply secret $REGISTRY_NS/bex-registry-push (key config.json, user bex-builder → $REGISTRY)"
+  echo "would apply secret $KPACK_NS/bex-registry-push-kpack (dockerconfigjson, ClusterBuilder user $KPACK_USER → $KPACK_REGISTRY)"
   exit 0
 fi
 
-# bex-registry + the build namespace must exist (the zot Application creates
-# bex-registry with CreateNamespace=true, but the build namespace — where the
-# push Secret lands — may not yet; this script may run first locally).
+# The zot Application creates bex-registry with CreateNamespace=true, but this
+# script may run first.
 kubectl get namespace "$REGISTRY_NS" >/dev/null 2>&1 || kubectl create namespace "$REGISTRY_NS" >/dev/null
-kubectl get namespace "$BUILD_NS" >/dev/null 2>&1 || kubectl create namespace "$BUILD_NS" >/dev/null
 kubectl get namespace "$KPACK_NS" >/dev/null 2>&1 || kubectl create namespace "$KPACK_NS" >/dev/null
 
+# Everything is read and made before the first write, so a failure leaves every
+# credential as it was.
+
+# A running registry must let KPACK_USER push before kpack gets its credential,
+# or the ClusterBuilder stops being Ready and buildpack builds wait for it. With
+# no zot-config yet, the operator's first one grants it.
+ZOT_CONFIG="$(read_secret_key "$REGISTRY_NS" zot-config config.json)"
+if [ -n "$ZOT_CONFIG" ] && ! jq -e --arg user "$KPACK_USER" \
+  'any(.http.accessControl.repositories["bex-cnb-builder"].policies[]?; .users | index($user))' <<<"$ZOT_CONFIG" >/dev/null; then
+  echo "error: $REGISTRY_NS/zot-config does not grant $KPACK_USER yet: roll the operator that does first (the upgrade steps are at the top of this script); no credential was changed" >&2
+  exit 1
+fi
+
+# kpack's user keeps the password its Secret holds; a Secret of another user, or
+# none, gets a new one.
+KPACK_CONFIG="$(read_secret_key "$KPACK_NS" bex-registry-push-kpack .dockerconfigjson)"
+KPACK_PASSWORD="$(jq -r --arg registry "$REGISTRY" --arg user "$KPACK_USER" \
+  '.auths[$registry] // {} | select(.username == $user) | .password // empty' <<<"$KPACK_CONFIG")"
+[ -n "$KPACK_PASSWORD" ] || KPACK_PASSWORD="$(openssl rand -hex 16)"
+
 # 1. htpasswd (bcrypt) Zot mounts via externalSecrets (deploy/gitops/base/zot.yaml).
-# Refresh the out-of-band builder hash but retain every repository-scoped
-# identity the operator minted. Re-running this rotation script must not
-# invalidate a live App, or a sandbox's save or resume, until the operator's
-# next pass. Unknown and deprecated users (including bex-puller) are
-# deliberately not carried forward. Without the existing users or the builder's
-# new hash there is no complete file to write, so either failure stops here.
+# Refresh this script's own hashes but retain every repository-scoped identity
+# the operator minted. Re-running this rotation script must not invalidate a live
+# App, or a sandbox's save or resume, until the operator's next pass. Unknown
+# and deprecated users (including bex-puller) are deliberately not carried
+# forward.
 EXISTING_HTPASSWD="$(read_secret_key "$REGISTRY_NS" zot-htpasswd htpasswd)"
-BUILDER_LINE="$(htpasswd_line bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")" || BUILDER_LINE=""
-[[ "$BUILDER_LINE" == bex-builder:?* ]] \
-  || { echo "error: $HTPASSWD_BIN made no entry for bex-builder; no credential was changed" >&2; exit 1; }
+BUILDER_LINE="$(own_entry bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")"
+KPACK_LINE="$(own_entry "$KPACK_USER" "$KPACK_PASSWORD")"
 HTPASSWD="$({
-  printf '%s\n' "$BUILDER_LINE"
+  printf '%s\n' "$BUILDER_LINE" "$KPACK_LINE"
   printf '%s\n' "$EXISTING_HTPASSWD" | awk -F: '$1 ~ /^(app|snap|bex-sandbox)-/ && NF == 2 { print }'
 } | awk -F: 'NF == 2 && !seen[$1]++ { print }')"
 apply_secret "$REGISTRY_NS" zot-htpasswd Opaque htpasswd "$HTPASSWD"
 
-# 2. Push credential (build namespace) — docker-config at key config.json.
-apply_secret "$BUILD_NS" bex-registry-push Opaque config.json "$(registry_config bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")"
+# 2. The operator's credential, beside Zot's own Secrets — docker-config at key
+# config.json.
+apply_secret "$REGISTRY_NS" bex-registry-push Opaque config.json "$(registry_config bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")"
 
-# kpack reads only the standard dockerconfigjson Secret type/key. The operator
-# also refreshes this derived copy at dispatch time; creating it here unblocks
-# the cluster-scoped builder before any App exists.
-apply_secret "$BUILD_NS" bex-registry-push-kpack kubernetes.io/dockerconfigjson \
-  .dockerconfigjson "$(registry_config bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")"
+# 3. The cluster-scoped `bex` ClusterBuilder's credential, in the namespace of its
+# ServiceAccount, since Secret references are namespace-local. kpack reads only
+# the standard dockerconfigjson type and key. Without it the controller reaches
+# Zot anonymously and the builder remains NoLatestImage with a 401.
+apply_secret "$KPACK_NS" bex-registry-push-kpack kubernetes.io/dockerconfigjson \
+  .dockerconfigjson "$(registry_config "$KPACK_USER" "$KPACK_PASSWORD")"
 
-# The cluster-scoped `bex` ClusterBuilder uses a ServiceAccount in bex-system,
-# independently of tenant Image/Build objects in the build namespace. Kubernetes
-# Secret references are namespace-local, so it needs the same out-of-band
-# credential in its own namespace. Without this copy the controller reaches Zot
-# anonymously and the builder remains NoLatestImage with a 401.
-if [ "$KPACK_NS" != "$BUILD_NS" ]; then
-  apply_secret "$KPACK_NS" bex-registry-push-kpack kubernetes.io/dockerconfigjson \
-    .dockerconfigjson "$(registry_config bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")"
-fi
-
-# 3. Pull credential for the build namespace only — used by the static-site publish
-# Job's extract initContainer to pull the built image. The builder password is used
-# here because bex-builder has read access in the ** wildcard ACL.
-# NOTE: the apps-namespace bex-registry-pull is no longer created; the operator
-# mints per-App "reg-pull-<name>" Secrets (w7/m36, docs/ADR022-tenant-isolation.md).
-kubectl get namespace "$BUILD_NS" >/dev/null 2>&1 || kubectl create namespace "$BUILD_NS" >/dev/null
-apply_secret "$BUILD_NS" bex-registry-pull kubernetes.io/dockerconfigjson \
-  .dockerconfigjson "$(registry_config bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD")"
-
-echo "applied: $REGISTRY_NS/zot-htpasswd (bex-builder + the preserved operator users), $BUILD_NS/bex-registry-push{,-kpack,-pull}, $KPACK_NS/bex-registry-push-kpack"
+echo "applied: $REGISTRY_NS/zot-htpasswd (bex-builder, $KPACK_USER + the preserved operator users), $REGISTRY_NS/bex-registry-push, $KPACK_NS/bex-registry-push-kpack"
 echo "operator will mint per-App reg-pull-<name> / reg-pull-<tea-id>-<name> Secrets and add app-* htpasswd entries as Apps are reconciled"
 echo "after first reconcile, restart Zot to load initial zot-config:  kubectl rollout restart statefulset zot -n $REGISTRY_NS"
+OLD_COPIES="$(kubectl -n "$BUILD_NS" get secret bex-registry-push bex-registry-push-kpack bex-registry-pull --ignore-not-found -o name)"
+if [ -n "$OLD_COPIES" ]; then
+  echo "the operator no longer reads these copies of bex-builder; delete them:  kubectl -n $BUILD_NS delete ${OLD_COPIES//$'\n'/ }"
+fi

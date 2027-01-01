@@ -223,7 +223,7 @@ var _ = Describe("A rollback far back runs its target's configuration (w34-routi
 			return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: publish.JobName(name, fmt.Sprintf("rev-%d", gen)), Namespace: nn.Namespace}}
 		}
 		// purge is the one Job that deletes a site's files, as the site goes.
-		purge, err := publish.PurgeJob(name, string(envtestApp(nn).UID), "", nn.Namespace, r.StaticStore, nn.Namespace, "", "")
+		purge, err := publish.PurgeJob(name, string(envtestApp(nn).UID), "", nn.Namespace, r.StaticStore, nn.Namespace, "")
 		Expect(err).NotTo(HaveOccurred())
 		var last int64
 		DeferCleanup(func() {

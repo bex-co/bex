@@ -224,8 +224,7 @@ type Options struct {
 	// PullSecret names an imagePullSecret (in Namespace) that authenticates the
 	// extract initContainer's pull of o.Image from an auth-enabled registry
 	// (w7/m8). The publish Job runs in the build namespace, so this Secret must
-	// exist there (scripts/registry-secrets.sh creates bex-registry-pull in both
-	// the apps and build namespaces). Empty => unauthenticated pull (dev default).
+	// exist there. Empty => unauthenticated pull (dev default).
 	PullSecret string
 }
 
@@ -1557,7 +1556,7 @@ done`
 // is persisted on the App before the Job is removed, so a manager restart can
 // never acknowledge cleanup that has not completed. No prefixes means the App's
 // own root; an empty one, which would name the whole bucket, is refused.
-func PurgeJob(appName, appUID, workspace, appNamespace string, store Store, namespace, pullSecret, awsCLIImage string, prefixes ...string) (*batchv1.Job, error) {
+func PurgeJob(appName, appUID, workspace, appNamespace string, store Store, namespace, awsCLIImage string, prefixes ...string) (*batchv1.Job, error) {
 	if awsCLIImage == "" {
 		awsCLIImage = DefaultAWSCLIImage
 	}
@@ -1610,7 +1609,6 @@ func PurgeJob(appName, appUID, workspace, appNamespace string, store Store, name
 					// No legacy Docker-link env vars (w4/m123) — a platform maintenance pod.
 					EnableServiceLinks: new(false),
 					RestartPolicy:      corev1.RestartPolicyNever,
-					ImagePullSecrets:   imagePullSecrets(pullSecret),
 					// bex-build's ValidatingAdmissionPolicy bex-build-job-shape
 					// requires every Job in the namespace to declare at least one
 					// emptyDir/non-crown-Secret volume (deploy/gitops/base/

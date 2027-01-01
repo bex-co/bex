@@ -48,7 +48,7 @@ var staticPurgeStore = publish.Store{Bucket: "static", Endpoint: "https://s3.exa
 // staticPurgeJob is the purge Job app's deletion dispatches to store.
 func staticPurgeJob(t *testing.T, app *appv1alpha1.App, store publish.Store) *batchv1.Job {
 	t.Helper()
-	job, err := publish.PurgeJob(app.Name, string(app.UID), "", app.Namespace, store, app.Namespace, "", "")
+	job, err := publish.PurgeJob(app.Name, string(app.UID), "", app.Namespace, store, app.Namespace, "")
 	if err != nil {
 		t.Fatal(err)
 	}

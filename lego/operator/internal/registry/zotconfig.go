@@ -40,9 +40,15 @@ const (
 	zotActionUpdate = "update"
 	zotActionDelete = "delete"
 
-	// zotBuilderUser is the platform build identity: buildkitd, kpack, skopeo
-	// and cosign all authenticate as it.
+	// zotBuilderUser is the platform's registry identity, which reaches every
+	// repository: the operator itself authenticates as it, and no build does
+	// where each App has a credential of its own.
 	zotBuilderUser = "bex-builder"
+
+	// zotKpackBuilderUser is the identity kpack's controller publishes the
+	// shared builder image with. platformBuilderRepository is the only
+	// repository that grants it anything. scripts/registry-secrets.sh mints it.
+	zotKpackBuilderUser = "bex-kpack-builder"
 
 	// defaultRetentionCount is the image history kept per repository when
 	// BEX_ZOT_RETENTION_COUNT is unset.
@@ -110,6 +116,10 @@ var (
 	// zotReadWriteActions is a tenant's grant on its own repository: its build
 	// pushes there and its kubelet pulls from there.
 	zotReadWriteActions = []string{zotActionRead, zotActionCreate, zotActionUpdate, zotActionDelete}
+
+	// zotPushActions is the grant of an identity that publishes images and
+	// deletes none: the kpack builder's and the sandbox importer's.
+	zotPushActions = []string{zotActionRead, zotActionCreate, zotActionUpdate}
 
 	// zotReadOnlyActions is a snapshot consumer's grant. The commit Job pushes
 	// sandbox rootfs snapshots as SandboxCommitterUser, so no tenant identity
@@ -366,23 +376,23 @@ func setZotBuilderAdminPolicy(data map[string]any) {
 }
 
 // zotHasPlatformBuilderPolicy reports whether every authenticated identity can
-// pull the shared kpack builder without gaining any write action. App builds
-// authenticate as app-<name>, so their repository-scoped credential must cover
-// this one platform input as well as their own output repository.
+// pull the shared kpack builder, and zotKpackBuilderUser alone can push it. App
+// builds authenticate as app-<name>, so their repository-scoped credential must
+// cover this one platform input as well as their own output repository.
 func zotHasPlatformBuilderPolicy(data map[string]any) bool {
 	entry, _ := zotRepos(data)[platformBuilderRepository].(map[string]any)
 	actions, _ := entry["defaultPolicy"].([]any)
-	return sameStrings(actions, zotReadOnlyActions)
+	return sameStrings(actions, zotReadOnlyActions) &&
+		zotRepoGrantsWith(data, platformBuilderRepository, zotKpackBuilderUser, zotPushActions, nil)
 }
 
-// setZotPlatformBuilderPolicy installs the exact, read-only rule for the shared
-// kpack builder repository. The global builder adminPolicy still overrides this
-// exact match for platform publishing, so no tenant identity can create,
-// update, or delete the builder image.
+// setZotPlatformBuilderPolicy installs the exact rule for the shared kpack
+// builder repository: zotKpackBuilderUser pushes, everyone else authenticated
+// reads. No tenant identity can create, update, or delete the builder image.
 func setZotPlatformBuilderPolicy(data map[string]any) {
-	zotReposFor(data)[platformBuilderRepository] = map[string]any{
-		"defaultPolicy": anySlice(zotReadOnlyActions),
-	}
+	setZotRepoPolicy(data, platformBuilderRepository, zotKpackBuilderUser, zotPushActions)
+	entry, _ := zotRepos(data)[platformBuilderRepository].(map[string]any)
+	entry["defaultPolicy"] = anySlice(zotReadOnlyActions)
 }
 
 // zotKeepTags is a repository's retention: the newest live live- tags, the
@@ -574,8 +584,11 @@ func (c *Creds) buildBaseZotConfig() {
 				Repositories: map[string]zotRepoACL{
 					// Anonymous access is denied by the empty defaultPolicy;
 					// only the builder may reach an unclaimed repository.
-					"**":                      {Policies: []zotPolicy{builderGrant}, DefaultPolicy: []string{}},
-					platformBuilderRepository: {DefaultPolicy: zotReadOnlyActions},
+					"**": {Policies: []zotPolicy{builderGrant}, DefaultPolicy: []string{}},
+					platformBuilderRepository: {
+						Policies:      []zotPolicy{{Users: []string{zotKpackBuilderUser}, Actions: zotPushActions}},
+						DefaultPolicy: zotReadOnlyActions,
+					},
 				},
 				AdminPolicy: builderGrant,
 			},

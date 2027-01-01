@@ -82,10 +82,6 @@ const (
 // deletes them, and never writes an image.
 var zotReadDeleteActions = []string{zotActionRead, zotActionDelete}
 
-// zotImportActions is the importer's grant: it pushes an image and never
-// deletes one (the reaper does).
-var zotImportActions = []string{zotActionRead, zotActionCreate, zotActionUpdate}
-
 // sandboxMeterUsers are the platform's users on the snapshot repositories: each
 // one's Secret keys and grant.
 var sandboxMeterUsers = []struct {
@@ -94,7 +90,7 @@ var sandboxMeterUsers = []struct {
 }{
 	{SandboxMeterReaderUser, SandboxMeterReaderUserKey, SandboxMeterReaderPasswordKey, zotReadOnlyActions},
 	{SandboxMeterReaperUser, SandboxMeterReaperUserKey, SandboxMeterReaperPasswordKey, zotReadDeleteActions},
-	{SandboxImporterUser, SandboxImporterUserKey, SandboxImporterPasswordKey, zotImportActions},
+	{SandboxImporterUser, SandboxImporterUserKey, SandboxImporterPasswordKey, zotPushActions},
 	// Delete is for the committer's own pending- tag, which it removes once
 	// the image has its final one.
 	{SandboxCommitterUser, SandboxCommitterUserKey, SandboxCommitterPasswordKey, zotReadWriteActions},

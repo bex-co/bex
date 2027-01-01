@@ -352,7 +352,7 @@ func main() {
 	}
 
 	datastoreKeys, diskKeys := setupTenantBackupMinter(mgr, uncachedClient, appsNamespace)
-	setupAppReconciler(mgr, uncachedClient, cs, appsNamespace, cfg.baseDomain, diskKeys)
+	appReconciler := setupAppReconciler(mgr, uncachedClient, cs, appsNamespace, cfg.baseDomain, diskKeys)
 	controller.RegisterClusterBuilderMetrics(uncachedClient)
 	// Datastore readiness (w7/036). A Database that never provisions is otherwise
 	// invisible: CNPG's metrics come from instance pods, so a Cluster that never
@@ -398,7 +398,7 @@ func main() {
 			signKey,
 			env.Or("BEX_BUILD_NAMESPACE", "bex-system"),
 			env.Or("BEX_REGISTRY", "127.0.0.1:5050"),
-			os.Getenv("BEX_REGISTRY_PUSH_SECRET"),
+			appReconciler.RegistryPushSecretKey(appsNamespace),
 		); err != nil {
 			setupLog.Error(err, "Failed to set up image signature admission webhook")
 			os.Exit(1)
@@ -501,7 +501,7 @@ func diskSnapshotStore(appsNamespace string) controller.DiskSnapshotStore {
 func setupAppReconciler(
 	mgr ctrl.Manager, uncachedClient client.Client, cs *kubernetes.Clientset, appsNamespace, baseDomain string,
 	diskKeys *controller.TenantBackupCredentials,
-) {
+) *controller.AppReconciler {
 	activatorPort := envInt("BEX_ACTIVATOR_PORT", 8888)
 	cacheMode := os.Getenv("BEX_BUILD_CACHE")
 	cacheKeys := os.Getenv("BEX_BUILD_CACHE_KEYS")
@@ -599,13 +599,11 @@ func setupAppReconciler(
 		// reads tunnel through BEX_IMAGE_REGISTRY_PROXY_URL when set.
 		ExternalRegistryHTTPClient: extRegistryClient,
 	}
-	// Build-namespace pull credential for build-plane Jobs (the static-site publish
-	// Job) that pull the just-built tenant image from Zot. The per-App/shared tenant
-	// pull secret lives in the App namespace and is unreachable when the build Job
-	// runs in a separate BEX_BUILD_NAMESPACE, so this is a distinct build-ns secret
-	// (scripts/registry-secrets.sh's bex-registry-pull, bex-builder with wildcard
-	// read). Default to that conventional name whenever the push credential is set
-	// (i.e. Zot auth is enabled); unset in dev ⇒ anonymous pull, byte-identical.
+	// The static-site publish Job's pull credential in an install whose Apps share
+	// one (no BEX_REGISTRY_NS) and whose builds run in a separate
+	// BEX_BUILD_NAMESPACE. Such an install makes the Secret itself; default to its
+	// conventional name whenever the push credential is set (i.e. Zot auth is
+	// enabled); unset in dev ⇒ anonymous pull, byte-identical.
 	if appReconciler.RegistryBuildPullSecret == "" && appReconciler.RegistryPushSecret != "" {
 		appReconciler.RegistryBuildPullSecret = "bex-registry-pull"
 	}
@@ -721,12 +719,7 @@ func setupAppReconciler(
 			Registry:       appReconciler.Registry,
 			ZotNamespace:   appReconciler.PerAppRegistry.ZotNamespace,
 			RetentionCount: appReconciler.PerAppRegistry.RetentionCount,
-		}
-		if appReconciler.RegistryPushSecret != "" {
-			forecaster.PushSecret = client.ObjectKey{
-				Namespace: cmp.Or(appReconciler.BuildNamespace, appsNamespace),
-				Name:      appReconciler.RegistryPushSecret,
-			}
+			PushSecret:     appReconciler.RegistryPushSecretKey(appsNamespace),
 		}
 		if err := mgr.Add(forecaster); err != nil {
 			setupLog.Error(err, "Failed to add runnable", "runnable", "registry-forecast")
@@ -744,18 +737,14 @@ func setupAppReconciler(
 			HTTPClient:       boundedhttp.Shared,
 			SourceHTTPClient: extRegistryClient,
 			Images:           build.NativeImageBases(),
-		}
-		if appReconciler.RegistryPushSecret != "" {
-			seeder.PushSecret = client.ObjectKey{
-				Namespace: cmp.Or(appReconciler.BuildNamespace, appsNamespace),
-				Name:      appReconciler.RegistryPushSecret,
-			}
+			PushSecret:       appReconciler.RegistryPushSecretKey(appsNamespace),
 		}
 		if err := mgr.Add(seeder); err != nil {
 			setupLog.Error(err, "Failed to add runnable", "runnable", "native-base-seed")
 			os.Exit(1)
 		}
 	}
+	return appReconciler
 }
 
 // setupDatastoreReconcilers constructs and registers the Database and KeyValue

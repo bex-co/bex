@@ -112,7 +112,7 @@ func TestPrefixWorkspaceScoped(t *testing.T) {
 // testPurgeJob is the purge Job of one App lifetime in testOptions' store.
 func testPurgeJob(t *testing.T, app, uid, workspace string, prefixes ...string) *batchv1.Job {
 	t.Helper()
-	job, err := PurgeJob(app, uid, workspace, workspace, testOptions().Store, "bex-system", "", "", prefixes...)
+	job, err := PurgeJob(app, uid, workspace, workspace, testOptions().Store, "bex-system", "", prefixes...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,11 +304,11 @@ func TestPurgeJobStopsAtItsFirstFailure(t *testing.T) {
 func TestPurgeJobRefusesAPrefixThatNamesNoApp(t *testing.T) {
 	store := testOptions().Store
 	for _, prefixes := range [][]string{{""}, {"/"}, {"//"}, {" "}, {" /"}, {"web/", ""}, {"", "web/"}} {
-		if job, err := PurgeJob("web", "uid-a", "", "default", store, "bex-system", "", "", prefixes...); err == nil || job != nil {
+		if job, err := PurgeJob("web", "uid-a", "", "default", store, "bex-system", "", prefixes...); err == nil || job != nil {
 			t.Errorf("prefixes %q: Job returned %t, err %v; want a refusal", prefixes, job != nil, err)
 		}
 	}
-	if job, err := PurgeJob("", "uid-a", "", "default", store, "bex-system", "", ""); err == nil || job != nil {
+	if job, err := PurgeJob("", "uid-a", "", "default", store, "bex-system", ""); err == nil || job != nil {
 		t.Errorf("no App name and no prefix: Job returned %t, err %v; want a refusal", job != nil, err)
 	}
 }

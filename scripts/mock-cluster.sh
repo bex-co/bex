@@ -666,15 +666,14 @@ install_cnpg() {
 # zot.local:5000 at on every node.
 #
 # The credentials are production's shape from scripts/registry-secrets.sh:
-# zot-htpasswd with bex-builder, and bex-builder's docker configs in bex-build
-# (bex-registry-push, -push-kpack, bex-registry-pull) and bex-system
-# (bex-registry-push-kpack). There is no bex-puller: production retired it for
-# the per-App app-* users the operator mints. The password is random per
-# cluster, lives only in those Secrets and is never printed; a re-run keeps it
-# while the htpasswd still verifies it, so it does not churn.
+# zot-htpasswd with bex-builder and bex-kpack-builder, and their docker configs,
+# bex-registry/bex-registry-push and bex-system/bex-registry-push-kpack. There is
+# no bex-puller: production retired it for the per-App app-* users the operator
+# mints. The passwords are random per cluster, live only in those Secrets and are
+# never printed; a re-run keeps them while the htpasswd still verifies
+# bex-builder's, so they do not churn.
 ZOT_NS=bex-registry
 ZOT_REGISTRY=zot.bex-registry.svc:5000
-ZOT_BUILD_NS=bex-build
 ZOT_APP_SOURCE=deploy/gitops/base/zot.yaml
 REGISTRY_SECRETS_SCRIPT=scripts/registry-secrets.sh
 HTPASSWD_BIN="$(command -v htpasswd || echo /usr/sbin/htpasswd)"
@@ -687,7 +686,8 @@ zot_values() { yq '.spec.source.helm.values | from_yaml | del(.pvc.storageClassN
 # zot_seed_config prints the operator's canonical base config
 # (lego/operator/internal/registry/zotconfig.go baseZotConfig): anonymous
 # denied, bex-builder holding the global adminPolicy and the ** grant, and the
-# shared kpack builder repository read-only for every authenticated user. The
+# shared kpack builder repository pushed by bex-kpack-builder and read-only for
+# every other authenticated user. The
 # chart mounts zot-config (mountConfig: false), so Zot cannot start until it
 # exists; in production the operator bootstraps it on its first App. Seeded
 # only when absent: from then on the operator owns it (per-App ACL entries,
@@ -706,16 +706,17 @@ zot_seed_config() {
               readTimeout: "60s", writeTimeout: "60s",
               auth: {htpasswd: {path: "/secret/htpasswd"}},
               accessControl: {repositories: {"**": {policies: [$builder]},
-                                             "bex-cnb-builder": {policies: [], defaultPolicy: ["read"]}},
+                                             "bex-cnb-builder": {policies: [{users: ["bex-kpack-builder"], actions: ["read", "create", "update"]}],
+                                                                 defaultPolicy: ["read"]}},
                               adminPolicy: $builder}},
        log: {level: "info"},
        extensions: {scrub: {enable: true, interval: "24h"}}}'
 }
 
-# registry_builder_password prints bex-builder's password from the build-ns
+# registry_builder_password prints bex-builder's password from the operator's
 # push Secret, or nothing. Callers keep it in a variable; it is never echoed.
 registry_builder_password() {
-  wl_kubectl -n "$ZOT_BUILD_NS" get secret bex-registry-push -o json 2>/dev/null |
+  wl_kubectl -n "$ZOT_NS" get secret bex-registry-push -o json 2>/dev/null |
     jq -r --arg r "$ZOT_REGISTRY" '.data["config.json"] // empty | @base64d | fromjson | .auths[$r].password // empty' 2>/dev/null
 }
 
@@ -736,8 +737,24 @@ registry_htpasswd_verifies() {
 
 # registry_secrets_present — every Secret registry-secrets.sh creates exists.
 registry_secrets_present() {
-  wl_kubectl -n "$ZOT_BUILD_NS" get secret bex-registry-push bex-registry-push-kpack bex-registry-pull >/dev/null 2>&1 &&
+  wl_kubectl -n "$ZOT_NS" get secret bex-registry-push >/dev/null 2>&1 &&
     wl_kubectl -n bex-system get secret bex-registry-push-kpack >/dev/null 2>&1
+}
+
+# zot_grant_kpack_builder writes the seed's rule for the shared kpack builder into
+# a zot-config from before bex-kpack-builder, as the operator of this tree does on
+# its first pass: registry-secrets.sh stops without it, and this cluster gets its
+# credentials before that operator.
+zot_grant_kpack_builder() {
+  local config
+  config=$(wl_kubectl -n "$ZOT_NS" get secret zot-config --ignore-not-found -o json) || return 1
+  [ -n "$config" ] || return 0
+  config=$(jq --argjson seed "$(zot_seed_config)" '
+    (.data["config.json"] | @base64d | fromjson) as $have
+    | ($have | .http.accessControl.repositories["bex-cnb-builder"] =
+        $seed.http.accessControl.repositories["bex-cnb-builder"]) as $want
+    | if $have == $want then empty else .data["config.json"] = ($want | tojson | @base64) end' <<<"$config") || return 1
+  [ -z "$config" ] || wl_kubectl replace -f - <<<"$config" >/dev/null
 }
 
 # ensure_registry_credentials keeps the existing dev password when it still
@@ -754,10 +771,11 @@ ensure_registry_credentials() {
     echo "    registry credentials present (bex-builder verifies against zot-htpasswd)"
     return 0
   fi
+  zot_grant_kpack_builder || return 1
   pass=$(openssl rand -hex 16) || return 1
   if ! env KUBECONFIG="$WL_KUBECONFIG" BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 \
     BEX_REGISTRY_BUILDER_PASSWORD="$pass" REGISTRY_NS="$ZOT_NS" BEX_REGISTRY="$ZOT_REGISTRY" \
-    BEX_KPACK_REGISTRY=zot.local:5000 BEX_BUILD_NAMESPACE="$ZOT_BUILD_NS" BEX_KPACK_NAMESPACE=bex-system \
+    BEX_KPACK_REGISTRY=zot.local:5000 BEX_KPACK_NAMESPACE=bex-system \
     bash "$REGISTRY_SECRETS_SCRIPT" >/dev/null; then
     echo "error: $REGISTRY_SECRETS_SCRIPT could not apply the dev registry credentials" >&2
     return 1
@@ -873,7 +891,7 @@ STATIC_REGION=us-east-1
 # path-style (no bucket.<host> DNS is needed).
 STATIC_ENDPOINT="http://minio.$STATIC_NS.svc.cluster.local:9000"
 STATIC_ROOT_SECRET=minio-root
-STATIC_PUBLISH_NS=$ZOT_BUILD_NS
+STATIC_PUBLISH_NS=bex-build
 STATIC_PUBLISH_SECRET=bex-static-publish-s3
 STATIC_PUBLISH_USER=bex-static-publish
 STATIC_READ_NS=bex-system
@@ -1284,10 +1302,9 @@ deploy_operator() {
   operator_step "operator backup-key RBAC (deploy/gitops/base/operator-backup-minter-rbac.yaml)" \
     "The kubectl apply error above names the object." \
     wl_kubectl apply -f deploy/gitops/base/operator-backup-minter-rbac.yaml
-  # The build-ns push/pull Secrets the manager's BEX_REGISTRY_PUSH_SECRET (and
-  # the BEX_REGISTRY_BUILD_PULL_SECRET default) name, from the same dev
+  # The Secret the manager's BEX_REGISTRY_PUSH_SECRET names, from the same dev
   # bex-builder credential zot-htpasswd holds; re-minted if either drifted.
-  operator_step "registry push/pull credentials (bex-build/bex-registry-push, bex-registry-pull)" \
+  operator_step "registry credentials ($ZOT_NS/bex-registry-push, bex-system/bex-registry-push-kpack)" \
     "Inspect: KUBECONFIG=$WL_KUBECONFIG kubectl -n $ZOT_NS get statefulset,secret" \
     operator_registry_credentials
   # The local static-site store (w2/m294 t002): production's Secret names,
@@ -2050,8 +2067,7 @@ require "CNPG operator (postgresql.cnpg.io)" install_cnpg
 require "build boundary (bex-build)" apply_build_boundary
 
 # The platform registry (w2/m293 t001): Zot in bex-registry from production's
-# pin and values, with dev bex-builder credentials. After the build boundary,
-# whose bex-build namespace holds the push/pull Secrets.
+# pin and values, with dev bex-builder credentials.
 require "platform registry (Zot in $ZOT_NS)" install_zot
 
 # The local static-site store (w2/m294 t001): MinIO with the bex-static

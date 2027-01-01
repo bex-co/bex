@@ -142,10 +142,10 @@ spec:
           - name: BEX_CNB_BUILDER
             value: paketobuildpacks/builder-jammy-base@sha256:531c8becc2d21832af60577c990ccd51916e604f287b6f8fd675b54a751f2015
           # Registry auth (w7/m8, docs/ADR022-tenant-isolation.md § Registry access
-          # control): Zot denies anonymous catalog/pull/push. The build Job mounts
-          # this build-namespace Secret to authenticate its push. Per-App pull
-          # credentials below authenticate tenant workloads; the distinct static-site
-          # build pull credential defaults from this setting.
+          # control): Zot denies anonymous catalog/pull/push. The operator reads this
+          # Secret, whose user reaches every repository, in BEX_REGISTRY_NS for its
+          # own registry calls. Builds and tenant workloads authenticate with the
+          # per-App credentials below.
           - name: BEX_REGISTRY_PUSH_SECRET
             value: bex-registry-push
           # Per-App pull credentials (w7/m36, docs/ADR022-tenant-isolation.md

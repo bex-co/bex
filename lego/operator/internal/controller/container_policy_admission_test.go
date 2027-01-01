@@ -1350,7 +1350,7 @@ func admissionPublishJobShapes(namespace, workspace string) []admissionPublishJo
 		o.HelperImage = "ghcr.io/bex-co/bex:test"
 		return publish.PublishJob(o)
 	}
-	purge, err := publish.PurgeJob("site", "uid-site", workspace, workspace, base.Store, namespace, "bex-registry-pull", "")
+	purge, err := publish.PurgeJob("site", "uid-site", workspace, workspace, base.Store, namespace, "")
 	Expect(err).NotTo(HaveOccurred())
 	left := base
 	left.HelperImage = "ghcr.io/bex-co/bex:test"

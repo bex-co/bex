@@ -575,6 +575,9 @@ check "the seed denies anonymous access on **" \
   "$(jq -r '.http.accessControl.repositories["**"].defaultPolicy // [] | length' <<<"$seed")" "0"
 check "the platform builder repository is read-only for authenticated users" \
   "$(jq -r --arg r "$(go_const platformBuilderRepository)" '.http.accessControl.repositories[$r].defaultPolicy | join(",")' <<<"$seed")" "read"
+check "the seed lets kpack's user, and nobody else, push the platform builder" \
+  "$(jq -c --arg r "$(go_const platformBuilderRepository)" '.http.accessControl.repositories[$r].policies' <<<"$seed")" \
+  "[{\"users\":[\"$(go_const zotKpackBuilderUser)\"],\"actions\":[\"read\",\"create\",\"update\"]}]"
 check "the seed's GC delay is the operator's ZotGCDelay" "$(jq -r .storage.gcDelay <<<"$seed")" "$(go_const ZotGCDelay)"
 check "the seed names no retired bex-puller" "$(grep -c bex-puller <<<"$seed" || true)" "0"
 # Zot gives a tag to the first rule that matches it, so the live- and source-
@@ -586,9 +589,9 @@ check "the seed keeps live- and source- tags by their own rules, listed before t
 regcalls="$tmp/regsecrets-calls"
 cat >"$tmp/fake-registry-secrets.sh" <<'FAKE'
 #!/usr/bin/env bash
-printf 'noenv=%s pwlen=%s pwhex=%s ns=%s registry=%s build=%s\n' "$BEX_REGISTRY_SECRETS_NO_ENV_FILE" \
+printf 'noenv=%s pwlen=%s pwhex=%s ns=%s registry=%s kpack=%s\n' "$BEX_REGISTRY_SECRETS_NO_ENV_FILE" \
   "${#BEX_REGISTRY_BUILDER_PASSWORD}" "$([[ $BEX_REGISTRY_BUILDER_PASSWORD =~ ^[0-9a-f]+$ ]] && echo yes || echo no)" \
-  "$REGISTRY_NS" "$BEX_REGISTRY" "$BEX_BUILD_NAMESPACE" >>"$REGCALLS"
+  "$REGISTRY_NS" "$BEX_REGISTRY" "$BEX_KPACK_NAMESPACE" >>"$REGCALLS"
 printf '%s\n' "$BEX_REGISTRY_BUILDER_PASSWORD" >"$REGCALLS.pw"
 FAKE
 export REGCALLS="$regcalls"
@@ -597,12 +600,15 @@ dev_pw=0123456789abcdef0123456789abcdef
 dev_hash="$(printf '%s\n' "$dev_pw" | "$HTPASSWD_BIN" -nB -i bex-builder)"
 push_json() { jq -cn --arg pw "$1" '{data: {"config.json": ({auths: {"zot.bex-registry.svc:5000": {username: "bex-builder", password: $pw}}} | tojson | @base64)}}'; }
 htpasswd_json() { jq -cn --arg h "$1" '{data: {htpasswd: ($h + "\napp-tea-x-web:$2y$05$abc" | @base64)}}'; }
-fake_pw="$dev_pw"; fake_hash="$dev_hash"; fake_missing=
+fake_pw="$dev_pw"; fake_hash="$dev_hash"; fake_missing=; fake_config=
 wl_kubectl() {
   case "$*" in
-  *"get secret bex-registry-push -o json") push_json "$fake_pw" ;;
+  "-n bex-registry get secret bex-registry-push -o json") push_json "$fake_pw" ;;
   *"get secret zot-htpasswd -o json") htpasswd_json "$fake_hash" ;;
-  *"get secret bex-registry-push bex-registry-push-kpack bex-registry-pull") [ -z "$fake_missing" ] ;;
+  "-n bex-registry get secret bex-registry-push" | "-n bex-system get secret bex-registry-push-kpack") [ "$fake_missing" != "$5" ] ;;
+  *"get secret zot-config --ignore-not-found -o json")
+    [ -z "$fake_config" ] || jq -n --arg c "$fake_config" '{metadata: {name: "zot-config"}, data: {"config.json": ($c | @base64)}}' ;;
+  "replace -f -") jq -c '.data["config.json"] | @base64d | fromjson' >"$tmp/zot-config-written" ;;
   *) return 0 ;;
   esac
 }
@@ -615,15 +621,27 @@ ensure_registry_credentials >"$tmp/regout"
 check "a hash that no longer verifies re-mints through registry-secrets.sh" "$(wc -l <"$regcalls" | tr -d ' ')" "1"
 check "the re-mint is a rotation (Zot must restart)" "$REGISTRY_CREDS_ROTATED" "1"
 check "the minted password is 32 random hex chars, .env ignored, production names" \
-  "$(cat "$regcalls")" "noenv=1 pwlen=32 pwhex=yes ns=bex-registry registry=zot.bex-registry.svc:5000 build=bex-build"
+  "$(cat "$regcalls")" "noenv=1 pwlen=32 pwhex=yes ns=bex-registry registry=zot.bex-registry.svc:5000 kpack=bex-system"
 check "the minted password is never printed" "$(grep -cF "$(cat "$regcalls.pw")" "$tmp/regout" || true)" "0"
 check "a second mint draws a different password" "$([ "$(cat "$regcalls.pw")" != "$dev_pw" ] && echo differs)" "differs"
-fake_hash="$dev_hash"; fake_missing=1; : >"$regcalls"
-ensure_registry_credentials >/dev/null
-check "a missing push/pull Secret re-mints the set" "$(wc -l <"$regcalls" | tr -d ' ')" "1"
+fake_hash="$dev_hash"
+for fake_missing in bex-registry-push bex-registry-push-kpack; do
+  : >"$regcalls"
+  ensure_registry_credentials >/dev/null
+  check "a missing $fake_missing re-mints the set" "$(wc -l <"$regcalls" | tr -d ' ')" "1"
+done
 fake_missing=; fake_pw=; : >"$regcalls"
 ensure_registry_credentials >/dev/null
 check "no push Secret at all mints one" "$(wc -l <"$regcalls" | tr -d ' ')" "1"
+# A cluster from before bex-kpack-builder: its config gains the seed's rule for
+# the shared builder, and nothing else in it moves.
+fake_config="$(jq -c '.http.accessControl.repositories |= (.["bex-cnb-builder"] = {defaultPolicy: ["read"]} | .["tea-x/web"] = {policies: [{users: ["app-tea-x-web"], actions: ["read"]}]})' <<<"$seed")"
+rm -f "$tmp/zot-config-written"; zot_grant_kpack_builder
+check "an older zot-config gains kpack's grant and keeps every other rule" \
+  "$(jq -S . "$tmp/zot-config-written")" \
+  "$(jq -S '.http.accessControl.repositories["tea-x/web"] = {policies: [{users: ["app-tea-x-web"], actions: ["read"]}]}' <<<"$seed")"
+fake_config="$(cat "$tmp/zot-config-written")"; rm -f "$tmp/zot-config-written"; zot_grant_kpack_builder
+check "a zot-config that grants it already is not written" "$([ -e "$tmp/zot-config-written" ] && echo written)" ""
 unset -f wl_kubectl push_json htpasswd_json go_const
 eval "$(awk '/^wl_kubectl\(\)/' scripts/mock-cluster.sh)"
 # registry-secrets.sh itself: BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 keeps a
@@ -641,13 +659,19 @@ check "registry-secrets.sh still loads .env by default (production path unchange
 check "BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 skips .env" "$rc_noenv" "0"
 # A rotation refreshes bex-builder and keeps every user the operator minted, or
 # deploys, sandbox saves and resumes would fail until its next pass.
-printf '#!/bin/sh\ncat >/dev/null; echo "bex-builder:new-hash"\n' >"$fakebin/htpasswd"
+printf '#!/bin/sh\ncat >/dev/null; echo "$3:new-hash"\n' >"$fakebin/htpasswd"
 cat >"$fakebin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
 "-n bex-registry get secret zot-htpasswd --ignore-not-found -o jsonpath={.data['htpasswd']}")
   [ -z "${FAIL_READ:-}" ] || { echo "Unable to connect to the server: net/http: TLS handshake timeout" >&2; exit 1; }
   printf '%s' "${OLD_HTPASSWD:-}" | base64 | tr -d '\n' ;;
+"-n bex-registry get secret zot-config --ignore-not-found -o jsonpath={.data['config\.json']}")
+  printf '%s' "${ZOT_CONFIG_LIVE:-}" | base64 | tr -d '\n' ;;
+"-n bex-system get secret bex-registry-push-kpack --ignore-not-found -o jsonpath={.data['\.dockerconfigjson']}")
+  printf '%s' "${OLD_KPACK:-}" | base64 | tr -d '\n' ;;
+"-n bex-build get secret bex-registry-push bex-registry-push-kpack bex-registry-pull --ignore-not-found -o name")
+  printf '%s' "${OLD_COPIES_LIVE:-}" ;;
 "apply -f -") cat >>"$APPLIED" ;;
 esac
 FAKE
@@ -657,15 +681,40 @@ old_htpasswd="$(printf '%s\n' bex-builder:old bex-puller:x app-tea-x-web:a snap-
 registry_run() { # ENV=VALUE...: registry-secrets.sh; sets $rc, its stderr in $tmp/rs-err, what it applied in $tmp/rs-applied
   : >"$tmp/rs-applied"
   if env APPLIED="$tmp/rs-applied" PATH="$fakebin:$PATH" BEX_REGISTRY_SECRETS_NO_ENV_FILE=1 \
-    BEX_REGISTRY_BUILDER_PASSWORD="$dev_pw" "$@" bash "$rs/scripts/registry-secrets.sh" >/dev/null 2>"$tmp/rs-err"; then rc=0; else rc=$?; fi
+    BEX_REGISTRY_BUILDER_PASSWORD="$dev_pw" "$@" bash "$rs/scripts/registry-secrets.sh" >"$tmp/rs-out" 2>"$tmp/rs-err"; then rc=0; else rc=$?; fi
 }
+registry_users() { # the docker configs in $tmp/rs-applied, one "namespace/name user" a line
+  awk '$1 == "name:" {n = $2} $1 == "namespace:" {ns = $2} $1 == "config.json:" || $1 == ".dockerconfigjson:" {print ns "/" n, $2}' "$tmp/rs-applied" |
+    while read -r secret encoded; do
+      echo "$secret $(base64 -d <<<"$encoded" | jq -r '[.auths[].username] | unique | join(",")')"
+    done
+}
+kpack_login() { base64 -d <<<"$(sed -n 's/^  .dockerconfigjson: //p' "$tmp/rs-applied")"; }
 registry_run OLD_HTPASSWD="$old_htpasswd"
 check "a rotation renews bex-builder, keeps the operator's users and drops the rest" \
   "$(sed -n 's/^  htpasswd: //p' "$tmp/rs-applied" | base64 -d | tr '\n' ' ')" \
-  "bex-builder:new-hash app-tea-x-web:a snap-tea-x-sandbox:b bex-sandbox-meter:c bex-sandbox-reaper:d bex-sandbox-importer:e bex-sandbox-committer:f"
+  "bex-builder:new-hash bex-kpack-builder:new-hash app-tea-x-web:a snap-tea-x-sandbox:b bex-sandbox-meter:c bex-sandbox-reaper:d bex-sandbox-importer:e bex-sandbox-committer:f"
+check "bex-builder's credential goes to bex-registry alone, and kpack gets its own user's" \
+  "$(registry_users)" "bex-registry/bex-registry-push bex-builder
+bex-system/bex-registry-push-kpack bex-kpack-builder"
+check "no Secret is written to the build namespace" "$(grep -c 'namespace: bex-build' "$tmp/rs-applied" || true)" "0"
+minted="$(kpack_login)"
+check "kpack's password is not bex-builder's" "$(grep -cF "$dev_pw" <<<"$minted" || true)" "0"
+registry_run OLD_HTPASSWD="$old_htpasswd" OLD_KPACK="$minted"
+check "a re-run keeps kpack's password" "$(kpack_login)" "$minted"
+registry_run OLD_HTPASSWD="$old_htpasswd" OLD_KPACK="${minted//bex-kpack-builder/bex-builder}"
+check "a Secret that held another user's login gets a new password" \
+  "$rc $([ "$(kpack_login)" != "$minted" ] && echo new) $(jq -r '.auths[].username' <<<"$(kpack_login)" | sort -u)" "0 new bex-kpack-builder"
+registry_run ZOT_CONFIG_LIVE="$seed" OLD_COPIES_LIVE=$'secret/bex-registry-push\nsecret/bex-registry-pull'
+check "a registry that grants kpack's user gets the credentials" "$rc $(registry_users | wc -l | tr -d ' ')" "0 2"
+check "and the run names the build namespace's old copies" \
+  "$(grep -c 'kubectl -n bex-build delete secret/bex-registry-push secret/bex-registry-pull$' "$tmp/rs-out")" "1"
+registry_run ZOT_CONFIG_LIVE="$(jq -c 'del(.http.accessControl.repositories["bex-cnb-builder"].policies)' <<<"$seed")"
+check "one that does not grant it yet stops the script before any Secret is written" \
+  "$([ "$rc" != 0 ] && echo failed) $(wc -c <"$tmp/rs-applied" | tr -d ' ') $(grep -c 'does not grant bex-kpack-builder yet' "$tmp/rs-err")" "failed 0 1"
 registry_run OLD_HTPASSWD=
-check "a first install, with no zot-htpasswd yet, writes bex-builder alone" \
-  "$rc:$(sed -n 's/^  htpasswd: //p' "$tmp/rs-applied" | base64 -d | tr '\n' ' ')" "0:bex-builder:new-hash"
+check "a first install, with no zot-htpasswd yet, writes the script's two users alone" \
+  "$rc:$(sed -n 's/^  htpasswd: //p' "$tmp/rs-applied" | base64 -d | tr '\n' ' ')" "0:bex-builder:new-hash bex-kpack-builder:new-hash"
 registry_run OLD_HTPASSWD="$old_htpasswd" FAIL_READ=1
 check "users that cannot be read stop it before any Secret is written" \
   "$([ "$rc" != 0 ] && echo failed) $(wc -c <"$tmp/rs-applied" | tr -d ' ')" "failed 0"
@@ -677,7 +726,7 @@ for broken in 'echo "htpasswd: no bcrypt here" >&2; exit 3' 'exit 0'; do
     "$([ "$rc" != 0 ] && echo failed) $(wc -c <"$tmp/rs-applied" | tr -d ' ')" "failed 0"
   check "and it says so" "$(grep -c "made no entry for bex-builder" "$tmp/rs-err")" "1"
 done
-unset -f registry_run
+unset -f registry_run registry_users kpack_login
 rm -f "$fakebin/htpasswd" "$fakebin/kubectl"
 # 27. Every node must answer 401 anonymously and 200 for bex-builder on
 #     127.0.0.1:30500; the credential reaches curl on stdin, never argv.

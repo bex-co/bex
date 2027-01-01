@@ -2,22 +2,22 @@
 # Sourced by scripts/gitops-validate.sh, in its shell: its helpers, $tmp and the
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
-# Static publish pull-secret custody (w1/m57, w9/012 chain #3): the publish Job's
-# extract initContainer pulls the built tenant image with bex-registry-pull in
-# the BUILD namespace, minted out-of-band by registry-secrets.sh as the
-# bex-builder identity — the per-App reg-pull-<name> scheme dropped the shared
-# bex-puller from the Zot ACLs, so a bex-puller-authed pull 403s. Pin the
-# script's mint target/identity and the operator's default.
-echo "==> static publish pull-secret custody (bex-registry-pull minted as bex-builder)"
-grep -q 'apply_secret "$BUILD_NS" bex-registry-pull' scripts/registry-secrets.sh \
-  && grep -q 'registry_config bex-builder "$BEX_REGISTRY_BUILDER_PASSWORD"' scripts/registry-secrets.sh \
-  || { echo "FAIL: registry-secrets.sh must mint bex-registry-pull in the build ns as bex-builder" >&2; fail=1; }
-if grep -q 'registry_config bex-puller' scripts/registry-secrets.sh; then
-  echo "FAIL: registry-secrets.sh must never mint a credential as the retired bex-puller identity" >&2
+# Registry credential custody: a build, a publish and a kubelet pull use their
+# App's own Zot user, and bex-builder, which reaches every repository, is in
+# bex-registry alone, where the operator reads it. The operator looks there only
+# with per-App credentials on (BEX_REGISTRY_NS). scripts/mock-cluster.test.sh
+# runs registry-secrets.sh and checks each Secret it writes.
+echo "==> registry credential custody (bex-builder in bex-registry alone)"
+if grep -q 'apply_secret "$BUILD_NS"' scripts/registry-secrets.sh; then
+  echo "FAIL: registry-secrets.sh must write no credential to the build namespace" >&2
   fail=1
 fi
-grep -q 'RegistryBuildPullSecret = "bex-registry-pull"' lego/operator/cmd/manager/main.go \
-  || { echo "FAIL: operator must default BEX_REGISTRY_BUILD_PULL_SECRET to bex-registry-pull" >&2; fail=1; }
+registry_env="$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "manager") | .env[]
+  | select(.name == "BEX_REGISTRY_NS" or .name == "BEX_REGISTRY_PUSH_SECRET") | .name + "=" + .value' lego/operator/config/manager/manager.yaml | sort | paste -sd' ' -)"
+if [ "$registry_env" != "BEX_REGISTRY_NS=bex-registry BEX_REGISTRY_PUSH_SECRET=bex-registry-push" ]; then
+  echo "FAIL: the operator must read bex-registry/bex-registry-push, with per-App credentials on, not '$registry_env'" >&2
+  fail=1
+fi
 
 read_policy_shape="$(jq -r '
   [.Statement[] | .Action[]? // .Action] | flatten | sort | join(",")' \

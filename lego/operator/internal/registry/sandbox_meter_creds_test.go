@@ -91,7 +91,7 @@ func TestSandboxMeterCredsMintScopedUsers(t *testing.T) {
 	if !zotRepoUserGrants(data, snapshotsRepoGlob, SandboxMeterReaperUser, zotReadDeleteActions) {
 		t.Error("the reaper lacks read and delete on snapshots/**")
 	}
-	if !zotRepoUserGrants(data, snapshotsRepoGlob, SandboxImporterUser, zotImportActions) {
+	if !zotRepoUserGrants(data, snapshotsRepoGlob, SandboxImporterUser, zotPushActions) {
 		t.Error("the importer lacks read, create and update on snapshots/**")
 	}
 	if !zotRepoUserGrants(data, snapshotsRepoGlob, SandboxCommitterUser, zotReadWriteActions) {

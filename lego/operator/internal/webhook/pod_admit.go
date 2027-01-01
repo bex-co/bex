@@ -82,7 +82,7 @@ func (p *PodAdmitter) Handle(ctx context.Context, req admission.Request) admissi
 }
 
 // SetupWithManager reads the cosign public key from secretName in namespace,
-// optionally reads registry credentials from pushSecretName (for authenticating
+// optionally reads registry credentials from pushSecret (for authenticating
 // against the in-cluster Zot registry), and registers the PodAdmitter webhook
 // at /validate-v1-pod on the manager's webhook server.
 //
@@ -92,7 +92,7 @@ func (p *PodAdmitter) Handle(ctx context.Context, req admission.Request) admissi
 // the webhook's object-selector label.
 func SetupWithManager(
 	mgr manager.Manager,
-	secretName, namespace, registry, pushSecretName string,
+	secretName, namespace, registry string, pushSecret client.ObjectKey,
 ) error {
 	logger := log.Log.WithName("webhook.pod-admit")
 
@@ -113,27 +113,23 @@ func SetupWithManager(
 		return fmt.Errorf("webhook: signing secret %s/%s has no cosign.pub", namespace, secretName)
 	}
 
-	// Resolve registry auth from the push Secret (same namespace as signing key).
+	// Resolve registry auth from the push Secret.
 	auth := ""
-	if pushSecretName != "" {
-		var pushSecret corev1.Secret
-		if err := ar.Get(context.Background(),
-			client.ObjectKey{Name: pushSecretName, Namespace: namespace},
-			&pushSecret,
-		); err != nil {
+	if pushSecret.Name != "" {
+		var credential corev1.Secret
+		if err := ar.Get(context.Background(), pushSecret, &credential); err != nil {
 			logger.Info("push secret not found — registry calls will be unauthenticated",
-				"secret", pushSecretName, "error", err)
+				"secret", pushSecret, "error", err)
 		} else {
-			cfg, cfgOK := pushSecret.Data["config.json"]
+			cfg, cfgOK := credential.Data["config.json"]
 			if !cfgOK {
-				cfg = pushSecret.Data[".dockerconfigjson"]
+				cfg = credential.Data[".dockerconfigjson"]
 			}
 			if cfg != nil {
 				var err error
 				auth, err = imagecheck.RegistryAuth(cfg, registry)
 				if err != nil {
-					return fmt.Errorf("webhook: parse registry auth from %s/%s: %w",
-						namespace, pushSecretName, err)
+					return fmt.Errorf("webhook: parse registry auth from %s: %w", pushSecret, err)
 				}
 			}
 		}

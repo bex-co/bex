@@ -33,8 +33,9 @@ data:
   clusterBuilderTag: zot.local:5000/bex-cnb-builder:latest
 ---
 # The out-of-band registry bootstrap creates bex-registry-push-kpack as a
-# dockerconfigjson Secret. kpack watches this ServiceAccount and recovers if the
-# Secret arrives after the GitOps resources.
+# dockerconfigjson Secret, whose Zot user pushes bex-cnb-builder alone. kpack
+# watches this ServiceAccount and recovers if the Secret arrives after the GitOps
+# resources.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

@@ -9,6 +9,8 @@
 #   app_controller.ensurePerAppRegistryCreds: get/list/watch/create/update/patch
 #     — reads and writes the zot-htpasswd Secret (per-App htpasswd entry) and
 #     creates/reads/updates the zot-config Secret (per-App Zot ACL entry).
+#   app_controller.RegistryPushSecretKey: get — bex-registry-push, the platform's
+#     own registry credential, which no build holds.
 #   app_controller.handleAppDeletion (RevokeCreds): same — removes htpasswd+ACL
 #     on App delete; the nudge below makes zot drop the entry within seconds.
 #   registry.nudgeZot (w4/m347): pods patch on zot-0 only — zot v2.1.22

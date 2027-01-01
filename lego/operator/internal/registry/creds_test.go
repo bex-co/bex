@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -499,7 +500,7 @@ func TestBaseZotConfigBuilderAdminPolicy(t *testing.T) {
 // config, so this is the one place a field rename or an omitempty change would
 // otherwise slip through to a running registry unnoticed.
 func TestBaseZotConfigIsByteStable(t *testing.T) {
-	const want = `{"distSpecVersion":"1.1.0","storage":{"rootDirectory":"/var/lib/registry","dedupe":true,"gc":true,"gcDelay":"3h","gcInterval":"3h","retention":{"dryRun":false,"policies":[{"repositories":["**"],"deleteUntagged":true,"keepTags":[{"patterns":["^live-.*"],"mostRecentlyPushedCount":10},{"patterns":["^source-.*"],"mostRecentlyPushedCount":2},{"patterns":[".*"],"mostRecentlyPushedCount":5}]}]}},"http":{"address":"0.0.0.0","port":"5000","compat":["docker2s2"],"readTimeout":"10m","writeTimeout":"10m","auth":{"htpasswd":{"path":"/secret/htpasswd"}},"accessControl":{"repositories":{"**":{"policies":[{"users":["bex-builder"],"actions":["read","create","update","delete"]}]},"bex-cnb-builder":{"policies":null,"defaultPolicy":["read"]}},"adminPolicy":{"users":["bex-builder"],"actions":["read","create","update","delete"]}}},"log":{"level":"info"},"extensions":{"scrub":{"enable":true,"interval":"24h"}}}`
+	const want = `{"distSpecVersion":"1.1.0","storage":{"rootDirectory":"/var/lib/registry","dedupe":true,"gc":true,"gcDelay":"3h","gcInterval":"3h","retention":{"dryRun":false,"policies":[{"repositories":["**"],"deleteUntagged":true,"keepTags":[{"patterns":["^live-.*"],"mostRecentlyPushedCount":10},{"patterns":["^source-.*"],"mostRecentlyPushedCount":2},{"patterns":[".*"],"mostRecentlyPushedCount":5}]}]}},"http":{"address":"0.0.0.0","port":"5000","compat":["docker2s2"],"readTimeout":"10m","writeTimeout":"10m","auth":{"htpasswd":{"path":"/secret/htpasswd"}},"accessControl":{"repositories":{"**":{"policies":[{"users":["bex-builder"],"actions":["read","create","update","delete"]}]},"bex-cnb-builder":{"policies":[{"users":["bex-kpack-builder"],"actions":["read","create","update"]}],"defaultPolicy":["read"]}},"adminPolicy":{"users":["bex-builder"],"actions":["read","create","update","delete"]}}},"log":{"level":"info"},"extensions":{"scrub":{"enable":true,"interval":"24h"}}}`
 	if got := string((&Creds{}).baseZotConfig()); got != want {
 		t.Errorf("canonical zot config drifted.\n got: %s\nwant: %s", got, want)
 	}
@@ -569,6 +570,54 @@ func TestPlatformBuilderRepositoryIsReadOnlyForAuthenticatedApps(t *testing.T) {
 	}
 	if !zotHasPlatformBuilderPolicy(storedConfig(t, c)) {
 		t.Fatal("colliding App deletion removed the platform builder policy")
+	}
+}
+
+// kpack's publisher pushes the shared builder image and reaches nothing else,
+// in a new install and in one whose config predates it.
+func TestKpackBuilderUserReachesTheSharedBuilderAlone(t *testing.T) {
+	const user = "bex-kpack-builder" // scripts/registry-secrets.sh writes the same name
+	check := func(t *testing.T, data map[string]any) {
+		t.Helper()
+		entry, _ := zotRepos(data)["bex-cnb-builder"].(map[string]any)
+		want := []any{map[string]any{"users": []any{user}, "actions": []any{"read", "create", "update"}}}
+		if !reflect.DeepEqual(entry["policies"], want) {
+			t.Errorf("bex-cnb-builder policies = %v, want %v", entry["policies"], want)
+		}
+		if !reflect.DeepEqual(entry["defaultPolicy"], []any{"read"}) {
+			t.Errorf("bex-cnb-builder defaultPolicy = %v, want read for every authenticated user", entry["defaultPolicy"])
+		}
+		delete(zotRepos(data), "bex-cnb-builder")
+		rest, err := json.Marshal(zotAccessControl(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(rest), user) {
+			t.Errorf("%s is granted something besides bex-cnb-builder: %s", user, rest)
+		}
+	}
+	check(t, mustDecode(t, (&Creds{}).baseZotConfig()))
+
+	for name, builder := range map[string]string{
+		"read-only for everyone":    `{"defaultPolicy":["read"]}`,
+		"a grant with delete":       `{"policies":[{"users":["bex-kpack-builder"],"actions":["read","create","update","delete"]}],"defaultPolicy":["read"]}`,
+		"a second user may push":    `{"policies":[{"users":["bex-kpack-builder"],"actions":["read","create","update"]},{"users":["app-x"],"actions":["create"]}],"defaultPolicy":["read"]}`,
+		"push for everyone by name": `{"policies":[{"users":["bex-kpack-builder"],"actions":["read","create","update"]}],"defaultPolicy":["read","update"]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestCreds(t, htpasswdSecret(), zotConfigSecret([]byte(
+				`{"http":{"accessControl":{"repositories":{"**":{"defaultPolicy":[]},"bex-cnb-builder":`+builder+`}}}}`)))
+			for pass, wantWrite := range []bool{true, false} {
+				wrote, err := c.ensureZotConfigEntry(context.Background(), ZotUsername("web"), zotReadWriteActions, "web", "web_cache")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if wrote != wantWrite {
+					t.Errorf("pass %d wrote the config = %v, want %v", pass+1, wrote, wantWrite)
+				}
+			}
+			check(t, storedConfig(t, c))
+		})
 	}
 }
 
