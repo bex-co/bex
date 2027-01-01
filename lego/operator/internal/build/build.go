@@ -1496,6 +1496,85 @@ func memoryEvictionFailure(job *batchv1.Job, finished time.Time) Observation {
 		StartedAt: start, FinishedAt: finished, RunSeconds: windowSeconds(start, finished)}
 }
 
+const (
+	unstartableEndedAnnotation   = "app.bex.co/build-unstartable-ended-at"
+	unstartableMessageAnnotation = "app.bex.co/build-unstartable-message"
+)
+
+// unstartableContainerMessage explains a build pod container that will never
+// start: its image reference is invalid, its image's pull is permanently
+// refused past execution.ImagePullGrace, or its container still cannot be
+// created execution.ContainerCreateGrace after the pod was scheduled. It is
+// "" while the wait may still end — a transient pull error (429, 5xx,
+// network) keeps the Job's own deadline as its bound, as a pre-deploy
+// step's does. The kubelet's text is logged, never put in the message: it
+// names the node's own paths and the cluster-internal registry.
+func unstartableContainerMessage(ctx context.Context, pod *corev1.Pod, now time.Time) string {
+	for _, cs := range containerStatuses(pod) {
+		w := cs.State.Waiting
+		if w == nil {
+			continue
+		}
+		step := cmp.Or(buildStepNames[cs.Name], cs.Name)
+		switch {
+		case w.Reason == appv1alpha1.ReasonInvalidImageName:
+			logf.FromContext(ctx).Info("a build container's image reference is invalid", "pod", pod.Name, "container", cs.Name, "kubelet", w.Message)
+			return "the build's " + step + " image reference is invalid; the build never ran"
+		case execution.PermanentPullFailure(w, pod.CreationTimestamp.Time, now):
+			logf.FromContext(ctx).Info("a build container's image cannot be pulled", "pod", pod.Name, "container", cs.Name, "kubelet", w.Message)
+			return "the build's " + step + " image could not be pulled: the registry refused it as missing or denied; the build never ran"
+		case w.Reason == appv1alpha1.ReasonCreateContainerError:
+			at := execution.BoundAt(pod)
+			if at.IsZero() || now.Sub(at) < execution.ContainerCreateGrace {
+				continue
+			}
+			logf.FromContext(ctx).Info("a build container could not be created", "pod", pod.Name, "container", cs.Name, "kubelet", w.Message)
+			return "the build's " + step + " container could not be created: its image was pulled, but the runtime still cannot create it; the build never ran"
+		}
+	}
+	return ""
+}
+
+// stopAfterUnstartableContainer ends a build whose pod is placed but whose
+// container will never start, as stopAfterRepeatedMemoryEviction ends one
+// the node keeps evicting: the verdict and its cause are annotated on the
+// Job first — so pod cleanup or a manager restart cannot lose them — then
+// the Job is stopped from replacing pods and reaped by a one-second
+// deadline, instead of reading Building until its 120-minute deadline.
+// Returns the finish time and message, both zero while no container is
+// past its grace.
+func stopAfterUnstartableContainer(ctx context.Context, cl client.Client, job *batchv1.Job, pods []corev1.Pod) (time.Time, string) {
+	now := time.Now().UTC()
+	for i := range pods {
+		pod := &pods[i]
+		if pod.UID == "" || !pod.DeletionTimestamp.IsZero() || !metav1.IsControlledBy(pod, job) {
+			continue
+		}
+		message := unstartableContainerMessage(ctx, pod, now)
+		if message == "" {
+			continue
+		}
+		patch := job.DeepCopy()
+		metav1.SetMetaDataAnnotation(&patch.ObjectMeta, unstartableEndedAnnotation, now.Format(time.RFC3339Nano))
+		metav1.SetMetaDataAnnotation(&patch.ObjectMeta, unstartableMessageAnnotation, message)
+		patch.Spec.Parallelism = new(int32(0))
+		patch.Spec.ActiveDeadlineSeconds = new(int64(1))
+		if err := cl.Patch(ctx, patch, client.MergeFromWithOptions(job, client.MergeFromWithOptimisticLock{})); err != nil {
+			logf.FromContext(ctx).Error(err, "record build container that cannot start", "job", job.Name)
+			return time.Time{}, ""
+		}
+		return now, message
+	}
+	return time.Time{}, ""
+}
+
+func unstartableFailure(job *batchv1.Job, finished time.Time, message string) Observation {
+	start, _ := jobRunWindow(job)
+	message = cmp.Or(message, job.Annotations[unstartableMessageAnnotation], "a build container could not start; the build never ran")
+	return Observation{Phase: PhaseFailed, Fault: FaultInfra, Message: message,
+		StartedAt: start, FinishedAt: finished, RunSeconds: windowSeconds(start, finished)}
+}
+
 // observeBuildJob reads the build Job's current state, without waiting.
 func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image string) Observation {
 	// A build has succeeded once its image is in the registry (w33/m569): an
@@ -1512,6 +1591,9 @@ func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image str
 	}
 	if finish, err := time.Parse(time.RFC3339Nano, cur.Annotations[memoryEvictionsEndedAnnotation]); err == nil {
 		return memoryEvictionFailure(cur, finish)
+	}
+	if finish, err := time.Parse(time.RFC3339Nano, cur.Annotations[unstartableEndedAnnotation]); err == nil {
+		return unstartableFailure(cur, finish, "")
 	}
 	switch {
 	case execution.JobHasCondition(cur, batchv1.JobComplete):
@@ -1556,6 +1638,9 @@ func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image str
 	if podsErr == nil && !execution.JobHasCondition(cur, batchv1.JobFailureTarget) {
 		if finished := stopAfterRepeatedMemoryEviction(ctx, o.Client, cur, pods); !finished.IsZero() {
 			return memoryEvictionFailure(cur, finished)
+		}
+		if finished, message := stopAfterUnstartableContainer(ctx, o.Client, cur, pods); !finished.IsZero() {
+			return unstartableFailure(cur, finished, message)
 		}
 	}
 	spent := spentManagedOIDCAttempts(cur, pods)

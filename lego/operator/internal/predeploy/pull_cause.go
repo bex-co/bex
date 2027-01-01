@@ -21,13 +21,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/types/registrylogin"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -142,54 +142,16 @@ func internalPullFailure(image string) string {
 		appv1alpha1.DeployReasonParam{Name: "image", Value: image})
 }
 
-// pullProxyFailed stands, among the HTTP statuses of kubeletPullAnswers, for a
-// pull that never left the platform (w27/014): containerd on a tenant node asks
-// every outside registry through bex-image-pull-proxy.
-const pullProxyFailed = -1
-
-// kubeletPullAnswers are the registry answers a kubelet's pull error carries
-// (containerd's resolver and fetcher wording, the CRI's "registry is
-// unavailable", and Docker Hub's and GHCR's own codes), by the HTTP status
-// each stands for; 503 stands for every 5xx and network failure, and
-// pullProxyFailed for a pull that asked no registry. The first
-// family that matches wins, so a throttled pull is never read as a refusal.
-// A refusal is also what makes a pull failure permanent
-// (PermanentPullFailure).
-var kubeletPullAnswers = []struct {
-	status  int
-	answers []string
-}{
-	// net/http's names for a proxy it could not reach, and for the proxy's own
-	// 503 to a CONNECT it has no room for: a bare status text after the quoted
-	// URL, where a registry's answer keeps its number. First, since the dial's
-	// "i/o timeout" would read as the registry's. No image reference holds a
-	// space, so an image's name never matches.
-	{pullProxyFailed, []string{"proxyconnect tcp", `": service unavailable`}},
-	{http.StatusTooManyRequests, []string{"429 too many requests", "toomanyrequests", "rate limit"}},
-	{http.StatusNotFound, []string{"code = notfound", "manifest unknown", "manifest_unknown", ": not found", "404 not found"}},
-	{http.StatusForbidden, []string{"403 forbidden", "denied:"}},
-	// Docker Hub answers a missing repository as it does a private one:
-	// "pull access denied, repository does not exist or may require
-	// authorization … insufficient_scope" (w8/131), as its metadata read
-	// answers 401.
-	{http.StatusUnauthorized, []string{"401 unauthorized", "unauthorized", "authentication required", "pull access denied",
-		"repository does not exist", "insufficient_scope"}},
-	{http.StatusServiceUnavailable, []string{"registry is unavailable", "500 internal server error", "502 bad gateway",
-		"503 service unavailable", "504 gateway timeout", "no such host", "i/o timeout", "connection refused",
-		"connection reset", "tls handshake timeout", "network is unreachable", "context deadline exceeded", "server misbehaving"}},
-}
+// pullProxyFailed stands, among the HTTP statuses execution.KubeletPullStatus
+// returns, for a pull that never left the platform (w27/014): containerd on a
+// tenant node asks every outside registry through bex-image-pull-proxy.
+const pullProxyFailed = execution.PullProxyFailed
 
 // kubeletPullStatus is the registry answer a kubelet's pull error names, or
-// pullProxyFailed (kubeletPullAnswers); 0 when it names neither.
-func kubeletPullStatus(kubelet string) int {
-	lower := strings.ToLower(kubelet)
-	for _, family := range kubeletPullAnswers {
-		if slices.ContainsFunc(family.answers, func(answer string) bool { return strings.Contains(lower, answer) }) {
-			return family.status
-		}
-	}
-	return 0
-}
+// pullProxyFailed; 0 when it names neither. The vocabulary lives in execution
+// (execution.KubeletPullStatus) so build Jobs classify a pull refusal by the
+// same answers.
+func kubeletPullStatus(kubelet string) int { return execution.KubeletPullStatus(kubelet) }
 
 // RegistryHost is the registry an image reference names: its first path
 // segment when that looks like a host, else Docker Hub.

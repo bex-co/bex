@@ -46,7 +46,6 @@ package predeploy
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -511,12 +510,9 @@ func startErrorMessage(runtimeMsg string) string {
 }
 
 // ImagePullGrace is how long a pod may wait on a permanent image-pull refusal
-// (404/401/403) before failing (w8/m44, shared with cron runs in w35/m932).
-// The kubelet's first ErrImagePull can be a registry blip; by 90s it has
-// retried with back-off, and a tag that does not exist will not appear.
-// Waiting out the Job deadline instead only delayed the same verdict behind a
-// message about a command that never ran.
-const ImagePullGrace = 90 * time.Second
+// before failing; the classification lives in execution so build Jobs judge
+// a pull refusal by the same grace (see execution.ImagePullGrace).
+const ImagePullGrace = execution.ImagePullGrace
 
 // PullFailure explains a pending pre-deploy Job whose image cannot start.
 // Malformed references fail immediately; permanent pull errors wait through
@@ -537,11 +533,10 @@ func jobCredential(ctx context.Context, cl client.Reader, j *batchv1.Job) PullCr
 }
 
 // ContainerCreateGrace is how long after its pod was scheduled a pre-deploy
-// step or a cron run may keep failing to create its container
-// (CreateContainerError) before it ends. The kubelet's next try may pass: on a
-// new node the container fails this way until the node has its seccomp profile.
-// Counted from scheduling (BoundAt), so the wait for that node is free.
-const ContainerCreateGrace = 10 * time.Minute
+// step or a cron run may keep failing to create its container before it ends;
+// the bound lives in execution so build Jobs judge theirs by the same one
+// (see execution.ContainerCreateGrace).
+const ContainerCreateGrace = execution.ContainerCreateGrace
 
 // UncreatedContainerAdvice is what the user can check when a pre-deploy step, a
 // one-off job or a cron run ends on CreateContainerError, or a service's
@@ -575,50 +570,23 @@ func CreateFailure(ctx context.Context, cl client.Reader, j *batchv1.Job, now ti
 }
 
 // BoundAt is when pod was bound to its node, zero when its status does not say
-// yet.
-func BoundAt(pod *corev1.Pod) time.Time {
-	for _, c := range pod.Status.Conditions {
-		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionTrue {
-			return c.LastTransitionTime.Time
-		}
-	}
-	return time.Time{}
-}
+// yet. It lives in execution so every Job plane reads the same scheduling
+// moment.
+func BoundAt(pod *corev1.Pod) time.Time { return execution.BoundAt(pod) }
 
 // PermanentPullStatus reports whether a kubelet pull error message names a
-// permanent registry refusal (404 not found, 401/403 access or credential
-// denied) rather than a transient rate limit, 5xx, network error or bare
-// backoff.
-func PermanentPullStatus(kubelet string) bool {
-	switch kubeletPullStatus(kubelet) {
-	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
-		return true
-	}
-	return false
-}
+// permanent registry refusal rather than a transient rate limit, 5xx, network
+// error or bare backoff. The classification lives in execution
+// (execution.PermanentPullStatus).
+func PermanentPullStatus(kubelet string) bool { return execution.PermanentPullStatus(kubelet) }
 
-// PermanentPullFailure is shared by pre-deploy Jobs, rollout pods and cron
-// runs. Malformed references cannot recover through retries. Missing-image and
-// denied-auth answers wait through ImagePullGrace; network errors and plain
-// backoff cannot shorten the deadline. Docker Hub answers a missing repository
-// with "pull access denied, repository does not exist … insufficient_scope"
-// rather than a 404, so that vocabulary counts too (w8/131): a fixed tag or
-// credential arrives with a new deploy. GHCR answers every missing, private or
-// wrong-credential pull with "403 Forbidden" at its token endpoint, so a 403
-// (and the "denied:" code) counts the same way (w4/392); rate limits and 5xx
-// stay transient.
+// PermanentPullFailure reports whether a Waiting container's pull failure is
+// permanent past ImagePullGrace — malformed references at once, missing-image
+// and denied-auth answers after the grace; network errors and plain backoff
+// stay transient. The classification lives in execution
+// (execution.PermanentPullFailure).
 func PermanentPullFailure(w *corev1.ContainerStateWaiting, created, now time.Time) bool {
-	if w == nil {
-		return false
-	}
-	if w.Reason == appv1alpha1.ReasonInvalidImageName {
-		return true
-	}
-	if (w.Reason != "ErrImagePull" && w.Reason != appv1alpha1.ReasonImagePullBackOff) ||
-		created.IsZero() || now.Sub(created) < ImagePullGrace {
-		return false
-	}
-	return PermanentPullStatus(w.Message)
+	return execution.PermanentPullFailure(w, created, now)
 }
 
 // BuildImage recognizes an image in the platform's own registry: a build.
