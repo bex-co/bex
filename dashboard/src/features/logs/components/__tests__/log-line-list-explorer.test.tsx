@@ -1,5 +1,5 @@
 import { createRef } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -231,6 +231,11 @@ describe("LogLineList time card gaps (w4/716)", () => {
 
 describe("LogLineList date separators (w3/m509)", () => {
   setupVirtualGeometry();
+  // A day of another year is written with its year.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 10, 19) });
+  });
+  afterEach(() => vi.useRealTimers());
 
   const acrossMidnight = [
     line({ key: "late", timestamp: "2026-11-18T23:59:59Z" }),
@@ -254,6 +259,12 @@ describe("LogLineList date separators (w3/m509)", () => {
     const text = viewportOf(container).textContent ?? "";
     expect(text.indexOf("Nov 19")).toBeLessThan(text.indexOf("early"));
     expect(text.indexOf("early")).toBeLessThan(text.indexOf("Nov 18"));
+  });
+
+  it("names the year of another year's days", () => {
+    vi.setSystemTime(Date.UTC(2027, 0, 1));
+    const { container } = render(<LogLineList lines={acrossMidnight} />);
+    expect(days(container)).toEqual(["Nov 18, 2026", "Nov 19, 2026"]);
   });
 
   it("adds none to one day's lines", () => {
