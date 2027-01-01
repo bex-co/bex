@@ -41,31 +41,8 @@ assert "kubectl -n bex-capi rollout status deploy/bex-node-fence" in deploy_yml,
 pols = find(egress, "CiliumNetworkPolicy", "node-fence-egress", "bex-capi")
 assert len(pols) == 1, "missing CiliumNetworkPolicy bex-capi/node-fence-egress"
 spec = pols[0]["spec"]
-assert spec.get("endpointSelector") == {"matchLabels": {"app.bex.co/component": "node-fence"}}, "node-fence-egress must select the fence's pods"
-assert spec.get("enableDefaultDeny", {}).get("egress") is True, "node-fence-egress must default-deny egress"
-assert "egressDeny" not in spec and "ingress" not in spec and "ingressDeny" not in spec, "node-fence-egress holds allow-only egress rules"
-rules = spec.get("egress") or []
-assert len(rules) == 3, f"node-fence-egress must hold exactly DNS, Hetzner and the API server, got {len(rules)} rules"
-for r in rules:
-    assert not ({"toCIDR", "toCIDRSet", "toServices", "toGroups", "toNodes"} & set(r)), f"node-fence-egress rule widens past its three destinations: {r}"
-
-def ports(r):
-    return sorted((p["port"], p["protocol"]) for tp in r.get("toPorts") or [] for p in tp.get("ports") or [])
-
-dns = [r for r in rules if "toEndpoints" in r]
-assert len(dns) == 1 and dns[0]["toEndpoints"] == [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s:k8s-app": "kube-dns"}}], "node-fence-egress DNS must go to kube-dns only"
-assert ports(dns[0]) == [("53", "ANY")], "node-fence-egress DNS must be port 53"
-names = [n.get("matchName") for tp in dns[0]["toPorts"] for n in (tp.get("rules") or {}).get("dns") or []]
-assert names and all(isinstance(n, str) and (n == hetzner or (n.startswith(hetzner + ".") and n.endswith(".cluster.local"))) for n in names), f"node-fence-egress may resolve only {hetzner} and its search expansions, got {names}"
-assert hetzner in names, f"node-fence-egress must let the fence resolve {hetzner}"
-
-fqdn = [r for r in rules if "toFQDNs" in r]
-assert len(fqdn) == 1 and fqdn[0]["toFQDNs"] == [{"matchName": hetzner}], f"node-fence-egress must reach exactly {hetzner}, the fence's endpoint"
-assert ports(fqdn[0]) == [("443", "TCP")], "node-fence-egress must reach Hetzner on TCP 443 only"
-
-api = [r for r in rules if "toEntities" in r]
-assert len(api) == 1 and api[0]["toEntities"] == ["kube-apiserver"], "node-fence-egress's only entity is kube-apiserver"
-assert ports(api[0]) == [("443", "TCP"), ("6443", "TCP")], "node-fence-egress must reach the API server on 443 and its 6443 backend"
+fqdns = [r["toFQDNs"] for r in spec.get("egress") or [] if "toFQDNs" in r]
+assert fqdns == [[{"matchName": hetzner}]], f"node-fence-egress must reach exactly {hetzner}, the fence's endpoint, got {fqdns}"
 
 assert not find(local_gitops, "CiliumNetworkPolicy", "node-fence-egress", "bex-capi"), "local Calico overlay must strip node-fence-egress"
 PY

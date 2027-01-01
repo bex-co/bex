@@ -181,7 +181,6 @@ independent() {
   GITOPS_RENDERS="$tmp" "$@" >"$tmp/independent-${#independent_pids[@]}" 2>&1 &
   independent_pids+=("$!")
 }
-independent bash scripts/gitops-checks/production-raw-tcp-edge-proxies-admitted.sh
 independent bash scripts/gitops-checks/datastore-proxies-trust-fixed-terraform-load.sh
 independent bash scripts/gitops-checks/sni-proxy-daemonsets-surge-drain-within.sh
 independent bash scripts/gitops-checks/key-value-regional-multi-san-tls-certificate.sh

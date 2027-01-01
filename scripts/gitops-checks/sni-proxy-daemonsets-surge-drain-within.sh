@@ -31,10 +31,3 @@ for proxy_drain in pg-sni-proxy:BEX_PROXY_DRAIN_SECONDS kv-sni-proxy:BEX_KV_PROX
     fail=1
   fi
 done
-for port in 5432 6379; do
-  admitted="$(yq -N "select(.kind == \"NetworkPolicy\" and .metadata.name == \"allow-production-edge-proxies\") | .spec.ingress[] | select(.from == null) | .ports[] | select(.protocol == \"TCP\" and .port == $port) | .port" "$render" | tr -d '\n')"
-  if [ "$admitted" != "$port" ]; then
-    echo "FAIL: production edge NetworkPolicy does not publicly admit TCP/$port" >&2
-    fail=1
-  fi
-done

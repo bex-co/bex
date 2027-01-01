@@ -37,19 +37,15 @@ refuses() {
   grep -qF "$message" "$tmp/out" || fail "$check did not say '$message': $(cat "$tmp/out")"
 }
 
-policy='select(.kind == "NetworkPolicy" and .metadata.name == "allow-production-edge-proxies")'
 kv='select(.kind == "DaemonSet" and .metadata.name == "bex-kv-sni-proxy")'
 cert='select(.kind == "Certificate" and .metadata.name == "bex-kv-regional-tls")'
 api='select(.kind == "Deployment" and .metadata.name == "bex-api")'
 
-refuses production-raw-tcp-edge-proxies-admitted "does not select kv-sni-proxy" \
-  "del($policy | .spec.podSelector.matchExpressions[].values[] | select(. == \"kv-sni-proxy\"))"
 refuses datastore-proxies-trust-fixed-terraform-load "kv-sni-proxy trusts '0.0.0.0/0'" \
   "($kv | .spec.template.spec.containers[].env[] | select(.name == \"BEX_PROXY_PROTOCOL_TRUSTED_CIDRS\") | .value) = \"0.0.0.0/0\""
 surge=sni-proxy-daemonsets-surge-drain-within
 refuses $surge "must roll with maxSurge 1" "($kv | .spec.updateStrategy.rollingUpdate.maxSurge) = 0"
 refuses $surge "must pause in preStop" "($kv | .spec.template.spec.terminationGracePeriodSeconds) = 1"
-refuses $surge "does not publicly admit TCP/6379" "del($policy | .spec.ingress[].ports[] | select(.port == 6379))"
 tls=key-value-regional-multi-san-tls-certificate
 refuses $tls "want all five Render regions" "del($cert | .spec.dnsNames[0])"
 refuses $tls "issuer/secret" "($cert | .spec.issuerRef.name) = \"selfsigned\""
@@ -437,28 +433,69 @@ refuses $accounts "ClusterRoleBinding bex-manager-rolebinding in every namespace
 refuses $accounts "in opensandbox-system binds bex-tenant-sandbox-server" \
   "$(bind_tenant_role RoleBinding opensandbox-leader-election-role bex-tenant-sandbox-server)" argo-sources
 network=platform-network-policies-are-as-reviewed
-# A policy, the render that holds it, and a yq edit of its spec that widens it.
+# A policy (NAMESPACE/NAME where its name is not its own), the render that holds
+# it, and a yq edit of its spec that widens it.
 while IFS='~' read -r name render edit; do
-  refuses $network "/$name must have exactly the spec this check lists" \
-    "(select((.kind | test(\"NetworkPolicy\$\")) and .metadata.name == \"$name\") | .spec) |= ($edit)" "$render"
+  where=".metadata.name == \"${name#*/}\""
+  [ "$name" = "${name#*/}" ] || where+=" and .metadata.namespace == \"${name%/*}\""
+  refuses $network "$name must have exactly the spec this check lists" \
+    "(select((.kind | test(\"NetworkPolicy\$\")) and $where) | .spec) |= ($edit)" "$render"
 done <<'CASES'
 bex-ssh-gateway-ingress~bex-operator-prod~.ingress[1].from += [{"namespaceSelector": {}}]
 bex-ssh-gateway-ingress~bex-operator-prod~.ingress[2].ports[0].endPort = 9999
+agent-credential-gateway-ingress~prod-apps~.ingressDeny[1].fromEntities = ["world"]
+agent-credential-gateway-ingress~prod-apps~(.. | select(. == "NotIn")) = "In"
+sandbox-credential-broker-gateway-ingress~prod-apps~.ingressDeny[4].fromEntities = ["world"]
+sandbox-credential-broker-gateway-ingress~prod-apps~(.. | select(. == "NotIn")) = "In"
 sfs-store-nfs-ingress~bex-operator-prod~.ingress[0].fromEntities += ["cluster"]
 sfs-store-ingress~bex-operator-prod~.ingress[0].from += [{"namespaceSelector": {}}]
 sandbox-exec-gateway-ingress~prod-apps~.ingressDeny[3].fromEntities = ["world"]
 sandbox-exec-gateway-ingress~prod-apps~(.. | select(. == "NotIn")) = "In"
 sandbox-ports-resolver-ingress~prod-apps~.ingressDeny[3].fromEntities = ["world"]
 sandbox-ports-resolver-ingress~prod-apps~(.. | select(. == "NotIn")) = "In"
+bex-system/deny-tenant-ingress~prod-apps~.ingress += [{"from": [{"namespaceSelector": {}}]}]
+bex-listener-reader~bex-operator-prod~.ingress[0].from += [{"namespaceSelector": {}}]
+bex-registry/deny-tenant-ingress~prod-apps~.ingress += [{"from": [{"namespaceSelector": {}}]}]
+monitoring/deny-tenant-ingress~prod-apps~.ingress += [{"from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}]}]
+allow-bex-system-loki~prod-apps~.ingress[0].from[0].namespaceSelector = {}
+allow-bex-system-prometheus~prod-apps~.ingress[0].from += [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "traefik"}}}]
+allow-production-edge-proxies~bex-operator-prod~.ingress[0].ports += [{"port": 9090, "protocol": "TCP"}]
+allow-production-edge-proxies~bex-operator-prod~.podSelector.matchExpressions[0].values -= ["kv-sni-proxy"]
+allow-dex-public-edge~prod-apps~.ingress[0].ports[0].endPort = 65535
+sandbox-egress-default-deny~prod-apps~.egressDeny[0].toPorts = [{"ports": [{"port": "443", "protocol": "TCP"}]}]
+sandbox-egress-default-deny~prod-apps~.enableDefaultDeny.egress = false
+sandbox-egress-legacy-allowlist~prod-apps~.egress[1].toEndpoints += [{}]
+sandbox-egress-allow-all~prod-apps~.egress[0].toEndpoints += [{}]
+sandbox-egress-allow-all~prod-apps~.egress[1].toCIDRSet[0].except -= ["10.0.0.0/8"]
+sandbox-credential-broker-redirect~prod-apps~.egress[0].toPorts[0].ports[0].endPort = 65535
+sandbox-credential-broker-egress~prod-apps~.egress[1].toEndpoints += [{}]
+sandbox-agent-driver-ingress~prod-apps~.ingress += [{"fromEndpoints": [{}]}]
+sandbox-ports-ingress~prod-apps~.ingress[0].fromEntities = ["world"]
+sandbox-ports-execd-free-ingress~prod-apps~.ingress[0].fromEntities = ["world"]
+sandbox-ports-edge-egress~prod-apps~.egress[0].toEndpoints = [{}]
+admit-only-bex-api~argo-sources~.policyTypes = ["Egress"]
+opensandbox-server-ingress~prod-apps~.ingress[0].fromEndpoints += [{}]
+opensandbox-server-egress~prod-apps~.egress[1].toEndpoints += [{}]
 opensandbox-controller-egress~prod-apps~.egress += [{"toEntities": ["world"]}]
 log-forwarder-egress~prod-apps~.egress += [{"toCIDR": ["169.254.0.0/16"]}]
 log-forwarder-egress~prod-apps~.egress[6].toCIDRSet += [{"cidr": "10.0.0.0/8"}]
 image-pull-proxy-ingress~prod-apps~.ingress[0].fromEntities += ["cluster"]
 image-pull-proxy-egress~prod-apps~.egress += [{"toEntities": ["cluster"]}]
+default/deny-tenant-node-and-metadata-egress~prod-apps~.egressDeny[0].toEntities = ["host"]
+deny-metadata-egress-all-pods~prod-apps~.endpointSelector.matchLabels.other = "label"
+deny-free-plan-smtp-egress~prod-apps~.endpointSelector.matchLabels.other = "label"
+allow-cnpg-apiserver-egress~prod-apps~.ingress = [{"fromEntities": ["world"]}]
+allow-cnpg-apiserver-egress~prod-apps~.enableDefaultDeny.egress = true
+static-server-egress~prod-apps~.egress += [{"toPorts": [{"ports": [{"port": "1", "endPort": 65535, "protocol": "TCP"}]}]}]
+node-fence-egress~prod-apps~.egress[1].toPorts[0].ports[0].endPort = 65535
+bex-build/default-deny~prod-apps~.ingress = [{}]
+deny-build-node-and-metadata-egress~prod-apps~.egressDeny[0].toPorts = [{"ports": [{"port": "443", "protocol": "TCP"}]}]
 allow-required-egress~prod-apps~.egress[2].to += [{"ipBlock": {"cidr": "0.0.0.0/0"}}]
 allow-cnpg-bex-db-management~prod-apps~.ingress[0].from += [{"namespaceSelector": {}}]
 CASES
 refuses $network "NetworkPolicy bex-build/allow-required-egress must have exactly the spec" 'select(.metadata.name != "allow-required-egress")' prod-apps
+refuses $network "log-forwarder-egress must have exactly the spec" \
+  '(select(.metadata.name == "log-forwarder-egress") | .specs) = [{"endpointSelector": {}, "egress": [{"toEntities": ["world"]}]}]' prod-apps
 databases=gitops-cnpg-cluster-has-unique-barman-cloud
 # kratos_db EDIT: the yq edit that changes the Cluster so.
 kratos_db() {

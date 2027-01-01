@@ -84,29 +84,6 @@ sfs_store_secret="$(sed -n 's/^namespace="${BEX_SFS_NAMESPACE:-\(.*\)}"$/\1/p' s
   || { echo "FAIL: the store's claim needs Secret '$sfs_store_claim' on bex-sfs-store, but scripts/ops/sfs-store-secret.sh mints '$sfs_store_secret'" >&2; fail=1; }
 grep -qx 'volume_key_field="encryption-passphrase"' scripts/ops/lib/volume-key.sh \
   || { echo "FAIL: scripts/ops/lib/volume-key.sh must mint hcloud-csi's key encryption-passphrase" >&2; fail=1; }
-server_policy_identities="$(yq -N \
-  'select(.kind == "CiliumClusterwideNetworkPolicy" and
-    (.metadata.name == "opensandbox-server-ingress" or .metadata.name == "opensandbox-server-egress")) |
-    [.metadata.name,
-     .spec.endpointSelector.matchLabels."k8s:io.cilium.k8s.policy.serviceaccount"] | join(":")' \
-  "$EGRESS" | sed '/^$/d' | sort)"
-expected_server_policy_identities=$'opensandbox-server-egress:opensandbox-server\nopensandbox-server-ingress:opensandbox-server'
-[ "$server_policy_identities" = "$expected_server_policy_identities" ] \
-  || { echo "FAIL: lifecycle-server Cilium policy identities drifted: '$server_policy_identities'" >&2; fail=1; }
-server_callback_identity="$(yq -N \
-  'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "opensandbox-server-egress") |
-    .spec.egress[] | select(.toEndpoints[0].matchLabels."k8s:io.kubernetes.pod.namespace" == "bex-system") |
-    .toEndpoints[0].matchLabels."k8s:io.cilium.k8s.policy.serviceaccount"' \
-  "$EGRESS" | tr -d '\n')"
-[ "$server_callback_identity" = "bex-api" ] \
-  || { echo "FAIL: lifecycle-server callback lost bex-api ServiceAccount identity" >&2; fail=1; }
-server_dns_names="$(yq -N \
-  'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "opensandbox-server-egress") |
-    .spec.egress[].toPorts[]?.rules.dns[]?.matchName' \
-  "$EGRESS" | sed '/^$/d' | sort | paste -sd, -)"
-expected_server_dns_names='bex-api.bex-system.svc.cluster.local,bex-api.bex-system.svc.opensandbox-system.svc.cluster.local,bex-api.bex-system.svc.svc.cluster.local'
-[ "$server_dns_names" = "$expected_server_dns_names" ] \
-  || { echo "FAIL: lifecycle-server DNS allowlist drifted: '$server_dns_names'" >&2; fail=1; }
 controller_pod_identity="$(yq -N \
   'select(.kind == "Deployment" and .metadata.name == "opensandbox-controller-manager") |
     [.metadata.namespace, .spec.template.spec.serviceAccountName,

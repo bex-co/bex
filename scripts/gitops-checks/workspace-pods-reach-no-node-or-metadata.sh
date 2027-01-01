@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 . scripts/lib/gitops-check.sh
 
 # The cluster-wide policy is the only node deny a workspace's own namespace has:
-# the copies production-prometheus-receives-recorded.sh reads select pods in
+# the copies platform-network-policies-are-as-reviewed.sh holds select pods in
 # `default`. Its whole spec is compared, so nothing narrows whom it selects or
 # the ports it refuses. The isolation matrix proves it on production.
 echo "==> production refuses every workspace pod but managed Postgres the nodes and the metadata address"

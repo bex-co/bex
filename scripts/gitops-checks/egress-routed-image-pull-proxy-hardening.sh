@@ -2,14 +2,14 @@
 # Sourced by scripts/gitops-validate.sh, in its shell: its helpers, $tmp and the
 # variables earlier checks set are in scope, and a failure sets fail=1.
 
-# What its two Cilium policies admit is platform-network-policies-are-as-reviewed.sh's.
+# What its two Cilium policies admit, and that bex-system's shared policy leaves
+# it out, is platform-network-policies-are-as-reviewed.sh's.
 echo "==> egress-routed image-pull proxy hardening and service ports (w4/m717)"
 if tool_missing PyYAML "the image-pull proxy"; then
   :
 elif ! python3 - \
   "$tmp/bex-operator-prod.yaml" \
   "$tmp/bex-operator-default.yaml" \
-  deploy/gitops/base/network-policies.yaml \
   "$tmp/local-gitops.yaml" <<'PY'
 import sys, yaml
 
@@ -19,8 +19,7 @@ def load_all(path):
 
 prod = load_all(sys.argv[1])
 default = load_all(sys.argv[2])
-netpols = load_all(sys.argv[3])
-local_gitops = load_all(sys.argv[4])
+local_gitops = load_all(sys.argv[3])
 
 def find(docs, kind, name, ns=None):
     return [d for d in docs if d.get("kind") == kind and d.get("metadata", {}).get("name") == name and (ns is None or d.get("metadata", {}).get("namespace") == ns)]
@@ -57,13 +56,6 @@ svc = svcs[0]
 assert svc["spec"].get("type") == "NodePort", "bex-image-pull-proxy Service must be NodePort"
 ports = svc["spec"].get("ports") or []
 assert len(ports) == 1 and ports[0].get("port") == 3128 and ports[0].get("nodePort") == 30501, f"unexpected Service ports: {ports}"
-
-# Excluded from bex-system's broad deny-tenant-ingress allow.
-deny = find(netpols, "NetworkPolicy", "deny-tenant-ingress", "bex-system")
-assert len(deny) == 1, "missing bex-system deny-tenant-ingress"
-exprs = deny[0]["spec"]["podSelector"].get("matchExpressions") or []
-excluded = {v for e in exprs if e.get("key") == "app.bex.co/component" and e.get("operator") == "NotIn" for v in (e.get("values") or [])}
-assert "image-pull-proxy" in excluded, "deny-tenant-ingress must exclude image-pull-proxy"
 
 # Local Calico overlay strips both CiliumNetworkPolicies.
 assert not find(local_gitops, "CiliumNetworkPolicy", "image-pull-proxy-ingress", "bex-system"), "local overlay must strip image-pull-proxy-ingress"

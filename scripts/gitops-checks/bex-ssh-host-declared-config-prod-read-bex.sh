@@ -23,16 +23,3 @@ if yq -e 'select(.kind == "ConfigMap" and .metadata.name == "bex-ssh")' - <<<"$d
   echo "FAIL: config/default renders ConfigMap bex-ssh; local clusters have no public SSH gateway, so it stays prod-only" >&2
   fail=1
 fi
-
-deny_types="$(yq -N 'select(.kind == "NetworkPolicy" and .metadata.name == "default-deny" and .metadata.namespace == "bex-build") | .spec.policyTypes | sort | join(",")' "$BUILD_BOUNDARY")"
-if [ "$deny_types" != "Egress,Ingress" ]; then
-  echo "FAIL: bex-build default-deny must select both ingress and egress" >&2
-  fail=1
-fi
-cilium_denies="$(yq -N 'select(.kind == "CiliumNetworkPolicy" and .metadata.name == "deny-build-node-and-metadata-egress") | [(.spec.egressDeny[].toEntities[]? // ""), (.spec.egressDeny[].toCIDR[]? // "")] | sort | join(",")' "$BUILD_BOUNDARY")"
-for required in host remote-node 169.254.0.0/16; do
-  grep -q "\(^\|,\)$required\(,\|$\)" <<<"$cilium_denies" || {
-    echo "FAIL: bex-build Cilium deny lost '$required': $cilium_denies" >&2
-    fail=1
-  }
-done

@@ -35,12 +35,6 @@ dex_route="$(yq -N 'select(.kind == "Ingress" and .metadata.name == "dex") | .sp
 dex_issuer="$(env -i PATH="$PATH" bash -c '. scripts/ops/lib/kratos-oidc-fragment.sh; dex_issuer_url')"
 [ "$dex_route" = "$dex_issuer|Prefix|dex|http|kratos-public-tls|none" ] \
   || { echo "FAIL: the dex Ingress is '$dex_route' (want the fragment's issuer $dex_issuer on Kratos's certificate, no issuer of its own)" >&2; fail=1; }
-dex_edge="$(yq -N 'select(.kind == "NetworkPolicy" and .metadata.name == "allow-dex-public-edge") | [
-    .metadata.namespace, .spec.podSelector.matchLabels."app.kubernetes.io/name",
-    (.spec.ingress[] | (.from[].namespaceSelector.matchLabels."kubernetes.io/metadata.name") + ":" + ([.ports[].port] | join(",")))] | join("|")' \
-  deploy/gitops/base/network-policies.yaml | sed '/^$/d')"
-[ "$dex_edge" = 'auth|dex|traefik:5556' ] \
-  || { echo "FAIL: allow-dex-public-edge is '$dex_edge' (want Traefik to Dex's web port 5556 only)" >&2; fail=1; }
 
 for dir in deploy/opensandbox deploy/gitops/base deploy/gitops/overlays/*/ deploy/gitops/charts/*/; do
   [ -f "$dir/kustomization.yaml" ] || continue # e.g. charts/opensandbox-controller is a Helm chart

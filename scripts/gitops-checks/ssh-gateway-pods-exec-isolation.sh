@@ -118,53 +118,14 @@ if [ "$ssh_prod_port" != '2222:22:true:TCP' ]; then
   fail=1
 fi
 
-# Platform-side tenant-isolation lockdown shape (w6/m6/t004, docs/ADR022-tenant-isolation.md
-# §platform-side). Each platform namespace must carry a default-deny-ingress
-# NetworkPolicy (empty podSelector + policyTypes [Ingress]) and none may name the
-# tenant apps namespace ("default") in an allow-list. This is the cluster-less,
-# CI-runnable twin of the live reachability matrix in verify-tenant-isolation.sh —
-# a regression here fails CI, not at a live penetration.
-# Caveat: the namespace set below is hardcoded, so a NEW platform namespace added
-# without a deny-tenant-ingress policy is not caught — extend the list when one is added.
+# No platform NetworkPolicy, a new one included, may admit the tenant apps
+# namespace ("default") (w6/m6/t004, docs/ADR022-tenant-isolation.md
+# §platform-side). What each deny-tenant-ingress admits is
+# platform-network-policies-are-as-reviewed.sh's and, for secrets,
+# openbao-admits-its-callers.sh's. verify-tenant-isolation.sh proves it live.
 POL="deploy/gitops/base/network-policies.yaml"
 if [ -f "$POL" ]; then
-  echo "==> $POL lockdown shape"
-  # One row per deny-tenant-ingress policy: "<ns>:<podSelectorLen>:<policyTypes>".
-  # Four invariants checked over this single pass, then the allow-list peer check
-  # (a different query shape) as a second pass.
-  rows="$(yq -N '. | select(.kind=="NetworkPolicy" and .metadata.name=="deny-tenant-ingress") | .metadata.namespace + ":" + ((.spec.podSelector | length) | tostring) + ":" + (.spec.policyTypes | join(","))' "$POL")"
-  for ns in bex-system bex-registry secrets monitoring; do
-    grep -q "^${ns}:" <<<"$rows" || { echo "FAIL: $ns has no deny-tenant-ingress NetworkPolicy" >&2; fail=1; }
-  done
-  # Two exclusions, in bex-system only:
-  # 1. listener-reader (w6/m530) answers the operator alone under its own Ingress
-  #    NetworkPolicy;
-  # 2. image-pull-proxy (w4/m717) answers only nodes, the operator, and bex-api
-  #    on TCP 3128 under CiliumNetworkPolicy image-pull-proxy-ingress
-  #    (platform-network-policies-are-as-reviewed.sh).
-  # Policies add up, so deny-tenant-ingress must not select either, and any
-  # other selector — or either component's own isolation policy drifting — is a
-  # regression.
-  reader_policy="lego/operator/config/listener-reader/networkpolicy.yaml"
-  bex_system_exclusions='{"matchExpressions":[{"key":"app.bex.co/component","operator":"NotIn","values":["listener-reader","image-pull-proxy"]}]}'
-  bex_system_selector="$(yq -N -o=json -I=0 '. | select(.kind=="NetworkPolicy" and .metadata.name=="deny-tenant-ingress" and .metadata.namespace=="bex-system") | .spec.podSelector' "$POL")"
-  reader_isolation="$(yq -N -o=json -I=0 '[.spec.podSelector, .spec.policyTypes, .spec.ingress]' "$reader_policy")"
-  if [ "$bex_system_selector" = "$bex_system_exclusions" ]; then
-    if [ "$reader_isolation" != '[{"matchLabels":{"app.bex.co/component":"listener-reader"}},["Ingress"],[{"from":[{"podSelector":{"matchLabels":{"control-plane":"controller-manager"}}}],"ports":[{"protocol":"TCP","port":9097}]}]]' ]; then
-      echo "FAIL: bex-system's deny-tenant-ingress leaves the listener reader out, but $reader_policy does not isolate it to the operator on TCP 9097: $reader_isolation" >&2
-      fail=1
-    fi
-    rows="$(echo "$rows" | sed 's/^bex-system:1:/bex-system:0:/')"
-  fi
-  # empty podSelector (default-deny all pods) — non-zero lengths are a regression.
-  # awk (not grep) for field-2 comparison: BSD grep -E mishandles the [^:]+ form.
-  bad="$(echo "$rows" | awk -F: '$2 != 0' || true)"
-  [ -z "$bad" ] || { echo "FAIL: non-empty podSelector (must default-deny ALL pods): $bad" >&2; fail=1; }
-  # policyTypes must include Ingress
-  bad="$(echo "$rows" | grep -v Ingress || true)"
-  [ -z "$bad" ] || { echo "FAIL: missing Ingress in policyTypes: $bad" >&2; fail=1; }
-  # no allow-list peer may name the tenant apps namespace (bex-registry's build-pod
-  # exception uses a podSelector gate, not a bare namespace allow, so it stays clean)
+  echo "==> $POL admits no tenant apps namespace"
   cnt="$(yq -N '. | select(.kind=="NetworkPolicy") | .spec.ingress[].from[]? | .namespaceSelector.matchLabels["kubernetes.io/metadata.name"]' "$POL" | grep -cx default || true)"
   [ "$cnt" -eq 0 ] || { echo "FAIL: a platform NetworkPolicy allow-lists the tenant apps namespace (default)" >&2; fail=1; }
 fi

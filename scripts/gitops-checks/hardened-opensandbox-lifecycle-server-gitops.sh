@@ -77,15 +77,6 @@ if ! grep -qE '^    digest: sha256:[a-f0-9]{64}$' deploy/opensandbox/kustomizati
   fail=1
 fi
 
-opensandbox_ingress="$(yq -N \
-  'select(.kind == "NetworkPolicy" and .metadata.name == "admit-only-bex-api") |
-    [.metadata.namespace,
-     .spec.podSelector.matchLabels."app.kubernetes.io/name",
-     (.spec | has("ingress") | tostring),
-     (.spec.ingress | length | tostring)] | join(":")' - <<<"$opensandbox_render" | tr -d '\n')"
-[ "$opensandbox_ingress" = "opensandbox-system:opensandbox-server:true:0" ] \
-  || { echo "FAIL: lifecycle-server ingress is '$opensandbox_ingress'" >&2; fail=1; }
-
 batchsandbox_shape="$(yq -N \
   '[.metadata.labels."app.bex.co/regime",
     .spec.template.metadata.labels."app.bex.co/regime",
