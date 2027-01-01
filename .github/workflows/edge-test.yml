@@ -4,15 +4,17 @@ name: test (edge)
 # operator's Test…OnTheDeployedTraefik functions and scripts/test_edge_*.py,
 # on the Traefik image deploy/gitops/base/values/traefik.values.yaml pins,
 # with the plugins it mounts. Argo CD rolls the edge from main by itself, so
-# ship gate 35 runs them before a push that changes the pin, a plugin or these
-# tests. This runs them after such a push on a clean runner, and deploy.yml
-# calls it before it deploys an operator, whose middleware chain they load.
+# ship gate 35 runs them before a push that changes the pin, a plugin, the
+# sign-in submits' chart or these tests. This runs them after such a push on a
+# clean runner, and deploy.yml calls it before it deploys an operator, whose
+# middleware chain they load.
 # Only those paths start it: an operator push waits for the deploy's call.
 on:
   pull_request:
     paths:
       - "deploy/gitops/base/values/traefik.values.yaml"
       - "deploy/gitops/charts/traefik-plugins/**"
+      - "deploy/gitops/charts/kratos-submit-limits/**"
       - "lego/operator/internal/controller/*_traefik_test.go"
       - "scripts/edge-tests.sh"
       - "scripts/test_edge_*.py"
@@ -30,6 +32,7 @@ on:
     paths:
       - "deploy/gitops/base/values/traefik.values.yaml"
       - "deploy/gitops/charts/traefik-plugins/**"
+      - "deploy/gitops/charts/kratos-submit-limits/**"
       - "lego/operator/internal/controller/*_traefik_test.go"
       - "scripts/edge-tests.sh"
       - "scripts/test_edge_*.py"

@@ -245,12 +245,12 @@ gate HEAD~1 || fail "a push of another chart failed the gate: $(cat "$tmp/err")"
 [ ! -e "$tmp/panels.log" ] || fail "a push that touches no alert rule or dashboard ran the panel check"
 [ ! -e "$tmp/edge.log" ] || fail "a push that touches nothing Argo CD rolls the edge from ran the edge tests: $(cat "$tmp/edge.log")"
 git -C "$repo" reset -q --hard HEAD~1
-# Gate 35 (w37/075): a push that changes the edge's image pin, a plugin or the
-# edge's tests runs them once, on the tree at HEAD and within the step limit,
+# Gate 35 (w37/075): a push that changes the edge's image pin, a plugin, the
+# sign-in submits' chart or the edge's tests runs them once, on the tree at HEAD and within the step limit,
 # and their failure blocks with its message.
-mkdir -p "$repo/deploy/gitops/charts/traefik-plugins/clientipheaders" "$repo/deploy/gitops/base/values"
+mkdir -p "$repo/deploy/gitops/charts/traefik-plugins/clientipheaders" "$repo/deploy/gitops/charts/kratos-submit-limits" "$repo/deploy/gitops/base/values"
 for changed in deploy/gitops/charts/traefik-plugins/clientipheaders/.traefik.yml deploy/gitops/base/values/traefik.values.yaml \
-  scripts/test_edge_probe.py scripts/edge-tests.sh; do
+  deploy/gitops/charts/kratos-submit-limits/middleware.yaml scripts/test_edge_probe.py scripts/edge-tests.sh; do
   echo "# an edge change to $changed" >>"$repo/$changed"
   commit "change $changed"
   rm -f "$tmp/edge.log"

@@ -116,8 +116,9 @@ spec:
     permanent: false
 ---
 # The edge's 403 (ingressroute.yaml): of the path auth.bex.co does not serve
-# (kratos-token-exchange) and of a submit from another origin
-# (kratos-cross-origin-submits). No edge client connects from loopback, so
+# (kratos-token-exchange), of a submit from another origin
+# (kratos-cross-origin-submits) and of a GET that asks for a verification mail
+# (kratos-get-submits). No edge client connects from loopback, so
 # nobody is on the list; the check reads the TCP peer, not X-Forwarded-For, as
 # grafana-local-login-refused does (../obs-sign-in-edge).
 apiVersion: traefik.io/v1alpha1

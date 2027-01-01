@@ -88,6 +88,7 @@ ELSEWHERE = {
     "scripts/test_rule_test_inventory.py": ".github/workflows/gitops.yml",
     "scripts/traefik-plugin-configmap-guard.test.sh": ".github/workflows/gitops.yml",
     # The pinned Traefik image's tests, with the operator's (edge-test.yml, ship gate 35).
+    "scripts/test_edge_sign_in_submits.py": "scripts/edge-tests.sh",
     "scripts/test_edge_upload.py": "scripts/edge-tests.sh",
     "scripts/test_edge_web_service.py": "scripts/edge-tests.sh",
     "scripts/test_edge_websocket.py": "scripts/edge-tests.sh",

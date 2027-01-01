@@ -4,8 +4,8 @@
 # scripts/test_edge_*.py, on the image deploy/gitops/base/values/
 # traefik.values.yaml pins, with the plugins under
 # deploy/gitops/charts/traefik-plugins. Ship gate 35 runs it before a push that
-# changes the pin, a plugin or these tests; test (edge) after the push and
-# before each deploy. It fails on a failure, a skip, or a Go test that reads
+# changes the pin, a plugin, charts/kratos-submit-limits or these tests; test
+# (edge) after the push and before each deploy. It fails on a failure, a skip, or a Go test that reads
 # BEX_TRAEFIK_INTEGRATION under another name, which would never run.
 #
 #   bash scripts/edge-tests.sh   # needs Docker, Go, Python 3 and yq v4
@@ -52,6 +52,7 @@ BEX_TRAEFIK_IMAGE=$(yq -r '.image.registry + "/" + .image.repository + ":" + .im
 export BEX_TRAEFIK_IMAGE BEX_TRAEFIK_INTEGRATION=1 GOWORK=off
 ensure_image "$BEX_TRAEFIK_IMAGE"
 python3 -B -m unittest -c scripts/test_edge_websocket.py scripts/test_edge_upload.py scripts/test_edge_web_service.py \
+  scripts/test_edge_sign_in_submits.py \
   >"$work/python.log" 2>&1 &
 python_pid=$!
 (cd lego/operator && exec go test -c -o "$work/edge.test" ./internal/controller) &

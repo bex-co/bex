@@ -4,8 +4,8 @@
 # fills an inbox: a submit routed around its budget, a budget keyed on a
 # header the caller writes, an entrypoint left unbudgeted, a web route that
 # forwards to Kratos (w7/107), a 429 the browser cannot read, the path the
-# public host does not serve answered again, or a self-service submit from
-# another origin forwarded to Kratos.
+# public host does not serve answered again, a self-service submit from
+# another origin forwarded to Kratos, or a verification mail asked for with GET.
 #
 # Method: copy the chart and the values it is checked against into a fixture,
 # point the validator at them with CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES /
@@ -372,6 +372,44 @@ d="$(fixture cross-origin-no-cors)"
 edit "$d" kratos.values.yaml 'del(.kratos.config.serve.public.cors.allowed_origins)'
 edit "$d" chart/middleware.yaml '(select(.metadata.name == "kratos-submit-cors") | .spec.headers.accessControlAllowOriginList) = []'
 assert "Kratos's CORS listing no origin" 0 "$d"
+
+# ── RED: a verification mail asked for with GET ──────────────────────────────
+for route in kratos-get-submits kratos-get-submits-http; do
+  sel="select(.metadata.name == \"$route\")"
+
+  # Kratos's own Ingress, or kratos-dashboard, would take it, unbudgeted.
+  d="$(fixture "$route-gone")"
+  edit "$d" chart/ingressroute.yaml "del($sel)"
+  assert "$route removed" 1 "$d" "the chart's IngressRoutes are"
+
+  d="$(fixture "$route-open")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) = []"
+  assert "$route without the refusal" 1 "$d" "$route routes are"
+
+  d="$(fixture "$route-forwards")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].services) = [{\"name\": \"kratos-public\", \"port\": \"http\"}]"
+  assert "$route forwarded to Kratos" 1 "$d" "$route routes are"
+
+  # Traefik's Query with no value matches an empty one only.
+  d="$(fixture "$route-empty")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\"QueryRegexp[(]\`email\`, \`[.][*]\`[)]\"; \"Query(\`email\`)\")"
+  assert "$route on an empty email alone" 1 "$d" "$route routes are"
+
+  # The email alone decides, whatever else the query holds.
+  d="$(fixture "$route-code")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= . + \" && !QueryRegexp(\`code\`, \`.*\`)\""
+  assert "$route letting a code through" 1 "$d" "$route routes are"
+
+  # Every GET: the link Kratos mails would be refused.
+  d="$(fixture "$route-link")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\" && QueryRegexp[(]\`email\`, \`[.][*]\`[)]\"; \"\")"
+  assert "$route refusing the mailed link" 1 "$d" "$route routes are"
+done
+
+# The dashboard's host left out: kratos-dashboard would forward it.
+d="$(fixture get-dashboard-gone)"
+edit "$d" chart/ingressroute.yaml "(select(.metadata.name == \"kratos-get-submits\") | .spec.routes[0].match) = \"Host(\`auth.bex.co\`) && Path(\`/self-service/verification\`) && Method(\`GET\`) && QueryRegexp(\`email\`, \`.*\`)\""
+assert "the GET refused on auth.bex.co alone" 1 "$d" "kratos-get-submits routes are"
 
 # ── RED: Kratos on the dashboard's host ──────────────────────────────────────
 sel='select(.metadata.name == "kratos-dashboard")'

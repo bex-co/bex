@@ -32,7 +32,11 @@
 #      /self-service/ (under /kratos/self-service/ on the dashboard's host)
 #      whose Origin is present and is not the dashboard's own origin, with a
 #      rule longer than every other route of the chart, and admit every
-#      origin Kratos's CORS admits.
+#      origin Kratos's CORS admits;
+#   8. refuse, on each host and entrypoint that reaches Kratos and before it,
+#      every GET of /self-service/verification whose query names an email, so
+#      that POST, which 1 budgets, is the one way to ask for a verification
+#      mail, and refuse no other GET there: the link Kratos mails is one.
 #
 # A budget on any other route, a forged-header key, a missing entrypoint, a
 # web route that forwards to Kratos or a route left unbudgeted is silent
@@ -89,7 +93,7 @@ routes_of() {
 # has() before any read of .spec.tls: yq creates a key a path reads. No `if`:
 # the yq gitops.yml pins (4.44.6) cannot parse one, though a newer yq does.
 ingressroutes="$(yq -N 'select(.kind == "IngressRoute") | .metadata.name + "|" + (.spec.entryPoints | join(",")) + "|tls=" + (.spec | has("tls") | tostring) + "|" + (.spec.tls.secretName // "")' <<<"$render" | sort)"
-want_ingressroutes="kratos-cross-origin-submits-http|web|tls=false|"$'\n'"kratos-cross-origin-submits|websecure|tls=true|$cert"$'\n'"kratos-dashboard|websecure|tls=true|"$'\n'"kratos-submits-http|web|tls=false|"$'\n'"kratos-submits|websecure|tls=true|$cert"$'\n'"kratos-token-exchange-http|web|tls=false|"$'\n'"kratos-token-exchange|websecure|tls=true|$cert"
+want_ingressroutes="kratos-cross-origin-submits-http|web|tls=false|"$'\n'"kratos-cross-origin-submits|websecure|tls=true|$cert"$'\n'"kratos-dashboard|websecure|tls=true|"$'\n'"kratos-get-submits-http|web|tls=false|"$'\n'"kratos-get-submits|websecure|tls=true|$cert"$'\n'"kratos-submits-http|web|tls=false|"$'\n'"kratos-submits|websecure|tls=true|$cert"$'\n'"kratos-token-exchange-http|web|tls=false|"$'\n'"kratos-token-exchange|websecure|tls=true|$cert"
 [ "$ingressroutes" = "$want_ingressroutes" ] \
   || bad "the chart's IngressRoutes are '$(tr '\n' ' ' <<<"$ingressroutes")' (want '$(tr '\n' ' ' <<<"$want_ingressroutes")': websecure on Kratos's certificate and web, which Kratos's own Ingress also serves; the dashboard's host on websecure alone, on its own certificate by SNI)"
 
@@ -198,7 +202,8 @@ done
 # It must outrank the submits' budgets and kratos-dashboard by default
 # priority, which is a rule's length; no route sets one (6).
 for entrypoint in websecure web; do
-  on_entrypoint="select(.kind == \"IngressRoute\" and (.spec.entryPoints | contains([\"$entrypoint\"])))"
+  # Not contains(): yq's matches a substring, and "websecure" holds "web".
+  on_entrypoint="select(.kind == \"IngressRoute\" and ([.spec.entryPoints[] | select(. == \"$entrypoint\")] | length > 0))"
   refusal="$(yq -N "$on_entrypoint | select(.metadata.name | test(\"^kratos-cross-origin-submits\")) | .spec.routes[].match | length" <<<"$render" | sort -n | sed -n 1p)"
   other="$(yq -N "$on_entrypoint | select(.metadata.name | test(\"^kratos-cross-origin-submits\") | not) | .spec.routes[].match | length" <<<"$render" | sort -rn | sed -n 1p)"
   [ "${refusal:-0}" -gt "${other:-0}" ] \
@@ -211,9 +216,23 @@ while IFS= read -r allowed; do
     || bad "Kratos's CORS admits $allowed, but the edge refuses every self-service submit whose Origin is not $origin"
 done <<<"$cors_origins"
 
+# --- 8. a verification mail is asked for with POST ---------------------------
+by_get="Method(\`GET\`) && QueryRegexp(\`email\`, \`.*\`)"
+verification="Host(\`$host\`) && Path(\`/self-service/verification\`)"
+for route in kratos-get-submits kratos-get-submits-http; do
+  match="$verification && $by_get"
+  [ "$route" = kratos-get-submits-http ] \
+    || match="($verification || Host(\`$dashboard\`) && Path(\`$PREFIX/self-service/verification\`)) && $by_get"
+  want="$match|kratos-refused|noop@internal:TraefikService"
+  got="$(routes_of "$route")"
+  [ "$got" = "$want" ] \
+    || bad "$route routes are:"$'\n'"$got"$'\n'"want every GET of a verification that names an email refused, never forwarded to Kratos, and the link Kratos mails, which names none, let through:"$'\n'"$want"
+done
+
 if [ "$fail" -eq 0 ]; then
   echo "  /sessions/token-exchange: refused"
   echo "  a self-service submit from an origin other than $origin: refused"
+  echo "  a verification mail asked for with GET: refused"
   echo "  $dashboard$PREFIX/: Kratos's public API"
   for flow in "${FLOWS[@]}"; do
     object Middleware "kratos-$flow-submits" | yq -N ".spec.rateLimit |

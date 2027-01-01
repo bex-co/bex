@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Kratos takes each self-service submit at its exact path only. The edge budgets
-# each client's sign-in, sign-up, recovery and verification submits on exactly
-# /self-service/login, /registration, /recovery and /verification
-# (deploy/gitops/charts/kratos-submit-limits/ingressroute.yaml) and passes any
-# other path to Kratos as sent, so the budgets count every submit Kratos takes
-# only while Kratos answers any other spelling of those paths 404. This checks
-# that on the Kratos of scripts/lib/kratos-e2e.sh, whose version bump runs it
+# Kratos takes each self-service submit at its exact path only, and by GET only
+# a verification that names an email. The edge budgets each client's sign-in,
+# sign-up, recovery and verification submits on exactly POST
+# /self-service/login, /registration, /recovery and /verification, and refuses
+# that one GET (deploy/gitops/charts/kratos-submit-limits/ingressroute.yaml).
+# It passes any other path or method to Kratos as sent, so the budgets count
+# every submit Kratos takes only while Kratos answers any other spelling of
+# those paths 404 and acts on no other GET. This checks that on the Kratos of
+# scripts/lib/kratos-e2e.sh, whose version bump runs it
 # (.github/workflows/acceptance.yml).
 #
 # For each of the four flows, in a browser of its own with the flow's CSRF
@@ -13,7 +15,9 @@
 #   1. the flow names the exact path as the one its form submits to;
 #   2. the submit sent to each spelling below answers 404;
 #   3. the same submit at the exact path then answers with the flow, so the
-#      404s came from the path alone.
+#      404s came from the path alone;
+#   4. it does what the same submit in the query of a GET had not done, a
+#      verification's without its email, which the edge refuses.
 #
 # Usage: scripts/auth-submit-paths-e2e.sh      # exits 0 on pass
 # Requires: docker, curl, python3, yq (mikefarah v4).
@@ -80,6 +84,12 @@ def csrf_of(flow):
             return node['attributes']['value']
     return None
 
+def outcome(flow):
+    """What a submit did: the flow's state and the messages it now shows."""
+    if not isinstance(flow, dict) or 'ui' not in flow:
+        return None
+    return flow.get('state'), [m['id'] for m in flow['ui'].get('messages') or []]
+
 failed = False
 for name, fields in SUBMITS.items():
     jar.clear()
@@ -103,12 +113,18 @@ for name, fields in SUBMITS.items():
         failed = True
         print(f'  ✗ {name}: only {exact} may take the submit, want 404 from every other path: ' + '; '.join(taken))
         continue
+    by_get = {k: v for k, v in submit.items() if (name, k) != ('verification', 'email')}
+    _, got = req('GET', f'{kratos_pub}{exact}{query}&{urllib.parse.urlencode(by_get)}')
     st, answer = req('POST', kratos_pub + exact + query, submit)
     if st not in (200, 400) or not isinstance(answer, dict) or answer.get('id') != flow['id']:
         sys.exit(f'  ✗ {exact} answered {st} without its flow, so the 404s above say nothing: {str(answer)[:400]}')
-    print(f'  ✓ {name}: {len(SPELLINGS)} other spellings answer 404; {exact} answers {st} with its flow')
+    if outcome(got) == outcome(answer):
+        failed = True
+        print(f'  ✗ {name}: a GET of {exact} did what its POST does, {outcome(got)}, and the edge budgets POST alone')
+        continue
+    print(f'  ✓ {name}: {len(SPELLINGS)} other spellings answer 404 and a GET submits nothing; {exact} answers {st} with its flow')
 sys.exit(1 if failed else 0)
 PY
 
 echo
-echo "PASS: Kratos takes each self-service submit at its exact path only"
+echo "PASS: Kratos takes each self-service submit at its exact path, by POST, only"

@@ -208,6 +208,47 @@ spec:
         - name: noop@internal
           kind: TraefikService
 ---
+# A verification mail is asked for with POST, the submit counted above. Kratos
+# also reads a verification submit from a GET's query, for the link it mails
+# (?code=...&flow=...), so a GET there that names an `email` gets the edge's 403
+# on each host and entrypoint that reaches Kratos, whatever else its query
+# holds, and is never forwarded. The mailed link names none and passes. No
+# other flow takes a submit by GET (scripts/auth-submit-paths-e2e.sh). The
+# regexp matches every value: Query(`email`) alone would match an empty one
+# only. By their length the rules win over Kratos's own Ingress and
+# kratos-dashboard.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-get-submits
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: (Host(`auth.bex.co`) && Path(`/self-service/verification`) || Host(`dashboard.bex.co`) && Path(`/kratos/self-service/verification`)) && Method(`GET`) && QueryRegexp(`email`, `.*`)
+      middlewares:
+        - name: kratos-refused
+      services:
+        - name: noop@internal
+          kind: TraefikService
+  tls:
+    secretName: kratos-public-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-get-submits-http
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`auth.bex.co`) && Path(`/self-service/verification`) && Method(`GET`) && QueryRegexp(`email`, `.*`)
+      middlewares:
+        - name: kratos-refused
+      services:
+        - name: noop@internal
+          kind: TraefikService
+---
 # Kratos's public API on the dashboard's own host: https://dashboard.bex.co/kratos/<path>
 # reaches Kratos as /<path>, with Traefik's stock stripPrefix
 # (kratos-dashboard-prefix), so the browser can reach Kratos on the

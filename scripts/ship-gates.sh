@@ -239,7 +239,8 @@
 #      the push.
 #  35. The push changes what Argo CD rolls the edge from (the Traefik image pin
 #      and settings in deploy/gitops/base/values/traefik.values.yaml, an edge
-#      plugin under deploy/gitops/charts/traefik-plugins) or the edge's tests,
+#      plugin under deploy/gitops/charts/traefik-plugins), the routes and
+#      budgets in deploy/gitops/charts/kratos-submit-limits or the edge's tests,
 #      and one of those tests fails or does not run on the pinned image
 #      (scripts/edge-tests.sh: the operator's Test…OnTheDeployedTraefik
 #      functions and scripts/test_edge_*.py in Docker, about two minutes beside
@@ -773,7 +774,7 @@ traefik_plugins_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/c
   deploy/gitops/base/values/traefik.values.yaml scripts/traefik-plugin-configmap-guard.sh)
 # Gate 35: what Argo CD rolls the edge from, and the edge's tests.
 edge_changed=$(git diff --name-only "$base"...HEAD -- deploy/gitops/base/values/traefik.values.yaml \
-  deploy/gitops/charts/traefik-plugins 'lego/operator/internal/controller/*_traefik_test.go' \
+  deploy/gitops/charts/traefik-plugins deploy/gitops/charts/kratos-submit-limits 'lego/operator/internal/controller/*_traefik_test.go' \
   'scripts/test_edge_*.py' scripts/edge-tests.sh)
 # Gate 36: the agent driver, the agents it is tested with, and what tests it.
 driver_changed=$(git diff --name-only "$base"...HEAD -- lego/agent-image/driver \

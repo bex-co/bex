@@ -87,6 +87,10 @@
 // (w8-routine/m1006). With the static site's redirect, it also
 // refuses a request carrying as many header fields as Render's static sites
 // refuse, one fewer than its web services take (staticSiteFieldsRefused).
+//
+// A fifth, configured with submitRateLimitKey, sits ahead of each RateLimit on
+// Kratos's self-service submits (charts/kratos-submit-limits) and names the
+// client that budget counts (submitKey, docs/ADR012-auth.md §8h).
 package bex_client_ip_headers
 
 import (
@@ -136,9 +140,10 @@ var cloudflareHeaders = map[string]bool{
 
 // alwaysStripped never comes from a party bex trusts; True-Client-IP, Rndr-Id
 // and X-Request-Start are rewritten below (a WebSocket's keeps the caller's
-// X-Request-Start), edgeRefusalHeader is set only on a refusal, and
-// connectingIPClaimHeader only once the app has answered.
-var alwaysStripped = map[string]bool{"x-client-ip": true, "true-client-ip": true, "rndr-id": true, "x-request-start": true, "x-bex-edge-refusal": true, "x-bex-connecting-ip-claim": true}
+// X-Request-Start), edgeRefusalHeader is set only on a refusal,
+// connectingIPClaimHeader only once the app has answered, and submitKeyHeader
+// only on the way to Kratos. A spelling with "." for "-" goes too.
+var alwaysStripped = map[string]bool{"x-client-ip": true, "true-client-ip": true, "rndr-id": true, "x-request-start": true, "x-bex-edge-refusal": true, "x-bex-connecting-ip-claim": true, "x-bex-submit-rate-limit-key": true}
 
 // edgeRefusalHeader marks, in the request the access log records, a request
 // the edge answered itself (edgeRefusal, staticSiteFieldsRefused). On Render
@@ -252,6 +257,12 @@ type Config struct {
 	// A route that names none shares one share with every other such route;
 	// a plugin from before this field ignores it.
 	Workspace string `json:"workspace,omitempty"`
+	// SubmitRateLimitKey makes this instance the one that names the client a
+	// RateLimit on Kratos's self-service submits counts (submitKey) instead.
+	// A plugin from before this field reads such a spec as the entrypoint's
+	// sanitizer and names none, so a route takes it only once every edge pod
+	// runs a plugin that knows it.
+	SubmitRateLimitKey bool `json:"submitRateLimitKey,omitempty"`
 }
 
 // defaultColo is Frankfurt, Cloudflare's nearest data center to bex's
@@ -290,6 +301,9 @@ func New(_ context.Context, next http.Handler, config *Config, name string) (htt
 	}
 	if config != nil && config.StaticSite {
 		return &staticSite{next: next, hints: name}, nil
+	}
+	if config != nil && config.SubmitRateLimitKey {
+		return &submitKey{next: next}, nil
 	}
 	s := &sanitizer{next: next, colo: defaultColo}
 	if config != nil && config.Colo != "" {
@@ -343,7 +357,7 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		key := strings.ToLower(strings.ReplaceAll(name, "_", "-"))
 		// A trusted edge's CF-* stay only in Cloudflare's own hyphenated form.
-		if alwaysStripped[key] || (cloudflareHeaders[key] && (client == nil || strings.Contains(name, "_"))) {
+		if alwaysStripped[strings.ReplaceAll(key, ".", "-")] || (cloudflareHeaders[key] && (client == nil || strings.Contains(name, "_"))) {
 			delete(h, name)
 		}
 		if keep, ok := forwardedHeaders[key]; ok && (!keep || strings.Contains(name, "_")) {
@@ -1337,6 +1351,31 @@ func (s *staticSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header()[edgeOriginOrderKey] = []string{edgeOrderHeader}
 	if len(w.Header()["Rndr-Id"]) > 0 {
 		markHints(w, r, s.hints)
+	}
+	s.next.ServeHTTP(w, r)
+}
+
+// submitKeyHeader names the client whose budget a self-service submit to Kratos
+// spends. Only submitKey sets it, on the routes that carry one, so no tenant's
+// app reads it; the sanitizer drops a caller's on every route. The chart's
+// RateLimits read it: scripts/kratos-submit-limits-validate.sh fails when the
+// two names drift.
+const submitKeyHeader = "X-Bex-Submit-Rate-Limit-Key"
+
+// submitKey writes submitKeyHeader from the True-Client-IP the sanitizer set,
+// which it leaves as it is: an IPv4 address as it is, and an IPv6 address as
+// its /64, the smallest block one subscriber holds, as bex-api's own
+// per-client limits count it (lego/types/netutil.SourceKey). A request with no
+// True-Client-IP carries no key.
+type submitKey struct{ next http.Handler }
+
+func (s *submitKey) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if ip := net.ParseIP(r.Header.Get("True-Client-IP")); ip != nil {
+		key := ip.String() // an IPv4-mapped address reads as IPv4
+		if ip.To4() == nil {
+			key = ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+		}
+		r.Header.Set(submitKeyHeader, key)
 	}
 	s.next.ServeHTTP(w, r)
 }

@@ -92,14 +92,15 @@ func TestSanitizer(t *testing.T) {
 		header: http.Header{"Cf-Connecting-Ip": {"not-an-ip"}, "Cf-Ipcountry": {"KP"}},
 		want:   map[string]string{"True-Client-IP": "172.70.1.2", "CF-Connecting-IP": "172.70.1.2", "CF-IPCountry": "XX"},
 	}, {
-		name: "underscore spellings are stripped too",
+		name: "underscore and dotted spellings are stripped too",
 		peer: "198.51.100.20:51234",
 		header: http.Header{
 			"True_client_ip": {"203.0.113.77"}, "Cf_connecting_ip": {"203.0.113.66"}, "X_client_ip": {"203.0.113.88"},
+			"True.client.ip": {"203.0.113.77"},
 		},
 		want: map[string]string{
 			"True-Client-IP": "198.51.100.20", "CF-Connecting-IP": "198.51.100.20",
-			"True_client_ip": "", "Cf_connecting_ip": "", "X_client_ip": "",
+			"True_client_ip": "", "Cf_connecting_ip": "", "X_client_ip": "", "True.client.ip": "",
 		},
 	}, {
 		name:   "a Cloudflare edge's extra CF-Connecting-IP values collapse to the first",
