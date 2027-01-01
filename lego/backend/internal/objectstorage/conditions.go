@@ -23,15 +23,17 @@ import (
 )
 
 // ConditionStatus evaluates the four conditional fields of a read, or of a copy's source,
-// against an object as S3 does, in RFC 7232's order: 412 when If-Match or
-// If-Unmodified-Since fails, 304 when If-None-Match matches or, without it,
-// If-Modified-Since says the object is unchanged, 0 when the object is to be served. A
-// copy treats 304 as a failed precondition too (412).
+// against an object as S3 does, in RFC 7232's order: 412 when If-Match fails,
+// or, only without If-Match, If-Unmodified-Since fails; 304 when
+// If-None-Match matches or, without it, If-Modified-Since says the object is
+// unchanged, 0 when the object is to be served. A copy treats 304 as a failed
+// precondition too (412).
 func (o GetOptions) ConditionStatus(etag string, lastModified time.Time) int {
-	if o.IfMatch != "" && !etagListHas(o.IfMatch, etag) {
-		return http.StatusPreconditionFailed
-	}
-	if !o.IfUnmodifiedSince.IsZero() && lastModified.After(o.IfUnmodifiedSince) {
+	if o.IfMatch != "" {
+		if !etagListHas(o.IfMatch, etag) {
+			return http.StatusPreconditionFailed
+		}
+	} else if !o.IfUnmodifiedSince.IsZero() && lastModified.After(o.IfUnmodifiedSince) {
 		return http.StatusPreconditionFailed
 	}
 	if o.IfNoneMatch != "" {

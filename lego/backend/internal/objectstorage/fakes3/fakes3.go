@@ -388,9 +388,10 @@ func (s *Server) getObject(w http.ResponseWriter, r *http.Request, objects map[s
 }
 
 // conditionalStatus evaluates the four conditional headers of a GET or HEAD as
-// S3 does, in RFC 7232's order: 412 when If-Match or If-Unmodified-Since fails,
-// 304 when If-None-Match matches or, without it, If-Modified-Since says the
-// object is unchanged, and 0 when the request is unconditional or passes.
+// S3 does, in RFC 7232's order: 412 when If-Match fails, or, only without
+// If-Match, If-Unmodified-Since fails; 304 when If-None-Match matches or,
+// without it, If-Modified-Since says the object is unchanged, and 0 when the
+// request is unconditional or passes.
 func conditionalStatus(r *http.Request, o *Object) int {
 	etagIn := func(list string) bool {
 		for _, tag := range strings.Split(list, ",") {
@@ -400,10 +401,11 @@ func conditionalStatus(r *http.Request, o *Object) int {
 		}
 		return false
 	}
-	if m := r.Header.Get("If-Match"); m != "" && !etagIn(m) {
-		return http.StatusPreconditionFailed
-	}
-	if t, err := http.ParseTime(r.Header.Get("If-Unmodified-Since")); err == nil && o.LastModified.After(t) {
+	if m := r.Header.Get("If-Match"); m != "" {
+		if !etagIn(m) {
+			return http.StatusPreconditionFailed
+		}
+	} else if t, err := http.ParseTime(r.Header.Get("If-Unmodified-Since")); err == nil && o.LastModified.After(t) {
 		return http.StatusPreconditionFailed
 	}
 	if n := r.Header.Get("If-None-Match"); n != "" {
