@@ -228,7 +228,13 @@ async function openTab(path) {
         sessionId,
       );
     },
-    close: () => cdp("Target.disposeBrowserContext", { browserContextId }),
+    // On a busy machine Chrome may never answer for a tab that is just leaving
+    // for another site. It has nothing more to ask of the proxy.
+    close: () =>
+      Promise.race([
+        cdp("Target.disposeBrowserContext", { browserContextId }),
+        delay(2_000),
+      ]),
   };
 }
 
@@ -427,13 +433,22 @@ test(`${LOADS} loads while both builds answer: none ends on the error screen`, a
   const ends = await Promise.all(
     Array.from({ length: LOADS }, async (_, i) => {
       const tab = await openTab(`${PAGE}?id=${i}`);
-      // A load that never does fails below, with the others' ends beside it.
-      await until("the load hydrates", () => tab.run(HYDRATED)).catch(() => {});
-      const end = await tab.run(
-        `({ heading: ${HEADING}, hydrated: ${HYDRATED} })`,
-      );
+      const state = () =>
+        tab.run(
+          `({ heading: ${HEADING}, hydrated: ${HYDRATED}, loaded: performance.timeOrigin })`,
+        );
+      // A page already reloading for a missing chunk can still hydrate before
+      // the next document arrives: the end is one still there a second on.
+      // A load that never ends fails below, with the others' ends beside it.
+      const { heading, hydrated } = await until("the load ends", async () => {
+        const seen = await state();
+        if (!seen.hydrated) return undefined;
+        await delay(1_000);
+        const now = await state();
+        return now.hydrated && now.loaded === seen.loaded && now;
+      }).catch(state);
       await tab.close();
-      return end;
+      return { heading, hydrated };
     }),
   );
   assert.ok(misses > before, "no load met a chunk from the other build");
