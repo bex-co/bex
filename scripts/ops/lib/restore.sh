@@ -203,12 +203,16 @@ restore_prefer_reader_credential() {
 # decrypt with AGE_BACKUP_PRIVATE_KEY and optional AGE_BACKUP_PRIVATE_KEY_PREVIOUS
 # (env/.env) into the gz destination the
 # gunzip step expects; otherwise the fetched bytes ARE the gz and are moved into
-# place unchanged (byte-identical to pre-ADR050). A local `age` binary is used
+# place unchanged (byte-identical to pre-ADR050), with a warning when a private
+# key is set, since that cluster encrypts its backups. A cluster without a key
+# uploads plain ones on purpose. A local `age` binary is used
 # when present; otherwise RESTORE_AGE_IMAGE must name a pinned image whose
 # entrypoint is age. The private key never enters argv (a mode-0600 keyfile).
 restore_decrypt_if_age() {
   local uri="$1" fetched="$2" destination="$3" dir keyfile
   if [[ "$uri" != *.age ]]; then
+    [ -z "${AGE_BACKUP_PRIVATE_KEY:-}" ] || \
+      printf 'warning: %q is not encrypted, although AGE_BACKUP_PRIVATE_KEY is set; it is restored as it is\n' "$uri" >&2
     [ "$fetched" = "$destination" ] || mv -f "$fetched" "$destination"
     return
   fi

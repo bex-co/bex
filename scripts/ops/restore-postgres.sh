@@ -24,9 +24,11 @@ Usage:
   scripts/ops/restore-postgres.sh --teardown restore-NAME --confirm restore-NAME
 
 The target is always a newly-created restore-* namespace. The source ObjectStore
-and its referenced S3 Secrets are copied into that namespace without printing
-their values. The recovery Cluster has no backup plugin, so it cannot write to
-the source archive identity.
+is copied into that namespace. The archive is read with the store's reader when
+BEX_BACKUP_READER_<STORE>_ACCESS_KEY_ID/_SECRET_ACCESS_KEY are exported (.env is
+not read), and otherwise with a copy of the source's own S3 Secrets. The plan
+says which, and no value is printed. The recovery Cluster has no backup plugin,
+so it cannot write to the source archive identity.
 EOF
 }
 
@@ -129,9 +131,35 @@ recovery_json="$(printf '%s' "$source_cluster_json" | jq \
   }
   | .spec |= with_entries(select(.value != null))')"
 
+# The S3 key that reads the archive: the store's reader (ADR050 §3) when both of
+# its halves are exported, else a copy of the source ObjectStore's own, which can
+# read because Barman applies retention with it.
+reader_store=""
+case "$OBJECT_STORE" in
+  bex-db) reader_store=bex-db ;;
+  bex-tenant-postgres) reader_store=tenant-postgres ;;
+  auth-dbs) reader_store=auth-dbs ;;
+esac
+use_reader=0
+archive_key="a copy of the source's own (ObjectStore $OBJECT_STORE has no reader)"
+if [ -n "$reader_store" ]; then
+  reader_up="$(printf '%s' "$reader_store" | tr 'a-z-' 'A-Z_')"
+  reader_akv="BEX_BACKUP_READER_${reader_up}_ACCESS_KEY_ID"
+  reader_skv="BEX_BACKUP_READER_${reader_up}_SECRET_ACCESS_KEY"
+  reader_access="${!reader_akv:-}"
+  reader_secret_key="${!reader_skv:-}"
+  if [ -n "$reader_access" ] && [ -n "$reader_secret_key" ]; then
+    use_reader=1
+    archive_key="the reader's ($reader_akv)"
+  else
+    archive_key="a copy of the source's own ($reader_akv or $reader_skv is not exported)"
+  fi
+fi
+
 echo "Postgres recovery plan"
 echo "  source: $SOURCE_NAMESPACE/$SOURCE_CLUSTER via ObjectStore $OBJECT_STORE, server $SERVER_NAME"
 echo "  target: $TARGET_NAMESPACE/restore-pg (new namespace and new PVC only)"
+echo "  archive key: $archive_key"
 [ -z "$TARGET_TIME" ] || echo "  PITR target: $TARGET_TIME"
 echo "  verification database: $DATABASE (query text/result are not printed)"
 printf '%s\n' "$recovery_json" | jq .
@@ -147,8 +175,8 @@ fi
 
 restore_create_namespace "$TARGET_NAMESPACE" postgres
 
-# Copy the ObjectStore and every referenced S3 credential Secret as a stream;
-# Secret values never become argv, stdout, or a persisted local file.
+# Copy the ObjectStore, and below it every referenced S3 credential Secret, as a
+# stream; Secret values never become argv, stdout, or a persisted local file.
 printf '%s' "$object_store_json" | jq --arg namespace "$TARGET_NAMESPACE" '
   del(.metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp,
       .metadata.generation, .metadata.managedFields, .status)
@@ -163,32 +191,10 @@ mapfile -t credential_secrets < <(printf '%s' "$object_store_json" | jq -r '
    .spec.configuration.s3Credentials.sessionToken.name] | .[]? // empty' | sort -u)
 [ "${#credential_secrets[@]}" -gt 0 ] || restore_die "ObjectStore has no referenced S3 credential Secrets"
 
-# ADR050 §Recovery flow (t009): after the write-only migration the source
-# ObjectStore's Secret can no longer GetObject, so cloning it verbatim would make
-# every restore fail closed. When a per-store reader credential is available
-# (BEX_BACKUP_READER_<STORE>_*, ADR050 §3), materialize each referenced Secret in
-# the recovery namespace from the READER credential — under the exact key names
-# the ObjectStore expects — instead of cloning. Unset ⇒ clone (byte-identical to
-# pre-ADR050, keeping dev/pre-migration and the hermetic test working).
-reader_store=""
-case "$OBJECT_STORE" in
-  bex-db) reader_store=bex-db ;;
-  bex-tenant-postgres) reader_store=tenant-postgres ;;
-  auth-dbs) reader_store=auth-dbs ;;
-esac
-reader_access=""
-reader_secret_key=""
-if [ -n "$reader_store" ]; then
-  reader_up="$(printf '%s' "$reader_store" | tr 'a-z-' 'A-Z_')"
-  reader_akv="BEX_BACKUP_READER_${reader_up}_ACCESS_KEY_ID"
-  reader_skv="BEX_BACKUP_READER_${reader_up}_SECRET_ACCESS_KEY"
-  reader_access="${!reader_akv:-}"
-  reader_secret_key="${!reader_skv:-}"
-fi
-
 for secret in "${credential_secrets[@]}"; do
-  if [ -n "$reader_access" ] && [ -n "$reader_secret_key" ]; then
-    # Reader values travel through the environment into jq, never argv/stdout.
+  if [ "$use_reader" = 1 ]; then
+    # The reader goes under the exact key names the ObjectStore expects. Its
+    # values travel through the environment into jq, never argv/stdout.
     printf '%s' "$object_store_json" \
       | ACCESS="$reader_access" SECRET="$reader_secret_key" jq \
       --arg namespace "$TARGET_NAMESPACE" --arg secret "$secret" '

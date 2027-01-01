@@ -94,7 +94,10 @@ Restores gain exactly two new inputs, both already living in the same `.env`/Git
 
 ### Tier B (bex-db, tenant Postgres, auth DBs)
 
-SSE-S3 decrypts transparently inside CNPG/Barman on any authenticated `GetObject` — there is no explicit decrypt step to add to `restore-postgres.sh`. But §3's credential split changes what "authenticated" means: the script currently **clones the source ObjectStore's own Secret into the recovery namespace** verbatim (ADR031 §Restore runbooks). Once that Secret is writer-only (no `GetObject`), cloning it as-is makes every Postgres restore fail closed with 403. `restore-postgres.sh` must instead build the recovery Cluster's `externalClusters[].plugin` Secret from the **`<store>-backup-reader`** credential. This is a required script change, not optional, and needs its own live drill before the writer-only Secret replaces today's shared TF-state credential in production — a restore that "worked" under the old shared credential could otherwise silently break the day §3 ships.
+SSE-S3 decrypts transparently inside CNPG/Barman on any authenticated `GetObject` — there is no explicit decrypt step to add to `restore-postgres.sh`. The script builds the Secret that the recovery Cluster's `externalClusters[].plugin` reads the archive with from one of two keys, and its plan says which (corrected 2026-12-31):
+
+- **The `<store>-backup-reader`**, when both of its `BEX_BACKUP_READER_<STORE>_*` lines are exported. Unlike the Tier A scripts, this one does not read `.env`.
+- **A copy of the source ObjectStore's own key** otherwise. That works because the three Postgres stores' keys keep `GetObject` (§3).
 
 ### What doesn't change
 
@@ -104,7 +107,7 @@ SSE-S3 decrypts transparently inside CNPG/Barman on any authenticated `GetObject
 ## Consequences
 
 - **Loss of both `.env` and GitHub Actions copies of the age private key permanently loses Tier A backup confidentiality** — the same class of catastrophic-loss risk ADR016 already accepts for the Sealed Secrets controller key and ADR013 accepts for the Shamir unseal shares. Custody it with the same care as those.
-- `scripts/ops/restore-etcd.sh`, `restore-openbao.sh`, and `restore-keyvalue.sh` gain the age-decrypt step above; `restore-postgres.sh` gains the reader-credential swap above — both are required changes, not follow-ups.
+- `scripts/ops/restore-etcd.sh`, `restore-openbao.sh`, and `restore-keyvalue.sh` gain the age-decrypt step above; `restore-postgres.sh` gains the choice of key above — both are required changes, not follow-ups.
 - Tier B (Postgres) confidentiality remains weaker than Tier A until a Follow-up lands — this is accepted for this ADR, not silently deferred.
 - The re-drill cadence in ADR031 (§Re-drill cadence) must be extended: every drill's restore path now needs to prove decrypt-then-restore, not just restore, for Tier A stores.
 - New provisioning script and IAM policies need the same drill treatment `static-s3-credentials.sh verify` already gets: a live positive/negative access-matrix check before `revoke-legacy` retires the shared TF-state credential's use in backups.

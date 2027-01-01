@@ -79,9 +79,21 @@ if [[ " $* " == *" get objectstores.barmancloud.cnpg.io "* ]]; then
 JSON
   exit 0
 fi
-if [[ " $* " == *" apply -f "* ]]; then
+if [[ " $* " == *" get secret "* ]]; then
+  jq -n '{apiVersion: "v1", kind: "Secret", metadata: {name: "backup-s3", namespace: "source"},
+    data: ({AWS_ACCESS_KEY_ID: "source-access", AWS_SECRET_ACCESS_KEY: "source-secret"} | map_values(@base64))}'
   exit 0
 fi
+if [[ " $* " == *" apply -f "* ]]; then
+  # Keep the JSON objects; the namespace is YAML.
+  if [ "${!#}" = - ]; then
+    object="$(cat)"
+    [[ "$object" != "{"* ]] || printf '%s\n' "$object" >>"$RESTORE_TEST_APPLIED"
+  fi
+  exit 0
+fi
+if [[ " $* " == *" wait "* ]]; then exit 0; fi
+if [[ " $* " == *" exec restore-pg-1 "* ]]; then echo 1; exit 0; fi
 exit 1
 EOF
 
@@ -110,6 +122,7 @@ EOF
 chmod +x "$FAKE/aws" "$FAKE/docker" "$FAKE/kubectl" "$FAKE/age"
 export PATH="$FAKE:$PATH"
 export RESTORE_TEST_CALLS="$TMP/calls"
+export RESTORE_TEST_APPLIED="$TMP/applied"
 export RESTORE_SKIP_DOTENV=1
 export TF_STATE_BUCKET=fixture
 export TF_STATE_ENDPOINT=https://s3.invalid
@@ -283,10 +296,41 @@ run_dry env DRY_RUN=1 "$HERE/restore-postgres.sh" \
   --server-name source-pg --target-namespace restore-pg-test \
   --database postgres --query 'SELECT 1' --expect 1 \
   --target-time 2026-08-01T03:00:00Z
+grep -qF "archive key: a copy of the source's own (ObjectStore source-store has no reader)" "$TMP/output" || \
+  fail "Postgres DRY_RUN does not say which key reads the archive"
 ok "Postgres DRY_RUN renders plugin PITR intent using read-only discovery"
+
+# The plan names the key, and the recovery namespace gets that key.
+restore_pg() {
+  : >"$RESTORE_TEST_APPLIED"
+  env -u BEX_BACKUP_READER_BEX_DB_ACCESS_KEY_ID -u BEX_BACKUP_READER_BEX_DB_SECRET_ACCESS_KEY "$@" \
+    "$HERE/restore-postgres.sh" \
+    --source-namespace source --source-cluster source-pg --object-store bex-db \
+    --server-name source-pg --target-namespace restore-pg-test \
+    --database postgres --query 'SELECT 1' --expect 1 --confirm restore-pg-test \
+    >"$TMP/output" 2>"$TMP/error" || fail "Postgres restore failed: $(cat "$TMP/error")"
+}
+restore_pg BEX_BACKUP_READER_BEX_DB_ACCESS_KEY_ID=reader-access \
+  BEX_BACKUP_READER_BEX_DB_SECRET_ACCESS_KEY=reader-secret
+grep -qF "archive key: the reader's (BEX_BACKUP_READER_BEX_DB_ACCESS_KEY_ID)" "$TMP/output" || \
+  fail "a Postgres restore with the reader does not say so"
+jq -es 'map(select(.kind == "Secret") | .stringData) ==
+  [{AWS_ACCESS_KEY_ID: "reader-access", AWS_SECRET_ACCESS_KEY: "reader-secret"}]' \
+  "$RESTORE_TEST_APPLIED" >/dev/null || fail "the recovery namespace did not get the reader"
+! grep -qE 'reader-(access|secret)' "$TMP/output" "$TMP/error" "$RESTORE_TEST_CALLS" || \
+  fail "a Postgres restore printed the reader or put it in argv"
+for half in "" BEX_BACKUP_READER_BEX_DB_ACCESS_KEY_ID=reader-access; do
+  restore_pg ${half:+"$half"}
+  grep -q "archive key: a copy of the source's own (BEX_BACKUP_READER_BEX_DB_.* is not exported)" "$TMP/output" || \
+    fail "a Postgres restore with the source's key does not say so"
+  jq -es 'map(select(.kind == "Secret") | .data.AWS_ACCESS_KEY_ID | @base64d) == ["source-access"]' \
+    "$RESTORE_TEST_APPLIED" >/dev/null || fail "the recovery namespace did not get the source's key"
+done
+ok "a Postgres restore says whether the reader's or the source's key reads the archive"
 
 run_dry env DRY_RUN=1 "$HERE/restore-keyvalue.sh" \
   --id red-fixture --target-namespace restore-kv-test --verify-key fixture --expect value
+! grep -q 'is not encrypted' "$TMP/error" || fail "a cluster without an age key was warned about its plain backup"
 ok "KeyValue DRY_RUN checksum-validates the RDB and does not mutate Kubernetes/S3"
 
 run_dry env DRY_RUN=1 "$HERE/restore-keyvalue.sh" \
@@ -337,7 +381,16 @@ run_dry env DRY_RUN=1 AGE_BACKUP_PRIVATE_KEY=AGE-SECRET-KEY-1TESTONLY \
   --verify-key fixture --expect value \
   --snapshot s3://fixture/keyvalue/red-fixture/2026-08-01T03:00:00Z.rdb.gz.age
 grep -q '^age -d ' "$RESTORE_TEST_CALLS" || fail "age decrypt not invoked for an .age snapshot"
+! grep -q 'is not encrypted' "$TMP/error" || fail "an encrypted snapshot was called unencrypted"
 ok "encrypted .age snapshot is decrypted before the integrity check"
+
+run_dry env DRY_RUN=1 AGE_BACKUP_PRIVATE_KEY=AGE-SECRET-KEY-1TESTONLY \
+  "$HERE/restore-keyvalue.sh" --id red-fixture --target-namespace restore-kv-age \
+  --verify-key fixture --expect value \
+  --snapshot s3://fixture/keyvalue/red-fixture/2026-08-01T03:00:00Z.rdb.gz
+[ "$(grep -cF 'warning: s3://fixture/keyvalue/red-fixture/2026-08-01T03:00:00Z.rdb.gz is not encrypted' "$TMP/error")" -eq 1 ] || \
+  fail "a plain snapshot restored with a private key set did not draw one warning that names it"
+ok "a plain snapshot is restored with a warning when a private key is set"
 
 # Both rotation generations must reach age; the identity values never enter argv.
 for identity in AGE-SECRET-KEY-1CURRENTTEST AGE-SECRET-KEY-1PREVIOUSTEST; do
