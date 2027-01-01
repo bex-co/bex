@@ -371,6 +371,12 @@ func main() {
 		setupLog.Error(err, "Failed to add runnable", "runnable", "challenge-turns")
 		os.Exit(1)
 	}
+	// A Free instance runs above its plan's CPU only while its node has CPU to
+	// spare (w8-routine/m1009, ADR053 § What a plan's CPU is worth).
+	if err := mgr.Add(&controller.CPURoom{Client: mgr.GetClient()}); err != nil {
+		setupLog.Error(err, "Failed to add runnable", "runnable", "cpu-room")
+		os.Exit(1)
+	}
 	// Argo CD reads each SNI proxy DaemonSet Healthy once every node runs a
 	// Ready new pod, while the old ones still drain (w6/m518).
 	if err := (&controller.SNIProxyRolloutReconciler{

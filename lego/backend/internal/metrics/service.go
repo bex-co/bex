@@ -365,9 +365,12 @@ type ResourceMetricsRangeRequest struct {
 	// ZeroWhenNone makes an instance_count step that no pod reported in 0, not
 	// a gap, unless the monitoring itself was away (zeroWhereNone).
 	ZeroWhenNone bool
-	Metric       string // cpu | memory | instance_count
-	Start, End   time.Time
-	Resolution   time.Duration
+	// Free is a service whose instances run on the Free plan, whose CPU may
+	// pass the plan's (planCPUUsage).
+	Free       bool
+	Metric     string // cpu | memory | instance_count
+	Start, End time.Time
+	Resolution time.Duration
 }
 
 // ResourceMetricsRangeSource returns stepped resource time-series for an App over
@@ -1294,6 +1297,7 @@ func (s *Service) resourceMetric(ctx context.Context, q MetricQuery, app *appv1a
 		return nil, err
 	}
 	limits := podResourceLimits(pods, q.Metric) // by pod name
+	shares := podPlanCPUShares(pods)
 
 	unit := resourceUnit(q.Metric)
 	if q.Percentage {
@@ -1319,6 +1323,9 @@ func (s *Service) resourceMetric(ctx context.Context, q MetricQuery, app *appv1a
 			continue
 		}
 		val := u.CPUCores
+		if share, known := shares[u.Pod]; known {
+			val *= share
+		}
 		if q.Metric == MetricMemory {
 			val = u.MemoryBytes
 		}
@@ -1482,6 +1489,7 @@ func (s *Service) rangedResourceSeries(ctx context.Context, q MetricQuery, app *
 		App:          app.Name,
 		NotBefore:    core.CreatedAt(app),
 		ZeroWhenNone: !instancesNotCounted(app.Spec.Type),
+		Free:         !core.PaidPlan(app.RunningTier()),
 		Metric:       metric,
 		Start:        q.Start,
 		End:          q.End,
@@ -1901,34 +1909,52 @@ func requestUnit(metric string) string {
 
 // podResourceLimits reads each pod's CPU (cores) or memory (bytes) limit, summed
 // across containers, keyed by pod name. A pod with no limit is absent. The
-// edge-cache sidecar's resources are the platform's, never counted against the
-// plan (w5/m151), as the Prometheus limit history leaves it out too (w3/m487).
+// CPU limit is the plan's figure, which is the container's request: its own
+// limit may be higher (planCPUUsage).
 func podResourceLimits(pods []corev1.Pod, metric string) map[string]float64 {
 	out := map[string]float64{}
 	for i := range pods {
 		var total float64
 		var found bool
-		for _, ctr := range pods[i].Spec.Containers {
-			if ctr.Name == appv1alpha1.EdgeCacheContainer {
-				continue
-			}
-			if metric == MetricMemory {
-				if v, has := ctr.Resources.Limits[corev1.ResourceMemory]; has {
-					total += float64(v.Value())
-					found = true
-				}
-			} else {
-				if v, has := ctr.Resources.Limits[corev1.ResourceCPU]; has {
-					total += v.AsApproximateFloat64()
-					found = true
-				}
-			}
+		if metric == MetricMemory {
+			total, found = podResource(&pods[i], corev1.ResourceMemory, podLimits)
+		} else {
+			total, found = podResource(&pods[i], corev1.ResourceCPU, podRequests)
 		}
 		if found {
 			out[pods[i].Name] = total
 		}
 	}
 	return out
+}
+
+// podPlanCPUShares is planCPUShare read from the pod specs, by pod name.
+func podPlanCPUShares(pods []corev1.Pod) map[string]float64 {
+	out := map[string]float64{}
+	for i := range pods {
+		request, _ := podResource(&pods[i], corev1.ResourceCPU, podRequests)
+		if limit, _ := podResource(&pods[i], corev1.ResourceCPU, podLimits); request > 0 && limit > 0 {
+			out[pods[i].Name] = request / limit
+		}
+	}
+	return out
+}
+
+func podRequests(r corev1.ResourceRequirements) corev1.ResourceList { return r.Requests }
+func podLimits(r corev1.ResourceRequirements) corev1.ResourceList   { return r.Limits }
+
+// podResource sums one resource over pod's containers, and reports whether any
+// names it. The edge-cache sidecar's resources are the platform's, never
+// counted against the plan (w5/m151), as the Prometheus queries leave it out
+// too (w3/m487).
+func podResource(pod *corev1.Pod, name corev1.ResourceName, of func(corev1.ResourceRequirements) corev1.ResourceList) (total float64, found bool) {
+	for _, ctr := range pod.Spec.Containers {
+		if v, has := of(ctr.Resources)[name]; has && ctr.Name != appv1alpha1.EdgeCacheContainer {
+			total += v.AsApproximateFloat64()
+			found = true
+		}
+	}
+	return total, found
 }
 
 // --- monthToDateBandwidth (Render's dashboard GraphQL, captured live) ---

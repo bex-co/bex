@@ -46,6 +46,12 @@ rules:
   - patch
   - watch
 - apiGroups:
+  - ""
+  resources:
+  - pods/resize
+  verbs:
+  - patch
+- apiGroups:
   - acme.cert-manager.io
   resources:
   - challenges

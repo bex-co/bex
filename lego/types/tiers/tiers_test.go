@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/util/yaml"
 
 	"github.com/bex-co/bex/lego/types/tiers/connlimit"
 )
@@ -374,6 +375,54 @@ func TestComputeResourcesOkFalseForEmptyOrUnknownTier(t *testing.T) {
 	cpu, mem, disk, ok := Compute.Resources("standard")
 	if !ok || cpu != "1" || mem != "2Gi" || disk != "4Gi" {
 		t.Errorf(`Resources("standard") = (%q, %q, %q, %v), want ("1", "2Gi", "4Gi", true)`, cpu, mem, disk, ok)
+	}
+}
+
+// A tier's CPU limit is its CPU unless it names a higher one, which only Free
+// does (w8-routine/m1009): a tenth of Render's CPU does more work than a tenth of
+// bex's servers'.
+func TestComputeCPULimit(t *testing.T) {
+	for _, id := range Compute.IDs() {
+		tier, _ := Compute.ByID(id)
+		want := tier.CPU
+		if id == "free" {
+			want = "400m"
+		}
+		if got := Compute.CPULimit(id); got != want {
+			t.Errorf("CPULimit(%q) = %q, want %q", id, got, want)
+		}
+	}
+	for _, id := range []string{"", "gold-plated"} {
+		if got := Compute.CPULimit(id); got != "" {
+			t.Errorf("CPULimit(%q) = %q, want none", id, got)
+		}
+	}
+}
+
+// A catalog whose CPU limit the operator could not use is refused: one below
+// the plan's CPU, and one on a plan that scales, whose autoscaler would count
+// the use above the plan as load.
+func TestParseComputeCPULimit(t *testing.T) {
+	catalog := func(tier string) []ComputeTier {
+		var entry ComputeTier
+		if err := yaml.UnmarshalStrict([]byte(tier), &entry); err != nil {
+			t.Fatal(err)
+		}
+		return []ComputeTier{entry}
+	}
+	const base = `{id: free, renderPlan: free, cpu: 100m, memory: 512Mi, ephemeralStorage: 1Gi`
+	for fields, ok := range map[string]bool{
+		`}`:                                  true,
+		`, cpuLimit: 400m, maxInstances: 1}`: true,
+		`, cpuLimit: 100m}`:                  true,
+		`, cpuLimit: 400m}`:                  false,
+		`, cpuLimit: 400m, maxInstances: 2}`: false,
+		`, cpuLimit: 50m, maxInstances: 1}`:  false,
+		`, cpuLimit: fast, maxInstances: 1}`: false,
+	} {
+		if _, err := parseCompute(catalog(base+fields), "free"); (err == nil) != ok {
+			t.Errorf("%s: error %v, want accepted %v", fields, err, ok)
+		}
 	}
 }
 

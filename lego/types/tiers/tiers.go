@@ -46,8 +46,8 @@ var catalogYAML []byte
 
 // ComputeTier is one rung of the App/web-service ladder: a named, fixed pod
 // resource allocation. The operator sets a pod's requests == limits from
-// CPU/Memory/EphemeralStorage (Guaranteed QoS) — same mechanism for every
-// tier, only the numbers differ.
+// CPU/Memory/EphemeralStorage (Guaranteed QoS), and a higher CPU limit where
+// the tier names a CPULimit.
 type ComputeTier struct {
 	// ID is the App CRD's spec.tier value (and the store's app/tenant "plan"
 	// column) — DNS-label-safe, hyphenated (e.g. "pro-plus").
@@ -56,9 +56,17 @@ type ComputeTier struct {
 	// enum, e.g. "pro_plus") — used only at the public API boundary; never
 	// leaks into spec.tier or internal storage.
 	RenderPlan string `json:"renderPlan"`
-	// CPU and Memory are k8s resource.Quantity strings.
+	// CPU and Memory are k8s resource.Quantity strings. CPU is the plan's
+	// figure: the pod's request, and what every surface states and measures
+	// usage against.
 	CPU    string `json:"cpu"`
 	Memory string `json:"memory"`
+	// CPULimit is the most CPU the container may use while its node has CPU to
+	// spare; omitted means CPU (w8-routine/m1009, ADR053 § What a plan's CPU is
+	// worth). It is no plan figure: nothing a customer reads shows it. Only a
+	// tier of one instance may name one, because the autoscaler counts usage
+	// against CPU, and usage above it would add instances.
+	CPULimit string `json:"cpuLimit,omitempty"`
 	// EphemeralStorage is the container's writable-layer + log disk bound (a
 	// k8s resource.Quantity string) — the third Guaranteed axis (round-14 #2):
 	// tenant code controls what its container writes, so the tier bounds that
@@ -313,6 +321,13 @@ func (c ComputeCatalog) Resources(id string) (cpu, memory, ephemeralStorage stri
 		return "", "", "", false
 	}
 	return t.CPU, t.Memory, t.EphemeralStorage, true
+}
+
+// CPULimit returns the container CPU limit for a tier id (ComputeTier.CPULimit,
+// the plan's CPU unless the tier names a higher one), or "" for an empty or
+// unknown id.
+func (c ComputeCatalog) CPULimit(id string) string {
+	return c.byID[id].CPULimit
 }
 
 // --- Postgres ---
@@ -603,9 +618,20 @@ func parseCompute(entries []ComputeTier, defaultID string) (ComputeCatalog, erro
 	}
 	byID := make(map[string]ComputeTier, len(entries))
 	byRender := make(map[string]ComputeTier, len(entries))
-	for _, t := range entries {
+	for i, t := range entries {
 		if err := validateEntry(t.ID, t.CPU, t.Memory, byID); err != nil {
 			return ComputeCatalog{}, err
+		}
+		if t.CPULimit == "" {
+			t.CPULimit = t.CPU
+			entries[i] = t
+		}
+		if limit, err := resource.ParseQuantity(t.CPULimit); err != nil {
+			return ComputeCatalog{}, fmt.Errorf("tier %q: bad cpuLimit quantity %q: %w", t.ID, t.CPULimit, err)
+		} else if limit.Cmp(resource.MustParse(t.CPU)) < 0 {
+			return ComputeCatalog{}, fmt.Errorf("tier %q: cpuLimit %s is below its cpu %s", t.ID, t.CPULimit, t.CPU)
+		} else if limit.Cmp(resource.MustParse(t.CPU)) > 0 && t.MaxInstances != 1 {
+			return ComputeCatalog{}, fmt.Errorf("tier %q: a cpuLimit above its cpu needs maxInstances 1, or the autoscaler counts the difference as load", t.ID)
 		}
 		if t.RenderPlan == "" {
 			return ComputeCatalog{}, fmt.Errorf("tier %q has an empty renderPlan", t.ID)

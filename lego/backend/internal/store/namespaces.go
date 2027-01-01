@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -901,15 +902,38 @@ func SandboxComputeLimits(plan string) (cpu, memory resource.Quantity) {
 	return quota[corev1.ResourceLimitsCPU], quota[corev1.ResourceLimitsMemory]
 }
 
-// quotaForRegime is a namespace's quota: the plan's (quotaForPlan), and in the
-// sandbox regime that plus sandboxQuotaRoom, so the quota never refuses a
-// sandbox the plan's concurrent-sandbox cap admits (w7/076).
+// quotaForRegime is a namespace's quota: the plan's (quotaForPlan), and on top
+// of it in the sandbox regime sandboxQuotaRoom, so the quota never refuses a
+// sandbox the plan's concurrent-sandbox cap admits (w7/076), and in the
+// hosting regime cpuLimitQuotaRoom.
 func quotaForRegime(plan, regime string) corev1.ResourceList {
 	quota := quotaForPlan(plan)
 	if regime == RegimeSandbox {
 		addQuota(quota, sandboxQuotaRoom(plan))
+	} else {
+		addQuota(quota, cpuLimitQuotaRoom(plan))
 	}
 	return quota
+}
+
+// cpuLimitQuotaRoom is the limits.cpu a hosting namespace gets for services
+// whose CPU limit is above their plan's CPU, which is Free's (w8-routine/m1009,
+// ADR053 § What a plan's CPU is worth): the difference, for as many services
+// as the plan allows, each with the second instance a rollout starts. With it
+// requests.cpu, the plan's own figures, still binds before limits.cpu does.
+// Such a tier runs one instance (the catalog refuses any other).
+func cpuLimitQuotaRoom(plan string) corev1.ResourceList {
+	var most resource.Quantity
+	for _, id := range tiers.Compute.IDs() {
+		tier, _ := tiers.Compute.ByID(id)
+		above := resource.MustParse(tier.CPULimit)
+		above.Sub(resource.MustParse(tier.CPU))
+		if above.Cmp(most) > 0 {
+			most = above
+		}
+	}
+	most.Mul(2 * QuotaCapsForPlan(plan).Services)
+	return corev1.ResourceList{corev1.ResourceLimitsCPU: most}
 }
 
 // SandboxPodQuotaMax is the most one Render sandbox's pod charges its
@@ -1005,9 +1029,10 @@ func sandboxQuotaRoom(plan string) corev1.ResourceList {
 // the first Ready pod as with a single surge pod, so the headroom stays +1.
 // Its rollout reads RolloutBlockedByQuota until the old pods drain and free
 // the room the rest of the surge needs.
-// Derivation: +1 of the largest tier (tiers.yaml; Guaranteed QoS, so the
-// surge is charged on requests AND limits): 50 CPU/100 Gi + 1 pro-ultra surge
-// (8 CPU/32 Gi) = 58/132 Gi; limits.* stay at 2× requests. Hobby has the same
+// Derivation: +1 of the largest tier (tiers.yaml; its requests are its limits,
+// so the surge is charged on both): 50 CPU/100 Gi + 1 pro-ultra surge
+// (8 CPU/32 Gi) = 58/132 Gi; limits.* stay at 2× requests, and a hosting
+// namespace gets cpuLimitQuotaRoom on top. Hobby has the same
 // ceiling (w2/061; it was 3 CPU/6 Gi, a plan-based cap Render does not have).
 // pods needs no +1: the compute ceiling binds first (58 CPU of pro-ultra pods
 // ≈ 7 ≪ 500), and the ephemeral axis likewise has surge slack (7 × 32 Gi ≪

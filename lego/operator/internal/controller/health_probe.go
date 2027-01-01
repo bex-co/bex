@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -98,6 +99,41 @@ func healthProbeOpenPortHandler() corev1.ProbeHandler {
 	return corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{healthProbeBinary, "open-port",
 		"--skip", joinPorts(appv1alpha1.ReservedImagePorts()),
 		"--timeout", (time.Duration(healthCheckTimeoutSeconds) * time.Second).String()}}}
+}
+
+// startupWaitSeconds is how long one exec of the startup check keeps looking,
+// once a second, before the kubelet has to start the next one (w8-routine/m1009).
+// Starting a process in the container costs the container's own CPU: 88 ms on
+// an EPYC Rome node and 142 ms on a Skylake one, so a check a second took most
+// or all of the 0.1 CPU a Free app starts on. One every ten seconds takes a
+// tenth of that and answers as soon.
+const startupWaitSeconds int32 = 10
+
+const healthProbeWaitFlag = "--wait"
+
+// healthProbeWaits is the helper's check h, looking again every second for
+// startupWaitSeconds until it passes. Any other handler, the kubelet's own TCP
+// and HTTP checks among them, costs the container no process and stays as it
+// is; ok is false for it.
+func healthProbeWaits(h corev1.ProbeHandler) (waiting corev1.ProbeHandler, ok bool) {
+	if h.Exec == nil || len(h.Exec.Command) < 2 || h.Exec.Command[0] != healthProbeBinary {
+		return h, false
+	}
+	wait := (time.Duration(startupWaitSeconds) * time.Second).String()
+	return corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: append(slices.Clone(h.Exec.Command), healthProbeWaitFlag, wait)}}, true
+}
+
+// storedStartupChecksOnce reports a stored pod spec whose startup check is the
+// helper's without the wait, one process a second, which a running release
+// keeps (keepStoredTemplate).
+func storedStartupChecksOnce(spec corev1.PodSpec) bool {
+	for _, c := range spec.Containers {
+		if c.Name == appContainerName && c.StartupProbe != nil {
+			_, helper := healthProbeWaits(c.StartupProbe.ProbeHandler)
+			return helper && !slices.Contains(c.StartupProbe.Exec.Command, healthProbeWaitFlag)
+		}
+	}
+	return false
 }
 
 // joinPorts is ports as the helper's comma-separated list.

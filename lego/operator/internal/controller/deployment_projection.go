@@ -24,6 +24,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -118,7 +119,8 @@ const (
 	// THREE timers bound a rollout, in two roles:
 	//
 	//   mechanism — the startupProbe budget below (periodSeconds ×
-	//               failureThreshold) and Deployment.spec.progressDeadlineSeconds,
+	//               failureThreshold, or the wait × failureThreshold where the
+	//               helper's check waits, healthProbeWaits) and Deployment.spec.progressDeadlineSeconds,
 	//               both derived from this constant so they are one number,
 	//               plus the whole release's window counted from its recorded
 	//               rollout start (releaseWindowPassed, w5/m817), because the
@@ -219,6 +221,9 @@ type deploymentParams struct {
 	// template still carries its previous one (applyDeploymentSpec,
 	// startupPeriodSeconds); 0 = current.
 	startupPeriod int32
+	// startupOnce keeps the helper's startup check without its wait while a
+	// stored template still carries it (healthProbeWaits).
+	startupOnce bool
 	// diskNode is the node a disk-bearing App's volume is attached to, which
 	// its next instance prefers (preferDiskNode); "" for none known.
 	diskNode string
@@ -250,6 +255,10 @@ type deploymentParams struct {
 	// Adopted lazily on stored templates (keepStoredTemplate), so the
 	// operator release that ships it rolls no service by itself.
 	overflow bool
+	// cpuLimit overrides the app container's CPU limit while a stored template
+	// still carries its previous one (keepStoredTemplate); nil = the tier's
+	// (resourcesForTier).
+	cpuLimit *resource.Quantity
 }
 
 // usesHealthProbeBinary reports whether the App's pods carry bex's
@@ -555,6 +564,9 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 		Resources:       resourcesForTier(app.Spec.Tier),
 		SecurityContext: appSecCtx(app.Spec),
 	}
+	if p.cpuLimit != nil {
+		container.Resources.Limits[corev1.ResourceCPU] = *p.cpuLimit
+	}
 	switch {
 	case app.Spec.StartCommand == "":
 	case p.launch == launchNativeArgs:
@@ -624,6 +636,13 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 			TimeoutSeconds:   healthCheckTimeoutSeconds,
 			PeriodSeconds:    startupPeriod,
 			FailureThreshold: rolloutBudgetSeconds / startupPeriod,
+		}
+		if waiting, ok := healthProbeWaits(handler); ok && !p.startupOnce {
+			// Each failure now takes the whole wait, which is what the budget
+			// counts. The last look may start as the wait ends.
+			container.StartupProbe.ProbeHandler = waiting
+			container.StartupProbe.TimeoutSeconds = startupWaitSeconds + healthCheckTimeoutSeconds
+			container.StartupProbe.FailureThreshold = rolloutBudgetSeconds / startupWaitSeconds
 		}
 		container.ReadinessProbe = &corev1.Probe{
 			ProbeHandler:     handler,
@@ -935,6 +954,8 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	// instance on a node to read, the stored preference stands.
 	keptStartup := storedStartupPeriod(stored.Spec)
 	startupStale := !p.worker && keptStartup != startupPeriodSeconds
+	// So is the startup check that looks again by itself (w8-routine/m1009).
+	startupOnceStale := storedStartupChecksOnce(stored.Spec)
 	keptNode := storedDiskNode(stored.Spec)
 	if p.diskNode == "" {
 		p.diskNode = keptNode
@@ -957,8 +978,12 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	// its new instances wait for room on bex-tenant-0 as before.
 	keptOverflow := storedToleratesOverflow(stored.Spec)
 	overflowStale := keptOverflow != p.overflow
+	// So is a plan's CPU limit above its request (w8-routine/m1009): a service
+	// started under another limit keeps it until its next deploy, restart or
+	// settings change, so a new limit in the catalog restarts nothing.
+	keptCPULimit := staleCPULimit(stored.Spec, app.Spec.Tier)
 	stale := slices.Contains([]bool{
-		probeStale, imageVolumeStale, startupStale, nodeStale, diskChownImageStale, renderAPIURLStale, overflowStale,
+		probeStale, imageVolumeStale, startupStale, startupOnceStale, nodeStale, diskChownImageStale, renderAPIURLStale, overflowStale, keptCPULimit != nil,
 	}, true)
 	if stale {
 		// Keep whatever the stored template carries when nothing else
@@ -971,12 +996,14 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		unchanged := dep.DeepCopy()
 		kept := p
 		kept.startupPeriod = keptStartup
+		kept.startupOnce = startupOnceStale
 		kept.diskNode = keptNode
 		kept.healthProbeImage = keptProbeImage
 		kept.healthProbeImageVolume = keptImageVolume
 		kept.diskChownImage = keptDiskChownImage
 		kept.renderAPIURL = keptRenderAPIURL
 		kept.overflow = keptOverflow
+		kept.cpuLimit = keptCPULimit
 		projectDeployment(unchanged, app, kept, probeHost)
 		if templateEqualIgnoringIsolation(&unchanged.Spec.Template, &stored) {
 			return kept
@@ -989,6 +1016,23 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 // overflow pool's toleration.
 func storedToleratesOverflow(stored corev1.PodSpec) bool {
 	return slices.ContainsFunc(stored.Tolerations, func(t corev1.Toleration) bool { return t.Key == execution.OverflowTaintKey })
+}
+
+// staleCPULimit returns the CPU limit of the stored app container when it
+// requests tier's CPU and its limit is not the catalog's, nil otherwise.
+func staleCPULimit(stored corev1.PodSpec, tier string) *resource.Quantity {
+	want := resourcesForTier(tier)
+	for _, c := range stored.Containers {
+		if c.Name != appContainerName {
+			continue
+		}
+		request, limit := c.Resources.Requests[corev1.ResourceCPU], c.Resources.Limits[corev1.ResourceCPU]
+		if limit.IsZero() || request.Cmp(want.Requests[corev1.ResourceCPU]) != 0 || limit.Cmp(want.Limits[corev1.ResourceCPU]) == 0 {
+			return nil
+		}
+		return &limit
+	}
+	return nil
 }
 
 // storedHasEnv reports whether the stored app container declares an env entry

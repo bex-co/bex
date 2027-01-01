@@ -60,6 +60,8 @@ func TestServiceResourceQueriesLeaveTheEdgeCacheOutOnPrometheus(t *testing.T) {
 		{series("container_memory_working_set_bytes", "edge-cache", ""), gauge(150 * mi)},
 		// cAdvisor's pod-level aggregate row, which no read may add either.
 		{series("container_memory_working_set_bytes", "", ""), gauge(450 * mi)},
+		{series("kube_pod_container_resource_requests", "app", `,resource="cpu"`), gauge(0.5)},
+		{series("kube_pod_container_resource_requests", "edge-cache", `,resource="cpu"`), gauge(0.05)},
 		{series("kube_pod_container_resource_limits", "app", `,resource="cpu"`), gauge(0.5)},
 		{series("kube_pod_container_resource_limits", "edge-cache", `,resource="cpu"`), gauge(0.1)},
 		{series("kube_pod_container_resource_limits", "app", `,resource="memory"`), gauge(512 * mi)},
@@ -142,10 +144,10 @@ func TestTheSnapshotPathLeavesTheEdgeCacheOut(t *testing.T) {
 	pod := podWithCPUAndMemoryLimits("web", webInst, "500m", "512Mi")
 	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{
 		Name: appv1alpha1.EdgeCacheContainer,
-		Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
-			corev1.ResourceCPU:    resource.MustParse("100m"),
-			corev1.ResourceMemory: resource.MustParse("160Mi"),
-		}},
+		Resources: corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m"), corev1.ResourceMemory: resource.MustParse("160Mi")},
+			Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("160Mi")},
+		},
 	})
 	snapshot := func(context.Context, string, string) ([]PodResourceUsage, error) {
 		return podmetrics.Parse([]byte(`{"items":[{"metadata":{"name":"` + webInst + `"},"containers":[

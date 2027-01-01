@@ -56,6 +56,34 @@ func TestResourcesForTierReadsTheSharedCatalog(t *testing.T) {
 	}
 }
 
+// Every plan's request is the plan's CPU, what the scheduler, the node's
+// kernel and every surface count it by. Its limit is the same for every plan
+// but Free, whose instance may use more while its node has CPU to spare
+// (w8-routine/m1009), and still less than Starter's half a CPU.
+func TestOnlyFreeMayUseMoreThanItsPlansCPU(t *testing.T) {
+	starter, _ := tiers.Compute.ByID("starter")
+	for _, id := range tiers.Compute.IDs() {
+		tier, _ := tiers.Compute.ByID(id)
+		got := resourcesForTier(id)
+		request, limit := got.Requests[corev1.ResourceCPU], got.Limits[corev1.ResourceCPU]
+		if want := resource.MustParse(tier.CPU); request.Cmp(want) != 0 {
+			t.Errorf("%s requests %s, want the plan's %s", id, request.String(), want.String())
+		}
+		if id != tierFree {
+			if limit.Cmp(request) != 0 {
+				t.Errorf("%s is limited to %s, want its request %s", id, limit.String(), request.String())
+			}
+			continue
+		}
+		if want := resource.MustParse("400m"); limit.Cmp(want) != 0 || limit.Cmp(resource.MustParse(starter.CPU)) >= 0 {
+			t.Errorf("free is limited to %s, want %s, below Starter's %s", limit.String(), want.String(), starter.CPU)
+		}
+		if memory := got.Limits[corev1.ResourceMemory]; memory.Cmp(got.Requests[corev1.ResourceMemory]) != 0 {
+			t.Errorf("free's memory limit %s is not its request", memory.String())
+		}
+	}
+}
+
 // TestResourcesForTierBindsEphemeralStorage (round-14 #2): the tier
 // allocation must carry an equal nonzero ephemeral-storage request and limit
 // for EVERY tier in the catalog — tenant code controls its container's

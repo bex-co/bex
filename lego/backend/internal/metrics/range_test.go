@@ -181,8 +181,10 @@ func TestPromResourceQueryFor(t *testing.T) {
 	// Memory and CPU dedupe cAdvisor's duplicate per-container series across a
 	// restart (`max by (pod, container)` before the sum) so an OOM-restarting
 	// container never double-counts above the pod's real usage (w4/050).
+	// CPU is stated against the plan (TestFreeCPUReadsAgainstThePlanOnPrometheus).
 	req.Metric = MetricCPU
-	if got, want := promResourceQueryFor(req), `sum by (pod) (max by (pod, container) (rate(container_cpu_usage_seconds_total{`+own+`}[60s])))`; got != want {
+	measured := `sum by (pod) (max by (pod, container) (rate(container_cpu_usage_seconds_total{` + own + `}[60s])))`
+	if got, want := promResourceQueryFor(req), measured+` * on(pod) `+planCPUShare(own)+` or on(pod) `+measured; got != want {
 		t.Errorf("cpu query:\n got %q\nwant %q", got, want)
 	}
 	req.Metric = MetricMemory

@@ -24,7 +24,10 @@ limitations under the License.
 // --skip aside (w22/m1236); "open-port" exits 0 when the pod accepts a
 // TCP connection on any port it listens on (w4/m350), Render's default check;
 // "tcp" exits 0 when the pod accepts a connection on one port, the kubelet's
-// TCP probe. "drain --seconds N CHECK…" is the preStop hook (w4/m353): it runs
+// TCP probe. With --wait D, "check" and "open-port" look again every second
+// until one passes or D is over (w8-routine/m1009): the startup probe's form,
+// which starts one process where a probe a second starts D of them in the
+// container's own CPU. "drain --seconds N CHECK…" is the preStop hook (w4/m353): it runs
 // one of those checks and waits N seconds only when it passes, so an instance
 // still serving drains while one the health check failed restarts at once.
 // A failed check prints one line in Render's words (w6/m634), which the
@@ -42,15 +45,20 @@ import (
 	"github.com/bex-co/bex/lego/operator/internal/healthprobe"
 )
 
-// podAddrs, listening, drainSleep and failures are seams for the tests.
-// failures is where a failed check prints its line; the kubelet keeps stdout
-// and stderr alike.
+// podAddrs, listening, drainSleep, waitSleep, now and failures are seams for the
+// tests. failures is where a failed check prints its line; the kubelet keeps
+// stdout and stderr alike.
 var (
 	podAddrs             = healthprobe.PodAddrs
 	listening            = healthprobe.Listening
 	drainSleep           = time.Sleep
+	waitSleep            = time.Sleep
+	now                  = time.Now
 	failures   io.Writer = os.Stderr
 )
+
+// waitInterval is how often a check with --wait looks again.
+const waitInterval = time.Second
 
 // outputMargin is how much sooner than its --timeout a check gives up. The
 // kubelet's probe timeout is the same 5 s, counted from the exec's start, and
@@ -67,11 +75,35 @@ func checkContext(timeout time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), timeout)
 }
 
+// settle runs attempt until it passes, and for as long as wait: no attempt
+// starts once wait is over. Each is bounded by timeout (checkContext). It
+// returns the command's exit code, and prints the last attempt's failure. A
+// failure takes the whole wait, because the startup probe counts its budget in
+// waits (startupWaitSeconds).
+func settle(wait, timeout time.Duration, attempt func(context.Context) error) int {
+	deadline := now().Add(wait)
+	for {
+		ctx, cancel := checkContext(timeout)
+		err := attempt(ctx)
+		cancel()
+		if err == nil {
+			return 0
+		}
+		if left := deadline.Sub(now()); left > 0 {
+			waitSleep(min(left, waitInterval))
+		}
+		if !now().Before(deadline) {
+			_, _ = fmt.Fprintln(failures, err)
+			return 1
+		}
+	}
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: health-probe install DEST"+
-			" | check (--port N | --ports P,Q [--skip R,S]) --path P [--host H] [--timeout D]"+
-			" | open-port [--skip P,Q] [--timeout D] | tcp --port N [--timeout D] | drain --seconds N CHECK [ARGS…]")
+			" | check (--port N | --ports P,Q [--skip R,S]) --path P [--host H] [--timeout D] [--wait D]"+
+			" | open-port [--skip P,Q] [--timeout D] [--wait D] | tcp --port N [--timeout D] | drain --seconds N CHECK [ARGS…]")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -166,6 +198,7 @@ func check(args []string) int {
 	path := fs.String("path", "/", "request path and query")
 	host := fs.String("host", "", "Host header")
 	timeout := fs.Duration("timeout", 5*time.Second, "request timeout")
+	wait := fs.Duration("wait", 0, "how long to look again every second until a check passes")
 	if err := fs.Parse(args); err != nil || *port < 0 || (*port > 0) == discovers {
 		return 2
 	}
@@ -173,19 +206,12 @@ func check(args []string) int {
 	if !ok {
 		return 1
 	}
-	ctx, cancel := checkContext(*timeout)
-	defer cancel()
-	var err error
-	if discovers {
-		err = healthprobe.CheckPorts(ctx, addr, declared, listening, skip, *path, *host, *timeout)
-	} else {
-		err = healthprobe.Check(ctx, addr, *port, *path, *host, *timeout)
-	}
-	if err != nil {
-		_, _ = fmt.Fprintln(failures, err)
-		return 1
-	}
-	return 0
+	return settle(*wait, *timeout, func(ctx context.Context) error {
+		if discovers {
+			return healthprobe.CheckPorts(ctx, addr, declared, listening, skip, *path, *host, *timeout)
+		}
+		return healthprobe.Check(ctx, addr, *port, *path, *host, *timeout)
+	})
 }
 
 func openPort(args []string) int {
@@ -193,6 +219,7 @@ func openPort(args []string) int {
 	var skip []int
 	portListFlag(fs, "skip", "comma-separated ports that are not the service's", &skip, nil)
 	timeout := fs.Duration("timeout", 5*time.Second, "check timeout")
+	wait := fs.Duration("wait", 0, "how long to look again every second until a check passes")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -200,13 +227,10 @@ func openPort(args []string) int {
 	if !ok {
 		return 1
 	}
-	ctx, cancel := checkContext(*timeout)
-	defer cancel()
-	if _, err := healthprobe.OpenPort(ctx, addr, listening(), skip, *timeout); err != nil {
-		_, _ = fmt.Fprintln(failures, err)
-		return 1
-	}
-	return 0
+	return settle(*wait, *timeout, func(ctx context.Context) error {
+		_, err := healthprobe.OpenPort(ctx, addr, listening(), skip, *timeout)
+		return err
+	})
 }
 
 // tcp is the kubelet's TCP probe: one connection to port on the pod address.
@@ -221,11 +245,8 @@ func tcp(args []string) int {
 	if !ok {
 		return 1
 	}
-	ctx, cancel := checkContext(*timeout)
-	defer cancel()
-	if _, err := healthprobe.OpenPort(ctx, addr, []int{*port}, nil, *timeout); err != nil {
-		_, _ = fmt.Fprintln(failures, err)
-		return 1
-	}
-	return 0
+	return settle(0, *timeout, func(ctx context.Context) error {
+		_, err := healthprobe.OpenPort(ctx, addr, []int{*port}, nil, *timeout)
+		return err
+	})
 }

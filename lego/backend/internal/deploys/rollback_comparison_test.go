@@ -34,6 +34,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -62,10 +63,13 @@ func releaseObjects(app string, generation int64, r comparisonRelease) []client.
 		data[appv1alpha1.ReleaseRecordAdoptedSpecKey], _ = json.Marshal(r.adopted)
 	}
 	if r.tier != "" {
-		cpu, mem := tierResources(r.tier)
+		cpu, mem, _, _ := tiers.Compute.Resources(r.tier)
 		tmpl, _ := json.Marshal(corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{
-			Name:      appv1alpha1.ReleaseRecordAppContainer,
-			Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(cpu), corev1.ResourceMemory: resource.MustParse(mem)}},
+			Name: appv1alpha1.ReleaseRecordAppContainer,
+			Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(cpu), corev1.ResourceMemory: resource.MustParse(mem)},
+				Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(tiers.Compute.CPULimit(r.tier)), corev1.ResourceMemory: resource.MustParse(mem)},
+			},
 		}}}})
 		data[appv1alpha1.ReleaseRecordPodTemplateKey] = tmpl
 	}
@@ -84,16 +88,6 @@ func releaseObjects(app string, generation int64, r comparisonRelease) []client.
 		copyOf(app+"-files", r.files)
 	}
 	return objs
-}
-
-func tierResources(tier string) (cpu, mem string) {
-	switch tier {
-	case "starter":
-		return "500m", "512Mi"
-	case "pro":
-		return "2", "4Gi"
-	}
-	panic(tier)
 }
 
 type comparisonFixture struct {
@@ -703,6 +697,21 @@ func TestRollbackComparisonWarnsOnThePlanTheRollbackRuns(t *testing.T) {
 		}
 		if got.CurrentPlanLower != tc.lower {
 			t.Errorf("%s: plan warning against the target's pro = %v, want %v", name, got.CurrentPlanLower, tc.lower)
+		}
+	}
+}
+
+// The Confirm Rollback page names a release's plan whichever it was. A Free
+// release's container runs under a CPU limit above the plan's figure
+// (w8-routine/m1009), and is still Free.
+func TestRecordedTierReadsThePlanOfEveryRelease(t *testing.T) {
+	for _, tier := range []string{"free", "starter", "pro"} {
+		for _, object := range releaseObjects("web", 1, comparisonRelease{tier: tier}) {
+			if secret, ok := object.(*corev1.Secret); ok && secret.Name == appv1alpha1.ReleaseRecordName("web", 1) {
+				if got := recordedTier(secret.Data[appv1alpha1.ReleaseRecordPodTemplateKey]); got != tier {
+					t.Errorf("a %s release reads as %q", tier, got)
+				}
+			}
 		}
 	}
 }

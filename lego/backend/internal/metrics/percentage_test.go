@@ -67,13 +67,8 @@ const (
 // mixed-limit replicas (a rollout mid-stride) can be reproduced.
 func podWithCPUAndMemoryLimits(app, name, cpu, mem string) *corev1.Pod {
 	p := podFor(app, name)
-	p.Spec.Containers = []corev1.Container{{
-		Name: core.AppContainer,
-		Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
-			corev1.ResourceCPU:    resource.MustParse(cpu),
-			corev1.ResourceMemory: resource.MustParse(mem),
-		}},
-	}}
+	limits := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(cpu), corev1.ResourceMemory: resource.MustParse(mem)}
+	p.Spec.Containers = []corev1.Container{{Name: core.AppContainer, Resources: corev1.ResourceRequirements{Requests: limits.DeepCopy(), Limits: limits}}}
 	return p
 }
 
@@ -292,8 +287,10 @@ func TestPromLimitQueryFor(t *testing.T) {
 	// The service's own containers, as podResourceLimits sums: never the
 	// platform's edge-cache sidecar (w3/m487).
 	matchers := `namespace="default",pod=~"web-[a-z0-9]+-[a-z0-9]{5}|web-[a-z0-9]{59}",container!="",container!="edge-cache"`
+	// The plan's CPU is the request: a Free container's own limit is higher
+	// (w8-routine/m1009).
 	req.Metric = MetricCPU
-	if got, want := promLimitQueryFor(req), `sum by (pod) (kube_pod_container_resource_limits{`+matchers+`,resource="cpu"})`; got != want {
+	if got, want := promLimitQueryFor(req), `sum by (pod) (kube_pod_container_resource_requests{`+matchers+`,resource="cpu"})`; got != want {
 		t.Errorf("cpu limit query:\n got %q\nwant %q", got, want)
 	}
 	req.Metric = MetricMemory
@@ -526,7 +523,7 @@ func TestLimitHistoryEndToEndOverHTTP(t *testing.T) {
 			result = fmt.Sprintf(`[
 			  {"metric":{"pod":%q},"values":[[%d,"0.4"]]},
 			  {"metric":{"pod":%q},"values":[[%d,"0.5"]]}]`, podA, base, podB, base)
-		case strings.Contains(q, "kube_pod_container_resource_limits"):
+		case strings.Contains(q, "kube_pod_container_resource_requests"):
 			result = fmt.Sprintf(`[
 			  {"metric":{"pod":%q},"values":[[%d,"0.5"]]},
 			  {"metric":{"pod":%q},"values":[[%d,"1"]]}]`, podA, base, podB, base)
@@ -585,7 +582,7 @@ func TestLimitHistoryEndToEndOverHTTP(t *testing.T) {
 	sawUsage, sawLimits := false, false
 	for _, q := range queries {
 		sawUsage = sawUsage || strings.Contains(q, "container_cpu_usage_seconds_total")
-		sawLimits = sawLimits || strings.Contains(q, "kube_pod_container_resource_limits")
+		sawLimits = sawLimits || strings.HasPrefix(q, "sum by (pod) (kube_pod_container_resource_requests")
 	}
 	if !sawUsage || !sawLimits {
 		t.Errorf("expected both usage and limit PromQL families, got %q", queries)

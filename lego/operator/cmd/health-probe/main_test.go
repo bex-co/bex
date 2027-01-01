@@ -199,3 +199,58 @@ func TestCheckOnTheDiscoveredPort(t *testing.T) {
 		})
 	}
 }
+
+// w8-routine/m1009: with --wait a check looks again every second in the one
+// process, answers as soon as a look passes, and starts no look once the wait
+// is over, so that it ends before the kubelet's timeout and prints the last
+// failure alone. A failure takes the whole wait: 90 of them are the 15 minutes
+// an instance has to start. Without --wait a check looks once.
+func TestCheckWithWaitLooksAgainUntilItPasses(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wait    []string
+		opensAt int // the look at which the app listens
+		code    int
+		looks   int
+		took    time.Duration
+	}{
+		{"listening from the start", []string{"--wait", "10s"}, 1, 0, 1, 0},
+		{"listening after 3 s", []string{"--wait", "10s"}, 4, 0, 4, 3 * time.Second},
+		{"never listening", []string{"--wait", "10s"}, 99, 1, 10, 10 * time.Second},
+		{"no wait", nil, 2, 1, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeDrain(t)
+			healthy, refused := serveStatus(t, http.StatusOK, 0), closedPort(t)
+			// Each sleep is a second of the fake clock the deadline is read on.
+			looks, start := 0, time.Now()
+			clock := start
+			oldSleep, oldNow := waitSleep, now
+			now = func() time.Time { return clock }
+			waitSleep = func(d time.Duration) { clock = clock.Add(d) }
+			listening = func() []int {
+				looks++
+				port := refused
+				if looks >= tc.opensAt {
+					port = healthy
+				}
+				n, _ := strconv.Atoi(port)
+				return []int{n}
+			}
+			var out strings.Builder
+			old := failures
+			failures = &out
+			t.Cleanup(func() { failures, waitSleep, now = old, oldSleep, oldNow })
+			for _, check := range [][]string{{"open-port"}, {"check", "--ports", "", "--path", "/health"}} {
+				looks, clock = 0, start
+				out.Reset()
+				if code := runCheck(append(check, tc.wait...)); code != tc.code || looks != tc.looks || clock.Sub(start) != tc.took {
+					t.Errorf("%s: exit %d after %d looks and %s, want %d after %d and %s", check[0], code, looks, clock.Sub(start), tc.code, tc.looks, tc.took)
+				}
+				if got := strings.Count(out.String(), "\n"); got != tc.code {
+					t.Errorf("%s: printed %q, want %d line", check[0], out.String(), tc.code)
+				}
+			}
+		})
+	}
+}

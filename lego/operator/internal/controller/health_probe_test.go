@@ -58,8 +58,12 @@ func TestHealthPathProjectsTheNoRedirectExecProbe(t *testing.T) {
 		if probe.HTTPGet != nil || !ok || path != "/cgi-bin/health" || port != 8080 || host != "shop-x1."+probeTestBaseDomain {
 			t.Fatalf("probe %d = %+v (path %q host %q port %d), want the exec helper with path/host/port", i, probe.ProbeHandler, path, host, port)
 		}
-		if probe.TimeoutSeconds != healthCheckTimeoutSeconds {
-			t.Errorf("probe %d timeout = %d, want %d", i, probe.TimeoutSeconds, healthCheckTimeoutSeconds)
+		timeout := healthCheckTimeoutSeconds
+		if probe == app.StartupProbe {
+			timeout += startupWaitSeconds
+		}
+		if probe.TimeoutSeconds != timeout {
+			t.Errorf("probe %d timeout = %d, want %d", i, probe.TimeoutSeconds, timeout)
 		}
 	}
 	if len(spec.InitContainers) != 1 || spec.InitContainers[0].Name != healthProbeInitName || spec.InitContainers[0].Image != probeTestImage {
@@ -233,13 +237,13 @@ func TestHealthProbeInstallerStartsAtTheAppContainersCPU(t *testing.T) {
 				}
 			}
 		}
+		if tier == tierFree {
+			continue // spec.disk requires a paid tier, and a Free pod is Burstable (resourcesForTier)
+		}
 		for _, kind := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
 			if got, want := installer.Requests[kind], installer.Limits[kind]; got.Cmp(want) != 0 {
 				t.Errorf("tier %q: installer %s request %s != limit %s: the pod leaves Guaranteed QoS", tier, kind, got.String(), want.String())
 			}
-		}
-		if tier == tierFree {
-			continue // spec.disk requires a paid tier
 		}
 		cpu := installer.Limits[corev1.ResourceCPU]
 		if start := time.Duration(float64(healthProbeInstallCPU) / cpu.AsApproximateFloat64()); start > healthProbeInstallBound {
@@ -284,5 +288,44 @@ func TestHealthProbeExecArgsRoundTrip(t *testing.T) {
 	}
 	if !strings.HasPrefix(healthProbeBinary, healthProbeMountPath+"/") {
 		t.Error("the helper must live under its mount")
+	}
+}
+
+// The startup check is one process that looks again every second for ten
+// (w8-routine/m1009): started once a second, its processes took most or all of
+// the 0.1 CPU a Free app starts on. Readiness and liveness stay one look each,
+// the 15-minute budget is counted in whole waits, and the kubelet's own checks,
+// which start no process in the container, stay a second apart.
+func TestStartupCheckWaitsInOneProcess(t *testing.T) {
+	waits := func(p *corev1.Probe) bool {
+		return p.Exec != nil && slices.Contains(p.Exec.Command, healthProbeWaitFlag)
+	}
+	openPort := webImageApp(1)
+	openPort.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "img@sha256:1", Revision: releaseRevision(openPort), PrimaryPort: 80, Ports: []int32{80}}
+	for name, app := range map[string]*appv1alpha1.App{"health check path": httpHealthApp(), "any open port": openPort} {
+		c := appContainerOf(t, project(app, execParams()))
+		startup := c.StartupProbe
+		if got := startup.Exec.Command[len(startup.Exec.Command)-2:]; !slices.Equal(got, []string{"--wait", "10s"}) {
+			t.Errorf("%s: startup check = %v, want it to wait 10s", name, startup.Exec.Command)
+		}
+		if startup.TimeoutSeconds < startupWaitSeconds+healthCheckTimeoutSeconds {
+			t.Errorf("%s: the kubelet ends the check after %ds, inside its last look", name, startup.TimeoutSeconds)
+		}
+		if got := startupWaitSeconds * startup.FailureThreshold; got != rolloutBudgetSeconds {
+			t.Errorf("%s: startup budget = %ds, want %ds", name, got, rolloutBudgetSeconds)
+		}
+		if startup.PeriodSeconds != startupPeriodSeconds {
+			t.Errorf("%s: %ds between checks, want %ds", name, startup.PeriodSeconds, startupPeriodSeconds)
+		}
+		if waits(c.ReadinessProbe) || waits(c.LivenessProbe) {
+			t.Errorf("%s: readiness %v, liveness %v: only the startup check waits", name, c.ReadinessProbe.Exec, c.LivenessProbe.Exec)
+		}
+		if got := healthProbeCheckArgs(c.LivenessProbe.ProbeHandler); slices.Contains(got, healthProbeWaitFlag) {
+			t.Errorf("%s: the drain's check waits: %v", name, got)
+		}
+	}
+	tcp := appContainerOf(t, project(projectionApp(), webParams())).StartupProbe
+	if tcp.TCPSocket == nil || tcp.TimeoutSeconds != healthCheckTimeoutSeconds || tcp.PeriodSeconds*tcp.FailureThreshold != rolloutBudgetSeconds {
+		t.Errorf("the kubelet's own startup check changed: %+v", tcp)
 	}
 }

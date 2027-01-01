@@ -34,7 +34,7 @@ spec:
   limits:
     - type: Container
       # Defaults applied to containers that omit requests/limits (no spec.tier).
-      # Tiered apps set explicit Guaranteed QoS via resourcesForTier(); these
+      # Tiered apps set their own requests and limits via resourcesForTier(); these
       # defaults are backstops for hand-crafted or legacy App CRs.
       defaultRequest:
         cpu: 100m

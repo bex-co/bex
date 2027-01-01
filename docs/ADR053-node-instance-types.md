@@ -1,6 +1,6 @@
 # ADR053 — Node instance-type policy (cx by default; cpx overflow and fallback)
 
-**Status:** Accepted (2026-08-08). Amended 2026-12-27 by the user: `bex-tenant-0` is cx43 (w22/m1229) and held at eight (w22/m1230), and it overflows onto cpx42 (w22/m1231, checked on production on 2026-12-28). Amended 2026-12-28 by the user: the control plane is back on cx33 and `bex-sandbox` is on cx53, each moved only after a probe create of its type succeeded (w22/m1232, § Fallback). Amended 2026-12-28 by the user: a pool on its cpx fallback returns to cx by itself, moved by the cx-return CronJob in the cluster, not by GitHub Actions (w22/m1235, § Fallback).
+**Status:** Accepted (2026-08-08). Amended 2026-12-27 by the user: `bex-tenant-0` is cx43 (w22/m1229) and held at eight (w22/m1230), and it overflows onto cpx42 (w22/m1231, checked on production on 2026-12-28). Amended 2026-12-28 by the user: the control plane is back on cx33 and `bex-sandbox` is on cx53, each moved only after a probe create of its type succeeded (w22/m1232, § Fallback). Amended 2026-12-28 by the user: a pool on its cpx fallback returns to cx by itself, moved by the cx-return CronJob in the cluster, not by GitHub Actions (w22/m1235, § Fallback). Amended 2027-01-01: a Free service may use 0.4 CPU while its node has CPU to spare (w8-routine/m1009, § What a plan's CPU is worth).
 
 ## Context
 
@@ -173,10 +173,75 @@ The control plane moved back to cx33 by hand on 2026-12-28, as steps 1 to 3 desc
 
 Until the user decides whether a Kubernetes hop of `bex-tenant-0` may use cpx42 (open since w22/m1230), a hop rolls it one surge cx43 at a time and, while Hetzner has none, waits with the old nodes still serving.
 
+## What a plan's CPU is worth (2027-01-01, w8-routine/m1009)
+
+A plan's CPU is a share of whatever processor the node has, and the kernel stops a service that has used it for the rest of each 100 ms. A tenth of a CPU on bex's general nodes does less work than a tenth on Render's. The same public Spring Boot app starts in 30.9 s on Render's Free plan and took 91 to 97 s on an EPYC Rome node of bex and 214 s on a Skylake one ([the milestone's table](../.pm/w8-routine/m1009/README.md#repro)).
+
+**The factor of each processor.** CPU seconds for the same work, all measured at 0.1 CPU on production:
+
+| Work | EPYC Rome | Xeon Skylake |
+| --- | --- | --- |
+| the app's start | 9.1 to 9.7 | 21.3 |
+| a Python loop | 0.18 to 0.22 | 0.30 |
+| JSON in Python | 0.12 to 0.13 | 0.23 |
+| one health check, started as a process in the container | 0.088 | 0.142 |
+| Render's tenth, by the two public logs that name its Free plan | 2.3 to 3.3 times as much work | 5.2 to 7.3 times |
+
+**The idle CPU.** Five of the eight general nodes were read on 2027-01-01 from Free services' own `/proc/stat`, which counts the whole node since it booted 4.9 to 5.5 days before. Four are EPYC Rome and were busy 4.9, 5.3, 7.4 and 8.3% of the time; one is Skylake and was busy 15.2%. None lost time to its hypervisor (`steal` 0). The other three, and the overflow pool's cpx42, were not read, and neither was Prometheus: the checkout that did this work has no production cluster access.
+
+**Decision: a Free instance may use 0.4 CPU and still requests 0.1.** `cpuLimit: 400m` in [`tiers.yaml`](../lego/types/tiers/tiers.yaml); `resourcesForTier` gives it to every container that runs on the plan.
+
+- **One figure for both processors**, because the node is not known before the pod is scheduled. By the app's CPU seconds it starts in about 22 s on Rome and 50 s on Skylake.
+- **Free alone.** Only web services can be Free, and they run one instance. Paid plans keep their limit at their CPU: the autoscaler counts usage against the plan, so usage above it would add instances that are billed (the catalog refuses a `cpuLimit` on a plan that scales), and one thread cannot use more than one CPU. What that leaves is in [ADR018](ADR018/services-lifecycle.md) for the user.
+- **Below Starter's 0.5 CPU**, and it is no promise. Starter's half is its own, whatever its neighbors do.
+- **Visible processors do not change.** Runtimes that size themselves by the limit (the JVM, Go, .NET) round one below a CPU up, so they start as many threads at 0.4 as at 0.1.
+- **The pod is Burstable, not Guaranteed.** Its memory request is still its limit. When a whole node runs out of memory the kernel now ends a Free container before a paid one.
+- **No service restarts for it.** A stored pod template keeps its limit until the service's next deploy, restart or settings change (`keepStoredTemplate`, as for the overflow toleration above). Checked on the local cluster: an operator upgrade left three running services' pods, start times and ReplicaSets as they were, and each took the new limit with its next restart.
+- **The quota.** A hosting namespace's `limits.cpu` grows by the 0.3 CPU difference for two instances of every service the plan allows (`cpuLimitQuotaRoom`: 116 to 131 on Hobby, to 176 on a paid plan), so `requests.cpu` still binds first. Sandbox namespaces keep theirs.
+
+**On a full node.** The kubelet weighs pods by their requests, so a paid service goes first. That holds while the node has some CPU nobody requested. Where every CPU is requested and every instance computes, a paid instance cannot get back at once what an idle moment lent a neighbor. So the operator (`CPURoom`) reads every node's requests each 15 seconds. Where fewer than one CPU is unrequested, it takes a started Free instance back to the plan's CPU in the running pod (`pods/resize`), and returns the 0.4 once the node has had room for a minute. An instance that is starting has it either way, and one that starts again after a crash gets it on the next pass. An admission policy (`bex-operator-pod-resize`) lets the operator change nothing else of any pod's resources. A resize restarts nothing: on Kubernetes 1.35.8 and 1.36.1 the container id, its start time and its restart count stayed.
+
+Measured on 2027-01-01 on a kind node with Kubernetes 1.35.8, held to eight equal cores of the worker's Arm host, with every pod computing without a pause for 12 to 30 s. The columns are the share of its plan's CPU each got (the lowest of its instances; "mean" where there are several):
+
+| The node | Free's limit | Pro, 2 CPU | Standard, 1 CPU | Starter, 0.5 CPU | Postgres, 0.5 CPU | Free |
+| --- | --- | --- | --- | --- | --- | --- |
+| no Free service, 5.7 of 8 CPU requested | — | 100% | 100%, one thread 99% | 100% | 100% | — |
+| memory full, 8 Free, 6.5 requested | 0.1 | 100% | 100%, one thread 95 to 97% | 100% | 100% | 100% |
+| the same | **0.4** | 100% | 100%, one thread 92 to 97% | 98 to 100% | 100% | 2.3 times |
+| 22 Free, 4.3 requested | 0.1 | — | 100% | 100% | 100% | 99% |
+| the same | **0.4** | — | 100% | 100% | 100% | 2.1 times |
+| CPU nearly full, 7 Free, 6.8 requested | 0.1 | 100% | — | 100% | 100% | 100% |
+| the same | **0.4** | 100% | — | 99% | 100% | 2.2 times |
+| 8 Free, 7.4 requested | 0.4 | 99% | — | 99% | 98% | 1.5 times |
+| CPU full, 7 Free, 7.8 requested | 0.1 | 98 to 100% | — | 94 to 99%, mean 97 to 99% | 98 to 100% | 97 to 98% |
+| the same | 0.4, without `CPURoom` | 92 to 98% | — | 92 to 96%, mean 96 to 97% | 95 to 96% | 1.1 to 1.4 times |
+| the same | **0.4, taken back by `CPURoom`** | 97 to 99% | — | 95 to 98%, mean 97 to 98% | 96 to 97% | 1.1 times |
+
+- The line is one CPU because at half a CPU the loss has begun.
+- One more run, of the first row, is left out: another session's tests were on the same cores, and every pod got 2 to 10% less.
+- A CPU-full node on which everything computes at once gave paid services 94 to 100% before this change and gives them 95 to 99% after it. The point or two is the kubelet's rounding: the least a resize may leave is 0.101 CPU (Kubernetes refuses one that changes the pod's QoS class), and the cgroup rounds it to 0.11.
+- A platform pod such as the log shipper (0.025 CPU requested, 0.5 at most) got 0.04 to 0.10 CPU on these saturated nodes, where it had 0.06 to 0.5 before. It keeps more than its request and loses its burst, so logs of a burst take longer to become readable while a node is saturated.
+- A program with one thread on a one-CPU plan needs a core to itself. On a saturated node it got 95 to 97% of one before (two runs) and 92 to 97% after (two runs).
+
+**What a customer reads is the plan's CPU.** The CPU limit on every surface is the container's request. CPU usage is stated against the plan: multiplied by the plan's share of the limit the instance runs under, so an instance that uses all it may reads 0.1 CPU and 100%, and the chart never passes its limit, as Render's does not (`planCPUUsage`, [ADR010](ADR010-observability.md)). `RENDER_CPU_COUNT`, `WEB_CONCURRENCY`, the plan pickers and every bill read the catalog, as before.
+
+**What a Free service can burn.** Free is open to anyone with a card on file, so the higher limit also serves a miner.
+
+- **The bound.** 0.4 CPU, in the one instance a Free service may run. A workspace's Free services share 750 instance hours a month and are suspended when they are spent (`internal/freehours`), so a workspace can burn at most 300 CPU hours a month, where it could burn 75. At a cx43's price that is about $0.95 of server time, against $0.24. On a node with less than one unrequested CPU it gets the plan's 0.1.
+- **What watches sustained use: nothing.** No alert, limit or sweep reads how long a tenant's service computes. A Free service sleeps after 15 minutes without a request, which a service that calls itself avoids. The card, the instance hours and the suspension for high outbound traffic are what there is.
+
+**Starting does not pay for its own health check any more.** With a Health Check Path, or while an image's port is still being found, the check runs as a process in the customer's container ([ADR004](ADR004-app-deployment.md#health-checks-answer-3xx-without-following-it-w8-routinem133)), once a second during a start. At the costs in the first table that took 88% of a Free app's CPU on Rome and more than all of it on Skylake. The startup check is now one process that looks again every second for ten seconds. In a container with this app and 0.1 CPU on the worker's host, a start took 52.1 s with the old check, 39.5 s with the new one, and 9.7 s with the new one at 0.4 CPU.
+
+**Not chosen.**
+
+- **The higher limit only until the service is ready**, then the plan's by a resize. Starts and wakes would be as fast, and a miner would get nothing more. Every request a Free service answers would stay two to seven times slower than on Render.
+- **A limit that follows the node's processor**, by a resize after scheduling. It would take Skylake to Render's 31 s, at 0.7 CPU, above what a Starter service may use on the same node.
+- **Faster servers.** The user's decision alone. Eight cpx42 in place of the eight cx43 cost about $508 a month more, and nobody has measured the app on one.
+
 ## Consequences
 
 - General tenant capacity costs about $153 a month for the eight cx43, about $57 of it idle at the 2026-12-27 load, plus up to about $248 for three cpx42: at most about $400. Reactive growth is always cpx42, even while cx is in stock, because the cx pool is fixed.
 - A service on an overflow node restarts once when it moves back.
 - An overflow node's IPv4 joins the outbound IPs bex lists for tenant traffic while it runs, as `bex-tenant-0`'s nodes did while the autoscaler sized that pool.
-- **The same specs, not the same speed (w22/134).** Hetzner places cx33 on more than one processor: of the three cx33 platform nodes on 2026-12-25, one was Intel Xeon Skylake and two AMD EPYC Rome. On the Skylake node a bex-api pod spent 1.90 to 2.51 times the CPU of its sibling (16 pairs), and Prometheus about twice ([ADR010](ADR010-observability.md), w27/002); on the EPYC nodes 1.01 to 1.06×. The three cpx32 control-plane servers were AMD EPYC Genoa. The user chose on 2026-12-28 to keep the platform pool on cx33 whichever processor Hetzner places it on, and accepted that a pod on Skylake spends about twice the CPU it would on EPYC (w22/134). Instead of: moving the pool to cpx32 (about $96 a month more), or replacing the Skylake node until Hetzner places it on EPYC.
+- **The same specs, not the same speed (w22/134).** Hetzner places cx33 on more than one processor: of the three cx33 platform nodes on 2026-12-25, one was Intel Xeon Skylake and two AMD EPYC Rome. On the Skylake node a bex-api pod spent 1.90 to 2.51 times the CPU of its sibling (16 pairs), and Prometheus about twice ([ADR010](ADR010-observability.md), w27/002); on the EPYC nodes 1.01 to 1.06×. The three cpx32 control-plane servers were AMD EPYC Genoa. The user chose on 2026-12-28 to keep the platform pool on cx33 whichever processor Hetzner places it on, and accepted that a pod on Skylake spends about twice the CPU it would on EPYC (w22/134). Instead of: moving the pool to cpx32 (about $96 a month more), or replacing the Skylake node until Hetzner places it on EPYC. What it means for a customer's service on the general pool is in § What a plan's CPU is worth.
 - The control plane on cx33 costs about $96 a month less than on its cpx32 fallback, which it ran from 2026-12-11 to 2026-12-28, and the sandbox node on cx53 about $47 less than on cpx42: about $143 a month in all. Hetzner places cx33 on more than one processor (the bullet above), so a member may land on a slower one than the cpx32's EPYC Genoa.

@@ -35,7 +35,10 @@ import (
 // made by an operator that computes them as this one does. These goldens
 // were computed by the operator of bc15649116, before w22/m1226 deleted
 // those adapters, so a change that moves what an untouched App fingerprints
-// or projects fails here, before it reaches the fleet.
+// or projects fails here, before it reaches the fleet. A change that running
+// services keep out of until their next deploy (keepStoredTemplate) moves the
+// golden and keeps the one before it as "was", which the operator must leave
+// as it is stored.
 
 // TestReleaseFingerprintsHoldAcrossOperatorReleases pins the release-v2
 // fingerprints of one App of each kind the identity treats apart: a native
@@ -115,7 +118,8 @@ func TestReleaseFingerprintsHoldAcrossOperatorReleases(t *testing.T) {
 // TestPodTemplatesHoldAcrossOperatorReleases pins the pod template the
 // operator projects for one App of each kind that runs a Deployment, by the
 // SHA-256 of its JSON, and checks that projecting it again over the stored
-// template changes nothing.
+// template changes nothing. A case with "was" does the same over the template
+// operators before w8-routine/m1009 wrote.
 func TestPodTemplatesHoldAcrossOperatorReleases(t *testing.T) {
 	const helper = "zot.local:5000/bex-backup-helper@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	params := func(p deploymentParams) deploymentParams {
@@ -133,6 +137,7 @@ func TestPodTemplatesHoldAcrossOperatorReleases(t *testing.T) {
 		app  *appv1alpha1.App
 		p    deploymentParams
 		want string
+		was  string
 	}{
 		{
 			name: "free native web service, TCP check",
@@ -140,7 +145,8 @@ func TestPodTemplatesHoldAcrossOperatorReleases(t *testing.T) {
 				Repo: "https://github.com/acme/web", Builder: "native", Runtime: "node", StartCommand: "npm start", Subdomain: "web-free",
 				Env: []appv1alpha1.EnvVar{{Name: "GREETING", Value: "hello"}}, EnvFromSecret: "web-free-env"}),
 			p:    params(deploymentParams{replicas: 1, webConcurrency: 1}),
-			want: "c187d1604ce6dc3d892e16c69f23044ad3446915f524cebf98c33505269bb9e6",
+			want: "e0df796fab021aa208e0fda706cc92463d989538ee555efa48ce6a4d9dc5845b",
+			was:  "c187d1604ce6dc3d892e16c69f23044ad3446915f524cebf98c33505269bb9e6",
 		},
 		{
 			name: "paid web service with a health check path and a custom domain",
@@ -148,7 +154,8 @@ func TestPodTemplatesHoldAcrossOperatorReleases(t *testing.T) {
 				Image: "nginx:1.27", HealthCheckPath: "/healthz", MaxShutdownDelaySeconds: new(int32(45)), Subdomain: "web-paid",
 				Hosts: []string{"www.example.com"}, Replicas: 3}),
 			p:    params(deploymentParams{replicas: 3, verifyImage: true}),
-			want: "fae540ef1b3a175a8b8c96c2df23287b7f332336fd33479ec311f1252598c1ff",
+			want: "b5c931fae66e1cd59f6b89f09374b04286b4b03fddcc831c3d8fdd7e4f21820c",
+			was:  "fae540ef1b3a175a8b8c96c2df23287b7f332336fd33479ec311f1252598c1ff",
 		},
 		{
 			name: "private service with a saved health check path",
@@ -187,6 +194,50 @@ func TestPodTemplatesHoldAcrossOperatorReleases(t *testing.T) {
 			if again, _ := json.Marshal(dep.Spec.Template); string(again) != string(raw) {
 				t.Errorf("projecting over the stored template moved it:\n%s\nwant\n%s", again, raw)
 			}
+			if tc.was == "" {
+				return
+			}
+			stored := dep.DeepCopy()
+			asBeforeCPULimits(&stored.Spec.Template)
+			before, err := json.Marshal(stored.Spec.Template)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sum := sha256.Sum256(before); hex.EncodeToString(sum[:]) != tc.was {
+				t.Fatalf("the earlier template's sha256 = %x, want %s. Template:\n%s", sum, tc.was, before)
+			}
+			applyDeploymentSpec(stored, tc.app, tc.p)
+			if kept, _ := json.Marshal(stored.Spec.Template); string(kept) != string(before) {
+				t.Errorf("the operator's upgrade rolls a running service: its template became\n%s\nwant it kept as\n%s", kept, before)
+			}
+			restarted := tc.app.DeepCopy()
+			restarted.Spec.RestartedAt = "2027-01-02T00:00:00Z"
+			applyDeploymentSpec(stored, restarted, tc.p)
+			fresh := &appsv1.Deployment{ObjectMeta: stored.ObjectMeta}
+			applyDeploymentSpec(fresh, restarted, tc.p)
+			if !equalPodTemplate(stored.Spec.Template, fresh.Spec.Template) {
+				t.Error("a restart does not take the current CPU limit and startup check")
+			}
 		})
 	}
+}
+
+// asBeforeCPULimits turns a template this operator projects into the one
+// operators before w8-routine/m1009 projected for the same App: the CPU limit
+// is the plan's, and the helper's startup check is one process a second.
+func asBeforeCPULimits(template *corev1.PodTemplateSpec) {
+	for _, containers := range [][]corev1.Container{template.Spec.InitContainers, template.Spec.Containers} {
+		for i := range containers {
+			if r := containers[i].Resources; r.Limits != nil {
+				r.Limits[corev1.ResourceCPU] = r.Requests[corev1.ResourceCPU]
+			}
+		}
+	}
+	probe := template.Spec.Containers[0].StartupProbe
+	if probe == nil || probe.Exec == nil {
+		return
+	}
+	command := probe.Exec.Command
+	probe.Exec.Command = command[:len(command)-2]
+	probe.TimeoutSeconds, probe.FailureThreshold = healthCheckTimeoutSeconds, healthCheckStartupFailureThreshold
 }

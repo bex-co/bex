@@ -326,7 +326,7 @@ func TestCancelRestoresTheServedDiscoveryCheck(t *testing.T) {
 	}
 	c := appContainerOf(t, live)
 	for i, probe := range probesOf(c) {
-		if !apiequality.Semantic.DeepEqual(probe.ProbeHandler, served.Spec.Containers[0].StartupProbe.ProbeHandler) {
+		if !apiequality.Semantic.DeepEqual(probe.ProbeHandler, probesOf(served.Spec.Containers[0])[i].ProbeHandler) {
 			t.Fatalf("probe %d = %+v, want the served release's own check", i, probe.ProbeHandler)
 		}
 	}

@@ -5,8 +5,11 @@
 #             verified 2026-07-08). id is the App CRD's spec.tier value (and
 #             the store's app/tenant "plan" column); renderPlan is Render's
 #             own REST `plan` spelling, used only at the public API boundary.
+#             cpu is the plan's figure: the pod's request, and what every
+#             surface states. cpuLimit, where a tier names one, is the most the
+#             pod may use while its node has CPU to spare; no surface shows it.
 #             The operator sets pod requests == limits (Guaranteed QoS) across
-#             cpu, memory, AND ephemeralStorage — the writable-layer/log disk
+#             cpu (without a cpuLimit), memory, AND ephemeralStorage — the writable-layer/log disk
 #             bound every tenant execution mode (serving, cron, pre-deploy)
 #             carries, so tenant code cannot fill a node's filesystem
 #             (round-14 #2). 1→32Gi scales with the tier; a runaway writer is
@@ -58,6 +61,10 @@ compute:
     - id: free
       renderPlan: free
       cpu: 100m
+      # What 0.1 CPU is worth on Render's servers, on bex's: the limit a Free
+      # instance runs under while its node has CPU to spare (w8-routine/m1009,
+      # ADR053 § What a plan's CPU is worth).
+      cpuLimit: 400m
       memory: 512Mi
       ephemeralStorage: 1Gi
       # Free compute is rated $0.00/second (internal/pricing), so N free

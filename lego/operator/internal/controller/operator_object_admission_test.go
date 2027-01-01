@@ -34,6 +34,7 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -44,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -439,6 +441,77 @@ var _ = Describe("Operator object admission", func() {
 			Expect(stampAfter(1)).To(BeEmpty())
 			Expect(ds.Annotations).To(HaveKey("argocd.argoproj.io/tracking-id"))
 		}
+
+		By("moving a running Free instance's CPU limit, and nothing else of any pod")
+		const podResize = "bex-operator-pod-resize"
+		instance := func(namespace, name, tier string) *corev1.Pod {
+			pod := admissionPod(project(projectionApp(func(a *appv1alpha1.App) { a.Name, a.Namespace, a.Spec.Tier = name, namespace, tier }), webParams()))
+			pod.GenerateName, pod.Name = "", name
+			return pod
+		}
+		account := func(namespace string) *corev1.ServiceAccount {
+			return &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: namespace}}
+		}
+		for _, namespace := range []string{"default", workspace, "bex-system"} {
+			create(account(namespace))
+		}
+		cpuLimit := func(value string) func(*corev1.Container) {
+			return func(c *corev1.Container) { c.Resources.Limits[corev1.ResourceCPU] = resource.MustParse(value) }
+		}
+		resized := func(pod *corev1.Pod, change func(*corev1.Container)) func() error {
+			return func() error {
+				current := pod.DeepCopy()
+				if err := admin.Get(ctx, client.ObjectKeyFromObject(pod), current); err != nil {
+					return err
+				}
+				before := current.DeepCopy()
+				change(&current.Spec.Containers[0])
+				return operator.SubResource("resize").Patch(ctx, current, client.StrategicMergeFrom(before), client.DryRunAll)
+			}
+		}
+		running := instance(workspace, "web-free", tierFree)
+		paidInstance, misplaced := instance(workspace, "web-paid", "starter"), instance("bex-system", "web-free", tierFree)
+		unlabelled := instance(workspace, "bare", tierFree)
+		unlabelled.Labels = nil
+		create(running, paidInstance, misplaced, unlabelled)
+		for scenario, write := range map[string]func() error{
+			"above the plan's limit": resized(running, cpuLimit("401m")),
+			"the memory limit": resized(running, func(c *corev1.Container) {
+				c.Resources.Limits[corev1.ResourceMemory] = resource.MustParse("1Gi")
+			}),
+			"the CPU request": resized(running, func(c *corev1.Container) {
+				c.Resources.Requests[corev1.ResourceCPU] = resource.MustParse("200m")
+			}),
+			"a pod outside the tenant namespaces": resized(misplaced, cpuLimit("101m")),
+			"a pod that is no service's":          resized(unlabelled, cpuLimit("101m")),
+		} {
+			denied(podResize, scenario, write)
+		}
+		// A paid instance's limit is its request; a resize that keeps its QoS
+		// class is refused by the policy, any other by the API server.
+		Expect(resized(paidInstance, cpuLimit("600m"))()).NotTo(Succeed(), "a paid instance")
+		for _, limit := range []string{"101m", "400m"} {
+			Expect(resized(running, cpuLimit(limit))()).To(Succeed(), limit)
+		}
+		free, _ := tiers.Compute.ByID(tierFree)
+		Expect(free.CPULimit).To(Equal("400m"), "the policy's ceiling is the catalog's cpuLimit: move both")
+
+		// The pass itself, on a node with little CPU left.
+		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "full"}}
+		create(node)
+		node.Status.Allocatable = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"),
+			corev1.ResourceMemory: resource.MustParse("16Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("100Gi"), corev1.ResourcePods: resource.MustParse("110")}
+		Expect(admin.Status().Update(ctx, node)).To(Succeed())
+		Expect(admin.SubResource("binding").Create(ctx, running, &corev1.Binding{Target: corev1.ObjectReference{Kind: "Node", Name: node.Name}})).To(Succeed())
+		Expect(admin.Get(ctx, client.ObjectKeyFromObject(running), running)).To(Succeed())
+		running.Status.Phase = corev1.PodRunning
+		running.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: appContainerName, Started: new(true),
+			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}, Resources: running.Spec.Containers[0].Resources.DeepCopy()}}
+		Expect(admin.Status().Update(ctx, running)).To(Succeed())
+		Expect((&CPURoom{Client: operator}).pass(ctx)).To(Succeed())
+		Expect(admin.Get(ctx, client.ObjectKeyFromObject(running), running)).To(Succeed())
+		Expect(running.Spec.Containers[0].Resources.Limits.Cpu().String()).To(Equal("101m"))
+		Expect(running.Spec.Containers[0].Resources.Requests.Cpu().String()).To(Equal("100m"))
 
 		By("projecting, refreshing and removing a tenant's backup store")
 		const credential = "bex-db-backup-s3"

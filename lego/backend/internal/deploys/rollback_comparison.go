@@ -346,7 +346,9 @@ func recordedTier(raw []byte) string {
 		if c.Name != appv1alpha1.ReleaseRecordAppContainer {
 			continue
 		}
-		cpu, mem := c.Resources.Limits[corev1.ResourceCPU], c.Resources.Limits[corev1.ResourceMemory]
+		// The CPU request is the plan's; the limit may be higher
+		// (tiers.ComputeTier.CPULimit).
+		cpu, mem := c.Resources.Requests[corev1.ResourceCPU], c.Resources.Limits[corev1.ResourceMemory]
 		for _, id := range tiers.Compute.IDs() {
 			tc, tm, _, _ := tiers.Compute.Resources(id)
 			if cpu.Cmp(resource.MustParse(tc)) == 0 && mem.Cmp(resource.MustParse(tm)) == 0 {

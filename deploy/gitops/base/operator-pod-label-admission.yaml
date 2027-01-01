@@ -121,3 +121,71 @@ metadata:
 spec:
   policyName: bex-operator-pod-labels
   validationActions: [Deny, Audit]
+---
+# The operator may change the CPU limit of a running Free instance, and nothing
+# else of any pod's resources (w8-routine/m1009, controller.CPURoom). Free runs
+# under a limit above its plan's CPU while its node has CPU to spare; where a
+# node has little left, the operator takes the difference back in the running
+# pod, which restarts nothing. RBAC can only grant pods/resize whole, which
+# would let compromised controller code starve a platform pod or give any
+# tenant a whole node. So for the exact operator identity a resize must be of a
+# Free instance in a tenant namespace, keep every request and every other limit,
+# and leave the app container's CPU limit no higher than the catalog's cpuLimit
+# (lego/types/tiers/tiers.yaml; a test holds the two together).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-operator-pod-resize
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/resize"]
+  matchConditions:
+    - name: bex-operator-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:bex-system:bex-controller-manager'
+  variables:
+    - name: workspace
+      expression: namespaceObject.metadata.?labels['app.bex.co/workspace'].orValue('')
+  validations:
+    - expression: >-
+        object.metadata.?labels['app.bex.co/free-plan'].orValue('') == 'true' &&
+        object.metadata.?labels['app.bex.co/app'].orValue('') != '' &&
+        (object.metadata.namespace == 'default' ||
+         (namespaceObject.metadata.?labels['app.kubernetes.io/managed-by'].orValue('') == 'bex-controlplane' &&
+          namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'hosting' &&
+          variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
+          namespaceObject.metadata.name == variables.workspace))
+      reason: Forbidden
+      message: the operator may resize only a Free instance in a tenant hosting or legacy bootstrap namespace
+    - expression: >-
+        object.spec.?initContainers.orValue([]) == oldObject.spec.?initContainers.orValue([]) &&
+        object.spec.?resources == oldObject.spec.?resources &&
+        object.spec.containers.size() == oldObject.spec.containers.size() &&
+        object.spec.containers.all(c, oldObject.spec.containers.exists(o, o.name == c.name &&
+          c.?resources.?requests.orValue({}) == o.?resources.?requests.orValue({}) &&
+          c.?resources.?limits.orValue({}).size() == o.?resources.?limits.orValue({}).size() &&
+          c.?resources.?limits.orValue({}).all(k, k in o.?resources.?limits.orValue({}) &&
+            (c.resources.limits[k] == o.resources.limits[k] || (c.name == 'app' && k == 'cpu')))))
+      reason: Forbidden
+      message: a resize may change only the CPU limit of the app container
+    - expression: >-
+        object.spec.containers.all(c, c.name != 'app' ||
+          (c.?resources.?limits['cpu'].hasValue() && !quantity(c.resources.limits['cpu']).isGreaterThan(quantity('400m'))))
+      reason: Forbidden
+      message: a resize may not set the app container's CPU limit above the Free plan's
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-operator-pod-resize
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-operator-pod-resize
+  validationActions: [Deny, Audit]

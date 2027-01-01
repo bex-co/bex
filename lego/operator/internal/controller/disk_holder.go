@@ -235,8 +235,8 @@ func diskHolderSecurityContext() *corev1.SecurityContext {
 // so no rollout held (w6/m559 t005). 500m, a Starter instance's CPU and the
 // least any disk service runs on, starts it in about a second. A limit takes
 // no room on a node, and a workspace's limits.cpu quota is twice its
-// requests.cpu quota, which instances (whose limits equal their requests)
-// cannot fill.
+// requests.cpu quota and the difference a Free instance's limit makes
+// (cpuLimitQuotaRoom), which instances cannot fill.
 func diskHolderResources() corev1.ResourceRequirements {
 	return corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{

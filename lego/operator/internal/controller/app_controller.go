@@ -2789,10 +2789,16 @@ func buildEnv(builder string, env []appv1alpha1.EnvVar) []corev1.EnvVar {
 }
 
 // resourcesForTier maps an App tier (plan) to a fixed pod allocation, set as
-// requests == limits (Guaranteed) — one ladder, lego/types/tiers' compute
-// family, shared with the backend store's tier/plan validation. Empty/unknown
-// tier => no constraints (best-effort, prior behavior); the control plane
-// sets a tier explicitly.
+// requests == limits — one ladder, lego/types/tiers' compute family, shared
+// with the backend store's tier/plan validation. Empty/unknown tier => no
+// constraints (best-effort, prior behavior); the control plane sets a tier
+// explicitly.
+//
+// A tier that names a cpuLimit (Free) may use that much CPU while its node has
+// CPU to spare, and keeps the plan's figure as its request, which the node's
+// kernel shares a full node by (w8-routine/m1009, ADR053 § What a plan's CPU
+// is worth). Every mode fed from here follows the same rule. Whatever states
+// or measures the plan's CPU reads the request, never the limit.
 //
 // The allocation includes the tier's ephemeral-storage bound (round-14 #2):
 // tenant code controls what its container writes to the writable layer and
@@ -2804,18 +2810,19 @@ func resourcesForTier(tier string) corev1.ResourceRequirements {
 	if !ok {
 		return corev1.ResourceRequirements{} // unset => best-effort, unchanged behavior
 	}
-	out := guaranteedResources(cpu, mem)
-	// guaranteedResources aliases Requests and Limits to one list, so both
-	// writes land in the same map — belt and braces against the aliasing ever
-	// being "fixed" apart.
-	out.Requests[corev1.ResourceEphemeralStorage] = resource.MustParse(storage)
-	out.Limits[corev1.ResourceEphemeralStorage] = resource.MustParse(storage)
-	return out
+	requests := corev1.ResourceList{
+		corev1.ResourceCPU:              resource.MustParse(cpu),
+		corev1.ResourceMemory:           resource.MustParse(mem),
+		corev1.ResourceEphemeralStorage: resource.MustParse(storage),
+	}
+	limits := requests.DeepCopy()
+	limits[corev1.ResourceCPU] = resource.MustParse(tiers.Compute.CPULimit(tier))
+	return corev1.ResourceRequirements{Requests: requests, Limits: limits}
 }
 
 // guaranteedResources builds a Guaranteed-QoS allocation (requests == limits)
-// from two k8s quantity strings — the mechanism every tier family (compute for
-// Apps, valkey for KeyValue) shares. Catalog quantities are validated at load,
+// from two k8s quantity strings, for Key Value plans and the platform's own
+// helper containers. Catalog quantities are validated at load,
 // so MustParse cannot panic.
 func guaranteedResources(cpu, memory string) corev1.ResourceRequirements {
 	list := corev1.ResourceList{

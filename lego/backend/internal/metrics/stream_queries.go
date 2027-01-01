@@ -68,9 +68,8 @@ func StreamServiceQueries(app *appv1alpha1.App, routers []string) []StreamQuery 
 	podsOnly := fmt.Sprintf(`namespace=%q,pod=~%q,interface="eth0"`, ns, egressquery.PodNameRegex(name))
 	res := time.Minute
 	q := []StreamQuery{
-		{Name: "render.service.cpu.limit", Unit: "{cpu}", Query: resourceLimitQuery(pods, "cpu")},
-		{Name: "render.service.cpu.time", Unit: "s", Cumulative: true,
-			Query: fmt.Sprintf(`sum by (pod) (max by (pod, container) (container_cpu_usage_seconds_total{%s}))`, pods)},
+		{Name: "render.service.cpu.limit", Unit: "{cpu}", Query: planCPUQuery(pods)},
+		{Name: "render.service.cpu.time", Unit: "s", Cumulative: true, Query: planCPUSeconds(app, pods)},
 		{Name: "render.service.memory.limit", Unit: "By", Query: resourceLimitQuery(pods, "memory")},
 		{Name: "render.service.memory.usage", Unit: "By", Query: resourceUsageQuery(MetricMemory, pods, res)},
 		{Name: "render.service.memory.rss", Unit: "By", Query: resourceUsageQuery(MetricMemoryRSS, pods, res)},

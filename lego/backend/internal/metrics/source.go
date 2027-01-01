@@ -29,11 +29,13 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/types/podmetrics"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -344,7 +346,7 @@ func promResourceQueryFor(req ResourceMetricsRangeRequest) string {
 	containers := serviceContainers(req.Namespace, req.App)
 	own := func(perPod string) string { return excludePodsBefore(perPod, req.Namespace, req.NotBefore) }
 	switch req.Metric {
-	case MetricMemory, MetricCPU:
+	case MetricMemory:
 		return own(resourceUsageQuery(req.Metric, containers, req.Resolution))
 	case MetricInstanceCount:
 		count := mostInStep(own(livePods(egressquery.PodNameMatcher(req.Namespace, req.App))), req.Resolution)
@@ -353,7 +355,59 @@ func promResourceQueryFor(req ResourceMetricsRangeRequest) string {
 		}
 		return count
 	}
-	return own(resourceUsageQuery(MetricCPU, containers, req.Resolution))
+	return own(planCPUUsage(resourceUsageQuery(MetricCPU, containers, req.Resolution), containers, req.Free))
+}
+
+// planCPUUsage is a service's per-pod CPU usage stated against its plan
+// (w8-routine/m1009, ADR053 § What a plan's CPU is worth). A Free instance
+// runs under a CPU limit above the plan's figure, because a tenth of a CPU
+// does less work on bex's servers than on Render's. Its usage is scaled by the
+// share of that limit the plan names, so an instance at its limit reads the
+// plan's 0.1 CPU and 100%, as Render's chart never passes its own limit. A pod
+// whose limit is its request, any paid plan's, reads as it was measured, and
+// so does one kube-state-metrics has no series for yet, up to the plan's CPU
+// when the service is free.
+func planCPUUsage(perPod, containers string, free bool) string {
+	unknown := perPod
+	if free {
+		cpu := resource.MustParse(tiers.Compute.Default().CPU)
+		unknown = fmt.Sprintf(`clamp_max(%s, %g)`, perPod, cpu.AsApproximateFloat64())
+	}
+	return fmt.Sprintf(`%s * on(pod) %s or on(pod) %s`, perPod, planCPUShare(containers), unknown)
+}
+
+// planCPUShare is the plan's share of each pod's CPU limit: its request over
+// its limit, 1 for every pod but a Free service's. Both are read over
+// podCreatedLookback, because a deleted pod's last usage outlives its
+// kube-state-metrics series, and the newest counts, because the operator moves
+// a Free instance's limit when its node fills (controller.CPURoom). The window
+// ends a minute ahead: that scrape is once a minute, and a new pod's usage is
+// known sooner.
+func planCPUShare(containers string) string {
+	return fmt.Sprintf(`(%s / %s)`, podCPU("requests", containers), podCPU("limits", containers))
+}
+
+// podCPU is each pod's CPU requests or limits as planCPUShare reads them.
+func podCPU(side, containers string) string {
+	return fmt.Sprintf(`sum by (pod) (max by (pod, container) (last_over_time(kube_pod_container_resource_%s{%s,resource="cpu"}[%s] offset -1m)))`, side, containers, podCreatedLookback)
+}
+
+// planCPUSeconds is a service's per-pod CPU seconds stated against its plan,
+// for a reader that takes their rate (the metrics stream). A sum must never
+// fall or jump, so a pod's share is one figure for its whole life: Free's, by
+// the catalog, where its limit is above its request, which no resize changes,
+// and 1 anywhere else. A Free service's pod has no seconds until the share is
+// known; any other's are sent as they were measured.
+func planCPUSeconds(app *appv1alpha1.App, containers string) string {
+	free := tiers.Compute.Default()
+	cpu, limit := resource.MustParse(free.CPU), resource.MustParse(free.CPULimit)
+	share := cpu.AsApproximateFloat64() / limit.AsApproximateFloat64()
+	measured := fmt.Sprintf(`sum by (pod) (max by (pod, container) (container_cpu_usage_seconds_total{%s}))`, containers)
+	stated := fmt.Sprintf(`%s * on(pod) (%g + %g * (%s >= bool %s))`, measured, share, 1-share, podCPU("requests", containers), podCPU("limits", containers))
+	if !core.PaidPlan(app.RunningTier()) {
+		return stated
+	}
+	return fmt.Sprintf(`%s or on(pod) %s`, stated, measured)
 }
 
 // livePods is the pods of matchers an instance count counts, a sample each.
@@ -556,16 +610,21 @@ func NewPrometheusResourceLimitSource(base string, hc *http.Client) ResourceLimi
 // so the service divides without conversion. Non cpu/memory metrics have no limit denominator and
 // yield no query.
 func promLimitQueryFor(req ResourceLimitRangeRequest) string {
-	var resource string
+	containers := serviceContainers(req.Namespace, req.App)
 	switch req.Metric {
 	case MetricCPU:
-		resource = "cpu"
+		return planCPUQuery(containers)
 	case MetricMemory:
-		resource = "memory"
-	default:
-		return ""
+		return resourceLimitQuery(containers, "memory")
 	}
-	return resourceLimitQuery(serviceContainers(req.Namespace, req.App), resource)
+	return ""
+}
+
+// planCPUQuery is the CPU limit of a service's pods as every surface states
+// it: the plan's figure, which is the pod's request. The container's own limit
+// may be higher (planCPUUsage).
+func planCPUQuery(containers string) string {
+	return fmt.Sprintf(`sum by (pod) (kube_pod_container_resource_requests{%s,resource="cpu"})`, containers)
 }
 
 // resourceLimitQuery is the per-pod configured limit (kube-state-metrics) of

@@ -37,7 +37,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -122,15 +121,7 @@ func ingressFor(app, backend string, hosts ...string) *networkingv1.Ingress {
 // podWithLimitsFor is podFor(app, name) plus a 1-core / 1Gi limit, so
 // percentage-mode metrics have a denominator.
 func podWithLimitsFor(app, name string) *corev1.Pod {
-	p := podFor(app, name)
-	p.Spec.Containers = []corev1.Container{{
-		Name: core.AppContainer,
-		Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
-			corev1.ResourceCPU:    resource.MustParse("1"),
-			corev1.ResourceMemory: resource.MustParse("1Gi"),
-		}},
-	}}
-	return p
+	return podWithCPUAndMemoryLimits(app, name, "1", "1Gi")
 }
 
 func podWithLimits(name string) *corev1.Pod {

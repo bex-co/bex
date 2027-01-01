@@ -348,7 +348,7 @@ func TestComputeQuotaExemptsDatastores(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := quotaForPlan(PlanHobby)
+	want := quotaForRegime(PlanHobby, RegimeHosting)
 	for _, tn := range []Tenant{fresh, legacy} {
 		ns := WorkspaceNamespace(tn.ID)
 		var compute, rest corev1.ResourceQuota

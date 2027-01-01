@@ -22,9 +22,11 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/types/tiers"
 )
 
 var everyPlan = []string{PlanHobby, "", PlanPro, PlanScale, PlanEnterprise}
@@ -55,12 +57,33 @@ func TestSandboxQuotaHoldsThePlansConcurrentSandboxes(t *testing.T) {
 	}
 }
 
-// The room is the sandbox regime's alone: a hosting namespace keeps its plan's
-// quota, key for key.
-func TestHostingQuotaIsThePlansAlone(t *testing.T) {
+// The sandbox room is the sandbox regime's alone: a hosting namespace keeps its
+// plan's quota, key for key, but for limits.cpu. There a Free service may use
+// 0.4 CPU where its plan's 0.1 is what it requests (w8-routine/m1009), so the
+// quota has the difference for every service the plan allows and the second
+// instance each starts in a rollout: a workspace full of them, all rolling at
+// once, still meets requests.cpu before limits.cpu.
+func TestHostingQuotaIsThePlansWithRoomForFreesCPULimit(t *testing.T) {
+	free := tiers.Compute.Default()
 	for _, plan := range everyPlan {
-		if got, want := quotaForRegime(plan, RegimeHosting), quotaForPlan(plan); !equality.Semantic.DeepEqual(got, want) {
+		got, want := quotaForRegime(plan, RegimeHosting), quotaForPlan(plan)
+		services := QuotaCapsForPlan(plan).Services
+		limits := got[corev1.ResourceLimitsCPU]
+		got[corev1.ResourceLimitsCPU] = want[corev1.ResourceLimitsCPU]
+		if !equality.Semantic.DeepEqual(got, want) {
 			t.Errorf("plan %q: hosting quota = %v, want the plan's %v", plan, got, want)
+		}
+		// Every service Free and in a rollout, and paid instances, which are
+		// limited to what they request, in all the requests.cpu left.
+		instances := 2 * services
+		request, limit := resource.MustParse(free.CPU), resource.MustParse(free.CPULimit)
+		request.Mul(instances)
+		limit.Mul(instances)
+		paid := want[corev1.ResourceRequestsCPU]
+		paid.Sub(request)
+		limit.Add(paid)
+		if paid.Sign() <= 0 || limits.Cmp(limit) < 0 {
+			t.Errorf("plan %q: limits.cpu %s refuses %d Free instances beside %s CPU of paid ones, which need %s", plan, limits.String(), instances, paid.String(), limit.String())
 		}
 	}
 }
@@ -110,7 +133,7 @@ func TestReconcileGivesTheSandboxNamespaceItsRoom(t *testing.T) {
 		namespace string
 		want      corev1.ResourceList
 	}{
-		{WorkspaceNamespace(tn.ID), quotaForPlan(PlanPro)},
+		{WorkspaceNamespace(tn.ID), quotaForRegime(PlanPro, RegimeHosting)},
 		{SandboxNamespace(tn.ID), quotaForRegime(PlanPro, RegimeSandbox)},
 	} {
 		wantCompute, wantRest := splitComputeQuota(c.want)

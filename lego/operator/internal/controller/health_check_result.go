@@ -240,6 +240,10 @@ func healthCheckResultText(message string, probe *corev1.Probe) string {
 	out = strings.TrimPrefix(out, "health-probe: ")
 	kind := healthCheckKind(probe)
 	timeout := time.Duration(cmp.Or(probe.TimeoutSeconds, healthCheckTimeoutSeconds)) * time.Second
+	if _, helper := healthProbeWaits(probe.ProbeHandler); helper {
+		// The startup probe's timeout holds its wait too; a look has five seconds.
+		timeout = time.Duration(healthCheckTimeoutSeconds) * time.Second
+	}
 	var result string
 	switch m := probeStatusCode.FindStringSubmatch(out); {
 	case strings.HasPrefix(out, healthprobe.HTTPFailed), strings.HasPrefix(out, healthprobe.TCPFailed):
