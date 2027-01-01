@@ -106,14 +106,16 @@ bucket="${RESTORE_S3_BUCKET_NAME:-${TF_STATE_BUCKET:-}}"
 [ -n "$bucket" ] || restore_die "TF_STATE_BUCKET (or RESTORE_S3_BUCKET_NAME) is required"
 restore_resolve_snapshot "$SNAPSHOT" "s3://$bucket/etcd-snapshots/" ".db.gz"
 
+umask 077 # the snapshot and the manifests are for the caller alone
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/bex-etcd-restore.XXXXXX")"
+# The restored datastore lives in a Docker volume named after its container, so
+# Docker owns its files and can remove them. The etcd containers have no
+# network; this script talks to them through docker exec.
 container="bex-etcd-restore-$$"
 cleanup() {
   docker rm -f "$container" >/dev/null 2>&1 || true
-  # Docker can create root-owned restore files on Linux. Remove them through
-  # the same image before deleting the local scratch directory.
-  docker run --rm -v "$scratch:/work" --entrypoint /bin/sh "$IMAGE" \
-    -ec 'rm -rf /work/restored' >/dev/null 2>&1 || true
+  docker volume rm -f "$container" >/dev/null || \
+    echo "warning: the restored datastore is still in Docker volume $container; remove it with: docker volume rm $container" >&2
   rm -rf "$scratch"
 }
 trap cleanup EXIT
@@ -124,17 +126,19 @@ snapshot_file="$scratch/snapshot.db"
 restore_fetch_snapshot "$RESTORE_SNAPSHOT_URI" "$download"
 restore_decrypt_if_age "$RESTORE_SNAPSHOT_URI" "$download" "$archive"
 restore_gunzip_checked "$archive" "$snapshot_file"
-docker run --rm -v "$scratch:/work:ro" --entrypoint /usr/local/bin/etcdutl "$IMAGE" \
+docker run --rm --network none -v "$scratch:/work:ro" \
+  --entrypoint /usr/local/bin/etcdutl "$IMAGE" \
   snapshot status /work/snapshot.db -w json >/dev/null || \
   restore_die "etcd snapshot integrity/status check failed"
-docker run --rm -v "$scratch:/work" --entrypoint /usr/local/bin/etcdutl "$IMAGE" \
-  snapshot restore /work/snapshot.db --data-dir /work/restored >/dev/null
-docker run -d --name "$container" -v "$scratch:/work" \
+docker run --rm --network none -v "$scratch:/work:ro" -v "$container:/data" \
+  --entrypoint /usr/local/bin/etcdutl "$IMAGE" \
+  snapshot restore /work/snapshot.db --data-dir /data/restored >/dev/null
+docker run -d --name "$container" --network none -v "$container:/data" \
   --entrypoint /usr/local/bin/etcd "$IMAGE" \
-  --name default --data-dir /work/restored \
-  --listen-client-urls http://0.0.0.0:2379 \
+  --name default --data-dir /data/restored \
+  --listen-client-urls http://127.0.0.1:2379 \
   --advertise-client-urls http://127.0.0.1:2379 \
-  --listen-peer-urls http://0.0.0.0:2380 >/dev/null
+  --listen-peer-urls http://127.0.0.1:2380 >/dev/null
 for _ in $(seq 1 60); do
   if docker exec "$container" /usr/local/bin/etcdctl endpoint health >/dev/null 2>&1; then
     break

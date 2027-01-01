@@ -60,7 +60,7 @@ DRY_RUN=1 scripts/ops/restore-etcd.sh
 scripts/ops/restore-etcd.sh --output-dir /secure/recovered-crs
 ```
 
-The script selects the latest snapshot by default, checks gzip and `etcdutl snapshot status`, restores it into an ephemeral local Docker etcd, extracts App/Database/KeyValue values, removes Kubernetes server metadata/finalizers/status, and emits one reviewable JSON manifest per CR. Its cleanup trap removes the container and restored data. `DRY_RUN=1` still performs those read-only/local checks so it can list the actual extractable resources; it never writes Kubernetes or S3.
+The script selects the latest snapshot by default, checks gzip and `etcdutl snapshot status`, restores it into an ephemeral local Docker etcd with no network, extracts App/Database/KeyValue values, removes Kubernetes server metadata/finalizers/status, and emits one reviewable JSON manifest per CR, readable only by the user who ran the script. Its cleanup trap removes the container and the Docker volume that holds the restored data. `DRY_RUN=1` still performs those read-only/local checks so it can list the actual extractable resources; it never writes Kubernetes or S3.
 
 Applying the reviewed manifests is a separate gate. The target kube context must begin `restore-`, and the confirmation token must repeat it:
 

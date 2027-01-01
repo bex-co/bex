@@ -49,15 +49,6 @@ cat >"$FAKE/docker" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'docker %s\n' "$*" >>"$RESTORE_TEST_CALLS"
-if [[ " $* " == *" snapshot restore "* ]]; then
-  for arg in "$@"; do
-    if [[ "$arg" == *:/work ]]; then
-      /bin/mkdir -p "${arg%%:*}/restored"
-      break
-    fi
-  done
-  exit 0
-fi
 if [[ " $* " == *" --keys-only "* ]]; then
   echo '/registry/app.bex.co/apps/default/fixture-app'
   exit 0
@@ -212,6 +203,29 @@ grep -q "^docker run .*$etcd_pin" "$RESTORE_TEST_CALLS" || \
 ! grep '^docker run ' "$RESTORE_TEST_CALLS" | grep -vqF "$etcd_pin" || \
   fail "etcd DRY_RUN ran a container other than the reviewed digest"
 ok "etcd DRY_RUN runs only the etcd-backup CronJob's reviewed digest"
+
+! grep '^docker run ' "$RESTORE_TEST_CALLS" | grep -vq ' --network none ' || \
+  fail "an etcd container was started with a network"
+! grep -qF '0.0.0.0' "$RESTORE_TEST_CALLS" || fail "the throwaway etcd listens beyond loopback"
+ok "the etcd containers have no network and listen on loopback only"
+
+! grep '^docker ' "$RESTORE_TEST_CALLS" | grep -qF '/bin/sh' || \
+  fail "the etcd image was asked for /bin/sh, which it does not have"
+# No etcd container can write to a host path, so the datastore is on the serving
+# container's named volume, and that volume goes last, after its container.
+! grep '^docker run ' "$RESTORE_TEST_CALLS" | grep -oE -- ' -v /[^ ]+' | grep -vq ':ro$' || \
+  fail "an etcd container can write the restored datastore to the host"
+volume="$(sed -nE 's/^docker run -d .* -v ([^/: ]+):.*/\1/p' "$RESTORE_TEST_CALLS")"
+[ -n "$volume" ] || fail "the throwaway etcd does not serve from a named volume"
+[ "$(tail -n 2 "$RESTORE_TEST_CALLS")" = "docker rm -f $volume
+docker volume rm -f $volume" ] || fail "the restored datastore's volume $volume was not removed"
+ok "the restored datastore stays in a Docker volume, which is removed at the end"
+
+(umask 022; run_dry env DRY_RUN=1 "$HERE/restore-etcd.sh" --output-dir "$TMP/recovered")
+[ -n "$(find "$TMP/recovered" -type f -name '*.json')" ] || fail "--output-dir holds no manifest"
+open_modes="$(find "$TMP/recovered" \( -type d ! -perm 0700 \) -o \( -type f ! -perm 0600 \))"
+[ -z "$open_modes" ] || fail "extracted manifests are not private to the caller: $open_modes"
+ok "extracted etcd manifests are private to the caller under umask 022"
 
 : >"$RESTORE_TEST_CALLS"
 if env DRY_RUN=1 "$HERE/restore-etcd.sh" --image registry.k8s.io/etcd:3.6.5-0 \
