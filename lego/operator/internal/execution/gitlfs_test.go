@@ -122,6 +122,22 @@ func TestBexWithinKeepsTheStatusAndLeavesSecretsOutOfTheOutput(t *testing.T) {
 	}
 }
 
+// The clone phases read git's messages by their English wording, and find a
+// submodule path's control characters by the image's character set: a command
+// after GitWithin gets the first pinned and the second as it was. It prints
+// the variables themselves, since a host may have no translations to show.
+func TestGitWithinPinsTheLanguageOfMessagesAlone(t *testing.T) {
+	for _, locale := range [][]string{
+		{"LC_ALL=", "LC_MESSAGES=", "LC_CTYPE=C.UTF-8", "LANG=zh_CN.UTF-8"},
+		{"LC_ALL=POSIX", "LC_MESSAGES=", "LC_CTYPE=C.UTF-8", "LANG=zh_CN.UTF-8"},
+	} {
+		out, code := within(t, "30", `echo "${LC_ALL-unset} $LC_MESSAGES $LC_CTYPE $LANG"`, locale...)
+		if want := "unset C C.UTF-8 zh_CN.UTF-8\n"; code != 0 || out != want {
+			t.Errorf("%q: exit %d, the command's LC_ALL, LC_MESSAGES, LC_CTYPE and LANG are %q; want %q", locale, code, out, want)
+		}
+	}
+}
+
 // At its limit bex_within stops the command and every process under it, as
 // git waits for its LFS filter before it exits on a signal: a parent that
 // holds off SIGTERM until its child ends would otherwise keep it waiting. None

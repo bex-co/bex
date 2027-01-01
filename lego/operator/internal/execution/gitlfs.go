@@ -53,7 +53,16 @@ import (
 // download names the signed link it was given, and a repository URL can carry
 // a token, so neither reaches a build log or a failure reason. The exit
 // status travels through /tmp/bex-within-rc, private to the clone container.
-const GitWithin = `bex_within_pause() {
+//
+// GitWithin also has every git command after it write its messages in English,
+// whatever locale the clone image sets. Both phases read git's wording:
+// GitLFSCheckout finds its progress meters and a failure's cause by it, and a
+// build decides by it whether a failed fetch is worth a retry. Only the
+// messages are pinned: under LC_ALL=C, GitSubmoduleUpdate would no longer
+// refuse a path with a control character above ASCII.
+const GitWithin = `unset LC_ALL
+export LC_MESSAGES=C
+bex_within_pause() {
   kill -STOP "$1" 2>/dev/null || :
   echo "$1"
   for bex_within_child in $(pgrep -P "$1" 2>/dev/null || :); do

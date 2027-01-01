@@ -163,9 +163,12 @@ func TestDirectPublishIncludesPinnedSubmodules(t *testing.T) {
 // comes after the parent's checkout, so the message marks that and says
 // git's meter from it (w41/038), which Ensure reads as the checkout's output,
 // and the reason stays the sentence alone. GIT_PROGRESS_DELAY=0 draws what a
-// checkout of two seconds or more would.
+// checkout of two seconds or more would. The locale is one git has
+// translations for, and its words stay the English ones on a host that has
+// them (w8-routine/622).
 func TestDirectPublishFailsOnAnUnreachableSubmodule(t *testing.T) {
-	out, msg, code := directPublish(t, func(root string) string { return "file://" + filepath.Join(root, "missing") }, "GIT_PROGRESS_DELAY=0")
+	out, msg, code := directPublish(t, func(root string) string { return "file://" + filepath.Join(root, "missing") },
+		"GIT_PROGRESS_DELAY=0", "LC_ALL=", "LC_MESSAGES=", "LANG=zh_CN.UTF-8", "LANGUAGE=zh_CN")
 	entries, _ := os.ReadDir(out)
 	const want = `could not fetch the submodule "site/theme" — check that its repository exists and that bex has access to it`
 	failure, _, marked := strings.Cut(msg, checkedOutMark)
