@@ -75,6 +75,17 @@ check "never fired" "$(runs)" 1 "no scheduled run reached a verdict in the 0 ins
 check "never fired beside a manual run" "$(runs "$(run 1 success workflow_dispatch)")" 1 \
   "no scheduled run reached a verdict in the 0 inspected"
 
+# (d2) A schedule newer than its window has had no slot to miss (#743): silent
+# and named until a whole window has passed since the day it was added, and an
+# ordinary never-fired schedule after that. NOW is 12:00Z, 12 h into its day.
+printf 'w.yml 12 2026-09-23\n' >"$tmp/windows"
+check "added inside its window" "$(runs)" 0 "Too new to have run: w.yml."
+check "added inside its window, only a cancelled run" "$(runs "$(run 1 cancelled)")" 0 "Too new to have run: w.yml."
+check "a new schedule that ran is judged by its runs" "$(runs "$(run 30)")" 1 "for 30h00m (window 12h)"
+printf 'w.yml 11 2026-09-23\n' >"$tmp/windows"
+check "added longer ago than its window" "$(runs)" 1 "no scheduled run reached a verdict in the 0 inspected"
+printf 'w.yml 12\n' >"$tmp/windows"
+
 # (e) A workflow_dispatch run is not a scheduled run. A manual run an hour ago
 # must not hide that the schedule has not delivered for 20h.
 check "workflow_dispatch not counted" "$(runs "$(run 1 success workflow_dispatch)$(run 20)")" \
@@ -146,6 +157,12 @@ printf '[]' >"$tmp/array.json"
 unusable "runs not keyed by workflow" BEX_CI_DRIFT_RUNS_JSON="$tmp/array.json"
 printf 'w.yml twelve\n' >"$tmp/bad-windows"
 unusable "non-numeric window" BEX_CI_DRIFT_WINDOWS="$tmp/bad-windows" BEX_CI_DRIFT_RUNS_JSON="$tmp/array.json"
+# Over a readable history, so only the day itself can refuse the run.
+runs "$(run 5)" >"$tmp/on-time.json"
+for day in soon 2026-13-40 2026-02-30; do
+  printf 'w.yml 12 %s\n' "$day" >"$tmp/bad-windows"
+  unusable "day added is no date: $day" BEX_CI_DRIFT_WINDOWS="$tmp/bad-windows" BEX_CI_DRIFT_RUNS_JSON="$tmp/on-time.json"
+done
 
 # (m) validate: every scheduled workflow declares a window, every window names
 # a scheduled workflow. Adding a probe without a window must fail here, not go

@@ -27,7 +27,8 @@
 #
 # A workflow is reported when, among its `event: schedule` runs:
 #   - none reached a verdict in the runs inspected (never fired — the case a
-#     naive gap computation reads as healthy, because there is no gap);
+#     naive gap computation reads as healthy, because there is no gap), unless
+#     its schedule is newer than its window (the table's third column);
 #   - the newest verdict is older than its window (overdue now); or
 #   - two consecutive verdicts were further apart than its window, and the later
 #     one landed inside the lookback (late, since recovered — a daily checker
@@ -58,6 +59,9 @@ set -euo pipefail
 # `event: schedule` runs each, counting only runs that reached a verdict and
 # excluding the 2026-08-30..09-09 cancellation outage, which is what a window
 # exists to catch. `-` exempts a workflow, with the reason on the line above.
+# A new schedule adds the UTC day it was added (YYYY-MM-DD): with no verdict yet
+# it is reported only once a whole window has passed since. #743 reported a
+# Saturday run five days after the schedule was added, before its first Saturday.
 WINDOWS="
 # GitHub creates far fewer scheduled runs than a cron asks for: the hourly
 # heartbeat gets 2-6 a day. Every run it does create starts at once and nearly
@@ -111,7 +115,7 @@ render-examples-live.yml 216
 # w21/m499. Weekly; no history yet, so the weekly workflows' window.
 s3-contract.yml 216
 # w6/m1172. Weekly; no history yet, so the weekly workflows' window.
-test-under-load.yml 216
+test-under-load.yml 216 2026-12-26
 # This checker. It cannot observe its own absence, and its first run would see
 # no completed run of itself and report \"never fired\".
 ci-schedule-drift.yml -
@@ -131,10 +135,12 @@ if [ -n "${BEX_CI_DRIFT_WINDOWS:-}" ]; then
   [ -r "$BEX_CI_DRIFT_WINDOWS" ] || unusable "BEX_CI_DRIFT_WINDOWS is not readable: $BEX_CI_DRIFT_WINDOWS"
   WINDOWS="$(cat "$BEX_CI_DRIFT_WINDOWS")"
 fi
-# "<workflow file> <hours|->" per line, comments and blanks dropped.
+# "<workflow file> <hours|-> [day added]" per line, comments and blanks dropped.
 windows="$(printf '%s\n' "$WINDOWS" | sed -e 's/#.*//' -e '/^[[:space:]]*$/d')"
-while read -r file hours extra; do
-  [ -z "$extra" ] || unusable "window line has extra fields: $file $hours $extra"
+while read -r file hours added extra; do
+  [ -z "$extra" ] || unusable "window line has extra fields: $file $hours $added $extra"
+  [ -z "$added" ] || jq -en --arg d "$added" '($d + "T00:00:00Z") | fromdateiso8601 | todate[:10] == $d' >/dev/null 2>&1 \
+    || unusable "day added for $file is not a YYYY-MM-DD date: '$added'"
   case "$hours" in
     -) ;;
     '' | *[!0-9]* | 0) unusable "window for $file is not a positive whole number of hours: '$hours'" ;;
@@ -226,7 +232,8 @@ hours() { # hours <seconds> — "27h04m"
 
 report=""
 exempt=""
-while read -r file window; do
+new=""
+while read -r file window added; do
   if [ "$window" = - ]; then
     exempt="$exempt $file"
     continue
@@ -258,6 +265,11 @@ while read -r file window; do
       end
   ')"
   [ -n "$findings" ] || continue
+  if [ -n "$added" ] && [ "${findings%%$'\t'*}" = never ] \
+    && [ "$now" -le "$(jq -rn --arg d "$added" --argjson w "$window" '($d + "T00:00:00Z" | fromdateiso8601) + $w * 3600')" ]; then
+    new="$new $file"
+    continue
+  fi
   inspected="$(echo "$runs" | jq '[.[] | select(.event == "schedule")] | length')"
   while IFS=$'\t' read -r kind gap from to url; do
     case "$kind" in
@@ -276,7 +288,7 @@ $windows
 EOF
 
 if [ -z "$report" ]; then
-  echo "OK: every scheduled workflow reached a verdict inside its window.${exempt:+ Not checked:$exempt.}"
+  echo "OK: every scheduled workflow reached a verdict inside its window.${new:+ Too new to have run:$new.}${exempt:+ Not checked:$exempt.}"
   exit 0
 fi
 
