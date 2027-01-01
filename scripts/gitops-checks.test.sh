@@ -405,11 +405,13 @@ refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not 'bex-kpack-
 refuses $rights "must bind bex-kpack-build-pods with Deny,Audit, not ''" \
   'del(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kpack-build-pods"))' prod-apps
 tenant_pods=tenant-pods-stay-on-tenant-pools
-for binding in bex-tenant-pods bex-tenant-pods-shared bex-build-pods; do
-  tenant_binding="select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"$binding\")"
-  refuses $tenant_pods "< $binding Audit" "del($tenant_binding)" prod-apps
-  refuses $tenant_pods "> $binding Audit null" "del($tenant_binding | .spec.matchResources.namespaceSelector)" prod-apps
+for binding in "bex-tenant-pods Audit" "bex-tenant-pods-shared Audit" "bex-build-pods Deny,Audit"; do
+  tenant_binding="select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"${binding% *}\")"
+  refuses $tenant_pods "< $binding" "del($tenant_binding)" prod-apps
+  refuses $tenant_pods "> $binding null" "del($tenant_binding | .spec.matchResources.namespaceSelector)" prod-apps
 done
+refuses $tenant_pods "> bex-build-pods Audit" \
+  '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-build-pods") | .spec.validationActions) = ["Audit"]' prod-apps
 platform_hosts=operator-serves-no-platform-host
 for policy_name in bex-operator-platform-hosts bex-operator-service-exposure; do
   platform_binding="select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"$policy_name\")"
