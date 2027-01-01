@@ -393,23 +393,32 @@ func (s *Server) getObject(w http.ResponseWriter, r *http.Request, objects map[s
 // without it, If-Modified-Since says the object is unchanged, and 0 when the
 // request is unconditional or passes.
 func conditionalStatus(r *http.Request, o *Object) int {
-	etagIn := func(list string) bool {
+	// If-Match compares strongly and If-None-Match weakly (RFC 9110
+	// §13.1.1–13.1.2), as objectstorage.GetOptions.ConditionStatus judges
+	// HEAD, or a GET and a HEAD answer the same request differently.
+	etagIn := func(list string, strong bool) bool {
 		for _, tag := range strings.Split(list, ",") {
-			if tag = strings.TrimSpace(tag); tag == "*" || tag == o.ETag {
+			if tag = strings.TrimSpace(tag); tag == "*" {
+				return true
+			} else if strong {
+				if tag == o.ETag && !strings.HasPrefix(tag, "W/") && !strings.HasPrefix(o.ETag, "W/") {
+					return true
+				}
+			} else if strings.TrimPrefix(tag, "W/") == strings.TrimPrefix(o.ETag, "W/") {
 				return true
 			}
 		}
 		return false
 	}
 	if m := r.Header.Get("If-Match"); m != "" {
-		if !etagIn(m) {
+		if !etagIn(m, true) {
 			return http.StatusPreconditionFailed
 		}
 	} else if t, err := http.ParseTime(r.Header.Get("If-Unmodified-Since")); err == nil && o.LastModified.After(t) {
 		return http.StatusPreconditionFailed
 	}
 	if n := r.Header.Get("If-None-Match"); n != "" {
-		if etagIn(n) {
+		if etagIn(n, false) {
 			return http.StatusNotModified
 		}
 		return 0

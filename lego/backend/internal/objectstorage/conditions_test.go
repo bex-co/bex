@@ -62,6 +62,21 @@ func TestConditionStatusPrecedence(t *testing.T) {
 		"If-Match matches and If-None-Match matches not modified": {
 			objectstorage.GetOptions{IfMatch: etag, IfNoneMatch: etag}, http.StatusNotModified,
 		},
+		// If-Match compares strongly (RFC 9110 §13.1.1): a weak tag never
+		// matches, so HEAD must refuse exactly as the GET Wasabi answers.
+		"If-Match weak tag refuses": {
+			objectstorage.GetOptions{IfMatch: "W/" + etag}, http.StatusPreconditionFailed,
+		},
+		"If-Match without quotes refuses": {
+			objectstorage.GetOptions{IfMatch: "abc123"}, http.StatusPreconditionFailed,
+		},
+		// If-None-Match compares weakly (§13.1.2): a weak tag matches.
+		"If-None-Match weak tag not modified": {
+			objectstorage.GetOptions{IfNoneMatch: "W/" + etag}, http.StatusNotModified,
+		},
+		"If-None-Match without quotes serves": {
+			objectstorage.GetOptions{IfNoneMatch: "abc123"}, 0,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := tc.opts.ConditionStatus(etag, modified); got != tc.want {

@@ -30,14 +30,14 @@ import (
 // precondition too (412).
 func (o GetOptions) ConditionStatus(etag string, lastModified time.Time) int {
 	if o.IfMatch != "" {
-		if !etagListHas(o.IfMatch, etag) {
+		if !etagListHas(o.IfMatch, etag, true) {
 			return http.StatusPreconditionFailed
 		}
 	} else if !o.IfUnmodifiedSince.IsZero() && lastModified.After(o.IfUnmodifiedSince) {
 		return http.StatusPreconditionFailed
 	}
 	if o.IfNoneMatch != "" {
-		if etagListHas(o.IfNoneMatch, etag) {
+		if etagListHas(o.IfNoneMatch, etag, false) {
 			return http.StatusNotModified
 		}
 		return 0
@@ -49,18 +49,37 @@ func (o GetOptions) ConditionStatus(etag string, lastModified time.Time) int {
 }
 
 // etagListHas reports whether a comma-separated list of entity tags, as a client sends in
-// If-Match, holds etag or "*". Quotes and the weak prefix W/ are not part of the compare.
-func etagListHas(list, etag string) bool {
+// If-Match or If-None-Match, holds etag or "*". If-Match (strong) compares entity tags
+// byte for byte and a weak tag never matches (RFC 9110 §13.1.1); If-None-Match (weak)
+// compares them without the W/ prefix (§13.1.2). HEAD and a copy's source are judged
+// here while GET forwards the raw headers to Wasabi, so the two compares must be the
+// ones Wasabi makes or the same request answers differently by method.
+func etagListHas(list, etag string, strong bool) bool {
 	for _, tag := range strings.Split(list, ",") {
-		if tag = strings.TrimSpace(tag); tag == "*" || etagEqual(tag, etag) {
+		if tag = strings.TrimSpace(tag); tag == "*" {
+			return true
+		} else if strong {
+			if tag == etag && !isWeak(tag) && !isWeak(etag) {
+				return true
+			}
+		} else if opaque(tag) == opaque(etag) {
 			return true
 		}
 	}
 	return false
 }
 
-// etagEqual compares two entity tags without their quotes or a weak prefix.
+func isWeak(tag string) bool { return strings.HasPrefix(tag, "W/") }
+
+// etagEqual compares two part entity tags without their quotes or weak prefix,
+// for CompleteMultipartUpload's check of a client's part list against the
+// held parts (multipart.go), whose clients spell the returned tags freely.
+// The conditional headers above do not use it: they compare as RFC 9110 says.
 func etagEqual(a, b string) bool {
-	norm := func(s string) string { return strings.Trim(strings.TrimPrefix(strings.TrimSpace(s), "W/"), `"`) }
+	norm := func(s string) string { return strings.Trim(opaque(s), `"`) }
 	return norm(a) == norm(b)
 }
+
+// opaque is an entity tag without its weak prefix; its quotes stay, so an
+// unquoted spelling never compares equal to the quoted tag Wasabi sends.
+func opaque(tag string) string { return strings.TrimPrefix(strings.TrimSpace(tag), "W/") }
