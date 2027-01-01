@@ -78,16 +78,17 @@ func TestGitHubCredentialHelperAnswersHTTPSForGitHubUntilRefused(t *testing.T) {
 	}
 }
 
-// within runs `bex_within limit script` under sh, with env (NAME=value) over
-// the test's own, and returns its output and status.
-func within(t *testing.T, limit, script string, env ...string) (string, int) {
+// within runs `bex_within 30 script` under sh, with env (NAME=value) over the
+// test's own, and returns its output and status.
+func within(t *testing.T, script string, env ...string) (string, int) {
 	t.Helper()
-	return withinAs(t, execution.GitWithin, limit, script, env...)
+	return withinAs(t, execution.GitWithin, "30", script, env...)
 }
 
-// withinAs is within for another definition of bex_within. A run that has not
-// returned after a minute is killed with every process it started, which a
-// bex_within that leaves one paused would otherwise wait for without end.
+// withinAs is within for another definition of bex_within or another limit. A
+// run that has not returned after a minute is killed with every process it
+// started, which a bex_within that leaves one paused would otherwise wait for
+// without end.
 func withinAs(t *testing.T, define, limit, script string, env ...string) (string, int) {
 	t.Helper()
 	dir := t.TempDir()
@@ -111,13 +112,13 @@ func withinAs(t *testing.T, define, limit, script string, env ...string) (string
 // bex_within keeps the command's status and output, leaving out each URL's
 // credentials and query: a failed LFS download names its signed link.
 func TestBexWithinKeepsTheStatusAndLeavesSecretsOutOfTheOutput(t *testing.T) {
-	out, code := within(t, "30", `echo 'LFS: Get "https://github.com/media/oid?X-Amz-Signature=s3cret&repo=a": EOF' >&2; `+
+	out, code := within(t, `echo 'LFS: Get "https://github.com/media/oid?X-Amz-Signature=s3cret&repo=a": EOF' >&2; `+
 		`echo "fetch from 'https://x-access-token:ghs_tok@github.com/octo/app.git' failed"; exit 3`)
 	want := "LFS: Get \"https://github.com/media/oid\": EOF\nfetch from 'https://github.com/octo/app.git' failed\n"
 	if code != 3 || out != want {
 		t.Errorf("exit %d, output %q; want 3, %q", code, out, want)
 	}
-	if out, code := within(t, "30", "echo done"); code != 0 || out != "done\n" {
+	if out, code := within(t, "echo done"); code != 0 || out != "done\n" {
 		t.Errorf("exit %d, output %q; want 0, done", code, out)
 	}
 }
@@ -131,7 +132,7 @@ func TestGitWithinPinsTheLanguageOfMessagesAlone(t *testing.T) {
 		{"LC_ALL=", "LC_MESSAGES=", "LC_CTYPE=C.UTF-8", "LANG=zh_CN.UTF-8"},
 		{"LC_ALL=POSIX", "LC_MESSAGES=", "LC_CTYPE=C.UTF-8", "LANG=zh_CN.UTF-8"},
 	} {
-		out, code := within(t, "30", `echo "${LC_ALL-unset} $LC_MESSAGES $LC_CTYPE $LANG"`, locale...)
+		out, code := within(t, `echo "${LC_ALL-unset} $LC_MESSAGES $LC_CTYPE $LANG"`, locale...)
 		if want := "unset C C.UTF-8 zh_CN.UTF-8\n"; code != 0 || out != want {
 			t.Errorf("%q: exit %d, the command's LC_ALL, LC_MESSAGES, LC_CTYPE and LANG are %q; want %q", locale, code, out, want)
 		}
@@ -194,7 +195,7 @@ func TestBexWithinReturnsWhenTheCommandEndsThoughItsTimerOutlivesTheStop(t *test
 	if err := os.WriteFile(filepath.Join(stubs, "sleep"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out, code := within(t, "30", `while [ ! -e "$BEX_TIMER_STARTED" ]; do "$BEX_SLEEP" 0.05; done; echo done`,
+	out, code := within(t, `while [ ! -e "$BEX_TIMER_STARTED" ]; do "$BEX_SLEEP" 0.05; done; echo done`,
 		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"), "BEX_TIMER_STARTED="+started, "BEX_SLEEP="+sleep)
 	returned := time.Now()
 	// Counted from the timer's start, which the command waits for: a busy macOS
