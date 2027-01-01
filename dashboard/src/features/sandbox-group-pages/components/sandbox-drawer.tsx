@@ -17,6 +17,7 @@ import {
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { LocalDateTime } from "@/common/components/local-time";
 import { dataCenterLabel } from "@/common/lib/data-center";
+import { leaveEscapeToShell } from "@/common/lib/shell-keys";
 import { withSupport } from "@/common/lib/with-support";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
@@ -192,6 +193,7 @@ export function SandboxDrawer({
         side="right"
         className="w-full gap-0 overflow-y-auto sm:max-w-xl"
         data-route-skeleton={!sandbox ? "sandbox-drawer" : undefined}
+        onEscapeKeyDown={leaveEscapeToShell}
       >
         {loading ? (
           <>

@@ -361,6 +361,7 @@ const koCommon: Record<string, string> = {
   "common.meteringSourcePostgres": "Postgres 대역폭",
   "common.meteringSourceKeyValue": "Key Value 대역폭",
   "common.meteringSourceOther": "기타 소스",
+  "common.shellLeaveHint": "Ctrl+Shift+M을 눌러 터미널에서 나가기",
 };
 
 export default koCommon;

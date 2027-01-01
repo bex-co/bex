@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -41,6 +42,7 @@ import {
   enableUnicode11,
   enableWebglRenderer,
 } from "@/common/lib/xterm-addons";
+import { focusAfterShell, leavesShell } from "@/common/lib/shell-keys";
 import { restartStartingClock } from "@/common/lib/shell-starting-clock";
 import { cn } from "@/common/lib/utils/utils.ts";
 
@@ -177,6 +179,12 @@ const encoder = new TextEncoder();
  * does so the sandbox can suspend (w8-routine/504). The clock looks every
  * 30 seconds and reads the timeout as it is then; none or 0 never closes it.
  *
+ * It sits in a sheet, whose `onEscapeKeyDown` is `leaveEscapeToShell`. An open
+ * shell gets every key, Escape and Tab included, but Ctrl+Shift+M, which goes
+ * on to the sheet's Close button and which a line says while the terminal has
+ * the focus (w3-routine/377). With no open shell, Tab and Escape are the
+ * sheet's.
+ *
  * `mint` and `mintErrorMessage` are the surface's own; a new `mint` (another
  * target) opens a new session.
  */
@@ -202,6 +210,10 @@ export function ShellTerminal({
   const language = i18n.language;
   const ended = useEffectEvent((reason: string) => onEnd?.(reason));
   const idleTimeout = useEffectEvent(() => idleTimeoutSeconds ?? 0);
+  const leaveHintId = useId();
+  const describe = useEffectEvent((term: XTerminal) =>
+    term.textarea?.setAttribute("aria-describedby", leaveHintId),
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<Status>("connecting");
   const [detail, setDetail] = useState<string>("");
@@ -249,6 +261,8 @@ export function ShellTerminal({
     let lastActivity = 0;
     let idleClock: ReturnType<typeof setInterval> | undefined;
 
+    const shellOpen = () =>
+      !starting && !finalized && ws?.readyState === WebSocket.OPEN;
     const startingDetail = (elapsed?: number) =>
       elapsed && copy.stillStarting
         ? t(copy.stillStarting, {
@@ -274,9 +288,18 @@ export function ShellTerminal({
         return;
       }
       if (cancelled || !containerRef.current) return;
-      const opened = open(containerRef.current);
+      const container = containerRef.current;
+      const opened = open(container);
       term = opened.term;
       const { fit } = opened;
+      describe(term);
+      // False leaves a key to the browser.
+      term.attachCustomKeyEventHandler((event) => {
+        if (!leavesShell(event)) return shellOpen() || event.key !== "Tab";
+        event.preventDefault();
+        if (event.type === "keydown") focusAfterShell(container);
+        return false;
+      });
 
       let ticket: ShellTicket;
       try {
@@ -357,13 +380,11 @@ export function ShellTerminal({
       // Nothing is typed into a shell that has not opened yet.
       term.onData((data) => {
         lastActivity = Date.now();
-        if (ws?.readyState === WebSocket.OPEN && !starting) {
-          ws.send(encoder.encode(data));
-        }
+        if (shellOpen()) ws?.send(encoder.encode(data));
       });
 
       observer = new ResizeObserver(() => sendResize());
-      observer.observe(containerRef.current);
+      observer.observe(container);
 
       function handleControl(raw: string) {
         const msg = parseControl(raw);
@@ -403,7 +424,12 @@ export function ShellTerminal({
   }, [mint, mintErrorMessage, copy, attempt, t, language]);
 
   return (
-    <div className={cn("space-y-2", fill && "flex min-h-0 flex-1 flex-col")}>
+    <div
+      className={cn(
+        "group/shell space-y-2",
+        fill && "flex min-h-0 flex-1 flex-col",
+      )}
+    >
       <div className="flex items-center justify-between gap-2">
         <StatusBadge status={status} copy={copy} />
         {(status === "closed" || status === "ended" || status === "error") && (
@@ -411,6 +437,14 @@ export function ShellTerminal({
             <RotateCw />
             {t(copy.reconnect)}
           </Button>
+        )}
+        {status === "connected" && (
+          <p
+            id={leaveHintId}
+            className="text-muted-foreground hidden text-right text-xs pointer-fine:group-focus-within/shell:block"
+          >
+            {t("common.shellLeaveHint")}
+          </p>
         )}
       </div>
       <div
@@ -421,6 +455,7 @@ export function ShellTerminal({
       >
         <div
           ref={containerRef}
+          data-shell-open={status === "connected" ? "" : undefined}
           className={fill ? "h-full w-full" : "h-96 w-full"}
         />
       </div>

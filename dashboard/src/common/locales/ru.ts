@@ -399,6 +399,7 @@ const ruCommon: Record<string, string> = {
   "common.meteringSourcePostgres": "Трафик Postgres",
   "common.meteringSourceKeyValue": "Трафик Key Value",
   "common.meteringSourceOther": "Прочие источники",
+  "common.shellLeaveHint": "Нажмите Ctrl+Shift+M, чтобы выйти из терминала",
 };
 
 export default ruCommon;

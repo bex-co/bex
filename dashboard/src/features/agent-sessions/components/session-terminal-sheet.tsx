@@ -21,6 +21,7 @@ import {
   hasGraphQLErrorCode,
   mutationErrorMessage,
 } from "@/common/lib/graphql-error";
+import { leaveEscapeToShell } from "@/common/lib/shell-keys";
 import { ShellUnavailableError } from "@/features/services/hooks/use-shell-session";
 import { useAgentSessionTerminal } from "@/features/agent-sessions/hooks/use-agent-session-terminal";
 import {
@@ -101,7 +102,11 @@ export function SessionTerminalSheet({
           {t("agentSessions.terminalButton")}
         </Button>
       </SheetTrigger>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-3xl">
+      <SheetContent
+        side="right"
+        className="w-full gap-0 sm:max-w-3xl"
+        onEscapeKeyDown={leaveEscapeToShell}
+      >
         <SheetHeader>
           <SheetTitle>{t("agentSessions.terminalTitle")}</SheetTitle>
           <SheetDescription>

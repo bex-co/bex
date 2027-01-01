@@ -391,6 +391,7 @@ const ptCommon: Record<string, string> = {
   "common.meteringSourcePostgres": "Largura de banda do Postgres",
   "common.meteringSourceKeyValue": "Largura de banda do Key Value",
   "common.meteringSourceOther": "Outras fontes",
+  "common.shellLeaveHint": "Pressione Ctrl+Shift+M para sair do terminal",
 };
 
 export default ptCommon;

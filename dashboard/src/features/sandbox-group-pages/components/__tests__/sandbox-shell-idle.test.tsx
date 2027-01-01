@@ -17,6 +17,7 @@ const h = vi.hoisted(() => {
       loadAddon: () => {},
       unicode: { activeVersion: "6" },
       open: () => {},
+      attachCustomKeyEventHandler: () => {},
       onData: (cb: (d: string) => void) => {
         dataCb = cb;
       },

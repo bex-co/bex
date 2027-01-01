@@ -384,6 +384,7 @@ const deCommon: Record<string, string> = {
   "common.meteringSourcePostgres": "Postgres-Bandbreite",
   "common.meteringSourceKeyValue": "Key-Value-Bandbreite",
   "common.meteringSourceOther": "Sonstige Quellen",
+  "common.shellLeaveHint": "Mit Ctrl+Shift+M verlässt du das Terminal",
 };
 
 export default deCommon;

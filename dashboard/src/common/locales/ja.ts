@@ -369,6 +369,7 @@ const jaCommon: Record<string, string> = {
   "common.meteringSourcePostgres": "Postgres の帯域幅",
   "common.meteringSourceKeyValue": "Key Value の帯域幅",
   "common.meteringSourceOther": "その他のソース",
+  "common.shellLeaveHint": "Ctrl+Shift+M でターミナルから抜ける",
 };
 
 export default jaCommon;

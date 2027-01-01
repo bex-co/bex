@@ -1538,6 +1538,11 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Stands in the usage and bandwidth caveats for metering sources this dashboard has no name for, and for the rest of a long list (w42-routine/006)",
   },
+  "common.shellLeaveHint": {
+    message: "Press Ctrl+Shift+M to leave the terminal",
+    description:
+      "Beside a session's or a sandbox's shell status while the terminal has the focus: the key that moves the keyboard out of it, as Tab and Escape go to the shell (w3-routine/377)",
+  },
 };
 
 export default enCommon;

@@ -339,6 +339,7 @@ const zhCommon: Record<string, string> = {
   "common.meteringSourcePostgres": "Postgres 带宽",
   "common.meteringSourceKeyValue": "Key Value 带宽",
   "common.meteringSourceOther": "其他数据源",
+  "common.shellLeaveHint": "按 Ctrl+Shift+M 离开终端",
 };
 
 export default zhCommon;

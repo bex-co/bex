@@ -393,6 +393,7 @@ const esCommon: Record<string, string> = {
   "common.meteringSourcePostgres": "Ancho de banda de Postgres",
   "common.meteringSourceKeyValue": "Ancho de banda de Key Value",
   "common.meteringSourceOther": "Otras fuentes",
+  "common.shellLeaveHint": "Pulsa Ctrl+Shift+M para salir del terminal",
 };
 
 export default esCommon;
