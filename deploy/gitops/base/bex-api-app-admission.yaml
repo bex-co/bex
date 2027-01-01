@@ -11,7 +11,9 @@
 # `tea-<id>` workspace namespace (the control plane projects into
 # WorkspaceNamespace(id)==id and stamps the same id as app.bex.co/workspace) or
 # the bootstrap apps namespace (`default`, BEX_APPS_NAMESPACE — adjust below if
-# that is overridden). Mirrors bex-api-namespace-admission.yaml (w3/m35).
+# that is overridden), where bex-api stores nothing new: it dry-runs creates, and
+# updates or deletes what is already there. Mirrors
+# bex-api-namespace-admission.yaml (w3/m35).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -37,35 +39,41 @@ spec:
         object != null ? object : oldObject
     - name: workspace
       expression: variables.target.metadata.?labels['app.bex.co/workspace'].orValue('')
-    # Apps (codex-security 2026-08 F11): the workspace label must be BOUND — an
-    # App is canonical in the bootstrap namespace only when it carries NO
-    # workspace label (unlabeled legacy) or in exactly its own tea-<id>
-    # namespace. The App projector never writes a labeled App into the
-    # bootstrap namespace, so a labeled App there is a forged artifact
-    # identity: appIdentity() derives the Zot repository, htpasswd username,
-    # static-site prefix, and snapshot prefix from that label verbatim, and a
-    # forged one captures ANOTHER workspace's registry repository ACL.
-    # AppJobs (w6/m998) follow the App rule: a one-off job runs in its App's
-    # namespace, which the operator also requires of the App.
-    # Databases/KeyValues keep the looser historical rule: the ADR043 D8
-    # cutover runbook deliberately leaves labeled twins in the bootstrap
-    # namespace between its Steps 5 and 9 (retiring one is a DELETE of a
-    # labeled CR there), and no shared-sink identity is derived from their
-    # label.
-    - name: canonical
+    # An object's own namespace is the one its workspace label names.
+    - name: ownNamespace
       expression: >-
-        request.resource.resource in ['apps', 'appjobs']
-          ? (variables.workspace == '' &&
-             variables.target.metadata.namespace == 'default')
-            || (variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
-                variables.target.metadata.namespace == variables.workspace)
-          : variables.target.metadata.namespace == 'default' ||
-            (variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
-             variables.target.metadata.namespace == variables.workspace)
+        variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
+        variables.target.metadata.namespace == variables.workspace
+    # bex-api stores every new object in its workspace's namespace, which it
+    # creates first. In the bootstrap namespace it only dry-runs a create,
+    # without the workspace label: that is how a preview validates a
+    # workspace's first resource before the workspace's namespace exists
+    # (DryRunCreate, lego/backend/internal/core/dryrun.go).
+    #
+    # It may still update and delete what is already there (a hand-applied
+    # object, or one from before ADR043):
+    # - Apps (codex-security 2026-08 F11) only when they carry NO workspace
+    #   label. The App projector never writes a labeled App into the bootstrap
+    #   namespace, so a labeled App there is a forged artifact identity:
+    #   appIdentity() derives the Zot repository, htpasswd username,
+    #   static-site prefix, and snapshot prefix from that label verbatim, and a
+    #   forged one captures ANOTHER workspace's registry repository ACL.
+    # - AppJobs (w6/m998) follow the App rule: a one-off job runs in its App's
+    #   namespace, which the operator also requires of the App.
+    # - Databases/KeyValues with a label or without: the ADR043 D8 cutover
+    #   runbook deliberately leaves labeled twins in the bootstrap namespace
+    #   between its Steps 5 and 9 (retiring one is a DELETE of a labeled CR
+    #   there), and no shared-sink identity is derived from their label.
+    - name: bootstrapAllowed
+      expression: >-
+        variables.target.metadata.namespace == 'default' &&
+        (request.operation == 'CREATE'
+          ? variables.workspace == '' && request.dryRun
+          : variables.workspace == '' || request.resource.resource in ['databases', 'keyvalues'])
   validations:
-    - expression: variables.canonical
+    - expression: variables.ownNamespace || variables.bootstrapAllowed
       reason: Forbidden
-      message: bex-api may create, mutate, or delete an App or AppJob only unlabeled in the bootstrap namespace or in its own tea-<id> workspace namespace; Databases and KeyValues additionally tolerate labeled cutover twins in the bootstrap namespace
+      message: bex-api may create an App, AppJob, Database or KeyValue only in its own tea-<id> workspace namespace, or unlabeled as a dry run in the bootstrap namespace; what the bootstrap namespace already holds it may update or delete, an App or AppJob only unlabeled
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
