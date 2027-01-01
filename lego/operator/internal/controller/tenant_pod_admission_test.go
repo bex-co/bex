@@ -41,14 +41,17 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/publish"
 	"github.com/bex-co/bex/lego/operator/internal/webhook"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // The rules of tenant-pod-admission.yaml, by message.
 const (
-	podHostRule = "a Pod here shares nothing with its node: no host namespace, port or path, no privileged container, no capability beyond the baseline set outside a Pod user namespace, and no node named at creation"
-	podPoolRule = "a Pod here runs on the tenant pools: it may tolerate only the serving, build-only and overflow pools' taints and Kubernetes' node conditions"
+	podHostRule     = "a Pod here shares nothing with its node: no host namespace, port or path, no privileged container, no capability beyond the baseline set outside a Pod user namespace, and no node named at creation"
+	podVolumeRule   = "a Pod here mounts only emptyDir, Secret, ConfigMap, projected, downward API, PersistentVolumeClaim and image volumes, and no CSI volume but managed-oidc.csi.bex.co's, read-only"
+	podPriorityRule = "a Pod here runs under no priority class, or under bex-datastore or bex-background"
+	podPoolRule     = "a Pod here runs on the tenant pools: it may tolerate only the serving, build-only and overflow pools' taints and Kubernetes' node conditions"
 )
 
 // admissionPod is the Pod a workload's controller makes from its template; a
@@ -312,19 +315,22 @@ var _ = Describe("Tenant Pod admission", func() {
 			"a privileged process": {podHostRule, func(p *corev1.Pod) {
 				p.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{Privileged: new(true)}
 			}},
-			"a capability too many": {podHostRule, func(p *corev1.Pod) { p.Spec.HostUsers = nil; addCapability(&p.Spec.Containers[0], "SYS_ADMIN") }},
-			"every capability":      {podHostRule, func(p *corev1.Pod) { p.Spec.HostUsers = nil; addCapability(&p.Spec.Containers[0], "ALL") }},
-			"a directory of the node": {podHostRule, func(p *corev1.Pod) {
-				p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "host", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/"}}})
-			}},
+			"a capability too many":   {podHostRule, func(p *corev1.Pod) { p.Spec.HostUsers = nil; addCapability(&p.Spec.Containers[0], "SYS_ADMIN") }},
+			"every capability":        {podHostRule, func(p *corev1.Pod) { p.Spec.HostUsers = nil; addCapability(&p.Spec.Containers[0], "ALL") }},
+			"a directory of the node": {podHostRule, mounting(corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/"}})},
 			"a privileged init container": {podHostRule, func(p *corev1.Pod) {
 				p.Spec.InitContainers = append(p.Spec.InitContainers, corev1.Container{Name: "init", Image: "busybox", SecurityContext: &corev1.SecurityContext{Privileged: new(true)}})
 			}},
-			"another runtime class": {podPoolRule, func(p *corev1.Pod) { p.Spec.NodeSelector, p.Spec.RuntimeClassName = nil, new("gvisor") }},
-			"every taint":           {podPoolRule, tolerating("")},
-			"the control plane":     {podPoolRule, tolerating("node-role.kubernetes.io/control-plane")},
-			"the platform pool":     {podPoolRule, tolerating("bex.co/platform")},
-			"the sandbox pool":      {podPoolRule, tolerating("bex.co/sandbox")},
+			"another server's files":          {podVolumeRule, mounting(corev1.VolumeSource{NFS: &corev1.NFSVolumeSource{Server: "10.0.0.1", Path: "/"}})},
+			"another CSI driver's volume":     {podVolumeRule, mounting(corev1.VolumeSource{CSI: &corev1.CSIVolumeSource{Driver: "csi.hetzner.cloud", ReadOnly: new(true)}})},
+			"Managed OIDC's volume, writable": {podVolumeRule, mounting(corev1.VolumeSource{CSI: &corev1.CSIVolumeSource{Driver: appv1alpha1.ManagedOIDCCSIDriver}})},
+			// The API server has set the number by the time a webhook is asked.
+			"the node's own priority": {podPriorityRule, func(p *corev1.Pod) { p.Spec.PriorityClassName, p.Spec.Priority = "system-node-critical", nil }},
+			"another runtime class":   {podPoolRule, func(p *corev1.Pod) { p.Spec.NodeSelector, p.Spec.RuntimeClassName = nil, new("gvisor") }},
+			"every taint":             {podPoolRule, tolerating("")},
+			"the control plane":       {podPoolRule, tolerating("node-role.kubernetes.io/control-plane")},
+			"the platform pool":       {podPoolRule, tolerating("bex.co/platform")},
+			"the sandbox pool":        {podPoolRule, tolerating("bex.co/sandbox")},
 		}
 
 		plain := func(namespace string) *corev1.Pod {
@@ -364,7 +370,7 @@ var _ = Describe("Tenant Pod admission", func() {
 		}
 
 		By("admitting every Pod that is created there")
-		tolerated, mutated := map[string]bool{}, map[string]bool{}
+		tolerated, classes, mutated := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		for _, pod := range slices.Concat(servedPods(workspace), servedPods(metav1.NamespaceDefault), buildPods(workspace)) {
 			name := pod.Namespace + "/" + cmp.Or(pod.Name, pod.GenerateName)
 			stored, err := create(pod)
@@ -372,12 +378,14 @@ var _ = Describe("Tenant Pod admission", func() {
 			for _, toleration := range stored.Spec.Tolerations {
 				tolerated[toleration.Key] = true
 			}
+			classes[stored.Spec.PriorityClassName] = true
 			if len(stored.Spec.Containers) > len(pod.Spec.Containers) {
 				mutated[name] = true
 			}
 		}
 		Expect(tolerated).To(Equal(map[string]bool{execution.ServingPoolKey: true, execution.BuildPoolTaintKey: true, execution.OverflowTaintKey: true,
 			corev1.TaintNodeNotReady: true, corev1.TaintNodeUnreachable: true}), "the Pods under admission reach every pool the policy allows")
+		Expect(classes).To(Equal(map[string]bool{"": true, appv1alpha1.DatastorePriorityClassName: true, publish.BackgroundPriorityClass: true}), "and run under every priority class it allows")
 		Expect(mutated).To(Equal(map[string]bool{workspace + "/dpg-x-2": true, "default/dpg-x-2": true}), "a monitored database's Pod gets its agent")
 
 		By("leaving other namespaces' Pods alone")
@@ -391,6 +399,13 @@ var _ = Describe("Tenant Pod admission", func() {
 		}
 	})
 })
+
+// mounting adds a volume of source.
+func mounting(source corev1.VolumeSource) func(*corev1.Pod) {
+	return func(p *corev1.Pod) {
+		p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "added", VolumeSource: source})
+	}
+}
 
 // tolerating adds a toleration of the taints key names, "" being every taint.
 func tolerating(key string) func(*corev1.Pod) {

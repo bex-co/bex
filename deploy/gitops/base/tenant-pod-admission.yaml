@@ -9,6 +9,8 @@
 #   - no host namespace, host port, host path or privileged container, no
 #     capability beyond Pod Security's baseline set outside a Pod user
 #     namespace, and no node of its own (the scheduler binds it later);
+#   - no volume but the kinds a generator writes (operator-workload-admission.yaml
+#     holds the same list), and no priority class but bex's own two;
 #   - no toleration but the three tenant pools' and Kubernetes' own node
 #     conditions. Every other pool is tainted (the control plane, bex.co/platform,
 #     bex.co/sandbox), so such a Pod reaches none of their nodes, whatever its
@@ -60,6 +62,22 @@ spec:
         a Pod here shares nothing with its node: no host namespace, port or path,
         no privileged container, no capability beyond the baseline set outside a
         Pod user namespace, and no node named at creation
+    - expression: >-
+        object.spec.?volumes.orValue([]).all(v,
+          has(v.emptyDir) || has(v.secret) || has(v.configMap) || has(v.projected) || has(v.downwardAPI) ||
+          has(v.persistentVolumeClaim) || has(v.image) ||
+          (has(v.csi) && v.csi.driver == 'managed-oidc.csi.bex.co' && v.csi.?readOnly.orValue(false)))
+      reason: Forbidden
+      message: >-
+        a Pod here mounts only emptyDir, Secret, ConfigMap, projected, downward
+        API, PersistentVolumeClaim and image volumes, and no CSI volume but
+        managed-oidc.csi.bex.co's, read-only
+    - expression: >-
+        object.spec.?priorityClassName.orValue('') in ['', 'bex-datastore', 'bex-background']
+      reason: Forbidden
+      message: >-
+        a Pod here runs under no priority class, or under bex-datastore or
+        bex-background
     - expression: >-
         object.spec.?tolerations.orValue([]).all(t,
           t.?key.orValue('') in ['bex.co/serving-pool', 'bex.co/build-only', 'bex.co/overflow'] ||

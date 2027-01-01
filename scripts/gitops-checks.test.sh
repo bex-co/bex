@@ -530,13 +530,15 @@ map(.names -= ["io_uring_setup"])~must allow: ['io_uring_setup']
 CASES
 refuses $seccomp "drifted from its reviewed delta" 'del(.data."bex-render-v1.json")' prod-apps
 tenant_pods=tenant-pods-stay-on-tenant-pools
-for binding in "bex-tenant-pods Audit" "bex-tenant-pods-shared Audit" "bex-build-pods Deny,Audit"; do
+for binding in "bex-tenant-pods Audit" "bex-tenant-pods-shared Deny,Audit" "bex-build-pods Deny,Audit"; do
   tenant_binding="select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"${binding% *}\")"
   refuses $tenant_pods "< $binding" "del($tenant_binding)" prod-apps
   refuses $tenant_pods "> $binding null" "del($tenant_binding | .spec.matchResources.namespaceSelector)" prod-apps
 done
-refuses $tenant_pods "> bex-build-pods Audit" \
-  '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-build-pods") | .spec.validationActions) = ["Audit"]' prod-apps
+for binding in bex-tenant-pods-shared bex-build-pods; do
+  refuses $tenant_pods "> $binding Audit" \
+    "(select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"$binding\") | .spec.validationActions) = [\"Audit\"]" prod-apps
+done
 platform_hosts=operator-serves-no-platform-host
 for policy_name in bex-operator-platform-hosts bex-operator-service-exposure; do
   platform_binding="select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"$policy_name\")"

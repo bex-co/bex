@@ -5,13 +5,14 @@ cd "$(dirname "$0")/../.."
 
 # Production judges every Pod of a workspace, of bex-build and of the legacy
 # apps namespace (deploy/gitops/base/tenant-pod-admission.yaml), and those of
-# bex-build once more (build-pod-admission.yaml). The first only records, until the
-# patch in deploy/gitops/overlays/prod/kustomization.yaml goes; then its "Audit"
-# becomes "Deny,Audit" here.
+# bex-build once more (build-pod-admission.yaml). In workspace namespaces the
+# first only records, until the patch in
+# deploy/gitops/overlays/prod/kustomization.yaml goes; then the one "Audit" here
+# becomes "Deny,Audit".
 echo "==> production judges every tenant Pod as it is created"
 want="bex-build-pods Deny,Audit {\"matchLabels\":{\"kubernetes.io/metadata.name\":\"bex-build\"}}
 bex-tenant-pods Audit {\"matchLabels\":{\"app.bex.co/regime\":\"hosting\"}}
-bex-tenant-pods-shared Audit {\"matchExpressions\":[{\"key\":\"kubernetes.io/metadata.name\",\"operator\":\"In\",\"values\":[\"default\",\"bex-build\"]}]}"
+bex-tenant-pods-shared Deny,Audit {\"matchExpressions\":[{\"key\":\"kubernetes.io/metadata.name\",\"operator\":\"In\",\"values\":[\"default\",\"bex-build\"]}]}"
 got="$(yq -o=json -I=0 'select(.kind == "ValidatingAdmissionPolicyBinding" and (.spec.policyName == "bex-tenant-pods" or .spec.policyName == "bex-build-pods"))' \
   "$(gitops_render prod-apps)" | jq -r '"\(.metadata.name) \(.spec.validationActions | join(",")) \(.spec.matchResources.namespaceSelector | tojson)"' | sort)"
 if [ "$got" != "$want" ]; then

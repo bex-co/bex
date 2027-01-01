@@ -90,11 +90,6 @@ var _ = Describe("Build Pod admission", func() {
 				c.SecurityContext.Capabilities.Add = append(c.SecurityContext.Capabilities.Add, capability)
 			}
 		}
-		mounting := func(source corev1.VolumeSource) podChange {
-			return func(p *corev1.Pod) {
-				p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{Name: "another", VolumeSource: source})
-			}
-		}
 		projecting := func(sources ...corev1.VolumeProjection) podChange {
 			return mounting(corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: sources}})
 		}
