@@ -1713,7 +1713,7 @@ func (r *Reconciler) recordReleaseFacts(ctx context.Context, d DesiredApp, open 
 		// closes with when no verdict follows (w6/m147). A user suspend ends the
 		// rollout instead (suspendEndsRollout).
 		if stall, ok := deployStallObservation(cur); ok {
-			if err := r.Store.SetDeployStallReason(ctx, open.ID, stall); err != nil {
+			if err := r.Store.SetDeployStallReason(ctx, open.ID, stall, d.StatusReadAt); err != nil {
 				log.Printf("controlplane: set stall reason %s: %v", open.ID, err)
 			}
 		}
@@ -3639,11 +3639,13 @@ func deployStallReason(app *appv1alpha1.App) string {
 }
 
 // deployStallObservation is deployStallReason for the open row's write: ok=false
-// while Ready parks the App, which describes the service, not the rollout, and
-// must not clear a diagnosis.
+// while Ready says nothing of the rollout as it is now, and must not clear a
+// diagnosis or end its port scan. It parks the App, which describes the
+// service, or it predates a setting saved while the release rolls out (a
+// scale, a domain), which the operator has yet to observe (w3-routine/371).
 func deployStallObservation(app *appv1alpha1.App) (string, bool) {
 	if c := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady); c != nil &&
-		c.ObservedGeneration == app.Generation && parkReason(c.Reason) {
+		(c.ObservedGeneration != app.Generation || parkReason(c.Reason)) {
 		return "", false
 	}
 	return deployStallReason(app), true

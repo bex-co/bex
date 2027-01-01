@@ -1076,8 +1076,10 @@ type Store interface {
 	// SetDeployStallReason records why an OPEN deploy is not progressing, or
 	// clears it with "" (w4/m112). Projected from the App CR's Ready condition
 	// each pass; ignored once the row is terminal. Best-effort observation —
-	// never a verdict, and never a reason to fail reconciliation.
-	SetDeployStallReason(ctx context.Context, id, reason string) error
+	// never a verdict, and never a reason to fail reconciliation. readAt is
+	// when the App status it comes from was read: one read before the status
+	// behind the stored reason records nothing. Zero means unknown.
+	SetDeployStallReason(ctx context.Context, id, reason string, readAt time.Time) error
 	// SetDeployRollout copies the operator's record of an OPEN deploy's
 	// release rollout onto its row (w32/m560): the start, command and
 	// WEB_CONCURRENCY default once, and the app starts as they grow, up to
@@ -4268,13 +4270,18 @@ func clampHistoryLimit(n int) int {
 // SetDeployStallReason records (or clears) why an open deploy is not
 // progressing — w4/m112's in-flight sibling of the terminal failure_reason.
 //
-// Guarded three ways, because this runs on every reconcile pass over every
+// Guarded four ways, because this runs on every reconcile pass over every
 // open deploy:
 //
 //   - `finished_at IS NULL` — a terminal row's story belongs to
 //     failure_reason/cancel_reason; a late pass must not reopen it.
 //   - `stall_reason IS DISTINCT FROM $2` — an unchanged observation writes
 //     nothing, so a stall that persists for 15 minutes costs one UPDATE.
+//   - `stall_read_at <= $6` — every bex-api replica runs passes, and a pass
+//     reads every App before it records the first one, so it can record after
+//     another replica's pass that read a newer status. Its older reading
+//     replaces neither the reason nor the scan (w3-routine/371), as
+//     staleStatus keeps one off the event checkpoint.
 //   - `updated_at` is deliberately NOT touched. This is an observation about
 //     the row, not a transition of it; bumping the row's clock would churn
 //     every updated_at-keyed reader (the events feed, the deploy list's
@@ -4291,12 +4298,12 @@ func clampHistoryLimit(n int) int {
 // and nothing later changes it, so a scan line already read never rewords.
 // One clock reading stamps all three, so a scan that starts with a finding
 // finds it at its first line.
-func (s *PGStore) SetDeployStallReason(ctx context.Context, id, reason string) error {
+func (s *PGStore) SetDeployStallReason(ctx context.Context, id, reason string, readAt time.Time) error {
 	// The diagnosis quotes the Ready condition's message.
 	reason = storable(reason)
 	scan, found := appv1alpha1.ReadPortScan(reason)
 	_, err := s.Pool.Exec(ctx,
-		`UPDATE deploys SET stall_reason = $2,
+		`UPDATE deploys SET stall_reason = $2, stall_read_at = COALESCE($6, stall_read_at),
 		     port_scan_since = CASE WHEN $3 THEN COALESCE(port_scan_since, c.at) ELSE port_scan_since END,
 		     port_scan_until = CASE WHEN $4 AND port_scan_since IS NOT NULL THEN COALESCE(port_scan_until, c.at)
 		                            ELSE port_scan_until END,
@@ -4305,8 +4312,9 @@ func (s *PGStore) SetDeployStallReason(ctx context.Context, id, reason string) e
 		     port_scan_found_at = CASE WHEN $5 <> '' AND port_scan_until IS NULL AND port_scan_found IS NULL THEN c.at
 		                               ELSE port_scan_found_at END
 		 FROM (SELECT clock_timestamp() AS at) c
-		 WHERE id = $1 AND finished_at IS NULL AND stall_reason IS DISTINCT FROM $2`,
-		id, reason, scan.Scanning(), scan == appv1alpha1.PortScanOver, found)
+		 WHERE id = $1 AND finished_at IS NULL AND stall_reason IS DISTINCT FROM $2
+		   AND COALESCE(stall_read_at <= $6, true)`,
+		id, reason, scan.Scanning(), scan == appv1alpha1.PortScanOver, found, nullTime(readAt))
 	return classify("deploy stall reason", err)
 }
 

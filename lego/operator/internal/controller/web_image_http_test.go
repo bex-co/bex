@@ -518,6 +518,47 @@ func TestWebHTTPRecreateCandidateIsProbedOnceReady(t *testing.T) {
 	}
 }
 
+// The pass that starts a rollout reports it, and no later one takes back what
+// Ready has said of it since (w3-routine/371): bex-api reads Ready between two
+// writes of a pass, and a diagnosis gone for a moment ended the port scan its
+// deploy log narrates. Nor does a setting saved during the rollout.
+func TestDeploymentStartingLeavesARolloutsDiagnosis(t *testing.T) {
+	const stall = "No open port was detected on the instance"
+	for _, tc := range []struct {
+		name     string
+		phase    appv1alpha1.AppPhase
+		observed int64 // the generation Ready was written for
+		reason   string
+	}{
+		{"its image was just built", appv1alpha1.PhaseBuilding, 3, "Deploying"},
+		{"it is stalled", appv1alpha1.PhaseDeploying, 3, reasonHealthCheckFailing},
+		{"it is stalled and a setting was saved", appv1alpha1.PhaseDeploying, 2, reasonHealthCheckFailing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Generation: 3},
+				Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Port: 3000, Image: "nginx:1"},
+				Status: appv1alpha1.AppStatus{Phase: tc.phase, Conditions: []metav1.Condition{{
+					Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reasonHealthCheckFailing, Message: stall, ObservedGeneration: tc.observed,
+				}}},
+			}
+			dep := progressDeadlineDep("web")
+			dep.Status.Conditions = nil
+			cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(app).WithStatusSubresource(app).Build()
+			if _, halt, err := (&AppReconciler{Client: cl}).reportDeploymentStarting(t.Context(), app, dep, app.Spec.Image, 3000, true); halt || err != nil {
+				t.Fatalf("halt=%v err=%v, want the pass to go on", halt, err)
+			}
+			var stored appv1alpha1.App
+			if err := cl.Get(t.Context(), client.ObjectKeyFromObject(app), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if ready := meta.FindStatusCondition(stored.Status.Conditions, appv1alpha1.ConditionReady); stored.Status.Phase != appv1alpha1.PhaseDeploying || ready == nil || ready.Reason != tc.reason {
+				t.Fatalf("stored phase %s, Ready %+v, want Deploying with reason %s", stored.Status.Phase, ready, tc.reason)
+			}
+		})
+	}
+}
+
 // A rolling candidate is served at Ready only on the port the scan after the
 // grace would choose, and only when that port is the lowest it listens on
 // (w22/m1175). An image shaped like RabbitMQ keeps the grace: epmd's binary

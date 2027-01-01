@@ -63,3 +63,47 @@ func TestReconcilerTimesThePortScanFromTheReadyDiagnosis(t *testing.T) {
 		t.Fatalf("check passed: scan = (%v, nil), want ended", d.PortScanSince)
 	}
 }
+
+// What Ready says of a rollout stalled on its TCP check, before the port scan
+// has read the instance and once it found no open port.
+var (
+	stallUnscanned  = appv1alpha1.ProbeStallReason("startup", true, "", "10000", 0)
+	stallNoOpenPort = stallUnscanned + appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHintNoOpenPort,
+		appv1alpha1.DeployReasonParam{Name: "port", Value: "10000"})
+)
+
+// w3-routine/371: a pass whose reading says nothing newer of the rollout leaves
+// the stall and its scan alone: one that read the status before another
+// replica's pass did, and one that read Ready before the operator observed a
+// setting saved during the rollout.
+func TestReconcilerKeepsTheScanOnAReadingThatSaysNothingNew(t *testing.T) {
+	ctx := context.Background()
+	m := newMemStore()
+	m.deploys["dep-1"] = Deploy{ID: "dep-1", Generation: 2, Status: DeployUpdateInProgress, CreatedAt: time.Now()}
+	r := &Reconciler{Store: m, DeployGateTimeout: deploybudgets.DeployGateTimeout}
+	app := &appv1alpha1.App{}
+	app.Generation, app.Status.ReleaseGeneration, app.Status.Phase = 2, 2, appv1alpha1.PhaseDeploying
+	read := time.Now()
+	pass := func(after time.Duration, message string) Deploy {
+		t.Helper()
+		app.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+			Reason: appv1alpha1.ReasonHealthCheckFailing, Message: message, ObservedGeneration: 2}}
+		r.recordDeploy(ctx, DesiredApp{StatusReadAt: read.Add(after)}, m.deploys["dep-1"], app)
+		return m.deploys["dep-1"]
+	}
+	scanning := func(d Deploy, when string) {
+		t.Helper()
+		if d.StallReason != stallNoOpenPort || d.PortScanSince == nil || d.PortScanUntil != nil {
+			t.Fatalf("%s: stall %q, scan = (%v, %v), want the no-open-port stall and a running scan", when, d.StallReason, d.PortScanSince, d.PortScanUntil)
+		}
+	}
+
+	scanning(pass(10*time.Second, stallNoOpenPort), "no open port")
+	scanning(pass(9*time.Second, stallUnscanned), "another replica's older reading")
+	app.Generation = 3
+	scanning(pass(20*time.Second, stallNoOpenPort), "a setting saved during the rollout")
+	app.Generation = 2
+	if d := pass(30*time.Second, stallUnscanned); d.StallReason != stallUnscanned || d.PortScanUntil == nil {
+		t.Fatalf("a newer reading: stall %q, scan until %v, want it over", d.StallReason, d.PortScanUntil)
+	}
+}

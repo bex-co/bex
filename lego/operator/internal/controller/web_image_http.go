@@ -485,7 +485,12 @@ func (r *AppReconciler) reportDeploymentStarting(ctx context.Context, app *appv1
 			res, err := r.reportWebHTTPSelection(ctx, app, dep, image, message, port)
 			return res, true, err
 		}
-		if rolloutPending(app, dep, image) && rolloutDeadline(app, dep) == nil {
+		// A rollout already reported as Deploying keeps what Ready said of it
+		// until this pass has read its pods again (reportRolloutProgress).
+		// Stamped on every pass, this line replaced the diagnosis for a moment
+		// every 5 s, and the write woke the bex-api pass that then read the
+		// stall as over (w3-routine/371).
+		if app.Status.Phase != appv1alpha1.PhaseDeploying && rolloutPending(app, dep, image) && rolloutDeadline(app, dep) == nil {
 			r.setPhase(ctx, app, appv1alpha1.PhaseDeploying, "Deploying", "Reconciling Deployment for "+image)
 		}
 	}

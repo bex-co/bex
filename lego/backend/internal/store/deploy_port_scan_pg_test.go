@@ -74,7 +74,7 @@ func TestPGStallReasonTimesThePortScan(t *testing.T) {
 	}
 	stall := func(reason string) {
 		t.Helper()
-		if err := st.SetDeployStallReason(ctx, app.FirstDeployID, reason); err != nil {
+		if err := st.SetDeployStallReason(ctx, app.FirstDeployID, reason, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -103,6 +103,53 @@ func TestPGStallReasonTimesThePortScan(t *testing.T) {
 	stall("")
 	if since, until := scan(); !since.Equal(*first) || !until.Equal(*end) {
 		t.Fatalf("after the scan: scan = (%v, %v), want (%v, %v) kept", since, until, first, end)
+	}
+}
+
+// w3-routine/371: a pass that read the App's status before the one behind the
+// stored stall, and records after it, changes nothing: the reason stands, and
+// the scan neither ends nor starts. A newer reading still does both.
+func TestPGStallReasonKeepsTheNewerReading(t *testing.T) {
+	ctx := context.Background()
+	st, _, ten := openDatastoreTestStore(t)
+	app, err := st.CreateApp(ctx, App{
+		TenantID: ten.ID, Name: "web", Image: "busybox:1.36", Type: "web_service",
+		Branch: "main", Port: 10000, Replicas: 1, Tier: "starter",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.TransitionDeploy(ctx, app.FirstDeployID, DeployUpdateInProgress, RanImage{}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("start rollout = (%v, %v)", ok, err)
+	}
+	t0 := time.Now().UTC()
+	record := func(reason string, read time.Duration) Deploy {
+		t.Helper()
+		if err := st.SetDeployStallReason(ctx, app.FirstDeployID, reason, t0.Add(read)); err != nil {
+			t.Fatal(err)
+		}
+		d, err := st.GetDeploy(ctx, app.ID, app.FirstDeployID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if d := record(stallUnscanned, 0); d.StallReason != stallUnscanned || d.PortScanSince != nil {
+		t.Fatalf("before the scan: stall %q, scan from %v", d.StallReason, d.PortScanSince)
+	}
+	if d := record(stallNoOpenPort, 10*time.Second); d.StallReason != stallNoOpenPort || d.PortScanSince == nil {
+		t.Fatalf("no open port: stall %q, scan from %v, want it started", d.StallReason, d.PortScanSince)
+	}
+	for _, late := range []string{stallUnscanned, ""} {
+		if d := record(late, 9*time.Second); d.StallReason != stallNoOpenPort || d.PortScanUntil != nil {
+			t.Fatalf("an older reading of %q: stall %q, scan until %v, want the newer stall and a running scan", late, d.StallReason, d.PortScanUntil)
+		}
+	}
+	if d := record("", 20*time.Second); d.StallReason != "" || d.PortScanUntil == nil {
+		t.Fatalf("a newer reading: stall %q, scan until %v, want it over", d.StallReason, d.PortScanUntil)
+	}
+	if d := record(stallNoOpenPort, 19*time.Second); d.StallReason != "" {
+		t.Fatalf("an older reading after the scan: stall %q, want none", d.StallReason)
 	}
 }
 
@@ -144,7 +191,7 @@ func TestPGStallReasonRecordsThePortScansFinding(t *testing.T) {
 		}
 		stall = func(reason string) {
 			t.Helper()
-			if err := st.SetDeployStallReason(ctx, app.FirstDeployID, reason); err != nil {
+			if err := st.SetDeployStallReason(ctx, app.FirstDeployID, reason, time.Time{}); err != nil {
 				t.Fatal(err)
 			}
 		}

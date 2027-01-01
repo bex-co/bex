@@ -64,8 +64,9 @@ import (
 // which is the OperationResultNone the definition of done asks for; the RV
 // snapshot is kept alongside it as the second, independent half.
 //
-// Status writes are counted for the cron and datastore fixtures below. Web
-// fixtures without kubelet rollout progress still exercise owned objects only.
+// Status writes are counted for the App and datastore fixtures below. No kubelet
+// runs here, so a web or worker fixture is a rollout whose pods never start: its
+// passes must leave what the status says of it alone (w3-routine/371).
 // Ready and suspended datastores are explicitly constructed to cover both
 // status convergence and real lifecycle transitions (w7/033).
 //
@@ -322,7 +323,7 @@ var _ = Describe("Reconcile convergence (w7/m84)", func() {
 				Disk: &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 10},
 			}},
 		} {
-			rec := &writeRecorder{Client: k8sClient, recordStatus: tc.spec.Type == appv1alpha1.TypeCronJob}
+			rec := &writeRecorder{Client: k8sClient, recordStatus: true}
 			r := &AppReconciler{
 				Client: rec, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes,
 				BaseDomain: "example.test", ClusterIssuer: "letsencrypt-staging",

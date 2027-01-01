@@ -52,6 +52,7 @@ type memStore struct {
 	usage            map[usageKey]HourlyRow
 	monthly          map[monthKey]monthlyRow
 	deploys          map[string]Deploy
+	stallReadAt      map[string]time.Time // deploys.stall_read_at, by deploy id
 	eventFacts       map[string]ServiceEventFact
 	eventCheckpoints map[string]ObservedServiceState
 	// eventChangedAt mirrors service_event_checkpoints.updated_at: the last
@@ -88,6 +89,7 @@ func newMemStore() *memStore {
 		usage:             map[usageKey]HourlyRow{},
 		monthly:           map[monthKey]monthlyRow{},
 		deploys:           map[string]Deploy{},
+		stallReadAt:       map[string]time.Time{},
 		eventFacts:        map[string]ServiceEventFact{},
 		eventCheckpoints:  map[string]ObservedServiceState{},
 		eventChangedAt:    map[string]time.Time{},
@@ -1020,14 +1022,18 @@ func (m *memStore) DeployIDByGeneration(_ context.Context, appID string, generat
 }
 
 // SetDeployStallReason mirrors PGStore: open rows only, updated_at untouched
-// (it is an observation about the row, not a transition of it — w4/m112).
-func (m *memStore) SetDeployStallReason(_ context.Context, id, reason string) error {
+// (it is an observation about the row, not a transition of it — w4/m112), and
+// nothing from a status read before the stored reason's.
+func (m *memStore) SetDeployStallReason(_ context.Context, id, reason string, readAt time.Time) error {
 	reason = core.BoundText(reason, len(reason))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d, ok := m.deploys[id]
-	if !ok || d.FinishedAt != nil || d.StallReason == reason {
+	if !ok || d.FinishedAt != nil || d.StallReason == reason || (!readAt.IsZero() && m.stallReadAt[id].After(readAt)) {
 		return nil
+	}
+	if !readAt.IsZero() {
+		m.stallReadAt[id] = readAt
 	}
 	d.StallReason = reason
 	now := time.Now()

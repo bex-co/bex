@@ -213,3 +213,39 @@ func TestPGAnOldBuildIsListedAndFound(t *testing.T) {
 		}
 	}
 }
+
+// w3-routine/371: the log of a deploy with no open port says so a minute into
+// the scan, though a replica's late pass recorded an older reading of the App
+// after the one that started it.
+func TestPGDeployLogKeepsItsPortScanLinesAfterALatePass(t *testing.T) {
+	ctx, pool, st := ownerGuardPG(t)
+	h, app := deployPagesService(t, st, store.App{Image: "nginx:1"})
+	if ok, err := st.TransitionDeploy(ctx, app.FirstDeployID, store.DeployUpdateInProgress, store.RanImage{}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("start rollout = (%v, %v)", ok, err)
+	}
+	waiting := appv1alpha1.ProbeStallReason("startup", true, "", "10000", 0)
+	noOpenPort := waiting + appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHintNoOpenPort, appv1alpha1.DeployReasonParam{Name: "port", Value: "10000"})
+	read := time.Now()
+	for _, stall := range []struct {
+		reason string
+		readAt time.Time
+	}{{noOpenPort, read}, {waiting, read.Add(-time.Second)}, {noOpenPort, read.Add(time.Second)}} {
+		if err := st.SetDeployStallReason(ctx, app.FirstDeployID, stall.reason, stall.readAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first line is due a minute after the scan began: put the deploy 90 s back.
+	if _, err := pool.Exec(ctx, `UPDATE deploys SET created_at = created_at - interval '90 seconds', started_at = started_at - interval '90 seconds',
+		port_scan_since = port_scan_since - interval '90 seconds', port_scan_until = port_scan_until - interval '90 seconds' WHERE id = $1`, app.FirstDeployID); err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	for _, l := range readRunLog(t, h, url.Values{"ownerId": {app.TenantID}, "resource": {app.ID}, "direction": {logs.DirectionForward}, "text": {"port"}}) {
+		got = append(got, l.Message)
+	}
+	want := []string{"==> No open ports detected, continuing to scan...", "==> Docs on specifying a port: https://bex.co/docs/platform/web-services#port-rules"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the log's port lines = %q, want %q", got, want)
+	}
+}

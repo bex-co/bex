@@ -517,7 +517,7 @@ var freeTextWriters = []struct {
 	}},
 	{"SetDeployStallReason", "deploys.stall_reason", func(f *freeTextRows) (wrote, error) {
 		id := f.deploy(DeployUpdateInProgress)
-		return byID("deploys", id), f.st.SetDeployStallReason(f.ctx, id, unstorable)
+		return byID("deploys", id), f.st.SetDeployStallReason(f.ctx, id, unstorable, time.Time{})
 	}},
 	{"AddDeployQueuedWait", "deploys.queued_waits", func(f *freeTextRows) (wrote, error) {
 		id := f.deploy(DeployQueued)
