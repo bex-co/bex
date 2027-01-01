@@ -551,7 +551,8 @@ var apiActions = []apiAction{
 	}},
 	// Publishing a bucket serves its objects to anyone, and is Admin-only: a token needs
 	// bex.sensitive, and a key needs objects.view and an Admin's action beside
-	// objects.manage (w33/m975).
+	// objects.manage (w33/m975). The verb takes the export class on that branch alone, so
+	// the class here stays the one unpublishing needs too (ADR012 § 7).
 	{class: core.OpClassSensitive, key: []core.KeyAction{core.KeyObjectsView, core.KeyObjectsManage, core.KeyWorkspaceSettingsManage}, ops: []string{
 		"REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public", "GQL Mutation.setObjectBucketPublic",
 	}},

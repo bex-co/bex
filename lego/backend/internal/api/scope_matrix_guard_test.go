@@ -365,6 +365,9 @@ var otherMints = map[string][]string{
 	"it decides what a sandbox starts with, and its answer holds no secret": {
 		"sandbox.Service.ImportImage", "sandbox.Service.authorizeEnv",
 	},
+	"it reads nothing back, and its operations' class asks for bex.sensitive already": {
+		"api.objectStorageAdmin.SetBucketPublic",
+	},
 	"it decides where logs, metrics or alerts go": {
 		"logstreams.Service.authorizeOwnerWrite", "logstreams.Service.deleteOwner", "logstreams.Service.authorizeResourceWrite",
 		"metricsstream.Service.authorizePutCreate", "metricsstream.Service.Put", "metricsstream.Service.Delete",

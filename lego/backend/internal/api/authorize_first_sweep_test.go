@@ -1022,6 +1022,10 @@ var authorizeFirstRows = []authorizeFirstRow{
 	{op: "GQL Mutation.createRegistryCredential", note: "w34-routine/320", call: graphQLRow(`mutation { createRegistryCredential(registry: "BOGUS", username: "u", authToken: "t") { id } }`)},
 	{op: "MCP update_registry_credential", note: "w34-routine/320", missing: true, call: mcpRow("update_registry_credential", `{"id": "rgc-d0000000000000000000", "expiresAt": "not a time"}`)},
 	{op: "REST POST /v1/sandboxes", note: "w34-routine/431", call: restRow(http.MethodPost, "/v1/sandboxes", `{"ownerId": "{ws}", "exposedPorts": [{"port": 8080}], "sharedFilesystems": [{"name": "data", "mountPath": "/data"}]}`)},
+	// The placeholder for enabled is false, and publishing takes a class gate that
+	// unpublishing does not: TestTokenReach reads these rows too.
+	{op: "REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public", note: "publishing", call: restRow(http.MethodPut, "/v1/object-storage/{ws}/buckets/photos/public", `{"enabled": true}`)},
+	{op: "GQL Mutation.setObjectBucketPublic", note: "publishing", call: graphQLRow(`mutation { setObjectBucketPublic(name: "photos", enabled: true) { public } }`)},
 }
 
 // TestABadValueIsJudgedOnlyAfterTheCallerIsAuthorized runs authorizeFirstRows:

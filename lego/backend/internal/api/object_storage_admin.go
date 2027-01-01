@@ -357,13 +357,20 @@ var errBucketPublicEnabledRequired = core.NewBadRequestError("ENABLED_REQUIRED",
 
 // SetBucketPublic publishes or unpublishes a bucket. Publishing customer data
 // needs the workspace's admin (can_manage), a relation no S3 access key holds,
-// so a leaked key cannot do it (ADR112 D3, D4). A nil enabled, a request that
+// so a leaked key cannot do it (ADR112 D3, D4). Publishing also takes the export
+// class (ADR012 § 7), as a log stream does: the bucket stays public after the
+// caller's own access ends. Unpublishing does not. A nil enabled, a request that
 // did not say which, is refused only once the caller is authorized and the
 // bucket is found. Publishing serves the bucket's egress, so it waits out
 // billing enforcement; unpublishing does not (w22/m1211).
 func (a *objectStorageAdmin) SetBucketPublic(ctx context.Context, ownerID, name string, enabled *bool) (bucketPublicWire, error) {
 	if !a.svc.Enabled() {
 		return bucketPublicWire{}, objectstorage.ErrNotConfigured
+	}
+	if enabled != nil && *enabled {
+		if err := a.base.AuthorizeExportClass(ctx); err != nil {
+			return bucketPublicWire{}, err
+		}
 	}
 	workspaceID, err := a.base.AuthorizeWorkspaceTargetAs(ctx, objectstorage.AuditVerbSetBucketPublic, core.RelCanManage, ownerID, core.BucketTarget(name))
 	if err != nil {

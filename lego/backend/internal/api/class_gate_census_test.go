@@ -251,6 +251,8 @@ var classGateCensus = map[string]classGate{
 		branch: "a Blueprint that creates in, or moves into or out of, a protected environment, or a change of the branch or path, or Auto Sync turned on, of one that manages a resource there"},
 	"sandbox.Service.authorizeStoredSecretMove": {gate: exportGate,
 		branch: "a sandbox credential's stored secret sent to another domain, by an update without the value (w33/m975 t004) or by a restore"},
+	"api.objectStorageAdmin.SetBucketPublic": {gate: exportGate,
+		branch: "publishing a bucket, which stays public after the caller's own access ends; unpublishing stays open"},
 	"sandbox.Service.authorizeEnv": {gate: exportGate,
 		branch: "a sandbox created with SHELLOPTS, the options its image's shell starts with"},
 	"agentsessions.Service.UpdateEnvironment": {gate: exportGate,

@@ -31,6 +31,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
@@ -506,7 +507,8 @@ func TestAnAllPermissionsKeyCannotDeleteAWorkspace(t *testing.T) {
 
 // Publishing a bucket is sensitive: a token that may write but not read
 // secrets is refused at dispatch on both surfaces, naming bex.sensitive
-// (w33/m975 t006); with bex.sensitive it reaches the verb.
+// (w33/m975 t006); with bex.sensitive it reaches the verb, whose class gate
+// then decides (TestPublishingABucketTakesTheExportClass).
 func TestPublishingABucketNeedsTheSensitiveCapability(t *testing.T) {
 	writeOnly, _, _ := scopedAPI(t, "identity-1", "dcr-client", "openid "+core.ScopeRead+" "+core.ScopeWrite,
 		[]string{bexResource}, map[string]bool{"dcr-client": false})
@@ -519,5 +521,93 @@ func TestPublishingABucketNeedsTheSensitiveCapability(t *testing.T) {
 	w := do(t, sensitive, http.MethodPut, "/v1/object-storage/tea-a/buckets/b/public", testToken, `{"enabled":true}`)
 	if strings.Contains(w.Body.String(), core.InsufficientScopeCode) {
 		t.Errorf("with bex.sensitive the publish is still refused at dispatch: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Publishing a bucket takes the export class on REST and GraphQL (ADR012 §7),
+// since the bucket stays public after the caller's own access ends: a session,
+// the bex CLI and a key with a recorded creator publish one. An app a person
+// connected, whatever its scopes, and a key with no recorded creator read the
+// class gates' 403, and the bucket stays private. Unpublishing takes no class
+// gate, so the app may; that key has no creator whose role would let it.
+func TestPublishingABucketTakesTheExportClass(t *testing.T) {
+	svc, ws := newPhotosBucketForTest(t)
+	sink := &fakeAuditSink{}
+	srv := withSchema(t, NewServer(&core.Base{
+		Client: fakeClient(sampleApp("web")), Namespace: "default", Audit: sink,
+		Authz:           &relationChecker{workspace: ws, held: map[string]bool{core.RelCanManage: true}},
+		PlatformClients: coretest.PlatformClients{"bex-cli": true},
+		KeyCreators:     coretest.KeyCreators{"key-a": "usr-agent-owner", "key-old": ""},
+	}, Deps{ObjectStorage: svc, BaseDomain: "onbex.co"}))
+	isPublic := func() bool {
+		t.Helper()
+		b, err := svc.GetBucket(t.Context(), ws, "photos")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Public
+	}
+	start := func(public bool) {
+		t.Helper()
+		b, err := svc.GetBucket(t.Context(), ws, "photos")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.SetPublic(t.Context(), ws, b, public, "onbex.co"); err != nil {
+			t.Fatal(err)
+		}
+		sink.events = nil
+	}
+	// Each surface's call, and its refusal as "code: message" or "".
+	calls := map[string]func(id core.Identity, enabled bool) string{
+		"REST": func(id core.Identity, enabled bool) string {
+			status, body := restAs(t, srv, id, http.MethodPut, "/v1/object-storage/"+ws+"/buckets/photos/public", fmt.Sprintf(`{"enabled": %t}`, enabled))
+			switch status {
+			case http.StatusOK:
+				return ""
+			case http.StatusForbidden:
+				return fmt.Sprintf("%v: %v", body["code"], body["message"])
+			}
+			return fmt.Sprintf("%d %v", status, body)
+		},
+		"GraphQL": func(id core.Identity, enabled bool) string {
+			out := graphqlDo(t, srv, id, fmt.Sprintf(`mutation { setObjectBucketPublic(ownerId: %q, name: "photos", enabled: %t) { public } }`, ws, enabled))
+			if out["errors"] == nil {
+				return ""
+			}
+			return graphqlCode(out) + ": " + graphqlMessage(out)
+		},
+	}
+	const noCreator = "this API key has no recorded creator, which this action needs; create a new API key"
+	for name, caller := range map[string]struct {
+		id                 core.Identity
+		publish, unpublish string // the refusal of each; "" does it
+	}{
+		"session":                     {sessionOf("usr-agent-owner"), "", ""},
+		"bex CLI":                     {bexCLIAgent(core.ScopeRead, core.ScopeWrite, core.ScopeSensitive), "", ""},
+		"key with a recorded creator": {keyOf("key-a"), "", ""},
+		"connected app":               {connectedAgent(), "FORBIDDEN: " + connectedAppRefusal, ""},
+		"key with no creator":         {keyOf("key-old"), "FORBIDDEN: " + noCreator, "FORBIDDEN: forbidden"},
+	} {
+		for surface, call := range calls {
+			start(false)
+			if got := call(caller.id, true); got != caller.publish {
+				t.Errorf("%s: %s's publish is refused %q, want %q", surface, name, got, caller.publish)
+			}
+			if got := isPublic(); got != (caller.publish == "") {
+				t.Errorf("%s: after %s's publish the bucket is public: %t", surface, name, got)
+			}
+			if rows := auditOfVerb(sink.events, objectstorage.AuditVerbSetBucketPublic); caller.publish != "" && len(rows) != 0 {
+				t.Errorf("%s: %s's refused publish left the audit rows %+v, want none: no workspace decided", surface, name, rows)
+			}
+
+			start(true)
+			if got := call(caller.id, false); got != caller.unpublish {
+				t.Errorf("%s: %s's unpublish is refused %q, want %q", surface, name, got, caller.unpublish)
+			}
+			if got := isPublic(); got != (caller.unpublish != "") {
+				t.Errorf("%s: after %s's unpublish the bucket is public: %t", surface, name, got)
+			}
+		}
 	}
 }
