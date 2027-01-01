@@ -129,10 +129,8 @@ var cloudflareRanges = []string{
 
 // cloudflareHeaders are the client-describing headers Cloudflare sets; only a
 // Cloudflare peer may pass them on, and the edge sets its own for any other.
-// Keys are lowercase with "-" for "_": CGI-style frameworks (Rack, PHP, WSGI)
-// read True_Client_IP and True-Client-IP as the same HTTP_TRUE_CLIENT_IP, so
-// both spellings count. CDN-Loop is not here: Cloudflare keeps a caller's
-// list and adds itself (cdnLoop).
+// Keys are as hyphenated leaves them, in lower case. CDN-Loop is not here:
+// Cloudflare keeps a caller's list and adds itself (cdnLoop).
 var cloudflareHeaders = map[string]bool{
 	"cf-connecting-ip": true, "cf-connecting-ipv6": true, "cf-ipcountry": true,
 	"cf-ray": true, "cf-visitor": true, "cf-worker": true,
@@ -142,7 +140,7 @@ var cloudflareHeaders = map[string]bool{
 // and X-Request-Start are rewritten below (a WebSocket's keeps the caller's
 // X-Request-Start), edgeRefusalHeader is set only on a refusal,
 // connectingIPClaimHeader only once the app has answered, and submitKeyHeader
-// only on the way to Kratos. A spelling with "." for "-" goes too.
+// only on the way to Kratos.
 var alwaysStripped = map[string]bool{"x-client-ip": true, "true-client-ip": true, "rndr-id": true, "x-request-start": true, "x-bex-edge-refusal": true, "x-bex-connecting-ip-claim": true, "x-bex-submit-rate-limit-key": true}
 
 // edgeRefusalHeader marks, in the request the access log records, a request
@@ -172,13 +170,26 @@ const connectingIPClaimHeader = "X-Bex-Connecting-Ip-Claim"
 // keeps the caller's list. false marks a header removed, as Traefik removed it
 // from an untrusted caller; true one kept, because it is X-Forwarded-For,
 // setForwarded rewrites it, or Traefik always overwrites it
-// (X-Forwarded-Server). Every underscore spelling is removed.
+// (X-Forwarded-Server).
 var forwardedHeaders = map[string]bool{
 	"x-forwarded-for": true, "x-forwarded-proto": true, "x-forwarded-host": true,
 	"x-forwarded-port": true, "x-forwarded-server": true, "x-real-ip": true,
 	"x-forwarded-uri": false, "x-forwarded-method": false, "x-forwarded-prefix": false,
 	"x-forwarded-tls-client-cert": false, "x-forwarded-tls-client-cert-info": false,
 }
+
+// hyphenatedOnly are the other headers the edge reads or sets (cdnLoop,
+// staticSite): a caller's stays, but in the hyphenated spelling alone.
+var hyphenatedOnly = map[string]bool{"cdn-loop": true, "x-bex-no-accept-encoding": true, "x-bex-edge-http2": true}
+
+// hyphenated writes "-" for every other punctuation mark a field name may hold
+// (RFC 9110's tchar). A CGI-style server or framework (Rack, PHP, WSGI) may
+// read such spellings of a name as one variable, True_Client_IP and
+// True-Client-IP both as HTTP_TRUE_CLIENT_IP, so the edge takes each for the
+// name it stands for, and no app gets one of a header the edge sets, removes
+// or reads. It is compiled code: every field of every request passes through it.
+var hyphenated = strings.NewReplacer("!", "-", "#", "-", "$", "-", "%", "-", "&", "-", "'", "-", "*", "-",
+	"+", "-", ".", "-", "^", "-", "_", "-", "`", "-", "|", "-", "~", "-")
 
 // traefikAdded are the fields Traefik's entrypoint adds before any middleware
 // where the caller sent none (and X-Forwarded-Server over the caller's): one
@@ -355,12 +366,12 @@ func (s *sanitizer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if name == "X-Request-Start" && asksForWebSocket(r) {
 			continue
 		}
-		key := strings.ToLower(strings.ReplaceAll(name, "_", "-"))
+		spelled := hyphenated.Replace(name)
+		key, respelled := strings.ToLower(spelled), spelled != name
+		keep, forwarded := forwardedHeaders[key]
 		// A trusted edge's CF-* stay only in Cloudflare's own hyphenated form.
-		if alwaysStripped[strings.ReplaceAll(key, ".", "-")] || (cloudflareHeaders[key] && (client == nil || strings.Contains(name, "_"))) {
-			delete(h, name)
-		}
-		if keep, ok := forwardedHeaders[key]; ok && (!keep || strings.Contains(name, "_")) {
+		if alwaysStripped[key] || (cloudflareHeaders[key] && (client == nil || respelled)) ||
+			(forwarded && (!keep || respelled)) || (respelled && hyphenatedOnly[key]) {
 			delete(h, name)
 		}
 	}

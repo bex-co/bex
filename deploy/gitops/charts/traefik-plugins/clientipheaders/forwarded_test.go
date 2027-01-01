@@ -16,6 +16,9 @@ package bex_client_ip_headers
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -110,5 +113,105 @@ func TestForwardedHeaders(t *testing.T) {
 				t.Errorf("%s: %s = %q, want exactly %q", tc.name, name, seen[name], want)
 			}
 		}
+	}
+}
+
+// Of each header the edge sets, removes or reads, an app gets the hyphenated
+// spelling alone, whoever the peer is: no other punctuation stands for a "-".
+// Every other header reaches the app as its caller spelled it.
+func TestReservedHeadersHaveOneSpelling(t *testing.T) {
+	reserved := []string{
+		"True-Client-IP", "X-Client-IP", "Rndr-Id", "X-Request-Start", "X-Bex-Edge-Refusal", "X-Bex-Connecting-Ip-Claim", submitKeyHeader,
+		"CF-Connecting-IP", "CF-Connecting-IPv6", "CF-IPCountry", "CF-Ray", "CF-Visitor", "CF-Worker", "CDN-Loop",
+		"X-Real-IP", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-Port", "X-Forwarded-Server",
+		"X-Forwarded-Uri", "X-Forwarded-Method", "X-Forwarded-Prefix", "X-Forwarded-Tls-Client-Cert", "X-Forwarded-Tls-Client-Cert-Info",
+		noAcceptEncodingHeader, edgeHTTP2Header,
+	}
+	own := []string{"X.Custom.App", "X_Custom_App", "X!Custom!App", "X-Amz-Meta-A_b.c", "X.Forwarded.Protocol", "CF.Custom"}
+	for _, tc := range []struct {
+		name, peer string
+		header     http.Header
+		want       map[string]string
+	}{
+		{"an ordinary client", "198.51.100.20:1", http.Header{}, map[string]string{
+			"True-Client-Ip": "198.51.100.20", "Cf-Connecting-Ip": "198.51.100.20", "Cf-Ipcountry": "XX", "Cdn-Loop": "cloudflare; loops=1",
+			"X-Real-Ip": "198.51.100.20", "X-Forwarded-Proto": "https", "X-Forwarded-For": "",
+		}},
+		{"a Cloudflare edge", "172.70.1.2:443", http.Header{"Cf-Connecting-Ip": {"203.0.113.66"}, "Cf-Ipcountry": {"DE"}, "Cdn-Loop": {"cloudflare; loops=1"}, "X-Forwarded-For": {"203.0.113.66"}}, map[string]string{
+			"True-Client-Ip": "203.0.113.66", "Cf-Connecting-Ip": "203.0.113.66", "Cf-Ipcountry": "DE", "Cdn-Loop": "cloudflare; loops=1",
+			"X-Real-Ip": "172.70.1.2", "X-Forwarded-Proto": "https", "X-Forwarded-For": "203.0.113.66",
+		}},
+	} {
+		header := tc.header
+		for _, name := range reserved {
+			for _, c := range []string{"_", ".", "!", "~"} {
+				header[strings.ReplaceAll(name, "-", c)] = []string{"caller"}
+			}
+			header[strings.ToLower(strings.Replace(name, "-", ".", 1))] = []string{"caller"}
+		}
+		for _, name := range own {
+			header[name] = []string{"caller"}
+		}
+		seen := throughSanitizer(t, func(next http.Handler) http.Handler { return next }, tc.peer, header)
+		for _, name := range own {
+			if got := seen[name]; len(got) != 1 || got[0] != "caller" {
+				t.Errorf("%s: the app read %s %q, want its caller's", tc.name, name, got)
+			}
+			delete(seen, name)
+		}
+		for name, values := range seen {
+			if len(values) != 1 || values[0] == "caller" {
+				t.Errorf("%s: the app read %s %q, want the edge's alone", tc.name, name, values)
+			}
+		}
+		for name, want := range tc.want {
+			if got := strings.Join(seen[name], ","); got != want {
+				t.Errorf("%s: the app read %s %q, want %q", tc.name, name, got, want)
+			}
+		}
+	}
+}
+
+// The same holds for each byte net/http takes in a field's name, which a ":"
+// ends.
+func TestReservedHeadersHaveOneSpellingOnTheWire(t *testing.T) {
+	var seen []string
+	h, err := New(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for name := range r.Header {
+			if lower := strings.ToLower(name); strings.Contains(lower, "forwarded") && strings.HasSuffix(lower, "proto") {
+				seen = append(seen, name)
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}), CreateConfig(), "client-ip-headers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(h)
+	defer server.Close()
+	passed := ""
+	for c := 0; c < 256; c++ {
+		if c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == ':' {
+			continue
+		}
+		seen = nil
+		conn, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sep := string([]byte{byte(c)})
+		_, _ = fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: web.onbex.co\r\nConnection: close\r\nX%sForwarded%sProto: caller\r\n\r\n", sep, sep)
+		answer, _ := io.ReadAll(conn)
+		_ = conn.Close()
+		if !strings.HasPrefix(string(answer), "HTTP/1.1 204 ") {
+			continue
+		}
+		passed += sep
+		if len(seen) != 1 || seen[0] != "X-Forwarded-Proto" {
+			t.Errorf("with %q for its \"-\", the app read %q, want X-Forwarded-Proto alone", sep, seen)
+		}
+	}
+	if want := "!#$%&'*+-.^_`|~"; passed != want {
+		t.Errorf("net/http took %q in a field's name, want %q", passed, want)
 	}
 }
