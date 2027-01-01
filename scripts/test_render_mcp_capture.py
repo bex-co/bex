@@ -216,6 +216,41 @@ class CaptureProcessesTest(unittest.TestCase):
             self.assertEqual(started.call_count, 1)
 
 
+class CheckoutTest(unittest.TestCase):
+    """A real clone of a local repository, on a branch other than its default."""
+
+    def test_a_capture_writes_only_in_its_checkout(self):
+        with tempfile.TemporaryDirectory() as top:
+            outside = Path(top, "outside")
+            outside.write_text("kept", encoding="utf-8")
+            upstream, workdir = os.path.join(top, "upstream"), os.path.join(top, "checkout")
+
+            def git(*args):
+                identity = ("-c", "user.name=test", "-c", "user.email=test@example.com")
+                subprocess.run(["git", *identity, *args], cwd=upstream, check=True, capture_output=True)
+
+            def start(cmd, **kw):
+                if cmd[:2] == ["go", "build"]:
+                    Path(cmd[cmd.index("-o") + 1]).write_text("server", encoding="utf-8")
+
+            os.mkdir(upstream)
+            # HOME: the developer's own Git settings decide nothing here.
+            with mock.patch.dict(os.environ, {"HOME": top}), mock.patch.object(capture, "UPSTREAM", upstream):
+                git("init", "--quiet", "--initial-branch=main")
+                git("commit", "--quiet", "--allow-empty", "--message=main")
+                git("checkout", "--quiet", "-b", "other")
+                os.symlink(outside, os.path.join(upstream, "render-mcp-server.bin.tar"))
+                git("add", "render-mcp-server.bin.tar")
+                git("commit", "--quiet", "--message=other")
+                git("checkout", "--quiet", "main")
+                capture.checkout("other", workdir)
+                with mock.patch.object(capture, "run", start):
+                    capture.build_image(workdir, "arm64", "image")
+
+            self.assertEqual(outside.read_text(encoding="utf-8"), "kept")
+            self.assertTrue(tarfile.is_tarfile(os.path.join(workdir, "render-mcp-server.bin.tar")))
+
+
 class NormalizeTest(unittest.TestCase):
     def listed(self, **schema):
         return {"name": "list_services", "inputSchema": dict({"type": "object", "properties": {"mode": {"type": "string"}}}, **schema)}

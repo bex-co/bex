@@ -20,6 +20,8 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -95,6 +97,66 @@ func TestRewriteDropsNonGoalsAndRenamesPaths(t *testing.T) {
 func TestStalePatchFailsGeneration(t *testing.T) {
 	if _, _, _, err := Rewrite("render-domains/SKILL.md", []byte("no wildcard section here")); err == nil {
 		t.Error("stale patch passed")
+	}
+}
+
+// hack/sync-skills.sh hands the generator a checkout of plain files, whatever
+// the pinned commit holds. It runs here on a local repository, with a go that
+// prints the skill it is given.
+func TestSyncChecksOutPlainFiles(t *testing.T) {
+	script, err := os.ReadFile("../../../hack/sync-skills.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	top := t.TempDir()
+	write := func(path, content string) string {
+		t.Helper()
+		path = filepath.Join(top, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	outside := write("outside", "not upstream's text")
+	upstream := filepath.Dir(write("upstream/README.md", ""))
+	write("bin/go", "#!/bin/sh\n[ \"$2\" != ./hack/skillspack ] || cat \"$3/skills/a/SKILL.md\"\n")
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Env = append(os.Environ(), "HOME="+top, "PATH="+filepath.Join(top, "bin")+":"+os.Getenv("PATH"),
+			"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url."+upstream+".insteadOf",
+			"GIT_CONFIG_VALUE_0=https://github.com/render-oss/skills.git")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+		return string(out)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		return run("git", append([]string{"-C", upstream, "-c", "user.name=test", "-c", "user.email=test@example.com"}, args...)...)
+	}
+	git("init", "--quiet")
+	skill := filepath.Join(upstream, "skills/a/SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, skill); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "--quiet", "--message=pinned")
+	pin := strings.TrimSpace(git("rev-parse", "HEAD"))
+	// The pin is behind the default branch, as it is upstream.
+	git("rm", "--quiet", "-r", "skills")
+	git("commit", "--quiet", "--message=newer")
+
+	write("cli/internal/skills/packgen/packgen.go", "const UpstreamCommit = \""+pin+"\"\n")
+	if got := run("bash", write("cli/hack/sync-skills.sh", string(script))); got != outside {
+		t.Errorf("the generator read %q, want the link's own text %q", got, outside)
 	}
 }
 

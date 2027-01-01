@@ -8,7 +8,9 @@ cd "$(dirname "$0")/.."
 commit="$(sed -n 's/^const UpstreamCommit = "\(.*\)"$/\1/p' internal/skills/packgen/packgen.go)"
 src="$(mktemp -d)"
 trap 'rm -rf "$src"' EXIT
-git clone -q https://github.com/render-oss/skills.git "$src"
+# An option of clone, not of git: the clone keeps it, so the checkout below
+# writes a link as a plain file too, and the pack holds only upstream's text.
+git clone -q --config core.symlinks=false https://github.com/render-oss/skills.git "$src"
 git -C "$src" checkout -q "$commit"
 go run ./hack/skillspack "$src" internal/skills/pack
 go run ./hack/plugins

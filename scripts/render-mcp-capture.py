@@ -147,7 +147,10 @@ def run(cmd, **kw):
 def checkout(ref, workdir):
     """Clone upstream at `ref` into workdir and return the pin's source block."""
     env = only(CLONE_ENV)
-    run(["git", "clone", "--quiet", UPSTREAM, workdir], env=env)
+    # An option of clone, not of git: the clone keeps it, so the checkout of
+    # ref below writes a link as a plain file too, and every file the build
+    # reads or writes here is in workdir.
+    run(["git", "clone", "--quiet", "--config", "core.symlinks=false", UPSTREAM, workdir], env=env)
     run(["git", "checkout", "--quiet", ref], cwd=workdir, env=env)
     commit = run(["git", "rev-parse", "HEAD"], cwd=workdir, env=env).stdout.strip()
     commit_date = run(["git", "log", "-1", "--format=%cI", "HEAD"], cwd=workdir, env=env).stdout.strip()
