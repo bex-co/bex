@@ -186,6 +186,12 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+      # With graphql 17, Metro resolves `import` to its .mjs files and
+      # graphql-tag's `require` to its .js files, so a bundle carries all 168
+      # modules twice (#769). It also needs Node 22, and package.json allows 20.
+      # Drop this with the Metro resolver change that leaves one copy.
+      - dependency-name: "graphql"
+        update-types: ["version-update:semver-major"]
     groups:
       mobile:
         patterns:
@@ -290,6 +296,14 @@ updates:
       # answers to it (lego/backend/internal/api/mcp_replay_test.go,
       # w37/m1153). It moves with that pin, never ahead of it.
       - dependency-name: "github.com/mark3labs/mcp-go"
+      # These two releases change no code: they only say that the module moved to
+      # charm.land/<name>/v2, which is a migration of its own (#764). Write the
+      # "=": Dependabot reads a bare Go version as ^, which would also hold back
+      # a later 1.x fix.
+      - dependency-name: "github.com/charmbracelet/huh"
+        versions: ["= 1.0.1"]
+      - dependency-name: "github.com/charmbracelet/lipgloss"
+        versions: ["= 1.1.1"]
     groups:
       go:
         patterns:
