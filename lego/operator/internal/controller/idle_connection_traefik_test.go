@@ -19,6 +19,7 @@ package controller
 import (
 	"bytes"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -28,7 +29,6 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -379,33 +379,14 @@ func TestClientThatDoesNotReadOnTheDeployedTraefik(t *testing.T) {
 		label: "unread", chain: []string{"probe-https"}, tls: true,
 		middlewares: tenantEdgeMiddlewares(map[string]any{"probe-https": httpsRedirectSpec}),
 		readyPath:   "/", readyStatus: http.StatusMovedPermanently,
-		dockerArgs: dockerArgs, traefikArgs: append(traefikArgs, "--entryPoints.websecure.transport.respondingTimeouts.readGapTimeout="+gap.String()),
+		dockerArgs: append(dockerArgs, "-p", "127.0.0.1::8444"), traefikArgs: append(traefikArgs, "--entryPoints.websecure.transport.respondingTimeouts.readGapTimeout="+gap.String()),
 	})
-	// Straight to the container: Docker's proxy on the published port takes
-	// megabytes for a client that reads none, in steps.
-	ip, err := exec.Command("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", fmt.Sprintf("bex-unread-it-%d", os.Getpid())).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := net.JoinHostPort(strings.TrimSpace(string(ip)), "8443")
-	// small's sockets hold little that is not read. The buffer is set before a
-	// socket connects: a window it has offered is not taken back, and macOS
-	// offers 128 KiB, which the slow reader needs longer than wait to read before
-	// it takes any more.
-	small := &net.Dialer{Control: func(_, _ string, raw syscall.RawConn) error {
-		var err error
-		if ctlErr := raw.Control(func(fd uintptr) {
-			err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 16<<10)
-		}); ctlErr != nil {
-			return ctlErr
-		}
-		return err
-	}}
+	dial := unreadDialer(t, fmt.Sprintf("bex-unread-it-%d", os.Getpid()), "8444", "127.0.0.1:8443")
 	// ask requests path on an HTTP/2 connection with windows wider than the
 	// answer, and returns its socket.
 	ask := func(t *testing.T, path string) net.Conn {
 		t.Helper()
-		c := h2DialWith(t, small, "https://"+addr)
+		c := h2Start(t, h2Handshake(t, dial(t)))
 		t.Cleanup(func() { _ = c.conn.Close() })
 		_ = c.conn.SetDeadline(time.Now().Add(time.Minute))
 		socket := c.conn.(*tls.Conn).NetConn()
@@ -456,10 +437,7 @@ func TestClientThatDoesNotReadOnTheDeployedTraefik(t *testing.T) {
 	})
 	t.Run("reads nothing over HTTP/1.1", func(t *testing.T) {
 		t.Parallel()
-		conn, err := net.Dial("tcp", addr)
-		if err != nil {
-			t.Fatal(err)
-		}
+		conn := dial(t)
 		defer func() { _ = conn.Close() }()
 		client := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, ServerName: "probe.onbex.co"})
 		if _, err := io.WriteString(client, "GET /http1 HTTP/1.1\r\nHost: probe.onbex.co\r\n\r\n"); err != nil {
@@ -471,6 +449,76 @@ func TestClientThatDoesNotReadOnTheDeployedTraefik(t *testing.T) {
 		case <-time.After(3 * wait):
 		}
 	})
+}
+
+// unreadDialer runs testdata/creditrelay in the network of container, on its
+// published port, and returns a dialer whose connections to edge, the
+// container's own address of it, take from it only what is read. Docker's
+// proxy on a published port takes megabytes for a client that reads none, in
+// steps, and a host of Docker Desktop's has no route to the container itself.
+func unreadDialer(t *testing.T, container, port, edge string) func(t *testing.T) net.Conn {
+	t.Helper()
+	arch, err := exec.Command("docker", "version", "--format", "{{.Server.Arch}}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	build := exec.Command("go", "build", "-o", dir+"/creditrelay", "./testdata/creditrelay")
+	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+strings.TrimSpace(string(arch)), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the relay: %v\n%s", err, out)
+	}
+	name := strings.Replace(container, "-it-", "-relay-it-", 1) // a name scripts/edge-tests.sh removes too
+	if out, err := exec.Command("docker", "run", "-d", "--rm", "--name", name, "--network", "container:"+container, "-v", dir+":/relay:ro",
+		"--entrypoint", "/relay/creditrelay", edgeTraefikRunImage(), ":"+port, edge).CombinedOutput(); err != nil {
+		t.Fatalf("start the relay: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+	// Docker's proxy takes a connection before the relay listens.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		out, _ := exec.Command("docker", "logs", name).CombinedOutput()
+		if strings.Contains(string(out), "listening") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the relay does not listen: %s", out)
+		}
+	}
+	addr := publishedAddr(t, container, port)
+	return func(t *testing.T) net.Conn {
+		t.Helper()
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &creditConn{Conn: conn}
+	}
+}
+
+// creditConn is a connection through testdata/creditrelay, which reads from the
+// edge what Read has asked for and no more.
+type creditConn struct {
+	net.Conn
+	asked int // bytes asked for that have not come
+}
+
+func (c *creditConn) Read(p []byte) (int, error) {
+	if len(p) > 0 && c.asked == 0 {
+		if _, err := c.Conn.Write(binary.BigEndian.AppendUint32([]byte{'r'}, uint32(len(p)))); err != nil {
+			return 0, err
+		}
+		c.asked = len(p)
+	}
+	n, err := c.Conn.Read(p[:min(len(p), c.asked)])
+	c.asked -= n
+	return n, err
+}
+
+func (c *creditConn) Write(p []byte) (int, error) {
+	if _, err := c.Conn.Write(append(binary.BigEndian.AppendUint32([]byte{'w'}, uint32(len(p))), p...)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // setWindow gives each stream of the client's a window of n bytes.
