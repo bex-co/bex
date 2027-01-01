@@ -18,12 +18,11 @@ package build
 
 import (
 	"path"
-	"slices"
 	"strings"
 )
 
-// A native runtime's dependency directories across builds (w9/m494,
-// docs/ADR060 D3).
+// A native runtime's dependency directories, and the service's own .render,
+// across builds (w9/m494, docs/ADR060 D3).
 //
 // Render keeps the directories a native runtime installs its dependencies
 // into from one build of a service to the next ("Render already caches well
@@ -64,6 +63,15 @@ const (
 	nativeDepsMadeDir = "/opt/bex/deps-made"
 	// nativeVenvConfig names the interpreter a virtualenv was made with.
 	nativeVenvConfig = "pyvenv.cfg"
+	// nativeRenderDir is the directory Render keeps between the builds of every
+	// runtime, static sites included, for the service's own use (Render staff
+	// on community.render.com list it with the others, w8-routine/m1008): the
+	// build scripts that install Chrome unpack it there, and run it from there.
+	// It goes by the same rules as a dependency directory, the toolchain's key
+	// among them, since what a script compiles there links the image's
+	// libraries. A script finds it empty after a new runtime version and
+	// downloads again.
+	nativeRenderDir = "/opt/render/project/.render"
 )
 
 // nativeDependencyDirs is each native runtime's dependency directories, at
@@ -120,16 +128,17 @@ var nativeSourceDependencyDirs = map[string][]string{
 	nativeElixirRuntime: {"deps", "_build"},
 }
 
-// depsCache is the dependency directories this build carries to the next
-// one: those of a native build that keeps $XDG_CACHE_HOME in the S3 store.
-// Anywhere else the cache mount would start empty and end discarded, so the
-// copies in and out would cost the build and save nothing.
+// depsCache is the directories this build carries to the next one,
+// nativeRenderDir and the runtime's own: those of a native build that keeps
+// $XDG_CACHE_HOME in the S3 store. Anywhere else the cache mount would start
+// empty and end discarded, so the copies in and out would cost the build and
+// save nothing.
 func (o Options) depsCache() []string {
 	if !o.xdgCache() {
 		return nil
 	}
 	runtime := nativeRuntime(o)
-	dirs := slices.Clone(nativeDependencyDirs[runtime])
+	dirs := append([]string{nativeRenderDir}, nativeDependencyDirs[runtime]...)
 	dir := nativeSourceDir(o)
 	for _, name := range nativeSourceDependencyDirs[runtime] {
 		dirs = append(dirs, dir+"/"+name)

@@ -64,17 +64,22 @@ func buildRunLine(t *testing.T, df string) (line, after string) {
 // --- the recipe ---
 
 func TestNativeRecipeCarriesEachRuntimesDependencyDirectories(t *testing.T) {
+	// Every build carries .render, which Render keeps for any runtime and a
+	// static site (w8-routine/m1008).
 	want := map[string][]string{
-		"ruby": {"/opt/render/project/.gems/ruby", "/opt/render/project/.gems/gems",
+		"node": {"/opt/render/project/.render"},
+		"ruby": {"/opt/render/project/.render", "/opt/render/project/.gems/ruby", "/opt/render/project/.gems/gems",
 			"/opt/render/project/.gems/specifications", "/opt/render/project/.gems/extensions"},
-		"go":     {"/opt/render/project/go/pkg"},
-		"rust":   {"/opt/render/project/.cargo/registry", "/opt/render/project/.cargo/git", "/opt/render/project/src/target"},
-		"elixir": {"/opt/render/project/src/deps", "/opt/render/project/src/_build"},
-		"python": {"/opt/render/project/src/.venv"},
+		"go":     {"/opt/render/project/.render", "/opt/render/project/go/pkg"},
+		"rust":   {"/opt/render/project/.render", "/opt/render/project/.cargo/registry", "/opt/render/project/.cargo/git", "/opt/render/project/src/target"},
+		"elixir": {"/opt/render/project/.render", "/opt/render/project/src/deps", "/opt/render/project/src/_build"},
+		"python": {"/opt/render/project/.render", "/opt/render/project/src/.venv"},
 	}
 	staticRuby := depsOpts("ruby")
 	staticRuby.StaticSite, staticRuby.StartCommand, staticRuby.StaticPublishPath = true, "", "_site"
-	cases := map[string]Options{"static ruby": staticRuby}
+	static := staticRuby
+	static.Runtime = ""
+	cases := map[string]Options{"static ruby": staticRuby, "static": static}
 	for runtime := range nativeToolchains {
 		cases[runtime] = depsOpts(runtime)
 	}
@@ -87,14 +92,6 @@ func TestNativeRecipeCarriesEachRuntimesDependencyDirectories(t *testing.T) {
 		df := nativeDockerfile(o)
 		run, after := buildRunLine(t, df)
 		loader := loaderOf(t, df)
-		if len(dirs) == 0 {
-			for _, token := range []string{nativeDepsCacheDir, nativeDepsCacheID, nativeDepsSaveEOF} {
-				if strings.Contains(df, token) {
-					t.Errorf("%s: a runtime with no dependency directories carries %q:\n%s", name, token, df)
-				}
-			}
-			continue
-		}
 		// The build command's RUN mounts the cache beside $XDG_CACHE_HOME's.
 		if !strings.Contains(run, nativeXDGCacheMount+nativeDepsCacheMount+" [") {
 			t.Errorf("%s: the build RUN does not mount the dependency cache: %s", name, run)
@@ -750,6 +747,83 @@ func TestDependencyCacheCarriesThePythonVirtualenvAcrossBuilds(t *testing.T) {
 	}
 }
 
+// chromeScript has the steps of the build script many repositories copy from
+// one another to have Chrome on Render, without the download: it keeps Chrome in
+// .render and returns to the source through $HOME (w8-routine/m1008).
+const chromeScript = `set -o errexit
+STORAGE_DIR=$RENDER_DIR
+if [[ ! -d $STORAGE_DIR/chrome ]]; then
+  echo "...Downloading Chrome"
+  mkdir -p $STORAGE_DIR/chrome
+  cd $STORAGE_DIR/chrome
+  echo unpacked > google-chrome
+  cd $HOME/project/src # Make sure we return to where we were
+else
+  echo "...Using Chrome from cache"
+fi
+cat $STORAGE_DIR/chrome/google-chrome
+`
+
+// What a build leaves in .render is there for the next one, which the script
+// tells in its own words. A clear-cache release starts without it, and so does a
+// build on another runtime version.
+func TestTheRenderDirectoryCrossesBuilds(t *testing.T) {
+	gnuUserland(t)
+	p := newDepsPipeline(t)
+	must(t, os.MkdirAll(p.path("project/src"), 0o755))
+	build := func(key string) string {
+		t.Helper()
+		if _, err := os.Stat(p.path("in")); err == nil {
+			p.seedSolve(key)
+		}
+		p.seed("project/.render")
+		cmd := exec.Command("bash", "-c", chromeScript)
+		cmd.Env = append(os.Environ(), "HOME="+p.dir, "RENDER_DIR="+p.path("project/.render"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("the script: %v\n%s", err, out)
+		}
+		p.save(xdgCacheMaxBytes, "project/.render")
+		p.export(key)
+		// The image the service runs in has the directory either way.
+		if got := readOrEmpty(p.path("project/.render/chrome/google-chrome")); got != "unpacked\n" {
+			t.Errorf("the image holds %q", got)
+		}
+		p.pod("project/.render")
+		return string(out)
+	}
+	const downloads, uses = "...Downloading Chrome\nunpacked\n", "...Using Chrome from cache\nunpacked\n"
+	for i, step := range []struct{ key, want string }{
+		{"node24", downloads}, {"node24", uses}, {"node24", uses}, {"node26", downloads}, {"node26", uses},
+	} {
+		if out := build(step.key); out != step.want {
+			t.Errorf("build %d on %s printed %q, want %q", i+1, step.key, out, step.want)
+		}
+	}
+	must(t, os.RemoveAll(p.path("in"))) // cache-purge deleted the archive
+	if out := build("node26"); out != downloads {
+		t.Errorf("the build after a cleared cache printed %q", out)
+	}
+}
+
+// .render is inside the one bound on a service's stored cache: past it the build
+// stores nothing, neither alone nor beside the rest, and the previous archive
+// goes, so no service can grow the store through it.
+func TestTheRenderDirectoryIsInsideTheSharedBound(t *testing.T) {
+	gnuUserland(t)
+	p := newDepsPipeline(t)
+	writeFile(t, p.path("project/.render/big"), strings.Repeat("x", 48<<10))
+	if p.save(32<<10, "project/.render"); len(tree(t, p.mount)) != 1 {
+		t.Errorf("a .render over the bound was copied: %v", slices.Collect(maps.Keys(tree(t, p.mount))))
+	}
+	p.save(64<<10, "project/.render")
+	writeFile(t, filepath.Join(p.xdg, "npm"), strings.Repeat("y", 48<<10))
+	runStep(t, xdgStep(t, "BEX_XDG_SAVE", p.dir, 64<<10), "BEX_DEPS_KEY=k")
+	if _, err := os.Stat(p.path("out/" + xdgCacheObject)); err == nil || readOrEmpty(p.path("out/skipped")) == "" {
+		t.Error("a .render and a cache past the bound together were stored")
+	}
+}
+
 // archiveMembers is the names an exported archive holds.
 func archiveMembers(t *testing.T, path string) []string {
 	t.Helper()
@@ -855,7 +929,9 @@ func TestXDGBuildctlKeysTheDependenciesToTheToolchain(t *testing.T) {
 func TestNativeBuildLogKeepsTheDependencySaveStepOut(t *testing.T) {
 	command := "bundle install"
 	save := "#24 [stage-0 12/13] RUN --network=none" + nativeDepsCacheMount + " <<'" + nativeDepsSaveEOF + "' (find /opt/bex/deps-cache -mindepth 1 -delete...)\n"
-	for name, step := range map[string]string{"ran": save + "#24 DONE 1.4s\n", "cached": save + "#24 CACHED\n"} {
+	home, _, _ := strings.Cut(nativeHomeSave(nativeInitOptions()), "\n")
+	home = "#24 [stage-0 13/13] " + home + " ([ ! -L /root ] || rm -f /root...)\n"
+	for name, step := range map[string]string{"ran": save + "#24 DONE 1.4s\n", "cached": save + "#24 CACHED\n", "the home's ran": home + "#24 DONE 1.4s\n"} {
 		transcript := strings.Replace(nativeTranscript(command, ""), "#24 exporting", step+"#25 exporting", 1)
 		log, _, exit := runBuildkit(t, nativeLogOptions(command), transcript, 0)
 		plain, _, _ := runBuildkit(t, nativeLogOptions(command), nativeTranscript(command, ""), 0)

@@ -845,12 +845,7 @@ func TestNativeBuildCommandWritesOneStreamInOrder(t *testing.T) {
 func TestNativeDockerfileRunNamesOnlyTheBuildCommand(t *testing.T) {
 	o := nativeOptions()
 	o.NativeEnvRevision = "1"
-	var run string
-	for line := range strings.SplitSeq(nativeDockerfile(o), "\n") {
-		if strings.HasPrefix(line, "RUN ") {
-			run = line
-		}
-	}
+	run, _ := buildRunLine(t, nativeDockerfile(o))
 	want := `["/bin/bash","-c",". /opt/bex/load-env\nnpm ci && npm run build"]`
 	if !strings.HasSuffix(run, want) {
 		t.Fatalf("RUN = %s, want it to end %s", run, want)

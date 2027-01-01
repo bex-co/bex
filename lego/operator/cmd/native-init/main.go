@@ -42,8 +42,8 @@ limitations under the License.
 //
 // Before the command starts, native-init links each secret file mounted at
 // /etc/secrets from the working directory, the service root (linkSecretFiles),
-// then names the command on stdout as Render's native launcher does
-// (announce).
+// makes /root the service's home directory (linkRootHome), then names the
+// command on stdout as Render's native launcher does (announce).
 package main
 
 import (
@@ -92,6 +92,7 @@ func run(argv []string, secrets, startLines string, stdout, stderr io.Writer) in
 	_, quiet := os.LookupEnv(quietEnv)
 	_ = os.Unsetenv(quietEnv)
 	linkSecretFiles(secrets, ".", stderr)
+	linkRootHome(serviceHome, rootHome, mountsFile, stderr)
 	// PID 1 adopts orphans already; anywhere else they are claimed.
 	asInit := os.Getpid() == 1
 	if !asInit {

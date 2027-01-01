@@ -76,7 +76,7 @@ func TestNativeRecipeGivesTheBuildXDGCacheHomeAndKeepsItOutOfTheImage(t *testing
 		// RUN, and only there: nothing written into it reaches a layer.
 		runLine := df[build+1:]
 		runLine = runLine[:strings.Index(runLine, "\n")]
-		if !strings.Contains(runLine, nativeXDGCacheMount+" [") || strings.Count(df, "type=cache") != 1 {
+		if !strings.Contains(runLine, nativeXDGCacheMount+" [") || strings.Count(df, "target="+nativeXDGCacheHome+",") != 1 {
 			t.Errorf("%s: the build command does not write $XDG_CACHE_HOME into its own cache mount:\n%s", name, df)
 		}
 	}

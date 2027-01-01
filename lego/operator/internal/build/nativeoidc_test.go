@@ -76,7 +76,8 @@ func TestNativeBuildMountsManagedOIDCFilesForTheBuildCommandOnly(t *testing.T) {
 	}
 	// The variables come after the decode loop, so the service's own value
 	// gives way, and inside the loader only, so the image keeps neither.
-	exports := "done < " + nativeEnvSecretPath + "\n" +
+	_, keepPuppeteer := nativeHomeKeep(o)
+	exports := "done < " + nativeEnvSecretPath + "\n" + keepPuppeteer +
 		"export AWS_WEB_IDENTITY_TOKEN_FILE=/var/lib/render/oidc/aws.jwt\n" +
 		"export GOOGLE_APPLICATION_CREDENTIALS=/var/lib/render/oidc/gcp-credentials.json\n" + nativeEnvLoaderEOF + "\n"
 	if !strings.Contains(df, exports) {

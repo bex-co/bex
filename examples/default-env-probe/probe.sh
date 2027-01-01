@@ -2,9 +2,10 @@
 # shellcheck disable=SC2154 # eval assigns value
 # Prints every environment variable Render documents as a platform default
 # (render.com/docs/environment-variables), plus PORT, XDG_CACHE_HOME (Render's
-# build cache directory, which that page does not list, w9/m493), and
-# RENDER_API_URL (bex's signed-off default for Render's webhook templates,
-# w6/m720), one line per name:
+# build cache directory, which that page does not list, w9/m493), HOME (which
+# it does not list either, w8-routine/m1008), and RENDER_API_URL (bex's
+# signed-off default for Render's webhook templates, w6/m720), one line per
+# name:
 #
 #   DEFAULT_ENV <phase> NAME=value
 #   DEFAULT_ENV <phase> NAME unset
@@ -28,7 +29,7 @@ for name in \
   MALLOC_ARENA_MAX PASSENGER_ENGINE PASSENGER_ENVIRONMENT PASSENGER_PORT \
   PIDFILE RAILS_ENV RAILS_SERVE_STATIC_FILES RAILS_LOG_TO_STDOUT \
   CARGO_HOME ROCKET_ENV ROCKET_PORT RUSTUP_HOME \
-  XDG_CACHE_HOME RENDER_API_URL; do
+  XDG_CACHE_HOME HOME RENDER_API_URL; do
   if eval "[ -n \"\${$name+set}\" ]"; then
     eval "value=\$$name"
     printf 'DEFAULT_ENV %s %s=%s\n' "$phase" "$name" "$value"

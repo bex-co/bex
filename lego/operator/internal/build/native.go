@@ -524,7 +524,8 @@ func nativeDockerfile(o Options) string {
 	// decoded variable cannot overwrite: a decoded PATH is exported mid-loop
 	// and must reach the command exactly, not stop the next decode (w8/m61).
 	depsMount, depsSeed, depsSave := nativeDepsRecipe(o.depsCache())
-	loader := fmt.Sprintf(": bex-native-env-rev=%s\n: bex-native-release=%s\n", nativeEnvRevision(o), nativeReleaseRevision(o)) + nativeOneStream + depsSeed + assembleFiles + nativeBuildFileLinks(o) + `decoder="$(command -v base64)" || exit 1
+	keepOne, keepLast := nativeHomeKeep(o)
+	loader := fmt.Sprintf(": bex-native-env-rev=%s\n: bex-native-release=%s\n", nativeEnvRevision(o), nativeReleaseRevision(o)) + nativeOneStream + nativeRootLink + depsSeed + assembleFiles + nativeBuildFileLinks(o) + `decoder="$(command -v base64)" || exit 1
 eval "bex_decode() { '$decoder' -d; }"
 while IFS= read -r record; do
   [ -n "$record" ] || continue
@@ -533,7 +534,7 @@ while IFS= read -r record; do
   value="$(printf '%s' "$encoded" | bex_decode 2>/dev/null && printf '.')" || exit 1
   case $key in ''|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac # a dotted name reaches the container, not the shell
   export "$key=${value%.}"
-done < ` + nativeEnvSecretPath + "\n" + nativeOIDCExports(o) + nativeLockedBundlerStep(o)
+` + keepOne + `done < ` + nativeEnvSecretPath + "\n" + keepLast + nativeOIDCExports(o) + nativeLockedBundlerStep(o)
 	installLines, installStep := nativeStaticInstall(o)
 	run := shellJSON(nativeEnvLoaderPrefix + installStep + nativePublishCheckStep(o) + o.BuildCommand)
 	hugo := nativeStaticTools(o)
@@ -549,7 +550,7 @@ FROM %s
 %sARG RENDER_GIT_COMMIT
 %s%s%s %s
 %s`, from, nativeNodeTools(o)+nativeMediaTools+hugo+nativeBuildDefaults(o)+nativeXDGCacheDir, nativeSourceCopy(o), nativeEnvLoaderEOF, nativeEnvLoaderPath, loader, nativeEnvLoaderEOF,
-		installLines, nativeTarOptions, nativeEnvRunMount, fileMounts+nativeOIDCMounts(o)+nativeXDGCacheMount+depsMount, run, depsSave)
+		installLines, nativeHomeEnv+nativeNpmConfig+nativeTarOptions, nativeEnvRunMount, fileMounts+nativeOIDCMounts(o)+nativeXDGCacheMount+depsMount, run, depsSave+nativeHomeSave(o))
 	if o.StaticSite {
 		// No PORT/CMD: the image only carries the built site for the publish
 		// Job's extract initContainer (ADR029) and never runs as a workload.
@@ -765,7 +766,8 @@ func nativeRootFileLoop(o Options, action string) string {
 // every native runtime (w9/m493): what a build leaves there is there for the
 // service's next build, a "Clear build cache & deploy" empties it, and the
 // running service never carries it. pip, uv, Poetry, Go's build cache,
-// Corepack, node-gyp and Playwright keep their caches under it by default.
+// Corepack, node-gyp and Playwright keep their caches under it by default, and
+// npm by nativeNpmConfig.
 const nativeXDGCacheHome = "/opt/render/.cache"
 
 // nativeXDGCacheID names the BuildKit cache mount the build command writes

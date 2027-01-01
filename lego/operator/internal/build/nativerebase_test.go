@@ -381,6 +381,12 @@ func TestNativeRollbackRebaseCommonBaseAndPrimaryUpdate(t *testing.T) {
 	if !slices.Contains(rebased.Env, "OS_PATCH=2") || !slices.Contains(rebased.Env, "NODE_VERSION=24.22.3") || !slices.Contains(rebased.Env, "APP_ENV=prod") {
 		t.Fatalf("unexpected rebased env: %v", rebased.Env)
 	}
+	// The image is from before the home moved to /opt/render: it names no HOME,
+	// so the service keeps root's, with what its build put there
+	// (w8-routine/m1008).
+	if slices.ContainsFunc(rebased.Env, func(e string) bool { return strings.HasPrefix(e, "HOME=") }) {
+		t.Fatalf("a rollback moved the service's home: %v", rebased.Env)
+	}
 
 	// Rolling back AGAIN to that already-current rebased image must report already_current with no push!
 	putsBefore := reg.putCount

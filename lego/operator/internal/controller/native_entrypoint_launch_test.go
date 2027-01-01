@@ -172,3 +172,21 @@ func TestInitialDeployHookStartsAsItsInstance(t *testing.T) {
 		})
 	}
 }
+
+// A native service's home directory is its image's (build.nativeHomeEnv) and
+// never the pod's: a HOME here would roll every service, and move the home of
+// one still on an image built for /root, its disk there included
+// (w8-routine/m1008).
+func TestANativeServicesPodNamesNoHome(t *testing.T) {
+	app := projectionApp(func(a *appv1alpha1.App) {
+		a.Spec = appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Repo: w350Repo, Runtime: "node",
+			BuildCommand: "npm ci", StartCommand: w350Start, Disk: &appv1alpha1.DiskSpec{Name: "data", MountPath: "/root", SizeGB: 1}}
+	})
+	hasHome := func(e corev1.EnvVar) bool { return e.Name == "HOME" }
+	if env := appContainerEnv(app, deploymentParams{image: w350Native, port: 10000}); slices.ContainsFunc(env, hasHome) {
+		t.Errorf("the service's pod sets HOME: %v", env)
+	}
+	if c := w350CronContainer(w350Cron(nil), w350Native, launchUnknown); slices.ContainsFunc(c.Env, hasHome) {
+		t.Errorf("a cron run's pod sets HOME: %v", c.Env)
+	}
+}

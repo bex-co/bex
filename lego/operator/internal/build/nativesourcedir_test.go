@@ -111,7 +111,7 @@ func TestNativeDockerfileWorkdirIsTheRuntimesSourcePath(t *testing.T) {
 	unparsable := nativeOptions()
 	unparsable.Runtime, unparsable.RootDir = "go", "my app"
 	for name, o := range map[string]Options{"static site": static, "unsafe root directory": unparsable} {
-		if df := nativeDockerfile(o); !strings.Contains(df, "\nWORKDIR /opt/render/project/src\nCOPY . .\n") || strings.Contains(df, "ln -s /opt") {
+		if df := nativeDockerfile(o); !strings.Contains(df, "\nWORKDIR /opt/render/project/src\nCOPY . .\n") || strings.Contains(df, "ln -s "+NativeWorkdir) || strings.Contains(df, "ln -s "+nativeGoPath) {
 			t.Errorf("%s left /opt/render/project/src:\n%s", name, df)
 		}
 	}
@@ -144,7 +144,7 @@ func TestNativeRootDirectoryIsTheWorkdir(t *testing.T) {
 				}
 				continue
 			}
-			if !strings.Contains(df, "\nWORKDIR "+NativeWorkdir+"\nCOPY . .\nWORKDIR "+dir+"\nCOPY <<") || strings.Contains(df, "ln -s /opt") {
+			if !strings.Contains(df, "\nWORKDIR "+NativeWorkdir+"\nCOPY . .\nWORKDIR "+dir+"\nCOPY <<") || strings.Contains(df, "ln -s "+NativeWorkdir) {
 				t.Errorf("%s %s does not work in its root directory:\n%s", runtime, kind, df)
 			}
 		}
@@ -171,9 +171,9 @@ func TestNativeRootDirectoryIsTheWorkdir(t *testing.T) {
 // /opt/render/project/src/.venv.
 func TestNativeRootDirectoryKeepsItsDependencyDirectories(t *testing.T) {
 	for runtime, want := range map[string][]string{
-		"rust":   {"/opt/render/project/.cargo/registry", "/opt/render/project/.cargo/git", "/opt/render/project/src/backend/target"},
-		"elixir": {"/opt/render/project/src/backend/deps", "/opt/render/project/src/backend/_build"},
-		"python": {"/opt/render/project/src/.venv"},
+		"rust":   {"/opt/render/project/.render", "/opt/render/project/.cargo/registry", "/opt/render/project/.cargo/git", "/opt/render/project/src/backend/target"},
+		"elixir": {"/opt/render/project/.render", "/opt/render/project/src/backend/deps", "/opt/render/project/src/backend/_build"},
+		"python": {"/opt/render/project/.render", "/opt/render/project/src/.venv"},
 	} {
 		o := depsOpts(runtime)
 		o.RootDir = "backend"

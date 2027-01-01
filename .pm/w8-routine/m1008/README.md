@@ -1,18 +1,18 @@
 # w8-routine · m1008 — A native service's home directory is `/opt/render`, and its build cache holds npm's downloads and `/opt/render/project/.render`, as on Render
 
-**Worker:** worker8 **Goal:** a build script written for Render finds the source under `$HOME/project/src`, and the next build finds what this one left in the two places Render keeps. **Status:** todo
+**Worker:** worker8 **Goal:** a build script written for Render finds the source under `$HOME/project/src`, and the next build finds what this one left in the two places Render keeps. **Status:** in progress (t001, t002, t003, t006 and t007 done; t005 written, and waits for t004's values)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | `HOME` is `/opt/render` in a native build and in the running service | 1h | — |
-| [t002](t002.md) | npm keeps its downloads in the build cache, not in the image | 30m | t001 |
-| [t003](t003.md) | `/opt/render/project/.render` stays from one build to the next | 1h | — |
+| [t001](done/t001.md) | `HOME` is `/opt/render` in a native build and in the running service — **DONE** | 1h | — |
+| [t002](done/t002.md) | npm keeps its downloads in the build cache, not in the image — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | `/opt/render/project/.render` stays from one build to the next — **DONE** | 1h | — |
 | [t004](t004.md) | Production is walked: the Chrome script, a second build, npm's cache | 30m | t001, t002, t003 |
 | [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 ## Definition of done

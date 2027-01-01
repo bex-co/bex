@@ -221,6 +221,16 @@ func TestS3BuildCacheAddsOnlyWhatItClaimsToAdd(t *testing.T) {
 					}
 				}
 			}
+			// A native recipe also carries the kept directories' mount, seed and
+			// save step (depscache.go).
+			if prep := containerByName(spec.InitContainers, "prepare-native-build"); prep != nil {
+				mount, seed, save := nativeDepsRecipe(tc.o.depsCache())
+				for i := range prep.Env {
+					if prep.Env[i].Name == "BEX_NATIVE_DOCKERFILE" {
+						prep.Env[i].Value = strings.NewReplacer(execution.KubernetesLiteral(seed), "", execution.KubernetesLiteral(save), "", mount, "").Replace(prep.Env[i].Value)
+					}
+				}
+			}
 			if !reflect.DeepEqual(want, got) {
 				wantJSON, _ := json.MarshalIndent(want, "", "  ")
 				gotJSON, _ := json.MarshalIndent(got, "", "  ")

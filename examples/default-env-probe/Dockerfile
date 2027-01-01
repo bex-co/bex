@@ -1,8 +1,8 @@
 # The Docker source of w32/m425's capture: Render passes a service's
 # environment to a Docker build as build args, which a Dockerfile sees only
-# for the names it declares. This one declares every name probe.sh prints, so
-# the build log shows which defaults arrive as build args and the runtime log
-# shows the container's environment.
+# for the names it declares. This one declares every name probe.sh prints but
+# HOME, which is the image's own, so the build log shows which defaults arrive
+# as build args and the runtime log shows the container's environment.
 FROM busybox:1.37.0@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
 ARG IS_PULL_REQUEST
 ARG RENDER
