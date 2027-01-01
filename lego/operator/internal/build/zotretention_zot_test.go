@@ -45,7 +45,10 @@ func TestGCKeepsTheBuildARollbackServesHoweverOldItIs(t *testing.T) {
 	repo := z.repo(app)
 	tagLive := func(release int, digest string) {
 		t.Helper()
-		if err := registry.TagManifest(context.Background(), nil, z.host, repo, digest, fmt.Sprintf("live-%d", release), z.appAuth[app]); err != nil {
+		// Not the operator's own client, which dials only the first address of
+		// a name: a runner's localhost is ::1 first, and Docker publishes on
+		// 127.0.0.1.
+		if err := registry.TagManifest(context.Background(), http.DefaultClient, z.host, repo, digest, fmt.Sprintf("live-%d", release), z.appAuth[app]); err != nil {
 			t.Fatal(err)
 		}
 	}
