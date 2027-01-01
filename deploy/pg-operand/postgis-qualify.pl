@@ -1,0 +1,198 @@
+#!/usr/bin/perl
+# postgis-qualify.pl <pin> <major> <extension-dir>          (enforce, the build)
+# postgis-qualify.pl --derive <pin-ignored> <major> <dir>   (emit pin lines)
+#
+# Some of the PostGIS family's install and update scripts run as the bootstrap
+# superuser (ADR092 D3) and reach a pg_catalog operator or function through an
+# unqualified name, against operands of the catalog's own types (oid, the reg*
+# types, name, "char", the character types, integers). A database owner may
+# define, in a schema on the script's search_path, an operator or function of
+# that name whose operand types match more closely than the catalog's, and the
+# script would run the owner's. This rewrites those references to name
+# pg_catalog explicitly, so the script runs the catalog's and nobody else's.
+# check.sh's owner_lures gate proves, on the built image, that none is left;
+# this is what makes that gate pass. The rewrite touches code only, never a
+# string literal or comment: a literal is data (shell text the loader emits,
+# dynamic SQL a function runs later as the caller, the spatial_ref_sys rows)
+# that a blind rewrite would corrupt, while a function body the script itself
+# calls is ordinary code and is qualified like the rest.
+#
+# The rewrite is derived against exact PostGIS package versions and exact
+# script bytes, both pinned in postgis-qualify.pin. A changed version or script
+# fails the build here: re-derive the pin (--derive; see README "Qualifying the
+# PostGIS scripts"), which re-runs this same rewrite, then re-run the gate.
+# Nothing lets a PostGIS upgrade reach production without that check.
+use strict;
+use warnings;
+use Digest::SHA qw(sha256_hex);
+
+my $mode = '';
+if (@ARGV && $ARGV[0] =~ /^--(derive|qualify-stdin)$/) { $mode = $1; shift @ARGV; }
+my ($pinfile, $major, $dir);
+
+my $recheck = "re-derive the pin (postgis-qualify.pl --derive; deploy/pg-operand/"
+  . "README.md, \"Qualifying the PostGIS scripts\") and re-run the gate";
+sub fail { die "postgis-qualify: $_[0]\n  $recheck\n" }
+
+# ---- the qualification pass -------------------------------------------------
+my $namecol = qr/\b(?:[a-z_][a-z_0-9]*\.)?(?:oprname|proname|typname|relname|nspname|attname|amname|opcname|opfname|conname|enumlabel|spcname|collname|rolname|datname|indexname|tablename|schemaname|table_name|table_schema|column_name|constraint_name|f_table_name|f_table_schema|f_geometry_column|f_table_catalog|r_table_name|r_table_schema|r_raster_column|o_table_name|o_table_schema|o_raster_column)\b/;
+my $oidcol = qr/\b(?:[a-z_][a-z_0-9]*\.)?(?:oid|refobjid|objid|refclassid|classid|oprcode|oprrest|oprjoin|oprleft|oprright|oprresult|oprnegate|oprcom|amproc|amproclefttype|amprocrighttype|castfunc|castsource|casttarget|atttypid|attrelid|indexrelid|indrelid|conrelid|contypid|connamespace|relnamespace|typnamespace|pronamespace|oprnamespace|extnamespace|typrelid|typelem|typarray|prorettype|opcintype|opckeytype|opcmethod|opfmethod|enumtypid|conindid|confrelid|extconfig)\b/;
+my $charcol = qr/\b(?:[a-z_][a-z_0-9]*\.)?(?:relkind|relpersistence|relreplident|typtype|typcategory|typalign|typstorage|prokind|provolatile|proparallel|contype|confmatchtype|confupdtype|confdeltype|castcontext|castmethod|collprovider|amtype|datlocprovider)\b/;
+my $regcast = qr/::\s*(?:pg_catalog\.)?(?:regclass|regproc|regprocedure|regtype|regoper|regoperator|regnamespace|regrole|regconfig|regdictionary|regcollation|oid)\b/;
+my $strcast = qr/::\s*(?:pg_catalog\.)?(?:"char"|char|bpchar|character(?:\s+varying)?|text|varchar|name)\b/;
+my $cmp = qr/(?<![:<>!~|\@&*+\/%=-])(?:<=|>=|<>|!=|=|<|>|~~\*?|!~~\*?|~\*?|!~\*?)(?![<>=~!|\@&*+\/%-])/;
+my @funcs = qw(lower upper btrim ltrim rtrim length quote_ident quote_literal
+               quote_nullable array_upper array_lower array_length
+               array_to_string array_append array_remove array_cat string_to_array);
+
+sub qop { "OPERATOR(pg_catalog.$_[0])" }
+
+sub qualify_region {
+  my $t = shift;
+  my $n = 0;
+  # An operator after a catalog-typed column, or after a cast to a catalog
+  # type, is the catalog's: name it so.
+  for my $lhs ($namecol, $oidcol, $charcol, $regcast, $strcast) {
+    $$t =~ s{($lhs\s*)($cmp)(?=\s)}{ $n++; $1 . qop($2) }ge;
+  }
+  # An operator before such a cast on its right operand, likewise.
+  $$t =~ s{($cmp)(\s*(?:'[^']*'|\$?\d+|[a-z_][a-z_0-9.]*)\s*(?:$regcast|$strcast))}{ $n++; qop($1) . $2 }ge;
+  for my $f (@funcs) {
+    $$t =~ s{(?<![A-Za-z0-9_.\@])\Q$f\E(\s*\()}{ $n++; "pg_catalog.$f$1" }ge;
+  }
+  # A membership test picks = by type resolution, which an owner can win; there
+  # is no operator token to qualify, so it becomes an explicit ALL/ANY with
+  # pg_catalog's. The subquery form is all in one code run; the literal-list
+  # form spans the string tokens and is done in qualify() instead.
+  $$t =~ s{\b(NOT\s+)?IN\s*\(\s*(SELECT\b)}{ $n++; $1 ? qop('<>') . " ALL ($2" : qop('=') . " ANY ($2" }gei;
+  return $n;
+}
+
+# Qualify the script's code, never its string literals or comments. A string
+# literal is data (shell text the loader emits, dynamic SQL a function runs
+# later as the caller, the spatial_ref_sys rows) and a rewrite there would
+# corrupt it or reach code that never runs as the superuser; a function body
+# that the script itself calls is ordinary code and is qualified. split keeps
+# the delimiters, so the odd elements are the strings and comments, left as is.
+sub qualify {
+  my $sref = shift;
+  my $n = 0;
+  my @toks = split m{('(?:[^']|'')*'|--[^\n]*|/\*(?:[^*]|\*(?!/))*\*/)}s, $$sref, -1;
+  for my $i (0 .. $#toks) {
+    next if $i % 2;
+    $n += qualify_region(\$toks[$i]);
+  }
+  $n += qualify_in_list(\@toks);
+  $$sref = join('', @toks);
+  return $n;
+}
+
+# The literal-list membership form, <expr> [NOT] IN ('a','b'), has its items in
+# the odd (string) tokens, so it is matched across tokens here, never inside a
+# string: a code token that ends in "IN (" followed only by string items and
+# comma separators and then a closing ")" becomes = ANY (ARRAY[...]) / <> ALL.
+sub qualify_in_list {
+  my $toks = shift;
+  my $n = 0;
+  for (my $k = 0; $k <= $#$toks; $k += 2) {
+    $toks->[$k] =~ /(?:\b(NOT)\s+)?\bIN\s*\(\s*\z/i or next;
+    my $not = defined $1;
+    my $j = $k + 1;
+    my $last;
+    while ($j < $#$toks
+           && $toks->[$j] =~ /\A'(?:[^']|'')*'\z/         # a string item
+           && $toks->[$j + 1] =~ /\A\s*([,)])/) {         # separator or close
+      if ($1 eq ')') { $last = $j; last }
+      $toks->[$j + 1] =~ /\A\s*,\s*\z/ or last;           # only a comma between
+      $j += 2;
+    }
+    defined $last or next;
+    my ($op, $q) = $not ? ('<>', 'ALL') : ('=', 'ANY');
+    $toks->[$k] =~ s/(?:\bNOT\s+)?\bIN\s*\(\s*\z/ qop($op) . " $q (ARRAY["/ei;
+    $toks->[$last + 1] =~ s/\A(\s*)\)/$1]\)/;
+    $n++;
+  }
+  return $n;
+}
+
+sub slurp { local $/; open my $fh, '<', $_[0] or fail("$_[0]: $!"); my $s = <$fh>; close $fh; $s }
+
+sub postgis_packages {
+  my @out;
+  for my $row (split /\n/,
+      `dpkg-query -W -f='\${Package}\t\${Version}\t\${db:Status-Status}\n' 'postgresql-$major-postgis*' 2>/dev/null`) {
+    my ($name, $ver, $status) = split /\t/, $row;
+    push @out, [$name, $ver] if defined $status && $status eq 'installed';
+  }
+  return sort { $a->[0] cmp $b->[0] } @out;
+}
+
+# ---- qualify-stdin: rewrite stdin to stdout (a test and inspection hook) ----
+if ($mode eq 'qualify-stdin') {
+  local $/;
+  my $s = <STDIN>;
+  qualify(\$s);
+  print $s;
+  exit 0;
+}
+
+($pinfile, $major, $dir) = @ARGV;
+@ARGV == 3 or die "usage: postgis-qualify.pl [--derive] <pin> <major> <extension-dir>\n";
+
+# ---- derive: emit the pin for this major ------------------------------------
+if ($mode eq 'derive') {
+  print "$major package $_->[0] $_->[1]\n" for postgis_packages();
+  for my $path (sort glob("$dir/postgis*.sql")) {
+    next if -l $path;
+    my $s = slurp($path);
+    my $copy = $s;
+    next unless qualify(\$copy);
+    (my $base = $path) =~ s{.*/}{};
+    print "$major sha256 " . sha256_hex($s) . " $base\n";
+  }
+  exit 0;
+}
+
+# ---- enforce: read the pins for this major ----------------------------------
+my (%pkg, %sha, @order);
+for my $line (split /\n/, slurp($pinfile)) {
+  $line =~ s/#.*//;
+  next if $line =~ /^\s*$/;
+  my @f = split ' ', $line;
+  next unless $f[0] eq $major;
+  if ($f[1] eq 'package') { $pkg{$f[2]} = $f[3] }
+  elsif ($f[1] eq 'sha256') { $sha{$f[3]} = $f[2]; push @order, $f[3] }
+  else { fail("bad pin line: $line") }
+}
+%pkg or fail("no package pins for PostgreSQL $major");
+@order or fail("no script pins for PostgreSQL $major");
+
+# Every installed postgis package is pinned, at the pinned version.
+my %seen;
+for my $p (postgis_packages()) {
+  my ($name, $ver) = @$p;
+  $seen{$name} = 1;
+  exists $pkg{$name} or fail("installed package $name is not pinned");
+  $pkg{$name} eq $ver or fail("package $name is $ver, pinned $pkg{$name}");
+}
+$seen{$_} or fail("pinned package $_ is not installed") for sort keys %pkg;
+
+# Freeze, rewrite and re-check each pinned script.
+my $changed = 0;
+for my $file (@order) {
+  my $path = "$dir/$file";
+  -e $path && !-l $path or fail("pinned script $file is missing");
+  my $s = slurp($path);
+  sha256_hex($s) eq $sha{$file} or fail("script $file changed (sha256)");
+  $changed += qualify(\$s);
+  # Idempotence is the "no owner name is left" check: a second pass over the
+  # rewritten text changes nothing once every reachable reference names
+  # pg_catalog.
+  my $residual = qualify(\$s);
+  $residual == 0 or fail("script $file still has $residual unqualified reference(s) after the rewrite");
+  open my $out, '>', $path or fail("$file: $!");
+  print $out $s;
+  close $out;
+}
+$changed > 0 or fail("the rewrite changed nothing; the scripts are not what it expects");
+print "postgis-qualify: PostgreSQL $major, " . scalar(@order) . " scripts, $changed references qualified\n";

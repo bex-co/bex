@@ -367,5 +367,105 @@ class PostgisSpatialRefSysChunkTests(unittest.TestCase):
         self.assertIn('test "$rewritten" -gt 0', dockerfile)
 
 
+class PostgisQualifyTests(unittest.TestCase):
+    """postgis-qualify.pl names pg_catalog in the superuser-run PostGIS scripts, in code only."""
+
+    def qualify(self, sql):
+        result = subprocess.run(
+            ["perl", str(ROOT / "postgis-qualify.pl"), "--qualify-stdin"],
+            input=sql, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_it_qualifies_catalog_operators_against_catalog_typed_columns(self):
+        got = self.qualify("SELECT 1 WHERE proname = 'x' AND oid = 5 AND relkind = 'r'::char;\n")
+        self.assertIn("proname OPERATOR(pg_catalog.=) 'x'", got)
+        self.assertIn("oid OPERATOR(pg_catalog.=) 5", got)
+        self.assertIn("relkind OPERATOR(pg_catalog.=) 'r'::char", got)
+
+    def test_it_qualifies_membership_tests_that_carry_no_operator_token(self):
+        self.assertIn(
+            "name OPERATOR(pg_catalog.<>) ALL (SELECT name FROM lk)",
+            self.qualify("DELETE FROM t WHERE name NOT IN(SELECT name FROM lk);\n"))
+        self.assertIn(
+            "x OPERATOR(pg_catalog.=) ANY (SELECT a FROM t)",
+            self.qualify("SELECT 1 WHERE x IN (SELECT a FROM t);\n"))
+        self.assertIn(
+            "os OPERATOR(pg_catalog.=) ANY (ARRAY['sh', 'windows'])",
+            self.qualify("DELETE FROM p WHERE os IN ('sh', 'windows');\n"))
+        self.assertIn(
+            "state OPERATOR(pg_catalog.<>) ALL (ARRAY['AK','HI'])",
+            self.qualify("SELECT 1 WHERE state NOT IN ('AK','HI');\n"))
+
+    def test_it_qualifies_catalog_functions(self):
+        self.assertIn(
+            "pg_catalog.lower(name)",
+            self.qualify("CREATE INDEX i ON t (lower(name));\n"))
+
+    def test_it_leaves_string_literals_and_comments_alone(self):
+        # Shell text the loader emits, dynamic SQL a function runs later as the
+        # caller, and comments are data: a rewrite there would corrupt them or
+        # reach code that never runs as the superuser.
+        for line in (
+            "SELECT 'for /r %%z in (*.zip) do echo lower(x)' AS shell;\n",
+            "SELECT 'run ''SELECT k IN (''''a'''',''''b'''')'' later' AS dyn;\n",
+            "DELETE FROM t WHERE x = 1; -- oid = 5 and lower(y) in a comment\n",
+        ):
+            self.assertEqual(self.qualify(line), line)
+
+    def test_it_qualifies_a_body_the_script_calls_but_not_its_strings(self):
+        # A function the script defines and then calls runs as the superuser, so
+        # its code is qualified; the dynamic SQL it builds as a string is not.
+        body = (
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN\n"
+            "  PERFORM 1 WHERE relkind = 'r'::char;\n"
+            "  EXECUTE 'SELECT proname = current_user';\n"
+            "END $$;\n")
+        got = self.qualify(body)
+        self.assertIn("relkind OPERATOR(pg_catalog.=) 'r'::char", got)
+        self.assertIn("EXECUTE 'SELECT proname = current_user'", got)
+
+    def test_the_rewrite_is_idempotent(self):
+        sql = ("SELECT 1 WHERE proname = 'x' AND oid = 5;\n"
+               "DELETE FROM p WHERE os IN ('sh', 'windows');\n"
+               "CREATE INDEX i ON t (lower(name));\n")
+        once = self.qualify(sql)
+        self.assertEqual(self.qualify(once), once)
+
+    def test_the_pin_covers_every_major_and_matches_the_matrix_versions(self):
+        pin = (ROOT / "postgis-qualify.pin").read_text()
+        packages, shas = {}, {}
+        for line in pin.splitlines():
+            line = line.split("#", 1)[0].split()
+            if len(line) == 4 and line[1] == "package":
+                packages[(line[0], line[2])] = line[3]
+            elif len(line) == 4 and line[1] == "sha256":
+                shas.setdefault(line[0], 0)
+                shas[line[0]] += 1
+        for major, recipe in json.loads((ROOT / "matrix.json").read_text()).items():
+            with self.subTest(major=major):
+                pinned = 0
+                for token in recipe["packages"].split():
+                    if token.startswith("postgis") and "=" in token:
+                        name, version = token.split("=", 1)
+                        key = (major, "postgresql-%s-%s" % (major, name))
+                        self.assertEqual(packages.get(key), version, key)
+                        pinned += 1
+                self.assertGreater(pinned, 0, "a major with no pinned PostGIS package")
+                # Every pinned major rewrites at least one script.
+                self.assertGreater(shas.get(major, 0), 0, major)
+
+    def test_the_image_runs_the_rewrite_before_the_chunking_on_the_pinned_scripts(self):
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        self.assertIn("--mount=type=bind,source=postgis-qualify.pl,target=/mnt/postgis-qualify.pl", dockerfile)
+        self.assertIn("--mount=type=bind,source=postgis-qualify.pin,target=/mnt/postgis-qualify.pin", dockerfile)
+        qualify = dockerfile.index('perl /mnt/postgis-qualify.pl /mnt/postgis-qualify.pin')
+        chunk = dockerfile.index('awk -f /mnt/postgis-srs-chunks.awk "$script"')
+        # The rewrite must see the scripts exactly as the pin hashes them, which
+        # the chunking below would change.
+        self.assertLess(qualify, chunk)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -45,6 +45,7 @@ Notes on the recipe:
 - pgvector as Render documents it: the owner's literal `CREATE EXTENSION vector;` in a fresh database, an HNSW index the nearest-neighbour query uses, and the owner's `DROP EXTENSION vector`; on a database where the superuser installed it (as CloudNativePG did before w21/m586) the plain command meets `already exists`, the data keeps working, and the owner can drop it and create its own;
 - Render's untrusted contrib modules keep PostgreSQL's own grants: each does one cheap job for the owner (an `earth_distance`, a `moddatetime` trigger, a password `dblink` connection, a bloom index, the inspection views `pg_monitor` opens), while what PostgreSQL keeps for a superuser stays refused (`pageinspect`, `amcheck`, `pg_surgery`, `adminpack`, `dblink_connect_u`, a `file_fdw` server, `pgaudit.log`), a passwordless `dblink` cannot borrow the local trust, and `xml2` reads no server file;
 - a `CREATE EXTENSION IF NOT EXISTS` of an extension with an `after-create.sql`, installed in a schema of its own (or its control file's), answers PostgreSQL's `already exists, skipping` NOTICE and exits 0 with no schema named and with another one named, the owner's `format()` lure in that schema never runs, and the owner still writes `part_config` and `spatial_ref_sys` there; after `CREATE EXTENSION postgis_raster CASCADE` (and `postgis_topology`, `postgis_tiger_geocoder`) the owner registers a spatial reference system (w8/421);
+- the PostGIS family's superuser-run scripts name `pg_catalog`, never a name the owner planted (`owner_lures=PASS`): in the target schema and every dependency schema the gate plants, over the catalog's own operand types (`oid`, the `reg*` types, `name`, `"char"`, the character types, integers), operators and functions that an unqualified reference would resolve to ahead of the catalog's, including an `IMMUTABLE lower(name)` so the tiger geocoder's index is exercised; then as the ordinary owner it runs `CREATE EXTENSION … CASCADE` and, from every version with an update path, `ALTER EXTENSION … UPDATE`, for `postgis`, `postgis_raster`, `postgis_topology` and `postgis_tiger_geocoder`, and asserts that none of the owner's operators or functions ran and that the owner is still `rolsuper = f`. `deploy/pg-operand/Dockerfile` rewrites those scripts so every `pg_catalog` operator and function in their code names `pg_catalog` (`postgis-qualify.pl`), which is what makes this pass (§ Qualifying the PostGIS scripts);
 - TimescaleDB refuses compression, the owner cannot change its license, and even a superuser cannot switch to the TSL license;
 - no `pg_partman` background worker runs, and the owner is still not a superuser afterwards;
 - **the primary's two superuser steps after a major upgrade** ([ADR092 § The CloudNativePG build](../../docs/ADR092-postgres-extension-supply.md#the-cloudnativepg-build-w21m606), patches `0002` and `0003`): the primary's own statements restore a pg_ivm view as the view's owner, its query and an index on it included, and the view follows its table again. They change nothing when the relation of that name is not the view, in each way `check.sh` lists, and `TestTheOperandGateRestoresViewsAsThePrimaryDoes` keeps them equal to the patch's (`superuser_restore_pg_ivm=PASS`). For every older version of an admitted extension that the image can install and update, neither the owner's update nor the primary's, which ends with `after-create.sql`, leaves a superuser a `SECURITY DEFINER` function that `CREATE EXTENSION` does not (`extension_update_owners=PASS`). An image with an update that makes such a function anew needs an `after-update.sql` beside the extension's `after-create.sql`, for the owner's own update;
@@ -71,6 +72,24 @@ docker run --rm --network none --memory 256m --memory-swap 256m -v "$PWD/deploy/
 ```
 
 `TestApplicationDatabaseExtensionsOnCNPG` (`BEX_CNPG_KUBECONFIG`, `BEX_PG_OPERAND_IMAGES="18=<image>"`) repeats the core of the gate through bex's real Cluster projection on a real CloudNativePG.
+
+## Qualifying the PostGIS scripts
+
+Some of the PostGIS family's install and update scripts run as the bootstrap superuser (ADR092 D3 property 2) and reach a `pg_catalog` operator or function through an unqualified name, against operands of the catalog's own types. On the same principle as the `pg_duckdb` `SET LOCAL` rewrite (ADR092 D1 § `pg_duckdb` transaction `search_path`), `deploy/pg-operand/Dockerfile` runs `postgis-qualify.pl` during the build, before the `spatial_ref_sys` chunking, to rewrite those references so they name `pg_catalog` explicitly. It rewrites code only, never a string literal or comment, so the tiger loader's shell text, the dynamic SQL a function runs later as the caller, and the `spatial_ref_sys` rows are untouched. The `owner_lures` gate above proves, on the built image, that none is left.
+
+The rewrite is pinned in `postgis-qualify.pin`: per major, the exact PostGIS-family package versions and the `sha256` of every script it changes, taken from the scripts as PGDG ships them (before the chunking). The build reads the pin and fails when an installed package or a script byte differs — so **no PostGIS upgrade reaches production without re-checking the rewrite.**
+
+To upgrade a PostGIS package, bump its version in `matrix.json`. The next build fails with `package … is X, pinned Y` (or `script … changed (sha256)`). To clear it:
+
+1. Build a pristine image of that major carrying only the new PostGIS packages (the `FROM` base plus `postgresql-<major>-postgis*`), so its `extension` directory holds the scripts exactly as PGDG ships them.
+2. In it, emit the new pin lines for that major:
+   ```sh
+   perl postgis-qualify.pl --derive /dev/null <major> /usr/share/postgresql/<major>/extension
+   ```
+3. Replace that major's lines in `postgis-qualify.pin` with the output.
+4. Build the operand and run the gate. `owner_lures` must still be `PASS`; if the new scripts reach a `pg_catalog` name the rewrite does not yet cover, a lure fires and the gate fails, so extend `postgis-qualify.pl` until it passes, then re-derive.
+
+`python3 -m unittest operand_test` checks the pin covers every major at `matrix.json`'s versions, that the rewrite qualifies operators, membership tests and catalog functions in code while leaving strings, comments and a called function's dynamic SQL alone, and that it is idempotent.
 
 ## Restore consumer
 

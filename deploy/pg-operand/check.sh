@@ -629,6 +629,14 @@ leaves_only() { # definers-after-create what
   more="$(comm -13 <(echo "$1") <(echo "$got"))"
   [ -z "$more" ] || fail "$2 leaves a superuser SECURITY DEFINER functions CREATE EXTENSION does not: $more"
 }
+# Every older version of an extension the image can install and update.
+# unpackaged is not a version anybody has: it adopts objects made without
+# CREATE EXTENSION.
+update_sources() { # ext
+  super "SELECT v.version FROM pg_available_extension_versions v JOIN pg_available_extensions a USING (name)
+    JOIN pg_extension_update_paths(v.name) p ON p.source = v.version AND p.target = a.default_version AND p.path IS NOT NULL
+    WHERE v.name = '$1' AND v.version NOT IN (a.default_version, 'unpackaged') ORDER BY 1"
+}
 for ext in ${admitted//,/ }; do
   install "$ext"
   fresh="$(definers)"
@@ -637,11 +645,7 @@ for ext in ${admitted//,/ }; do
   super "SELECT format('ALTER FUNCTION %s OWNER TO postgres', oid::regprocedure) FROM pg_proc WHERE prosecdef \\gexec" updates
   after_create "$ext"
   leaves_only "$fresh" "the after-create script of $ext"
-  # Every older version the image can install and update. unpackaged is not a
-  # version anybody has: it adopts objects made without CREATE EXTENSION.
-  versions="$(super "SELECT v.version FROM pg_available_extension_versions v JOIN pg_available_extensions a USING (name)
-    JOIN pg_extension_update_paths(v.name) p ON p.source = v.version AND p.target = a.default_version AND p.path IS NOT NULL
-    WHERE v.name = '$ext' AND v.version NOT IN (a.default_version, 'unpackaged') ORDER BY 1")"
+  versions="$(update_sources "$ext")"
   for version in $versions; do
     install "$ext" VERSION "'$version'"
     as app updates "ALTER EXTENSION $ext UPDATE" >/dev/null || fail "the owner could not update $ext from $version"
@@ -658,6 +662,65 @@ for ext in ${admitted//,/ }; do
 done
 super "DROP DATABASE updates"
 echo "extension_update_owners=PASS"
+
+# The scripts the image rewrites (postgis-qualify.pl) run none of the owner's
+# routines or operators, and leave nothing that calls one (ADR092 D3 property
+# 2). pgextwlist runs them as the bootstrap superuser with the schema the
+# extension goes to, and each required extension's, on search_path, and the
+# owner can write to those schemas. So the owner plants owner-lures.sql in
+# each of them, a fixed schema of the extension's control file included, then
+# creates the extension there and updates it from every version the image
+# carries an update path from. After each step the owner is still not a
+# superuser, and no object depends on one of its routines or operators.
+#
+# The list is the PostGIS family, the scripts postgis-qualify.pl rewrites and
+# pins. The other admitted extensions install clean under the same lures; the
+# ones that do not get their own hardening before they join this list.
+controls="/usr/share/postgresql/${major}/extension"
+unlured() { # db what
+  local out
+  out="$(as app "$1" "SET search_path = pg_catalog, pg_temp; SELECT rolsuper FROM pg_roles WHERE rolname = current_user")"
+  [ "$out" = f ] || fail "$2 ran the owner's routine or operator as a superuser"
+  out="$(as app "$1" "SET search_path = pg_catalog, pg_temp;
+    WITH owned (classid, objid) AS (
+      SELECT 'pg_proc'::regclass, oid FROM pg_proc WHERE proowner = 'app'::regrole
+      UNION ALL SELECT 'pg_operator'::regclass, oid FROM pg_operator WHERE oprowner = 'app'::regrole)
+    SELECT string_agg(pg_describe_object(d.classid, d.objid, d.objsubid) || ' uses ' || pg_describe_object(d.refclassid, d.refobjid, 0), '; ')
+    FROM pg_depend d
+    WHERE (d.refclassid, d.refobjid) IN (SELECT * FROM owned) AND (d.classid, d.objid) NOT IN (SELECT * FROM owned)")"
+  [ -z "$out" ] || fail "$2 left objects that use the owner's routines or operators: $out"
+}
+for ext in postgis postgis_raster postgis_topology postgis_tiger_geocoder; do
+  case ",$admitted," in *",$ext,"*) ;; *) continue ;; esac
+  db="lured_${ext}"
+  # The tiger geocoder's fixed schema is tiger; it and its PostGIS dependency
+  # go to public, the schema the owner plants in as well.
+  home=lure
+  [ "$ext" != postgis_tiger_geocoder ] || home=public
+  schemas="$home"
+  fixed="$(sed -nE "s/^[[:space:]]*schema[[:space:]]*=[[:space:]]*'?([A-Za-z_]+)'?[[:space:]]*$/\1/p" "$controls/$ext.control")"
+  super "CREATE DATABASE $db OWNER app"
+  [ "$home" = public ] || as app "$db" "CREATE SCHEMA $home"
+  # pg_catalog (pg_ivm's) is the one fixed schema the owner cannot write to.
+  if [ -n "$fixed" ] && [ "$fixed" != pg_catalog ]; then
+    as app "$db" "CREATE SCHEMA $fixed"
+    schemas="$schemas,$fixed"
+  fi
+  psql -X -q -v ON_ERROR_STOP=1 -U app -d "$db" -v schemas="$schemas" -f "$scripts/owner-lures.sql" >/dev/null
+  create="SET search_path = $home; CREATE EXTENSION $ext"
+  [ -n "$fixed" ] || create="$create SCHEMA $home"
+  as app "$db" "DROP EXTENSION IF EXISTS $ext CASCADE; $create CASCADE" >/dev/null
+  unlured "$db" "the owner's CREATE EXTENSION $ext"
+  versions="$(update_sources "$ext")"
+  for version in $versions; do
+    as app "$db" "DROP EXTENSION $ext CASCADE; $create VERSION '$version' CASCADE" >/dev/null
+    as app "$db" "ALTER EXTENSION $ext UPDATE" >/dev/null
+    unlured "$db" "the owner's update of $ext from $version"
+  done
+  super "DROP DATABASE $db"
+  echo "lured ${ext} in ${schemas}${versions:+, updated from ${versions//$'\n'/ }}"
+done
+echo "owner_lures=PASS"
 
 # Property 5, per extension: a database that uses one extension, its owner's
 # complete logical export, and the same ordinary owner's restore into a new

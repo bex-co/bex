@@ -82,6 +82,8 @@ ARG PGDG_PACKAGES
 ARG TIMESCALE_PACKAGES=
 USER root
 RUN --mount=type=bind,source=postgis-srs-chunks.awk,target=/mnt/postgis-srs-chunks.awk \
+  --mount=type=bind,source=postgis-qualify.pl,target=/mnt/postgis-qualify.pl \
+  --mount=type=bind,source=postgis-qualify.pin,target=/mnt/postgis-qualify.pin \
   set -eu; \
   export DEBIAN_FRONTEND=noninteractive; \
   dpkg-query -W -f='${binary:Package}=${Version}\n' "postgresql-${PG_MAJOR}" "postgresql-client-${PG_MAJOR}" libpq5 | sort > /tmp/pg-base-versions; \
@@ -132,6 +134,13 @@ RUN --mount=type=bind,source=postgis-srs-chunks.awk,target=/mnt/postgis-srs-chun
     sed -i -E '/^[[:space:]]*trusted[[:space:]]*=/d' "$control"; \
     if grep -Eq '^[[:space:]]*trusted' "$control"; then echo "TimescaleDB is still trusted" >&2; exit 1; fi; \
   fi; \
+  # Some of the PostGIS family's scripts run as the bootstrap superuser
+  # (ADR092 D3) and reach a pg_catalog operator or function by an unqualified
+  # name; postgis-qualify.pl rewrites those to name pg_catalog, against the
+  # pinned package versions and script hashes, so a PostGIS change re-derives
+  # it (check.sh's owner_lures gate proves none is left). Runs before the
+  # chunking below, on the scripts exactly as the pin hashes them.
+  perl /mnt/postgis-qualify.pl /mnt/postgis-qualify.pin "${PG_MAJOR}" "/usr/share/postgresql/${PG_MAJOR}/extension"; \
   # PostGIS loads spatial_ref_sys's 8,500 rows in one 7.2 MB INSERT of its
   # install, upgrade and unpackaged scripts, so CREATE EXTENSION postgis peaked
   # at about 110 MB of backend memory, more than a 256 MiB Free plan can always
