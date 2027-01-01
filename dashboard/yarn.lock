@@ -12,39 +12,39 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@ai-sdk/gateway@npm:4.0.157":
-  version: 4.0.157
-  resolution: "@ai-sdk/gateway@npm:4.0.157"
+"@ai-sdk/gateway@npm:4.0.160":
+  version: 4.0.160
+  resolution: "@ai-sdk/gateway@npm:4.0.160"
   dependencies:
-    "@ai-sdk/provider": "npm:4.0.39"
-    "@ai-sdk/provider-utils": "npm:5.0.85"
+    "@ai-sdk/provider": "npm:4.0.40"
+    "@ai-sdk/provider-utils": "npm:5.0.87"
     "@vercel/oidc": "npm:3.2.0"
   peerDependencies:
     zod: ^3.25.76 || ^4.1.8
-  checksum: 10c0/b91e794e461bb55a4efb4fbcdc22fe78d85c4ed0d155442144f2fbb64bf0235f7e1eca87c7976210c0190241c0038b19284b49ec3e0e0fb272d22aad052afc66
+  checksum: 10c0/39ab52fba90c8621d8bbba3aea20956a7e7d964224f81bb97c9bbca99cca68ac143ab51df3243e80e83ed4d277d270dd30a3fcceda916d4cd56785b5d23993e1
   languageName: node
   linkType: hard
 
-"@ai-sdk/provider-utils@npm:5.0.85":
-  version: 5.0.85
-  resolution: "@ai-sdk/provider-utils@npm:5.0.85"
+"@ai-sdk/provider-utils@npm:5.0.87":
+  version: 5.0.87
+  resolution: "@ai-sdk/provider-utils@npm:5.0.87"
   dependencies:
-    "@ai-sdk/provider": "npm:4.0.39"
+    "@ai-sdk/provider": "npm:4.0.40"
     "@standard-schema/spec": "npm:^1.1.0"
     "@workflow/serde": "npm:4.1.0"
     eventsource-parser: "npm:^3.1.1"
   peerDependencies:
     zod: ^3.25.76 || ^4.1.8
-  checksum: 10c0/e4dedf10a1fa7ae4c6d06bedb26b40354403d640e90ab5fa67cb4d41793fc67d9dd1d511fdb0b588f453f70a517847ec1a79df42a247048920c1b7f62f327680
+  checksum: 10c0/fad553bfa41ae33a28af5d985619c1ce6d593adc04856e87a0915706c2c15d5114d7ee50f702a940d817f3706bdfc8d03feaecbada1bbe782c2550603b7f7a0e
   languageName: node
   linkType: hard
 
-"@ai-sdk/provider@npm:4.0.39":
-  version: 4.0.39
-  resolution: "@ai-sdk/provider@npm:4.0.39"
+"@ai-sdk/provider@npm:4.0.40":
+  version: 4.0.40
+  resolution: "@ai-sdk/provider@npm:4.0.40"
   dependencies:
     json-schema: "npm:^0.4.0"
-  checksum: 10c0/295f1c7de00ed5308dc1729253fb20deef40659f3c2b2391d5cab43109352af5752b09ed5a52bea9de3cd96dce29c1af0b86189ccaa93edb103380ab0afb37e3
+  checksum: 10c0/53aabead73f6eb03752550c46084d8097cdc1a43022bb3d6836713a01d3afaadcab80287e236ea31ae208c2b6c7b1e2212784a5f112faf1d9f6d1cb493c6d9c5
   languageName: node
   linkType: hard
 
@@ -4296,23 +4296,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@stripe/react-stripe-js@npm:^6.10.0":
-  version: 6.12.0
-  resolution: "@stripe/react-stripe-js@npm:6.12.0"
+"@stripe/react-stripe-js@npm:^7.0.0":
+  version: 7.0.0
+  resolution: "@stripe/react-stripe-js@npm:7.0.0"
   dependencies:
     prop-types: "npm:^15.7.2"
   peerDependencies:
-    "@stripe/stripe-js": ">=9.16.0 <10.0.0"
+    "@stripe/stripe-js": ">=10.0.0 <11.0.0"
     react: ">=16.8.0 <20.0.0"
     react-dom: ">=16.8.0 <20.0.0"
-  checksum: 10c0/6f9a73faed988d1b995a7374c640ae2bb3f8d9c51fb167bd8ebbe56c70c636fe495e871a22086cc791c07cbd72668ae930de1d84bf539386872e0994ef9bd1df
+  checksum: 10c0/e361a602533778179dcc8473c74d16a046e8c30b33a96614fe011ac68915b0675290595689acf4bac95c3e6f56eacb339ec20d1e58e3f1609676b05d7ea6dd2b
   languageName: node
   linkType: hard
 
-"@stripe/stripe-js@npm:^9.16.0":
-  version: 9.17.0
-  resolution: "@stripe/stripe-js@npm:9.17.0"
-  checksum: 10c0/1358de10b0f376cf8044245568c32e78fefb163ff9c933dd7319fc9752063f410bb09d468583d66d31587177a2e92c158e8d9fe29e9c120a5539be650d0a748e
+"@stripe/stripe-js@npm:^10.0.0":
+  version: 10.0.0
+  resolution: "@stripe/stripe-js@npm:10.0.0"
+  checksum: 10c0/3fa2cd6dafe69aa276441520ae7b0e2f749d04dd5d720034dcab48de6dab6535cfc13cf3c9937e13d2de09da9a327a11220da7be84e2a5c5ab2c417701fd5bb9
   languageName: node
   linkType: hard
 
@@ -5899,16 +5899,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ai@npm:7.0.184":
-  version: 7.0.184
-  resolution: "ai@npm:7.0.184"
+"ai@npm:7.0.187":
+  version: 7.0.187
+  resolution: "ai@npm:7.0.187"
   dependencies:
-    "@ai-sdk/gateway": "npm:4.0.157"
-    "@ai-sdk/provider": "npm:4.0.39"
-    "@ai-sdk/provider-utils": "npm:5.0.85"
+    "@ai-sdk/gateway": "npm:4.0.160"
+    "@ai-sdk/provider": "npm:4.0.40"
+    "@ai-sdk/provider-utils": "npm:5.0.87"
   peerDependencies:
     zod: ^3.25.76 || ^4.1.8
-  checksum: 10c0/dc5c8b9525e8517d18420ffdf37cc9492e6981020d41f040ce0f99dfffa3e32c7511affd079ed8b73b85a80b6469ee41fad5db20c70b09f9c029efd414a0431f
+  checksum: 10c0/984cecddb5f3af1292fa32948195bc3c101f5031c22a0de8b958b1571e6fbd867a4955f99023f7ee6c2e57abdcef78740ca26bde01a89bf276b6ca9aca18667e
   languageName: node
   linkType: hard
 
@@ -6503,8 +6503,8 @@ __metadata:
     "@radix-ui/react-switch": "npm:^1.3.7"
     "@radix-ui/react-tabs": "npm:^1.1.21"
     "@radix-ui/react-tooltip": "npm:^1.2.16"
-    "@stripe/react-stripe-js": "npm:^6.10.0"
-    "@stripe/stripe-js": "npm:^9.16.0"
+    "@stripe/react-stripe-js": "npm:^7.0.0"
+    "@stripe/stripe-js": "npm:^10.0.0"
     "@tailwindcss/vite": "npm:^4.3.5"
     "@tanstack/devtools-vite": "npm:^0.8.7"
     "@tanstack/react-devtools": "npm:^0.10.15"
@@ -6538,7 +6538,7 @@ __metadata:
     "@xterm/addon-unicode11": "npm:0.9.0"
     "@xterm/addon-webgl": "npm:0.19.0"
     "@xterm/xterm": "npm:^6.0.0"
-    ai: "npm:7.0.184"
+    ai: "npm:7.0.187"
     axe-core: "npm:4.14.1"
     class-variance-authority: "npm:^0.7.1"
     clsx: "npm:^2.1.1"
@@ -6560,7 +6560,7 @@ __metadata:
     immutable: "npm:^5.1.9"
     js-cookie: "npm:^3.0.8"
     jsdom: "npm:^30.1.1"
-    knip: "npm:6.49.0"
+    knip: "npm:6.50.0"
     lowlight: "npm:^3.3.0"
     lucide-react: "npm:^1.77.0"
     nitro: "npm:nitro-nightly@3.0.1-20260310-233855-5ea3e153"
@@ -7410,6 +7410,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"globster@npm:^1.0.0":
+  version: 1.0.0
+  resolution: "globster@npm:1.0.0"
+  dependencies:
+    picomatch: "npm:^4.0.7"
+  checksum: 10c0/f76a3cdd00514861d414facd0d920c81a580c266d1332a4124c35a2c8627a081171691fc0ffee429441ccf210be969084ad6caac5f9881d18872abf6416089ff
+  languageName: node
+  linkType: hard
+
 "goober@npm:^2.1.16":
   version: 2.1.18
   resolution: "goober@npm:2.1.18"
@@ -8202,25 +8211,25 @@ __metadata:
   languageName: node
   linkType: hard
 
-"knip@npm:6.49.0":
-  version: 6.49.0
-  resolution: "knip@npm:6.49.0"
+"knip@npm:6.50.0":
+  version: 6.50.0
+  resolution: "knip@npm:6.50.0"
   dependencies:
     formatly: "npm:^0.12.3"
     get-tsconfig: "npm:4.14.3"
+    globster: "npm:^1.0.0"
     jiti: "npm:^2.7.0"
     oxc-parser: "npm:^0.160.0"
     oxc-resolver: "npm:11.24.2"
     picomatch: "npm:^4.0.7"
     smol-toml: "npm:^1.9.1"
     strip-json-comments: "npm:5.0.3"
-    tinyglobby: "npm:^0.2.17"
     unbash: "npm:^6.0.5"
     yaml: "npm:^2.9.1"
   bin:
     knip: bin/knip.js
     knip-bun: bin/knip-bun.js
-  checksum: 10c0/2c38c568522dd661f51e972ae53f50ab405f285c8c35e206af5f7634108b9e1814573a831112f1c3d93b635f7b8cda02697938494dabe57e6574efa41edb605e
+  checksum: 10c0/42119f906dc105c0517035757fe43c69dd1b6bce2563eaafdd54078bf43a7f1d950b3d86f47ec5d5ec17ce4b2e7494f07a8d3e0444dc616956b0cf085f5664fb
   languageName: node
   linkType: hard
 
