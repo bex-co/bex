@@ -192,7 +192,7 @@ const koNotifications: Record<string, string> = {
   "notifications.workspaceRetry": "다시 시도",
   "notifications.overridesTitle": "알림 재정의",
   "notifications.overridesDescription":
-    "알림 설정이 워크스페이스 기본값과 다른 서비스입니다.",
+    "워크스페이스 기본값 대신 자체 알림 설정을 사용하는 서비스입니다.",
   "notifications.overridesEmpty":
     "워크스페이스 기본값을 재정의하는 서비스가 없습니다.",
   "notifications.overridesError":

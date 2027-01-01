@@ -76,6 +76,16 @@ https://dashboard.bex.co/services/backend-v2/deploys/dep-…
 
 The per-service notification override **is already wired in the dashboard** — the Settings → Notifications section renders `ServiceNotificationsRow`, a four-state edit-in-place select (`default | all | failure | none`, Render's captured vocabulary) backed by the authoritative `setNotificationsToSend` verb and reading `notificationsToSend`. So the w5/m60 miner's "`setNotifyOnFail` is dashboard-unconsumed" finding is accurate but **intentional**: `setNotifyOnFail` is the legacy narrow (`default | notify | ignore`) setter that _clears_ the richer `notificationsToSend` field (see the Legacy-compatibility row above), so wiring it in the UI would be a parity regression. The override closure was therefore already satisfied by the authoritative setter; the legacy verb stays deliberately unconsumed (available to REST/CLI clients that still send it). No dashboard change was needed for this closure.
 
+## Notification Overrides, the workspace's list
+
+Read 2027-01-01 from Render's public bundle (entry `index-Df17s-O2.js`, chunk `Notifications-DC8VJdZV.js`; search `` `Notification Overrides` ``).
+
+- Under the heading "Notification Overrides" stands "These services have notification overrides configured." Each service, sorted by name, carries a "View settings" link to its own `/settings#notifications`.
+- The services are those of `notificationSettings.overrides`. The page does not compare their settings with the workspace's.
+- The section is drawn only when there is at least one override.
+
+bex's card keeps the heading and the meaning ([w3-routine/376](../../.pm/w3-routine/done/376.md)): "Services with their own notification setting, used instead of the workspace default." A service set to None under a default of None is in the list. It is a phrase, not Render's "These services", because the card also stands over an empty list ("No service overrides the workspace default.").
+
 ## Divergences from Render, stated
 
 - Workspace defaults remain member-scoped instead of Render's owner-wide email/Slack configuration.

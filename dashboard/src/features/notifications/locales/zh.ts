@@ -165,7 +165,8 @@ const zhNotifications: Record<string, string> = {
   "notifications.workspaceLoadFailed": "无法加载工作区通知默认设置。",
   "notifications.workspaceRetry": "重试",
   "notifications.overridesTitle": "通知覆盖",
-  "notifications.overridesDescription": "通知设置与工作区默认值不同的服务。",
+  "notifications.overridesDescription":
+    "使用自己的通知设置而非工作区默认设置的服务。",
   "notifications.overridesEmpty": "没有服务覆盖工作区默认设置。",
   "notifications.overridesError": "无法加载覆盖默认设置的服务。",
 };

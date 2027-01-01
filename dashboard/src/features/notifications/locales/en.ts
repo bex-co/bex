@@ -621,7 +621,7 @@ const enNotifications: Record<string, TranslationEntry> = {
   },
   "notifications.overridesDescription": {
     message:
-      "Services whose notification setting differs from the workspace default.",
+      "Services with their own notification setting, used instead of the workspace default.",
     description: "Workspace notifications: overrides list description",
   },
   "notifications.overridesEmpty": {

@@ -2,6 +2,15 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { NotificationOverridesCard } from "@/features/notifications/components/notification-overrides-card";
+import { extractMessages } from "@/i18n/extract-messages";
+import en from "@/features/notifications/locales/en";
+import zh from "@/features/notifications/locales/zh";
+import ko from "@/features/notifications/locales/ko";
+import ja from "@/features/notifications/locales/ja";
+import es from "@/features/notifications/locales/es";
+import pt from "@/features/notifications/locales/pt";
+import ru from "@/features/notifications/locales/ru";
+import de from "@/features/notifications/locales/de";
 
 const query = {
   data: undefined as unknown,
@@ -73,6 +82,26 @@ describe("NotificationOverridesCard", () => {
     );
     expect(screen.queryByText("api")).not.toBeInTheDocument();
   });
+
+  // A service set to None under a default of None is in the list too, so the
+  // sentence over it must not promise a difference (w3-routine/376).
+  it.each<[string, Record<string, string>, own: string, differs: RegExp]>([
+    ["en", extractMessages(en), "their own", /differ/],
+    ["zh", zh, "自己的", /不同/],
+    ["ko", ko, "자체", /다른/],
+    ["ja", ja, "独自", /異な/],
+    ["es", es, "propia", /difier|distint/],
+    ["pt", pt, "própria", /difer/],
+    ["ru", ru, "собственн", /отлича/],
+    ["de", de, "eigenen", /abweich|unterscheid/],
+  ])(
+    "%s calls the list services with a setting of their own, not a different one",
+    (_, catalog, own, differs) => {
+      const sentence = catalog["notifications.overridesDescription"]!;
+      expect(sentence).toContain(own);
+      expect(sentence).not.toMatch(differs);
+    },
+  );
 
   it("says when no service overrides the default", () => {
     query.data = {

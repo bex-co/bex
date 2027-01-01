@@ -205,7 +205,7 @@ const ptNotifications: Record<string, string> = {
   "notifications.workspaceRetry": "Tentar novamente",
   "notifications.overridesTitle": "Substituições de notificação",
   "notifications.overridesDescription":
-    "Serviços cuja configuração de notificação difere do padrão do workspace.",
+    "Serviços com uma configuração de notificação própria, usada em vez do padrão do workspace.",
   "notifications.overridesEmpty":
     "Nenhum serviço substitui o padrão do workspace.",
   "notifications.overridesError":

@@ -206,7 +206,7 @@ const esNotifications: Record<string, string> = {
   "notifications.workspaceRetry": "Reintentar",
   "notifications.overridesTitle": "Excepciones de notificaciones",
   "notifications.overridesDescription":
-    "Servicios cuya configuración de notificaciones difiere del valor predeterminado del espacio de trabajo.",
+    "Servicios con su propia configuración de notificaciones, que se aplica en lugar del valor predeterminado del espacio de trabajo.",
   "notifications.overridesEmpty":
     "Ningún servicio anula el valor predeterminado del espacio de trabajo.",
   "notifications.overridesError":

@@ -195,7 +195,7 @@ const jaNotifications: Record<string, string> = {
   "notifications.workspaceRetry": "再試行",
   "notifications.overridesTitle": "通知の上書き",
   "notifications.overridesDescription":
-    "通知設定がワークスペースの既定値と異なるサービスです。",
+    "ワークスペースの既定値の代わりに、独自の通知設定を使うサービスです。",
   "notifications.overridesEmpty":
     "ワークスペースの既定値を上書きしているサービスはありません。",
   "notifications.overridesError":

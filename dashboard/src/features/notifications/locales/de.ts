@@ -210,7 +210,7 @@ const deNotifications: Record<string, string> = {
   "notifications.workspaceRetry": "Erneut versuchen",
   "notifications.overridesTitle": "Benachrichtigungs-Ausnahmen",
   "notifications.overridesDescription":
-    "Services, deren Benachrichtigungseinstellung vom Workspace-Standard abweicht.",
+    "Services mit einer eigenen Benachrichtigungseinstellung, die anstelle des Workspace-Standards gilt.",
   "notifications.overridesEmpty":
     "Kein Service überschreibt den Workspace-Standard.",
   "notifications.overridesError":

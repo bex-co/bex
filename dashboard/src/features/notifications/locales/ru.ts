@@ -203,7 +203,7 @@ const ruNotifications: Record<string, string> = {
   "notifications.workspaceRetry": "Повторить",
   "notifications.overridesTitle": "Переопределения уведомлений",
   "notifications.overridesDescription":
-    "Сервисы, у которых настройка уведомлений отличается от значения по умолчанию для рабочего пространства.",
+    "Сервисы с собственной настройкой уведомлений, которая действует вместо значения по умолчанию для рабочего пространства.",
   "notifications.overridesEmpty":
     "Ни один сервис не переопределяет значение по умолчанию для рабочего пространства.",
   "notifications.overridesError":
