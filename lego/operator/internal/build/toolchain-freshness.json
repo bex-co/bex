@@ -911,6 +911,28 @@
       "files": [
         "lego/operator/internal/build/native-images.json"
       ]
+    },
+    {
+      "id": "native-elixir-1-18-4-official",
+      "kind": "native-base",
+      "upstream": "docker.io/library/elixir:1.18.4",
+      "committed": "elixir:1.18.4@sha256:17e900a5657265d248499a1525b00c64c33e7f93f9a71c766614c8e910656351",
+      "resolved_at": "2027-01-01T12:20:00Z",
+      "source": "Docker Hub elixir:1.18.4, the digest the tag has on 2027-01-01, when its line is on a later patch (w8-routine/626): Render's default Elixir, named alone, on its image's Erlang/OTP 28.5.0.8. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
+    },
+    {
+      "id": "native-elixir-1-19-5-official",
+      "kind": "native-base",
+      "upstream": "docker.io/library/elixir:1.19.5",
+      "committed": "elixir:1.19.5@sha256:d170fadffd75b36146ff40b6e8d5cc881c59d136ae5a2c34a1b394ec33b6cffa",
+      "resolved_at": "2027-01-01T12:20:00Z",
+      "source": "Docker Hub elixir:1.19.5, the digest the tag has on 2027-01-01, when its line is on a later patch (w8-routine/626): the example of Render's own version page, named alone, on its image's Erlang/OTP 28.5.0.6. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
+      "files": [
+        "lego/operator/internal/build/native-images.json"
+      ]
     }
   ]
 }

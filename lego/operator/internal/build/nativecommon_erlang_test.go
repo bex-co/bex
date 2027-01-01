@@ -36,7 +36,7 @@ func TestCommonElixirKeepsExactOTPAndFullRuntimeFeatures(t *testing.T) {
 	original := nativeCommonBase
 	t.Cleanup(func() { nativeCommonBase = original })
 	nativeCommonBase = commonFixtureImage
-	for _, tc := range []struct{ line, elixir, otp string }{{"1.18", "1.18.4", "28.5.0.8"}, {"1.20", "1.20.4", "29.1.2"}} {
+	for _, tc := range []struct{ line, elixir, otp string }{{"1.19", "1.19.4", "28.3.1"}, {"1.20", "1.20.0", "29.0.1"}} {
 		t.Run(tc.elixir+"/"+tc.otp, func(t *testing.T) {
 			env := map[string]string{"ELIXIR_VERSION": tc.line}
 			reviewed, err := ResolveNativeVersion(nativeElixirRuntime, env, files(nil))
@@ -88,10 +88,11 @@ func assertElixirAssemblyOrder(t *testing.T, recipe, primary string) {
 	}
 }
 
-// No service on a reviewed Elixir line, or on the pair of Render's version page,
-// compiles Erlang in its build (w8-routine/m1007): what an official image cannot
-// give the common base, bex has compiled. A line that moves to another
-// Erlang/OTP release has to bring its own.
+// No service on a reviewed Elixir line, on the pair of Render's version page or
+// on one of the exact releases bex has prepared compiles Erlang in its build
+// (w8-routine/m1007, w8-routine/626): what an official image cannot give the
+// common base, bex has compiled. A line that moves to another Erlang/OTP release
+// has to bring its own.
 func TestReviewedElixirNeverCompilesErlang(t *testing.T) {
 	pair := map[string]string{"ELIXIR_VERSION": "1.19.5", "ERLANG_VERSION": "28.3"}
 	requests := map[string]map[string]string{"Render's page": pair}
@@ -99,13 +100,19 @@ func TestReviewedElixirNeverCompilesErlang(t *testing.T) {
 		env, _ := nativeLineSignal(nativeElixirRuntime, line.line)
 		requests[line.line] = env
 	}
-	official := shippedImageOf(t, "erlang:28.3.3.0")
 	hexpm := hexpmElixirRepo + ":1.19.5-erlang-28.3.3-debian-trixie-20260824"
+	digests := map[string]string{hexpm: otherDigest}
+	pin := func(ref string) { _, digests[ref], _ = strings.Cut(shippedImageOf(t, ref).Image, "@") }
+	pin("erlang:28.3.3.0")
+	// An exact release runs on its own official image, with the Erlang/OTP of
+	// its day: Render's default and the example of its page, each named alone.
+	for _, version := range []string{"1.18.4", "1.19.5"} {
+		pin("elixir:" + version)
+		requests[version] = map[string]string{"ELIXIR_VERSION": version}
+	}
 	for name, env := range requests {
 		t.Run(name, func(t *testing.T) {
-			fake := &fakeExact{digests: map[string]string{hexpm: otherDigest}, envByImage: map[string]fakeExactMetadata{}}
-			ref, digest, _ := strings.Cut(official.Image, "@")
-			fake.digests[ref] = digest
+			fake := &fakeExact{digests: digests, envByImage: map[string]fakeExactMetadata{}}
 			for _, image := range nativeImages().byDigest {
 				fake.envByImage[image.Image] = fakeExactMetadata{image.Env, image.History}
 			}

@@ -36,10 +36,10 @@ func commonElixirCases() []commonElixirCase {
 	for _, line := range nativeToolchains[nativeElixirRuntime].lines {
 		cases = append(cases, commonElixirCase{name: "elixir-" + line.line, version: line.line, elixir: line.version})
 	}
-	// bex has compiled the Erlang of every line that needs one. 1.18.4's own
+	// bex has compiled the Erlang of every line that needs one. 1.20.0's own
 	// image has a release it has not, so the common base's build-otp compiles it.
 	return append(cases, commonElixirCase{name: "elixir-exact-otp280", version: "1.18.4", elixir: "1.18.4", otp: "28.0"},
-		commonElixirCase{name: "elixir-compiled-otp", version: "1.18.4", elixir: "1.18.4"})
+		commonElixirCase{name: "elixir-compiled-otp", version: "1.20.0", elixir: "1.20.0"})
 }
 
 func commonElixirEnvironment(tc commonElixirCase) map[string]string {
@@ -282,7 +282,7 @@ func TestCommonElixirQualificationCanonicalRecipes(t *testing.T) {
 			compiles := tc.name == "elixir-compiled-otp"
 			if compiles {
 				fake.digests["elixir:"+tc.elixir] = exactDigest
-				fake.envByImage["elixir:"+tc.elixir+"@"+exactDigest] = fakeExactMetadata{env: []string{"OTP_VERSION=28.5.0.8", "ELIXIR_VERSION=v" + tc.elixir, "REBAR_VERSION=2.6.4", "REBAR3_VERSION=3.27.0"}, history: commonOTPSyntheticHistory("trixie")}
+				fake.envByImage["elixir:"+tc.elixir+"@"+exactDigest] = fakeExactMetadata{env: []string{"OTP_VERSION=29.0.1", "ELIXIR_VERSION=v" + tc.elixir, "REBAR_VERSION=2.6.4", "REBAR3_VERSION=3.27.0"}, history: commonOTPSyntheticHistory("trixie")}
 			}
 			o := nativeOptions()
 			o.Runtime, o.BuildCommand, o.StartCommand = nativeElixirRuntime, "/usr/bin/python3 check.py build", "/usr/bin/python3 check.py runtime"

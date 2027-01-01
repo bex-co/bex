@@ -22,6 +22,7 @@ On production, for disposable Free web services created with the bex CLI:
 - with `ELIXIR_VERSION=1.19.5` and `ERLANG_VERSION=28.3` (the example values of Render's own [version page](https://render.com/docs/elixir-erlang-versions)), and with `ELIXIR_VERSION=1.20` alone, the first build goes from its version lines to `==> Running build command` in under 60 s;
 - a `--clear-cache` build of one of them does too;
 - `elixir --version` and `erl` print the versions they print today, and `wx`, `observer`, `ssl` and `crypto` still load;
+- with `ELIXIR_VERSION=1.19.5` alone, a first build does too, on that image's own Erlang/OTP 28.5.0.6 ([w8-routine/626](../../done/626.md));
 - an exact release that bex has not prepared still builds, and its log says that Erlang is being compiled before the silence starts.
 
 ## Repro
