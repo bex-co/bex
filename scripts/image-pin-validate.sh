@@ -19,7 +19,8 @@
 #                   over decrypted backups (scripts/ops/lib/restore.sh)
 #   6. verifiers    the shell scripts that start probe pods on production, or
 #                   hand one a credential: scripts/ops/verify-*.sh,
-#                   verify-registry-auth.sh and verify-build-isolation.sh
+#                   verify-registry-auth.sh, verify-build-isolation.sh,
+#                   verify-elastic.sh and alerts-verify.sh
 #
 # Reviewed boundaries (w7/041, 2026-09-05): shell harnesses that run only
 # against local fixtures stay outside this scan. Credential-custody helpers are
@@ -163,6 +164,7 @@ dashboard/deploy/deployment.yaml	dashboard:latest	kustomize `images:` placeholde
 deploy/opensandbox/server-in-cluster.yaml	opensandbox-server:0.2.2	kustomize `images:` placeholder — deploy/opensandbox/kustomization.yaml carries the digest
 lego/operator/config/samples/app_v1alpha1_app.yaml	traefik/whoami	sample App CR: a TENANT's image choice in documentation, not an image bex resolves
 lego/backend/internal/sshgateway/gatewaytest/serving.go	example/web:v2	test fixture (w4/m352): a TENANT App's image on the fake cluster the gateway tests serve, never pulled or resolved by bex
+lego/operator/internal/controller/disk_holder.go	registry.k8s.io/pause:3.10.2	the tenant kubelets' own sandbox image, which containerd keeps on every node under this tag, so the holder starts with no pull (ADR082); a digest might make a node ask the registry in the middle of a deploy
 lego/backend/internal/sandbox/meter.go	ghcr.io/bex-co/bex-operator:sandbox-base-	a tag PREFIX, never an image reference: sandboxChargeLabel strips it from a sandbox's image to print `sandbox-base-<commit>` on its charge label (w22/m447); bex resolves and pulls the sandbox image by digest elsewhere, and nothing pulls this string
 lego/backend/internal/apps/postgres_admin_apps.go	docker.io/ankane/pghero:latest	a TENANT service's image (w4/m551, ADR009 § Admin apps): the PgHero app a workspace adds to its database is an image-backed service of that workspace, and Render's bundle deploys exactly ankane/pghero:latest, so pinning it would diverge from Render; bex pulls it into the tenant's namespace as any image a tenant names, never as a platform image
 lego/backend/internal/apps/testdata/render-clickhouse/Dockerfile	yandex/clickhouse-server:21	verbatim render-examples/clickhouse@355817b fixture (ADR089): a TENANT's unchanged upstream Dockerfile whose byte-identity TestRenderClickHouseBlueprintUnchanged asserts — pinning it would defeat the fixture; bex never builds it
@@ -260,10 +262,10 @@ scan_dockerfiles() {
 # Comments are stripped first: prose legitimately quotes unpinned examples
 # ("nginx:latest" as a counter-example in a doc comment) and those are not code.
 # What survives is classified as an image reference when it is a well-formed
-# ref carrying a NON-NUMERIC tag or a digest — the non-numeric rule is what
-# keeps host:port strings ("zot.bex-registry.svc:5000") out — and it either
-# contains a path separator or names one of the official single-word images
-# this repo actually uses.
+# ref carrying a digest, a path and any tag ("registry.k8s.io/pause:3.10.2"), or
+# the name of an official single-word image this repo actually uses and a
+# NON-NUMERIC tag — the non-numeric rule is what keeps host:port strings
+# ("zot.bex-registry.svc:5000") out.
 go_literals() {
   local path="$1"
   sed -e 's;^[[:space:]]*//.*$;;' -e 's;[[:space:]]//[[:space:]].*$;;' "$path" |
@@ -274,9 +276,10 @@ is_image_ref() {
   local ref="$1"
   [[ "$ref" =~ ^([a-z0-9][a-z0-9.-]*(:[0-9]+)?/)?[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*(:[a-zA-Z0-9][a-zA-Z0-9._-]*)?(@sha256:[0-9a-f]{64})?$ ]] || return 1
   [[ "$ref" == *@sha256:* ]] && return 0
-  # A tag component that is entirely digits is a port, not a tag.
+  # What follows a path is a tag, never a port.
+  [[ "$ref" == */*:* ]] && return 0
+  # With no path, digits alone are a port, not a tag.
   [[ "$ref" =~ :[a-zA-Z0-9._-]*[a-zA-Z][a-zA-Z0-9._-]*$ ]] || return 1
-  [[ "$ref" == */* ]] && return 0
   [[ "$ref" =~ ^(alpine|busybox|golang|node|python|redis|valkey|postgres|nginx|debian|ubuntu|traefik|mailpit)[:@] ]]
 }
 
@@ -437,7 +440,7 @@ verifier_scripts() {
   if [ "$canonical_tree" -eq 1 ]; then
     # Written as a pattern: script_callers.py takes a script's full name for a caller.
     git ls-files -z -- scripts | tr '\0' '\n' |
-      grep -E '^scripts/(ops/verify-[^/]+|verify-(registry-auth|build-isolation))\.sh$' | changed_only
+      grep -E '^scripts/(ops/verify-[^/]+|verify-(registry-auth|build-isolation|elastic)|alerts-verify)\.sh$' | changed_only
     return
   fi
   find "$tree/scripts/ops" -maxdepth 1 -type f -name 'verify-*' 2>/dev/null | LC_ALL=C sort

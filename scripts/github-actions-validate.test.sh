@@ -162,6 +162,9 @@ pr_wf() { # <job if-line or empty> <job extra lines> [trigger]
   printf 'on:\n  %s:\njobs:\n  x:\n%b    runs-on: %s\n%b    steps:\n      - uses: %s' \
     "${3:-pull_request}" "${1:+    $1\n}" "$ARM" "$2" "$PINNED"
 }
+pr_call() { # <job if-line or empty> <job extra lines> [trigger]: a job that calls a reusable workflow
+  printf 'on:\n  %s:\njobs:\n  x:\n%b    uses: ./.github/workflows/reusable.yml\n%b' "${3:-pull_request}" "${1:+    $1\n}" "$2"
+}
 SAME_REPO="if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
 assert "secret in a PR job fails" 1 "$(pr_wf "$SAME_REPO" '    env:\n      T: ${{ secrets.PRODUCTION_TOKEN }}\n')" \
   "x: credential-bearing job must reject pull_request events"
@@ -186,6 +189,16 @@ for cond in "always() # github.event_name != 'pull_request'" "!(github.event_nam
   assert "credentialed PR job with if: $cond fails" 1 "$(pr_wf "if: $cond" '    environment: production-infra\n')" \
     "credential-bearing job must reject pull_request events"
 done
+# RED: a call of a reusable workflow holds what it passes on.
+for extra in 'secrets: inherit' 'secrets:\n      token: x' 'permissions:\n      contents: write'; do
+  assert "reusable call with $extra in a PR workflow fails" 1 "$(pr_call "$SAME_REPO" "    $extra\n")" \
+    "x: credential-bearing job must reject pull_request events"
+done
+assert "credentialed reusable call under pull_request_target fails" 1 "$(pr_call "$SAME_REPO" '    secrets: inherit\n' pull_request_target)" \
+  "x: credential-bearing job must reject pull_request events"
+# GREEN: the same call with PR events excluded, or with nothing to pass on.
+assert "PR-excluded reusable call with secrets passes" 0 "$(pr_call "if: github.event_name != 'pull_request'" '    secrets: inherit\n')"
+assert "uncredentialed reusable call passes" 0 "$(pr_call "$SAME_REPO" '')"
 # GREEN: the infra.yml terraform shape -- PR events excluded before scheduling.
 assert "PR-excluded credentialed job passes" 0 "$(pr_wf "if: github.event_name != 'pull_request'" '    environment: production-infra\n    env:\n      T: ${{ secrets.PRODUCTION_TOKEN }}\n')"
 # GREEN: an uncredentialed same-repository PR job, and credentials off PR workflows.
@@ -305,6 +318,7 @@ pr_job_body() {
 # in this repository's CI (cache scope, runner minutes, logs).
 assert "unguarded fork PR job fails" 1 "$(pr_job_body "name: unguarded")" \
   "reject public fork heads"
+assert "unguarded reusable call fails" 1 "$(pr_call '' '')" "reject public fork heads"
 # GREEN: same-repository PR branches continue to run, while fork heads skip.
 assert "same-repository PR guard passes" 0 "$(pr_job_body "if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository")"
 # GREEN: a job in a mixed-event workflow may instead exclude all PR events.

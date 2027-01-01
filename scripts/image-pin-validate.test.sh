@@ -74,6 +74,11 @@ package svc
 
 const defaultRuntimeImage = "valkey/valkey:8-alpine@$DIGEST"
 
+const holderImage = "registry.example/pause:3.10.2@$DIGEST"
+
+// A host and port are no image.
+const registryHost = "registry.example:5000"
+
 var versionImages = map[string]string{
 	"7": "valkey/valkey:7-alpine@$DIGEST",
 }
@@ -162,6 +167,10 @@ expect_red "Dockerfile --platform FROM floating tag" "$tmp/red-crossdockerfile" 
 
 depin go svc/images.go "valkey/valkey:8-alpine@$DIGEST" "valkey/valkey:8-alpine"
 expect_red "Go constant floating tag" "$tmp/red-go" "valkey/valkey:8-alpine"
+
+# Digits and dots after a path are a tag, not a port.
+depin gonumeric svc/images.go "registry.example/pause:3.10.2@$DIGEST" "registry.example/pause:3.10.2"
+expect_red "Go constant numeric tag" "$tmp/red-gonumeric" "registry.example/pause:3.10.2	Go literal"
 
 # The map VALUE carries no "image" in its own text — only the enclosing
 # declaration does. It must still be caught, or de-pinning one entry of a
@@ -284,6 +293,9 @@ changed="$tmp/canonical-changed"
 mkdir -p "$changed/scripts/ops" "$changed/svc" "$changed/lego/operator/config/manager"
 cp "$guard" "$changed/scripts/image-pin-validate.sh"
 cp "$green/scripts/ops/restore-fixture.sh" "$green/scripts/ops/verify-fixture.sh" "$changed/scripts/ops/"
+for name in verify-registry-auth verify-build-isolation verify-elastic alerts-verify verify-local; do
+  printf 'kubectl run a --image registry.example/%s:1.0\n' "$name" >"$changed/scripts/$name.sh"
+done
 printf 'FROM alpine:3.20\n' >"$changed/svc/Dockerfile"
 printf 'FROM alpine:3.20@%s\n' "$DIGEST" >"$changed/svc/pinned.Dockerfile"
 printf 'spec:\n  containers:\n    - image: controller:latest\n' >"$changed/lego/operator/config/manager/manager.yaml"
@@ -302,6 +314,10 @@ changed_run 0 "a pinned file and an exempt one" "2 references in the listed file
 changed_run 1 "an unpinned file" "svc/Dockerfile	alpine:3.20" svc/Dockerfile svc/pinned.Dockerfile
 changed_run 0 "files with no reference" "0 references in the listed files" docs/a.md svc/gone.yaml
 changed_run 0 "a verifier" "6 references in the listed files" scripts/ops/verify-fixture.sh
+for name in verify-registry-auth verify-build-isolation verify-elastic alerts-verify; do
+  changed_run 1 "$name.sh" "scripts/$name.sh	registry.example/$name:1.0	verifier probe image" "scripts/$name.sh"
+done
+changed_run 0 "a script that is no production verifier" "0 references in the listed files" scripts/verify-local.sh
 changed_run 1 "the guard itself" "svc/Dockerfile	alpine:3.20" scripts/image-pin-validate.sh
 
 # A scan that matches nothing is a broken scan, not a clean tree.

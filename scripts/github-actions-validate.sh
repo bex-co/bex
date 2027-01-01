@@ -20,12 +20,14 @@
 #     `.pm/DO_NOT_DO.md` #CI-RUNNERS re-opened): every job `runs-on` is the
 #     scalar `ubuntu-24.04-arm` (default) or `ubuntu-latest` (x64, for
 #     linux/amd64 image work only), and no workflow mentions `self-hosted`.
-#  6. Credential boundary: a credential-bearing job (secrets, environment or a
-#     write token) in a `pull_request` workflow must reject PR events, and a
-#     registry-publishing job without an environment is main-only and holds no
-#     secret beyond GITHUB_TOKEN (what the retired bex-build pool enforced).
-#  7. Public-fork isolation: any job in a `pull_request` workflow must either
-#     reject fork PRs by repository identity or reject all PR events.
+#  6. Credential boundary: a credential-bearing job (secrets, environment, a
+#     write token, or `secrets:` passed to a reusable workflow) in a
+#     `pull_request` workflow must reject PR events, and a registry-publishing
+#     job without an environment is main-only and holds no secret beyond
+#     GITHUB_TOKEN (what the retired bex-build pool enforced).
+#  7. Public-fork isolation: any job in a `pull_request` workflow, a call of a
+#     reusable workflow included, must either reject fork PRs by repository
+#     identity or reject all PR events.
 #  8. Secretless image build (ADR080 F2, w2/m89): a job that builds images with
 #     docker/build-push-action executes repo-controlled code, so it may
 #     reference no secret beyond the registry-push GITHUB_TOKEN and must not
@@ -381,11 +383,12 @@ JOB_IF_AWK='
 # 6a (was "bex-ci holds no credential; bex-production rejects PRs"): a job that
 # can run for a pull_request must hold nothing worth stealing. A job holding
 # repository/environment secrets, an `environment:`, write-all or any write
-# token scope, in a workflow a pull_request(_target) triggers, must reject
-# that event before GitHub schedules it (the infra.yml terraform shape). A
-# top-level secret or write permission applies to every job in the workflow.
-# The rejection must be an ANDed `github.event_name != 'pull_request'` on the
-# job's `if:`; the fork guard's `… || same repository` form still admits PRs.
+# token scope, or passing `secrets:` to the reusable workflow it calls, in a
+# workflow a pull_request(_target) triggers, must reject that event before
+# GitHub schedules it (the infra.yml terraform shape). A top-level secret or
+# write permission applies to every job in the workflow. The rejection must be
+# an ANDed `github.event_name != 'pull_request'` on the job's `if:`; the fork
+# guard's `… || same repository` form still admits PRs.
 #
 # 6b (was the bex-build pool, w6/m155): a registry-publishing job
 # (`packages: write`, job- or workflow-level) without an environment is
@@ -398,13 +401,13 @@ runner_trust_violations() {
   for wf in $(collect_workflow_files); do
     awk -v file="$wf" "$JOB_IF_AWK"'
       function check_job() {
-        if (job == "" || block !~ /\n    runs-on:/) return
+        if (job == "" || block !~ /\n    (runs-on|uses):/) return
         foreign_secret = workflow_foreign_secret || block_foreign_secret(block)
         environment = block ~ /\n    environment:/
         job_write_all = block ~ /\n    permissions:[[:space:]]*write-all([[:space:]]|$)/
         credentialed = workflow_credentialed \
           || block ~ /\$\{\{[[:space:]]*secrets\./ \
-          || whole_secrets(block) \
+          || whole_secrets(block) || block ~ /\n    secrets:/ \
           || environment || job_write_all \
           || block ~ /\n      [A-Za-z0-9_-]+:[[:space:]]*write([[:space:]]|$)/
         own_permissions = block ~ /\n    permissions:/
@@ -559,7 +562,7 @@ unguarded_pr_jobs() {
         return requires(cond, same) || requires(cond, not_event(event))
       }
       function check_job() {
-        if (job == "" || block !~ /\n    runs-on:/) return
+        if (job == "" || block !~ /\n    (runs-on|uses):/) return
         if ((has_pull_request && !rejects_forks(job_if(block), "pull_request")) \
           || (has_pull_request_target && !rejects_forks(job_if(block), "pull_request_target"))) print file ":" job
       }

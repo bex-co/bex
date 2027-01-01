@@ -97,7 +97,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: sink
-          image: python:3.12-alpine
+          image: python:3.12.15-slim-trixie@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2
           command: ["python", "/src/sink.py"]
           ports: [{ containerPort: 9099 }]
           securityContext:

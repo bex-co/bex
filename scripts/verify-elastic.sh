@@ -32,6 +32,8 @@ SCALE_DOWN_WAIT="${SCALE_DOWN_WAIT:-900}"
 MD_FILTER="${MD_FILTER:-tenant|worker}"
 CAPI_NAMESPACE="${CAPI_NAMESPACE:-bex-capi}"
 NS=elastic-verify
+# The image deploy/gitops/base/tenant-headroom.yaml runs.
+PAUSE_IMAGE=registry.k8s.io/pause:3.10@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a
 TENANT_SEL='!node-role.kubernetes.io/control-plane,bex.co/pool!=platform'
 KUBECONFIG_TMP=""
 
@@ -86,7 +88,7 @@ spec:
             operator: DoesNotExist
   containers:
   - name: pause
-    image: registry.k8s.io/pause:3.10
+    image: $PAUSE_IMAGE
     resources:
       requests: { cpu: $2, memory: $3 }
       limits: { cpu: $2, memory: $3 }
@@ -104,7 +106,7 @@ spec:
   nodeName: $2
   containers:
   - name: pause
-    image: registry.k8s.io/pause:3.10
+    image: $PAUSE_IMAGE
     resources:
       requests: { cpu: $3, memory: $4 }
       limits: { cpu: $3, memory: $4 }
@@ -218,7 +220,7 @@ spec:
             topologyKey: kubernetes.io/hostname
       containers:
       - name: pause
-        image: registry.k8s.io/pause:3.10
+        image: $PAUSE_IMAGE
         resources:
           requests: { cpu: 10m, memory: 16Mi }
           limits: { cpu: 10m, memory: 16Mi }
