@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { useFocusNext } from "@/common/hooks/use-focus-next";
-import { press } from "@/test/press";
+import { clickInSafari, press } from "@/test/press";
 
 let finishSave: () => void = () => undefined;
 
@@ -118,4 +118,105 @@ it("focuses an opened form's first control once it is there", () => {
   expect(document.body).toHaveFocus();
   rerender(<OpenedForm loaded />);
   expect(screen.getByRole("textbox", { name: "Size" })).toHaveFocus();
+});
+
+// w3-routine/367: Safari focuses no button on a click, but the page around it.
+describe("after a click in Safari", () => {
+  let answer: (saved: boolean) => void = () => undefined;
+
+  /** A form whose Save is off while it saves. Then it leaves for Edit, or a
+   *  refusal turns it on again and goes back to the field. */
+  function Form() {
+    const [state, setState] = useState<"open" | "saving" | "saved">("open");
+    const field = useRef<HTMLInputElement>(null);
+    const edit = useRef<HTMLButtonElement>(null);
+    const focusNext = useFocusNext();
+    return (
+      <main tabIndex={-1}>
+        {state === "saved" ? (
+          <button ref={edit}>Edit</button>
+        ) : (
+          <>
+            <input ref={field} aria-label="Name" />
+            <button
+              disabled={state === "saving"}
+              onClick={() => {
+                setState("saving");
+                answer = (saved) => {
+                  setState(saved ? "saved" : "open");
+                  focusNext(() => (saved ? edit : field).current);
+                };
+              }}
+            >
+              Save
+            </button>
+          </>
+        )}
+        <button onClick={() => focusNext(() => field.current)}>Check</button>
+        <div role="dialog" tabIndex={-1}>
+          <button>Confirm</button>
+        </div>
+      </main>
+    );
+  }
+  const page = () => screen.getByRole("main");
+  const field = () => screen.getByRole("textbox", { name: "Name" });
+  const answered = async (saved: boolean) => {
+    // That Save is off is seen in a microtask.
+    await act(async () => undefined);
+    act(() => answer(saved));
+  };
+
+  it("moves the focus on from the button that left", async () => {
+    render(<Form />);
+    clickInSafari(button("Save"));
+    expect(page()).toHaveFocus();
+    await answered(true);
+    expect(button("Edit")).toHaveFocus();
+  });
+
+  it("moves it on from a button that is on again", async () => {
+    render(<Form />);
+    clickInSafari(button("Save"));
+    await answered(false);
+    expect(button("Save")).toBeEnabled();
+    expect(field()).toHaveFocus();
+  });
+
+  it("leaves it alone while the button stays on", () => {
+    render(<Form />);
+    clickInSafari(button("Check"));
+    expect(page()).toHaveFocus();
+  });
+
+  it("moves it on once a dialog that the button opened gives it back", async () => {
+    render(<Form />);
+    clickInSafari(button("Save"));
+    clickInSafari(button("Confirm"));
+    act(() => page().focus());
+    await answered(true);
+    expect(button("Edit")).toHaveFocus();
+  });
+
+  it("leaves a person who has pressed the page meanwhile there", async () => {
+    render(<Form />);
+    clickInSafari(button("Save"));
+    // The start of a selection, which need not end in a click.
+    fireEvent.mouseDown(page());
+    await answered(true);
+    expect(page()).toHaveFocus();
+  });
+});
+
+it("leaves the focus on the page, where a click in another browser put it", async () => {
+  const user = userEvent.setup();
+  render(
+    <main tabIndex={-1}>
+      <Card />
+    </main>,
+  );
+  await user.click(button("Save"));
+  await user.click(screen.getByRole("main"));
+  act(() => finishSave());
+  expect(screen.getByRole("main")).toHaveFocus();
 });

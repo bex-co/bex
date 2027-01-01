@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import { CreateEnvGroupFields } from "@/features/services/components/create-env-group-fields";
-import { press } from "@/test/press";
+import { clickInSafari, press } from "@/test/press";
 
 const group = (id: string): EnvGroupView => ({
   id,
@@ -118,8 +118,7 @@ describe("the focus in Linked Environment Groups, however late the page answers"
 
   it("goes to the empty picker by mouse in Safari, which focuses the page and not Unlink", () => {
     const { answer } = renderCard(["a"]);
-    act(() => screen.getByRole("main").focus());
-    fireEvent.click(unlinkA(), { detail: 1 });
+    clickInSafari(unlinkA());
     answer();
     expect(picker("Link an environment group")).toHaveFocus();
   });

@@ -1,4 +1,4 @@
-import { act } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import type userEvent from "@testing-library/user-event";
 
 /** Presses a button as someone who tabbed to it does: a click by pointer would
@@ -21,6 +21,15 @@ export function leaveDisabled() {
   focused.disabled = false;
   act(() => focused.blur());
   focused.disabled = true;
+}
+
+/** Clicks a button as Safari does: what the button is in gets the focus, and
+ *  not the button (w3-routine/367). */
+export function clickInSafari(button: HTMLElement) {
+  fireEvent.mouseDown(button);
+  act(() => button.parentElement?.closest<HTMLElement>("[tabindex]")?.focus());
+  fireEvent.mouseUp(button);
+  fireEvent.click(button, { detail: 1 });
 }
 
 /** Presses a Load more by keyboard. Its hook is mocked: `reads` draws the list

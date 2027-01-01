@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { useFocusNext } from "@/common/hooks/use-focus-next";
+import { focusedControl, useFocusNext } from "@/common/hooks/use-focus-next";
 
 /**
  * For a Previous and Next. The one pressed turns off at its end, or both are
@@ -13,7 +13,7 @@ export function useStepFocus<Holder extends HTMLElement = HTMLDivElement>() {
   const step = (go: () => void) => {
     go();
     focusNext(() => {
-      const focused = document.activeElement;
+      const focused = focusedControl();
       if (focused?.matches(":enabled") && steps.current?.contains(focused)) {
         return null;
       }

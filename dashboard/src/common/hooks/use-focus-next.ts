@@ -5,6 +5,7 @@ import {
   useRef,
   type RefObject,
 } from "react";
+import { surfaceOf } from "@/common/lib/dialog-openers";
 
 /** Finds the control to focus: null while it is not on the page yet. */
 export type FindControl = () => HTMLElement | null | undefined;
@@ -12,13 +13,55 @@ export type FindControl = () => HTMLElement | null | undefined;
 /** The dialog, popover or sheet a control is in. */
 export const dialogOf = (control: Element) => control.closest("[role$=dialog]");
 
+/** Safari focuses no button on a click, but the `main`, panel or dialog around
+ *  it. This has the button under what got the focus in its place, and `body`
+ *  there once the button has been off: in other browsers the focus is then on
+ *  `body` (w3-routine/367). */
+const clicked = new Map<Element, Element>();
+let turnedOff: MutationObserver | undefined;
+
+function noteClick({ type, target }: MouseEvent) {
+  if (!(target instanceof Element)) return;
+  // A dialog gives the focus back as it closes, so a press in one keeps what
+  // got the focus in place of the button that opened it.
+  if (!surfaceOf(target)) {
+    clicked.clear();
+    turnedOff?.disconnect();
+  }
+  // The browser moves the focus after the mousedown, before the click.
+  if (type === "mousedown") return;
+  const focused = document.activeElement;
+  const control = target.closest(CONTROLS);
+  if (!control || control === focused || !focused?.contains(control)) return;
+  clicked.set(focused, control);
+  turnedOff?.observe(document.body, {
+    subtree: true,
+    attributeFilter: ["disabled"],
+  });
+}
+if (typeof document !== "undefined") {
+  turnedOff = new MutationObserver(() => {
+    for (const [standIn, control] of clicked) {
+      if (control.matches(":disabled")) clicked.set(standIn, document.body);
+    }
+  });
+  document.addEventListener("mousedown", noteClick, true);
+  document.addEventListener("click", noteClick, true);
+}
+
+/** The control that has the focus, or the one that was clicked in Safari. */
+export function focusedControl(): Element | null {
+  const focused = document.activeElement;
+  return (focused && clicked.get(focused)) ?? focused;
+}
+
 /** The focused control left the page or was turned off. A browser then has the
  *  focus on `body`, at once or by the next frame, and the `dialog` the control
  *  was in takes it on itself. */
 export function focusLost(dialog: Element | null): boolean {
-  const focused = document.activeElement;
+  const focused = focusedControl();
   return (
-    !focused ||
+    !focused?.isConnected ||
     focused === document.body ||
     focused === dialog ||
     focused.matches(":disabled")

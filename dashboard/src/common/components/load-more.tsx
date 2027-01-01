@@ -10,6 +10,7 @@ import { Button } from "@/common/components/ui/button";
 import {
   controlAfter,
   firstControl,
+  focusedControl,
   isDrawn,
   useFocusNext,
 } from "@/common/hooks/use-focus-next";
@@ -61,7 +62,7 @@ export function LoadMore({
   const focusNext = useFocusNext();
   const carryFocus = useEffectEvent(() => {
     const button = ref.current;
-    if (!button || button !== document.activeElement) return;
+    if (!button || button !== focusedControl()) return;
     const lists = list ? [list].flat() : [];
     const before = rowsIn(lists);
     const last = before.at(-1);

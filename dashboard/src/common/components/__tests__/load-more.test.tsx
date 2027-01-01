@@ -3,7 +3,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { LoadMore } from "@/common/components/load-more";
-import { leaveDisabled, pressLoadMore } from "@/test/press";
+import { clickInSafari, leaveDisabled, pressLoadMore } from "@/test/press";
 
 const onLoad = vi.fn();
 
@@ -102,6 +102,21 @@ it("carries the keyboard of a list that reads on without a press", async () => {
   view.rerender(<List loading />);
   leaveDisabled();
   view.rerender(<List rows="abcd" />);
+  expect(screen.getByRole("link", { name: "c" })).toHaveFocus();
+});
+
+it("does so after a click in Safari, which focuses the page and not the button", async () => {
+  const page = (props: Parameters<typeof List>[0]) => (
+    <main tabIndex={-1}>
+      <List {...props} />
+    </main>
+  );
+  const view = render(page({}));
+  clickInSafari(screen.getByRole("button", { name: "Load more" }));
+  view.rerender(page({ loading: true }));
+  // That the button is off is seen in a microtask.
+  await act(async () => undefined);
+  view.rerender(page({ rows: "abcd" }));
   expect(screen.getByRole("link", { name: "c" })).toHaveFocus();
 });
 

@@ -44,14 +44,7 @@ export function CreateDiskFields({
   // moves to what took its place instead of falling back to the page.
   const focusNext = useFocusNext();
 
-  const swap = (
-    pressed: HTMLElement,
-    next: DiskDraft | null,
-    nextId: string,
-  ) => {
-    // Safari focuses no button pressed by mouse, and useFocusNext moves only a
-    // focus that went with its button.
-    pressed.focus();
+  const swap = (next: DiskDraft | null, nextId: string) => {
     focusNext(() => document.getElementById(nextId));
     onChange(next);
   };
@@ -69,7 +62,7 @@ export function CreateDiskFields({
             <Button
               type="button"
               variant="outline"
-              onClick={(event) => swap(event.currentTarget, null, ADD_ID)}
+              onClick={() => swap(null, ADD_ID)}
             >
               {t("services.createDiskRemove")}
             </Button>
@@ -80,9 +73,8 @@ export function CreateDiskFields({
               id={ADD_ID}
               type="button"
               variant="outline"
-              onClick={(event) =>
+              onClick={() =>
                 swap(
-                  event.currentTarget,
                   { mountPath: "", sizeGB: DISK_DEFAULT_SIZE_GB },
                   MOUNT_PATH_ID,
                 )

@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CreateDiskFields } from "@/features/services/components/create-disk-fields";
 import type { DiskDraft } from "@/features/services/lib/create-service-input";
-import { press } from "@/test/press";
+import { clickInSafari, press } from "@/test/press";
 
 const DISK: DiskDraft = { mountPath: "/var/data", sizeGB: 10 };
 
@@ -38,8 +38,7 @@ describe.each([
 
   it("moves on by mouse in Safari, which focuses the page and not the button", () => {
     const { rerender } = render(card(from));
-    act(() => screen.getByRole("main").focus());
-    fireEvent.click(button(pressed), { detail: 1 });
+    clickInSafari(button(pressed));
     rerender(card(onChange.mock.lastCall![0]));
     expect(next()).toHaveFocus();
   });

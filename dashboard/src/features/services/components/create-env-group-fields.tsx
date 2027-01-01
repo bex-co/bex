@@ -105,10 +105,7 @@ export function CreateEnvGroupFields({
               aria-label={t("services.envGroupUnlinkAria", {
                 name: nameOf(groupId),
               })}
-              onClick={(event) => {
-                // Safari focuses no button pressed by mouse, and useFocusNext
-                // moves only a focus that went with its button.
-                event.currentTarget.focus();
+              onClick={() => {
                 focusOnceGone(rowId(index), ADD_ID);
                 onChange(value.filter((_, i) => i !== index));
               }}
