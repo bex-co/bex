@@ -1252,9 +1252,13 @@ func TestNativeImageRunsJSToolsBesidePrimaries(t *testing.T) {
 	}
 	// An exact Erlang/OTP (w8/197) builds on the official erlang image with
 	// hexpm's Elixir: the same tools must run there, on the requested release.
-	cases = append(cases, tc{"elixir-1.19.5-otp-28.3", "elixir",
-		`elixir=$(elixir -e 'IO.write System.version()') otp=$(cat "$(erl -noshell -eval 'io:put_chars(code:root_dir()), halt().')/releases/28/OTP_VERSION") mix=$(mix --version | tail -1 | cut -d' ' -f2) rebar3=$(rebar3 version | cut -d' ' -f2)`,
-		"elixir=1.19.5 otp=28.3.", map[string]string{"ELIXIR_VERSION": "1.19.5", "ERLANG_VERSION": "28.3"}, nil})
+	// hexpm has no image of the last two pairs, and Elixir 1.18.6 no build for
+	// OTP 28 (w8-routine/630).
+	for _, pair := range [][2]string{{"1.19.5", "28.3"}, {"1.20.5", "28.4"}, {"1.18.6", "28.3"}} {
+		cases = append(cases, tc{"elixir-" + pair[0] + "-otp-" + pair[1], "elixir",
+			`elixir=$(elixir -e 'IO.write System.version()') otp=$(cat "$(erl -noshell -eval 'io:put_chars(code:root_dir()), halt().')/releases/28/OTP_VERSION") mix=$(mix --version | tail -1 | cut -d' ' -f2) rebar3=$(rebar3 version | cut -d' ' -f2)`,
+			"elixir=" + pair[0] + " otp=" + pair[1] + ".", map[string]string{"ELIXIR_VERSION": pair[0], "ERLANG_VERSION": pair[1]}, nil})
+	}
 	// An Elixir no line carries builds on the newest OTP major it supports,
 	// and a line's Elixir on another major than the line's (w8/373).
 	elixirCompiled := `elixir=$(elixir -e 'IO.write System.version()') otp=$(erl -noshell -eval 'io:put_chars(erlang:system_info(otp_release)), halt().') $(elixir --version | tail -1)`

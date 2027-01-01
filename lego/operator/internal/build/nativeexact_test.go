@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -117,6 +118,18 @@ func (f *fakeExact) ListTags(_ context.Context, repo, prefix string) ([]string, 
 		}
 	}
 	return tags, f.err
+}
+
+// FindTag is the first by name of those tags that match want.
+func (f *fakeExact) FindTag(_ context.Context, repo, prefix string, want *regexp.Regexp) (string, error) {
+	f.asked = append(f.asked, "find "+repo+":"+prefix)
+	first := ""
+	for ref := range f.digests {
+		if r, tag, _ := strings.Cut(ref, ":"); r == repo && strings.HasPrefix(tag, prefix) && want.MatchString(tag) && (first == "" || tag < first) {
+			first = tag
+		}
+	}
+	return first, f.err
 }
 
 const exactDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000001"

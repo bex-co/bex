@@ -36,114 +36,125 @@ import (
 //   - the official erlang image of that release, which is the official elixir
 //     image's own base (the same Debian buildpack-deps toolchain, OTP and
 //     rebar3 under /usr/local), and
-//   - Elixir's tree from hexpm's build of the Elixir release on that same OTP
-//     release, so no Elixir code runs on an OTP older than it was compiled on.
+//   - Elixir's tree from an image of hexpm's for the OTP major (hexpmElixir).
 //
-// A minor (28.3) takes its newest patch both repositories publish. When none
-// exists the build fails by name; it never builds on another OTP, and the log
-// names the OTP the image installs. An Erlang/OTP major other than the line's
-// (Elixir 1.18.4 on 27), and an Elixir no line carries (1.16.3, on the newest
-// major it supports unless ERLANG_VERSION names one), build the same way: a
-// major takes its newest release both repositories publish (w8/373).
+// When either is missing the build fails by name; it never builds on another
+// OTP, and the log names the OTP the image installs. An Erlang/OTP major other
+// than the line's (Elixir 1.18.4 on 27), and an Elixir no line carries (1.16.3,
+// on the newest major it supports unless ERLANG_VERSION names one), build the
+// same way (w8/373).
 
 // hexpmElixirTag is a hexpm Debian build: <elixir>-erlang-<otp>-debian-<os>-<date>.
-var hexpmElixirTag = regexp.MustCompile(`^(\d+\.\d+\.\d+)-erlang-(\d+(?:\.\d+){1,3})-debian-[a-z]+-(\d{8}(?:\.\d+)?)$`)
-
-// maxOTPCandidates bounds the official releases a partial ERLANG_VERSION
-// probes, newest first, for hexpm's build of the Elixir. hexpm trails the
-// official images by a few maintenance patches: on 2026-11-21 Elixir 1.18.4's
-// newest OTP 27 build was 27.3.4.16, three releases behind erlang:27.3.4.19.
-const maxOTPCandidates = 12
+var hexpmElixirTag = regexp.MustCompile(`^\d+\.\d+\.\d+-erlang-\d+(?:\.\d+){1,3}-debian-[a-z]+-\d{8}(?:\.\d+)?$`)
 
 // otpFourPart is an official erlang tag that names exactly one release.
 var otpFourPart = regexp.MustCompile(`^\d+\.\d+\.\d+\.\d+$`)
 
 // pinErlangVersion swaps an Elixir choice's image for the official erlang image
-// of the requested OTP release, with Elixir from hexpm's build on that release.
-// The candidates are the official releases the request names, newest first
-// (otpReleases); each is probed for hexpm's Debian builds of that one release.
-// hexpm's own listing is no candidate source: an old Elixir and OTP minor
-// (1.16.3 on 26.2) has more builds than a listing reads (w8/373).
+// of the OTP release the request selects, with Elixir from hexpm's build for that
+// release's major.
 func pinErlangVersion(ctx context.Context, exact ExactImageResolver, choice NativeChoice) (NativeChoice, error) {
 	elixir := choice.Exact
 	if elixir == "" {
 		line, _ := nativeToolchains[nativeElixirRuntime].find(choice.Line)
 		elixir = line.version
 	}
-	request := choice.erlang
-	releases, err := otpReleases(ctx, exact, request)
+	request, major := choice.erlang, otpParts(choice.erlang)[0]
+	erlangImage, otp, err := officialErlang(ctx, exact, request)
+	if err != nil {
+		return NativeChoice{}, fmt.Errorf("look up Erlang/OTP %s: %w", request, err)
+	}
+	if erlangImage == "" {
+		hint := ""
+		if line, _ := nativeToolchains[nativeElixirRuntime].find(choice.Line); !choice.unreviewed && strconv.Itoa(major) == line.otp {
+			hint = fmt.Sprintf(" (or %d for the line's own)", major)
+		}
+		return NativeChoice{}, &UnsupportedVersionError{Msg: fmt.Sprintf(
+			"ERLANG_VERSION=%[1]s is not available: no published image carries Erlang/OTP %[1]s; set ERLANG_VERSION to another OTP %[2]d release%[3]s",
+			request, major, hint)}
+	}
+	elixirImage, err := hexpmElixir(ctx, exact, elixir, major)
 	if err != nil {
 		return NativeChoice{}, fmt.Errorf("look up Elixir %s on Erlang/OTP %s: %w", elixir, request, err)
 	}
-	for _, release := range releases {
-		otp := otpName(release)
-		tags, err := exact.ListTags(ctx, hexpmElixirRepo, elixir+"-erlang-"+otp+"-debian-")
-		if err != nil {
-			return NativeChoice{}, fmt.Errorf("look up Elixir %s on Erlang/OTP %s: %w", elixir, request, err)
+	if elixirImage == "" {
+		newest := ""
+		if !strings.Contains(choice.Source, "ERLANG_VERSION=") {
+			newest = ", the newest it supports"
 		}
-		// The newest build wins; the tag breaks a tie, so the choice is stable.
-		elixirTag, date := "", ""
-		for _, tag := range tags {
-			m := hexpmElixirTag.FindStringSubmatch(tag)
-			if m != nil && m[1] == elixir && m[2] == otp && (m[3] > date || m[3] == date && tag > elixirTag) {
-				elixirTag, date = tag, m[3]
-			}
-		}
-		if elixirTag == "" {
-			continue
-		}
-		erlangTag := otpTag(release)
-		erlangDigest, found, err := exact.ResolveTag(ctx, erlangRepo, erlangTag)
-		if err != nil {
-			return NativeChoice{}, fmt.Errorf("look up %s:%s: %w", erlangRepo, erlangTag, err)
-		}
-		if !found {
-			continue
-		}
-		elixirDigest, found, err := exact.ResolveTag(ctx, hexpmElixirRepo, elixirTag)
-		if err != nil {
-			return NativeChoice{}, fmt.Errorf("look up %s:%s: %w", hexpmElixirRepo, elixirTag, err)
-		}
-		if !found {
-			continue
-		}
-		choice.Image = erlangRepo + ":" + erlangTag + "@" + erlangDigest
-		choice.elixirImage = hexpmElixirRepo + ":" + elixirTag + "@" + elixirDigest
-		choice.Line, choice.otp = elixir, otp
-		return choice, nil
-	}
-	major := otpParts(request)[0]
-	if !strings.Contains(choice.Source, "ERLANG_VERSION=") {
-		// No ERLANG_VERSION: the OTP is the newest major an Elixir no line
-		// carries supports (w8/373).
 		return NativeChoice{}, &UnsupportedVersionError{Msg: fmt.Sprintf(
-			"%s is not available: no published image carries Elixir %s on Erlang/OTP %d, the newest it supports; set ELIXIR_VERSION to a published Elixir release, or ERLANG_VERSION to another compatible release",
-			toolchains.BoundedRequest(choice.Source), elixir, major)}
+			"%s is not available: no published image carries Elixir %s on Erlang/OTP %d%s; set ELIXIR_VERSION to a published Elixir release, or ERLANG_VERSION to another compatible release",
+			toolchains.BoundedRequest(choice.Source), elixir, major, newest)}
 	}
-	hint := ""
-	if line, _ := nativeToolchains[nativeElixirRuntime].find(choice.Line); !choice.unreviewed && strconv.Itoa(major) == line.otp {
-		hint = fmt.Sprintf(" (or %d for the line's own)", major)
-	}
-	return NativeChoice{}, &UnsupportedVersionError{Msg: fmt.Sprintf(
-		"ERLANG_VERSION=%[1]s is not available with Elixir %[2]s: no published image carries Elixir %[2]s on Erlang/OTP %[1]s; set ERLANG_VERSION to another OTP %[3]d release%[4]s or choose another ELIXIR_VERSION",
-		request, elixir, major, hint)}
+	choice.Image, choice.elixirImage = erlangImage, elixirImage
+	choice.Line, choice.otp = elixir, otp
+	return choice, nil
 }
 
-// otpReleases is the official erlang releases a request names, newest first
-// and at most maxOTPCandidates: a four-part release names itself, and anything
-// shorter its four-part tags (28.3: 28.3.3.0, 28.3.1.0, 28.3.0.0). The official
-// repository has a few hundred tags per major.
-func otpReleases(ctx context.Context, exact ExactImageResolver, request string) ([]string, error) {
-	if strings.Count(request, ".") == 3 {
-		return []string{request}, nil
+// officialErlang is the official erlang image of the OTP release a request
+// selects, and that release; both are "" when there is none. A four-part release
+// selects itself. Anything shorter, a minor (28.5) as a rule, selects the newest
+// of its releases that bex has compiled for the common base, so that a patch
+// published today costs no build the five minutes of a compile
+// (w8-routine/630). Where bex has compiled none, it is the newest official one.
+func officialErlang(ctx context.Context, exact ExactImageResolver, request string) (image, otp string, err error) {
+	release := request
+	if strings.Count(request, ".") != 3 {
+		release = newestShippedErlang(request)
 	}
-	tags, err := exact.ListTags(ctx, erlangRepo, otpName(request)+".")
-	if err != nil {
-		return nil, err
+	if release == "" {
+		tags, err := exact.ListTags(ctx, erlangRepo, otpName(request)+".")
+		if err != nil {
+			return "", "", err
+		}
+		tags = slices.DeleteFunc(tags, func(tag string) bool { return !otpFourPart.MatchString(tag) || !otpMatches(tag, request) })
+		if len(tags) == 0 {
+			return "", "", nil
+		}
+		release = slices.MaxFunc(tags, compareOTP)
 	}
-	releases := slices.DeleteFunc(tags, func(tag string) bool { return !otpFourPart.MatchString(tag) || !otpMatches(tag, request) })
-	slices.SortFunc(releases, func(a, b string) int { return slices.Compare(otpParts(b), otpParts(a)) })
-	return releases[:min(len(releases), maxOTPCandidates)], nil
+	tag := otpTag(release)
+	digest, found, err := exact.ResolveTag(ctx, erlangRepo, tag)
+	if err != nil || !found {
+		return "", "", err
+	}
+	return erlangRepo + ":" + tag + "@" + digest, otpName(release), nil
+}
+
+// hexpmElixir is an image of hexpm's with Elixir's build for an Erlang/OTP
+// major, "" when there is none.
+//
+// Elixir is published once for each OTP major it supports, as the archive
+// v<elixir>-otp-<major>.zip, whose checksum hex.pm's builds.txt gives. hexpm
+// unpacks that archive into the image of every OTP release of the major, so each
+// of them has the same Elixir, and the one for the very release a service runs on
+// need not exist: since 2026 hexpm builds a new Elixir on a few releases of each
+// major only (w8-routine/630).
+//
+// Elixir 1.18.5 and 1.18.6 support OTP 28 and have no archive for it. Elixir's
+// own advice is the archive of the major before, which OTP runs unchanged: "you
+// may use Elixir v1.18.4 precompiled for Erlang/OTP 27, as it is binary
+// compatible with Erlang/OTP 28" (its v1.18 changelog). No older one is tried,
+// and pairElixirOTP has refused every pair that Elixir does not support.
+func hexpmElixir(ctx context.Context, exact ExactImageResolver, elixir string, major int) (string, error) {
+	for _, built := range []int{major, major - 1} {
+		tag, err := exact.FindTag(ctx, hexpmElixirRepo, fmt.Sprintf("%s-erlang-%d.", elixir, built), hexpmElixirTag)
+		if err != nil {
+			return "", err
+		}
+		if tag == "" {
+			continue
+		}
+		digest, found, err := exact.ResolveTag(ctx, hexpmElixirRepo, tag)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "", fmt.Errorf("%s:%s is listed and has no manifest", hexpmElixirRepo, tag)
+		}
+		return hexpmElixirRepo + ":" + tag + "@" + digest, nil
+	}
+	return "", nil
 }
 
 // pinDefaultErlang installs Render's default OTP under the default Elixir
@@ -168,8 +179,8 @@ func pinDefaultErlang(ctx context.Context, exact ExactImageResolver, choice Nati
 }
 
 // otpName is how OTP names a release, without trailing zero parts past the
-// minor (28.3.0 → 28.3): the form hexpm tags carry, so every tag of the
-// requested release and its patches begins with it.
+// minor (28.3.0 → 28.3), so every tag of the release and its patches begins
+// with it.
 func otpName(release string) string {
 	parts := strings.Split(release, ".")
 	for len(parts) > 2 && strings.Trim(parts[len(parts)-1], "0") == "" {
@@ -195,6 +206,9 @@ func otpParts(release string) []int {
 	}
 	return parts
 }
+
+// compareOTP orders OTP releases, oldest first.
+func compareOTP(a, b string) int { return slices.Compare(otpParts(a), otpParts(b)) }
 
 // otpMatches reports whether release is the requested one or one of its
 // patches: 28.3 matches 28.3, 28.3.1 and 28.3.3; 28.3.0 matches 28.3 and its

@@ -58,6 +58,10 @@ type ExactImageResolver interface {
 	ResolveTag(ctx context.Context, repo, tag string) (digest string, ok bool, err error)
 	// ListTags returns the repo's tags that begin with prefix.
 	ListTags(ctx context.Context, repo, prefix string) ([]string, error)
+	// FindTag returns one of the repo's tags that begin with prefix and match
+	// want, for a caller to whom they are all the same: the first by name on the
+	// first page of the listing that has any, "" when there is none.
+	FindTag(ctx context.Context, repo, prefix string, want *regexp.Regexp) (string, error)
 	// ImageMetadata returns the pinned image's verified hosting-platform (Linux/amd64 in production) environment and build history.
 	ImageMetadata(ctx context.Context, image string) (env, history []string, err error)
 	// NodeSourceDigest binds an exact EOL Node rebuild to its official source archive.
@@ -260,50 +264,71 @@ func (d *DockerHubResolver) ImageMetadata(ctx context.Context, image string) (en
 
 const (
 	// tagPageSize is the Hub API's largest page; maxTagPages bounds a listing.
-	// An Elixir and OTP minor (1.16.3-erlang-26.2.) names over 3,000 hexpm
-	// builds across every OS and build date, so pinErlangVersion lists the
-	// official erlang releases (a few hundred tags a major) and one release's
-	// Debian builds at a time (w8/373).
+	// An Elixir release and OTP major (1.16.3-erlang-26.) names up to 6,000
+	// hexpm builds across every OS and build date, so no caller lists those
+	// whole: FindTag stops at the first page with one.
 	tagPageSize  = 100
 	maxTagPages  = 30
 	maxPageBytes = 4 << 20
 )
 
-// ListTags implements ExactImageResolver through the Hub API's tag search,
-// which answers in about a second where the registry's own sorted listing
-// takes tens of seconds to seek into a repository as large as hexpm/elixir.
-// The search matches a substring, so only the tags that begin with prefix
-// are kept.
+// ListTags implements ExactImageResolver.
 func (d *DockerHubResolver) ListTags(ctx context.Context, repo, prefix string) ([]string, error) {
-	if !exactRepos[repo] || !tagPattern.MatchString(prefix) {
-		return nil, fmt.Errorf("%s:%s is not a reviewed runtime image tag prefix", repo, prefix)
+	var tags []string
+	err := d.readTags(ctx, repo, prefix, func(page []string) bool {
+		tags = append(tags, page...)
+		return true
+	})
+	if err != nil {
+		return nil, err
 	}
-	if tags := shippedBuilds(repo, prefix); tags != nil {
-		return tags, nil
+	return tags, nil
+}
+
+// FindTag implements ExactImageResolver. It asks Docker Hub only when bex pins
+// none of the tags (shippedTag).
+func (d *DockerHubResolver) FindTag(ctx context.Context, repo, prefix string, want *regexp.Regexp) (string, error) {
+	tag := shippedTag(repo, prefix, want)
+	if tag != "" {
+		return tag, nil
+	}
+	err := d.readTags(ctx, repo, prefix, func(page []string) bool {
+		page = slices.DeleteFunc(page, func(name string) bool { return !want.MatchString(name) })
+		if len(page) > 0 {
+			tag = slices.Min(page)
+		}
+		return tag == ""
+	})
+	return tag, err
+}
+
+// readTags gives more the repo's tags that begin with prefix, a page at a time,
+// until it answers false. It uses the Hub API's tag search, which answers in
+// about a second where the registry's own sorted listing takes tens of seconds
+// to seek into a repository as large as hexpm/elixir. The search matches a
+// substring, so the other tags of a page are left out.
+func (d *DockerHubResolver) readTags(ctx context.Context, repo, prefix string, more func(page []string) bool) error {
+	if !exactRepos[repo] || !tagPattern.MatchString(prefix) {
+		return fmt.Errorf("%s:%s is not a reviewed runtime image tag prefix", repo, prefix)
 	}
 	path := repoPath(repo)
-	var tags []string
 	for page := 1; page <= maxTagPages; page++ {
 		q := url.Values{"name": {prefix}, "page_size": {strconv.Itoa(tagPageSize)}, "page": {strconv.Itoa(page)}}
 		var names []string
-		var more bool
+		var next bool
 		err := d.wait.read(ctx, repo+" tags", func() (err error) {
-			names, more, err = d.tagPage(ctx, fmt.Sprintf("%s/v2/repositories/%s/tags?%s", d.HubURL, path, q.Encode()))
+			names, next, err = d.tagPage(ctx, fmt.Sprintf("%s/v2/repositories/%s/tags?%s", d.HubURL, path, q.Encode()))
 			return err
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for _, name := range names {
-			if strings.HasPrefix(name, prefix) {
-				tags = append(tags, name)
-			}
-		}
-		if !more {
-			return tags, nil
+		names = slices.DeleteFunc(names, func(name string) bool { return !strings.HasPrefix(name, prefix) })
+		if !more(names) || !next {
+			return nil
 		}
 	}
-	return nil, fmt.Errorf("%s has more than %d tags matching %s", repo, maxTagPages*tagPageSize, prefix)
+	return fmt.Errorf("%s has more than %d tags matching %s", repo, maxTagPages*tagPageSize, prefix)
 }
 
 // tagPage reads one page of a Hub tag search; more says another page follows.

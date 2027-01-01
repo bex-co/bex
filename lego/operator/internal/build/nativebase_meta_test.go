@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -385,6 +386,10 @@ func (s *stubExactResolver) ResolveTag(_ context.Context, _, _ string) (string, 
 
 func (s *stubExactResolver) ListTags(_ context.Context, _, _ string) ([]string, error) {
 	return nil, nil
+}
+
+func (s *stubExactResolver) FindTag(_ context.Context, _, _ string, _ *regexp.Regexp) (string, error) {
+	return "", nil
 }
 
 func (s *stubExactResolver) ImageMetadata(_ context.Context, image string) ([]string, []string, error) {

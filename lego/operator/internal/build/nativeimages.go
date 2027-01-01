@@ -114,22 +114,28 @@ func shippedErlang(otp string) string {
 	return nativeImages().erlangs[otp]
 }
 
-// shippedBuilds are the tags with prefix that bex pins of one release's builds.
-// hexpm publishes a release again under a new tag for each Debian date, and
-// every listing asked of it names one release (pinErlangVersion), so a pinned
-// build settles the listing. Any other repository's tags are releases, whose
-// newest only the registry knows.
-func shippedBuilds(repo, prefix string) []string {
-	if repo != hexpmElixirRepo {
-		return nil
-	}
-	var tags []string
-	for ref := range nativeImages().digests {
-		if tag, ok := strings.CutPrefix(ref, repo+":"); ok && strings.HasPrefix(tag, prefix) {
-			tags = append(tags, tag)
+// newestShippedErlang is the newest Erlang/OTP release that a request covers and
+// bex has compiled for the common base, "" when there is none.
+func newestShippedErlang(request string) string {
+	newest := ""
+	for otp := range nativeImages().erlangs {
+		if shippedErlang(otp) != "" && otpMatches(otp, request) && (newest == "" || compareOTP(otp, newest) > 0) {
+			newest = otp
 		}
 	}
-	return tags
+	return newest
+}
+
+// shippedTag is the first by name of the tags FindTag looks for that bex pins an
+// image of, "" when it pins none.
+func shippedTag(repo, prefix string, want *regexp.Regexp) string {
+	first := ""
+	for ref := range nativeImages().digests {
+		if tag, ok := strings.CutPrefix(ref, repo+":"); ok && strings.HasPrefix(tag, prefix) && want.MatchString(tag) && (first == "" || tag < first) {
+			first = tag
+		}
+	}
+	return first
 }
 
 // nativeImageRef is a digest-pinned image reference in a generated Dockerfile.

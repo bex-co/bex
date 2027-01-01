@@ -278,26 +278,28 @@ buildctl-daemonless.sh "$@"`
 	}
 }
 
-// A service that names a pinned default's version gets its image too, and the
-// listing of a release whose build bex pins is that build. A listing of
-// releases still asks.
+// A service that names a pinned default's version gets its image too, and every
+// Erlang/OTP 28 release gets its Elixir 1.18.4 from the build bex pins. A listing
+// of releases still asks, as does the Elixir of a major with no pinned build.
 func TestPinnedImagesAnswerForTheirTags(t *testing.T) {
 	exact, asked := refusingDockerHub(t)
 	pinned := nativeImages().digests["node:24.22.1-bookworm"]
 	if digest, ok, err := exact.ResolveTag(t.Context(), nativeNodeRuntime, "24.22.1-bookworm"); err != nil || !ok || digest != pinned || !digestPattern.MatchString(digest) {
 		t.Errorf("ResolveTag = %q %v %v, want %q", digest, ok, err, pinned)
 	}
-	if tags, err := exact.ListTags(t.Context(), hexpmElixirRepo, "1.18.4-erlang-28.0.2-debian-"); err != nil || len(tags) != 1 {
-		t.Errorf("ListTags of the pinned build = %v %v", tags, err)
+	if image, err := hexpmElixir(t.Context(), exact, "1.18.4", 28); err != nil || nativeImages().digests["hexpm/elixir:1.18.4-erlang-28.0.2-debian-trixie-20260610"] == "" ||
+		image != "hexpm/elixir:1.18.4-erlang-28.0.2-debian-trixie-20260610@"+nativeImages().digests["hexpm/elixir:1.18.4-erlang-28.0.2-debian-trixie-20260610"] {
+		t.Errorf("Elixir 1.18.4 for Erlang/OTP 28 = %q %v", image, err)
 	}
 	if len(asked()) != 0 {
 		t.Errorf("asked %v", asked())
 	}
-	for _, listing := range [][2]string{{nativeNodeRuntime, "24."}, {hexpmElixirRepo, "1.18.4-erlang-28.0.3-debian-"}} {
-		before := len(asked())
-		if tags, err := exact.ListTags(t.Context(), listing[0], listing[1]); err == nil || len(asked()) == before {
-			t.Errorf("ListTags(%v) = %v without asking", listing, tags)
-		}
+	if tags, err := exact.ListTags(t.Context(), nativeNodeRuntime, "24."); err == nil || len(asked()) == 0 {
+		t.Errorf("ListTags = %v without asking", tags)
+	}
+	before := len(asked())
+	if tag, err := exact.FindTag(t.Context(), hexpmElixirRepo, "1.18.4-erlang-27.", hexpmElixirTag); err == nil || len(asked()) == before {
+		t.Errorf("FindTag = %q without asking", tag)
 	}
 }
 

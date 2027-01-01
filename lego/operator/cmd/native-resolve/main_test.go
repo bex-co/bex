@@ -55,6 +55,10 @@ func (stubExact) ResolveTag(context.Context, string, string) (string, bool, erro
 
 func (stubExact) ListTags(context.Context, string, string) ([]string, error) { return nil, nil }
 
+func (stubExact) FindTag(context.Context, string, string, *regexp.Regexp) (string, error) {
+	return "", nil
+}
+
 func (stubExact) NodeSourceDigest(context.Context, string) (string, error) {
 	return "", fmt.Errorf("no Node source metadata fixture")
 }

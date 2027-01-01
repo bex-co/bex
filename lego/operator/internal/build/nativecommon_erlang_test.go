@@ -102,14 +102,12 @@ var preparedElixirs = map[string]string{
 }
 
 // preparedErlangs are the releases that an ERLANG_VERSION of a minor selects
-// from 28.3 on, the form of Render's version page: the newest release that hexpm
-// has built the service's Elixir on. These are all there are over every exact
-// Elixir release, with one Elixir for each (read on Docker Hub 2027-01-01,
-// w8-routine/628).
+// from 28.3 on, the form of Render's version page, with an Elixir that supports
+// each: the newest official release of every minor there is (read on Docker Hub
+// 2027-01-01, w8-routine/630). Older releases are on Debian 12.
 var preparedErlangs = []struct{ elixir, minor, otp string }{
-	{"1.19.5", "28.3", "28.3.3"}, {"1.19.5", "28.4", "28.4.2"}, {"1.18.4", "28.5", "28.5.0.2"}, {"1.19.5", "28.5", "28.5.0.5"},
-	{"1.20.4", "28.5", "28.5.0.8"}, {"1.20.5", "28.5", "28.5.0.11"}, {"1.20.1", "29.0", "29.0.2"}, {"1.20.3", "29.0", "29.0.5"},
-	{"1.20.5", "29.0", "29.0.6"}, {"1.20.4", "29.1", "29.1.2"}, {"1.20.5", "29.1", "29.1.3"}, {"1.20.5", "29.2", "29.2.1"},
+	{"1.18.6", "28.3", "28.3.3"}, {"1.19.7", "28.4", "28.4.2"}, {"1.20.5", "28.5", "28.5.0.11"},
+	{"1.20.5", "29.0", "29.0.6"}, {"1.20.5", "29.1", "29.1.3"}, {"1.20.5", "29.2", "29.2.1"},
 }
 
 // No service on a reviewed Elixir line, on an exact Elixir release or on a minor

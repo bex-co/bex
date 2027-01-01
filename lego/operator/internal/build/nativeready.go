@@ -260,6 +260,12 @@ func (f *failedReads) ListTags(ctx context.Context, repo, prefix string) ([]stri
 	return tags, err
 }
 
+func (f *failedReads) FindTag(ctx context.Context, repo, prefix string, want *regexp.Regexp) (string, error) {
+	tag, err := f.ExactImageResolver.FindTag(ctx, repo, prefix, want)
+	f.err = cmp.Or(f.err, err)
+	return tag, err
+}
+
 func (f *failedReads) ImageMetadata(ctx context.Context, image string) (env, history []string, err error) {
 	env, history, err = f.ExactImageResolver.ImageMetadata(ctx, image)
 	f.err = cmp.Or(f.err, err)
