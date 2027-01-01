@@ -1,6 +1,6 @@
 # w8-routine · m1007 — An Elixir service that names its versions no longer compiles Erlang in its first build
 
-**Worker:** worker8 **Goal:** a first build of an Elixir service on any version bex has reviewed reaches the customer's build command in about the time the default version takes, as on Render. **Status:** blocked (t001, t002, t003, t006 and t007 done; pin must carry `a9d32d5efe`, `7f6454a1f4`)
+**Worker:** worker8 **Goal:** a first build of an Elixir service on any version bex has reviewed reaches the customer's build command in about the time the default version takes, as on Render. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | Which Erlang tree a service needs, and what each way to get it costs — **DONE** | 45m | — |
 | [t002](done/t002.md) | bex publishes a Bookworm Erlang for the versions it has reviewed — **DONE** | 1h30m | t001 |
 | [t003](done/t003.md) | A build takes the published tree, and the log says when it compiles one instead — **DONE** | 45m | t002 |
-| [t004](t004.md) | Production is walked: three version pairs, first and cleared builds | 30m | t003 |
-| [t005](t005.md) | Render parity | 15m | t004 |
+| [t004](done/t004.md) | Production is walked: three version pairs, first and cleared builds — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
-| [t008](t008.md) | Closeout | 10m | t006, t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t006, t007 |
 
 ## Definition of done
 
@@ -22,8 +22,14 @@ On production, for disposable Free web services created with the bex CLI:
 - with `ELIXIR_VERSION=1.19.5` and `ERLANG_VERSION=28.3` (the example values of Render's own [version page](https://render.com/docs/elixir-erlang-versions)), and with `ELIXIR_VERSION=1.20` alone, the first build goes from its version lines to `==> Running build command` in under 60 s;
 - a `--clear-cache` build of one of them does too;
 - `elixir --version` and `erl` print the versions they print today, and `wx`, `observer`, `ssl` and `crypto` still load;
-- with `ELIXIR_VERSION=1.19.5` alone, a first build does too, on that image's own Erlang/OTP 28.5.0.6 ([w8-routine/626](../../done/626.md));
+- with `ELIXIR_VERSION=1.19.5` alone, a first build does too, on that image's own Erlang/OTP 28.5.0.6 ([w8-routine/626](../626.md));
 - an exact release that bex has not prepared still builds, and its log says that Erlang is being compiled before the silence starts.
+
+**Met on 2027-01-01** on production pin `88f25c15bf4a`, every line by [t004](done/t004.md#outcome-2027-01-01-1536-to-1555-utc)'s walk: 38 to 39 s for the four builds, where the sweep read 299.
+
+## Unblocked (2027-01-01)
+
+The gate cleared by itself: `88f25c15bf4a`, which `deploy.yml` rolled out by 15:20 UTC, carries `a9d32d5efe` and `7f6454a1f4` (`git merge-base --is-ancestor`). Left were t004's walk with what [w8-routine/626](../626.md) added to it, t005 and t008.
 
 ## Repro
 
@@ -70,7 +76,7 @@ The Phoenix service's `mix assets.deploy` then failed on bex: its pinned `tailwi
 
 ## Source + Goal linkage
 
-- **Source:** routine `cli-qa` sweep `b5e2`, 2027-01-01. Searched `.pm` (open, blocked and done) and `docs/` for `build-otp`, `Elixir` and `Erlang`: [w8-routine/m91](../../done/m91/README.md) chose the same-release source build as a fallback so that no Erlang application is lost, and no record says that it runs every time or how long it takes. [w8-routine/477](../../done/477.md) is the silence of the other runtimes, and [ADR060's ready copy](../../../../docs/ADR060-build-worker-reliability-and-performance.md) holds no Elixir.
+- **Source:** routine `cli-qa` sweep `b5e2`, 2027-01-01. Searched `.pm` (open, blocked and done) and `docs/` for `build-otp`, `Elixir` and `Erlang`: [w8-routine/m91](../m91/README.md) chose the same-release source build as a fallback so that no Erlang application is lost, and no record says that it runs every time or how long it takes. [w8-routine/477](../477.md) is the silence of the other runtimes, and [ADR060's ready copy](../../../../docs/ADR060-build-worker-reliability-and-performance.md) holds no Elixir.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** the first deploy of an Elixir service that names its versions takes about a minute and a half, not six.
 - **Why now:** Render's page tells people to set exactly these variables, so a team that moves over meets this on its first deploy. Minor, parity.
