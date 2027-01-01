@@ -6,17 +6,15 @@
 # gives each number below its reason).
 #
 # Each bucket holds `burst` submits and refills one every `period / average`.
-# The client is True-Client-IP, which the entrypoints' bex-client-ip-headers
-# sanitizer always sets to the real client (the TCP peer after PROXY protocol,
-# or Cloudflare's CF-Connecting-IP from a Cloudflare edge) before any router
-# middleware runs. Never key on X-Forwarded-For: both entrypoints keep a
-# caller's own entries (traefik.values.yaml, w8/402).
+# The client is the one kratos-submit-key names. Never key on X-Forwarded-For:
+# both entrypoints keep a caller's own entries (traefik.values.yaml, w8/402).
 #
-# The buckets live in each Traefik pod's memory, per router: production's two
-# edge pods each count apart, and a configuration reload, or a client idle
+# The buckets live in each Traefik pod's memory, per router: production's
+# three edge pods each count apart, and a configuration reload, or a client idle
 # for one refill period, starts a full bucket (docs/ADR012-auth.md §8h). Only
-# the websecure routes use them; the web routes redirect (kratos-submit-https). Delivered a sync wave ahead of the IngressRoutes
-# that use them, as Hydra's cli-dashboard-redirect is.
+# the websecure routes use them; the web routes redirect (kratos-submit-https).
+# Delivered a sync wave ahead of the IngressRoutes that use them, as Hydra's
+# cli-dashboard-redirect is.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -30,7 +28,7 @@ spec:
     period: 1m
     burst: 10
     sourceCriterion:
-      requestHeaderName: True-Client-IP
+      requestHeaderName: X-Bex-Submit-Rate-Limit-Key
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
@@ -45,7 +43,7 @@ spec:
     period: 1m
     burst: 10
     sourceCriterion:
-      requestHeaderName: True-Client-IP
+      requestHeaderName: X-Bex-Submit-Rate-Limit-Key
 ---
 # Recovery and verification submits send mail through the courier, so their
 # buckets are smaller and slower: 5 at once, then one every 5 minutes.
@@ -61,7 +59,7 @@ spec:
     period: 5m
     burst: 5
     sourceCriterion:
-      requestHeaderName: True-Client-IP
+      requestHeaderName: X-Bex-Submit-Rate-Limit-Key
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
@@ -75,7 +73,26 @@ spec:
     period: 5m
     burst: 5
     sourceCriterion:
-      requestHeaderName: True-Client-IP
+      requestHeaderName: X-Bex-Submit-Rate-Limit-Key
+---
+# The client each budget above counts, which this writes ahead of the limiter on
+# the submit routes alone: True-Client-IP's IPv4 address, or its IPv6 /64, the
+# smallest block one subscriber holds. The entrypoints' bex-client-ip-headers
+# sanitizer always sets True-Client-IP to the real client (the TCP peer after
+# PROXY protocol, or Cloudflare's CF-Connecting-IP from a Cloudflare edge)
+# before any router middleware runs, and drops a caller's own key on every
+# route. The same plugin, in its submitRateLimitKey mode
+# (../traefik-plugins/clientipheaders).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: kratos-submit-key
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  plugin:
+    bexClientIPHeaders:
+      submitRateLimitKey: true
 ---
 # The dashboard submits to auth.bex.co from dashboard.bex.co. Kratos answers
 # that origin's CORS itself, but Traefik's 429 never reaches Kratos, and a

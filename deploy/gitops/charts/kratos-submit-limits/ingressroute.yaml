@@ -1,10 +1,11 @@
 # Kratos's four self-service submits on auth.bex.co (w7/m1091): a POST to
 # /self-service/login, /self-service/registration, /self-service/recovery or
-# /self-service/verification (each with ?flow=) passes the CORS headers and
-# its flow's RateLimit (middleware.yaml) before it reaches Kratos. Only the
-# submits are counted, as Render counts attempts: creating or reading a flow,
-# a preflight, an OIDC callback, settings and whoami still take the chart's
-# own `/` Ingress (kratos.values.yaml, ingress.public) unlimited.
+# /self-service/verification (each with ?flow=) passes the CORS headers, the
+# plugin that names its client (kratos-submit-key) and its flow's RateLimit
+# (middleware.yaml) before it reaches Kratos. Only the submits are counted, as
+# Render counts attempts: creating or reading a flow, a preflight, an OIDC
+# callback, settings and whoami still take the chart's own `/` Ingress
+# (kratos.values.yaml, ingress.public) unlimited.
 #
 # The dashboard's host serves the same API under /kratos/ (kratos-dashboard,
 # below). Each websecure rule names the submit on both hosts, so one router,
@@ -36,6 +37,7 @@ spec:
       match: (Host(`auth.bex.co`) && Path(`/self-service/login`) || Host(`dashboard.bex.co`) && Path(`/kratos/self-service/login`)) && Method(`POST`)
       middlewares:
         - name: kratos-submit-cors
+        - name: kratos-submit-key
         - name: kratos-login-submits
         - name: kratos-dashboard-prefix
       services:
@@ -45,6 +47,7 @@ spec:
       match: (Host(`auth.bex.co`) && Path(`/self-service/registration`) || Host(`dashboard.bex.co`) && Path(`/kratos/self-service/registration`)) && Method(`POST`)
       middlewares:
         - name: kratos-submit-cors
+        - name: kratos-submit-key
         - name: kratos-registration-submits
         - name: kratos-dashboard-prefix
       services:
@@ -54,6 +57,7 @@ spec:
       match: (Host(`auth.bex.co`) && Path(`/self-service/recovery`) || Host(`dashboard.bex.co`) && Path(`/kratos/self-service/recovery`)) && Method(`POST`)
       middlewares:
         - name: kratos-submit-cors
+        - name: kratos-submit-key
         - name: kratos-recovery-submits
         - name: kratos-dashboard-prefix
       services:
@@ -63,6 +67,7 @@ spec:
       match: (Host(`auth.bex.co`) && Path(`/self-service/verification`) || Host(`dashboard.bex.co`) && Path(`/kratos/self-service/verification`)) && Method(`POST`)
       middlewares:
         - name: kratos-submit-cors
+        - name: kratos-submit-key
         - name: kratos-verification-submits
         - name: kratos-dashboard-prefix
       services:

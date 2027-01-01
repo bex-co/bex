@@ -6,17 +6,20 @@
 #   1. route exactly the four submits, POST /self-service/{login,registration,
 #      recovery,verification} on Kratos's public host and under /kratos/ on
 #      the dashboard's host, each flow's two in one rule (one router, so one
-#      bucket per client), through the CORS headers, that flow's own
-#      RateLimit and the prefix's stripPrefix, to Kratos's public Service, on
-#      websecure with Kratos's certificate; and answer the same four on web,
+#      bucket per client), through the CORS headers, the middleware that names
+#      the client, that flow's own RateLimit and the prefix's stripPrefix, to
+#      Kratos's public Service, on websecure with Kratos's certificate; and answer the same four on web,
 #      which Kratos's own Ingress also serves, with the stock redirectScheme's
 #      307 to https and noop@internal, never Kratos (w7/107: a budgeted web
 #      route would be a second budget per client, and no web route would let
 #      the submits reach Kratos unbudgeted);
-#   2. key every RateLimit on True-Client-IP alone, which the entrypoints'
-#      bex-client-ip-headers sanitizer sets to the real client (never
+#   2. key every RateLimit on the client-identity plugin's submitKeyHeader
+#      alone, which its submitRateLimitKey mode (kratos-submit-key) writes on
+#      those routes from True-Client-IP, an IPv6 client as its /64, and which
+#      the entrypoints' bex-client-ip-headers sanitizer, that sets
+#      True-Client-IP to the real client, drops from a caller (never
 #      X-Forwarded-For, whose entries a caller writes), with a positive
-#      budget, delivered a sync wave ahead of the routes;
+#      budget, both delivered a sync wave ahead of the routes;
 #   3. send the CORS origins Kratos itself allows, so the dashboard can read
 #      the edge's 429;
 #   4. be delivered by the kratos Application;
@@ -45,7 +48,7 @@
 # Called by scripts/gitops-validate.sh;
 # scripts/kratos-submit-limits-validate.test.sh drives it against mutated
 # copies via CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES / KRATOS_APP /
-# DASHBOARD_INGRESS.
+# DASHBOARD_INGRESS / CLIENT_IP_PLUGIN.
 # Requires: kubectl (kustomize), yq v4.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -55,6 +58,7 @@ KRATOS_VALUES="${KRATOS_VALUES:-deploy/gitops/base/values/kratos.values.yaml}"
 TRAEFIK_VALUES="${TRAEFIK_VALUES:-deploy/gitops/base/values/traefik.values.yaml}"
 KRATOS_APP="${KRATOS_APP:-deploy/gitops/base/kratos.yaml}"
 DASHBOARD_INGRESS="${DASHBOARD_INGRESS:-dashboard/deploy/ingress.yaml}"
+CLIENT_IP_PLUGIN="${CLIENT_IP_PLUGIN:-deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go}"
 FLOWS=(login registration recovery verification)
 # Where the dashboard's host serves Kratos's public API (the dashboard's dev
 # proxy, dashboard/server/dev-proxy.ts, uses the same prefix).
@@ -75,7 +79,7 @@ dashboard="$(yq -N 'select(.metadata.name == "dashboard") | .spec.rules[0].host'
 want_routes="" want_http_routes=""
 for flow in "${FLOWS[@]}"; do
   match="(Host(\`$host\`) && Path(\`/self-service/$flow\`) || Host(\`$dashboard\`) && Path(\`$PREFIX/self-service/$flow\`)) && Method(\`POST\`)"
-  want_routes+="$match|kratos-submit-cors,kratos-$flow-submits,kratos-dashboard-prefix|kratos-public:http"$'\n'
+  want_routes+="$match|kratos-submit-cors,kratos-submit-key,kratos-$flow-submits,kratos-dashboard-prefix|kratos-public:http"$'\n'
   match="Host(\`$host\`) && Method(\`POST\`) && Path(\`/self-service/$flow\`)"
   want_http_routes+="$match|kratos-submit-https|noop@internal:TraefikService"$'\n'
 done
@@ -99,7 +103,7 @@ want_ingressroutes="kratos-cross-origin-submits-http|web|tls=false|"$'\n'"kratos
 
 got="$(routes_of kratos-submits)"
 [ "$got" = "$want_routes" ] \
-  || bad "kratos-submits routes are:"$'\n'"$got"$'\n'"want exactly the four submits, each through the CORS headers and its own budget to Kratos:"$'\n'"$want_routes"
+  || bad "kratos-submits routes are:"$'\n'"$got"$'\n'"want exactly the four submits, each through the CORS headers, its client's key and its own budget to Kratos:"$'\n'"$want_routes"
 got="$(routes_of kratos-submits-http)"
 [ "$got" = "$want_http_routes" ] \
   || bad "kratos-submits-http routes are:"$'\n'"$got"$'\n'"want exactly the four submits, each redirected to https and never forwarded to Kratos:"$'\n'"$want_http_routes"
@@ -116,14 +120,21 @@ want_limiters="$(printf 'kratos-%s-submits\n' "${FLOWS[@]}" | sort)"
 [ "$limiters" = "$want_limiters" ] \
   || bad "the chart's RateLimit Middlewares are '$(tr '\n' ' ' <<<"$limiters")' (want one per submit: $(tr '\n' ' ' <<<"$want_limiters"))"
 
+# The header the plugin writes the client to, and drops a caller's of.
+key="$(sed -n 's/^const submitKeyHeader = "\(.*\)"$/\1/p' "$CLIENT_IP_PLUGIN")"
+[ -n "$key" ] && grep -q "^var alwaysStripped = .*\"$(tr '[:upper:]' '[:lower:]' <<<"$key")\": true" "$CLIENT_IP_PLUGIN" \
+  || bad "the client-identity plugin's submitKeyHeader is '$key' (want a header its alwaysStripped lists, so that no caller names its own client)"
+namer="$(object Middleware kratos-submit-key | yq -N -o=json -I=0 '[.spec, .metadata.annotations."argocd.argoproj.io/sync-wave"]')"
+[ "$namer" = '[{"plugin":{"bexClientIPHeaders":{"submitRateLimitKey":true}}},"-1"]' ] \
+  || bad "kratos-submit-key is '$namer' (want the client-identity plugin in its submitRateLimitKey mode alone, at sync wave -1)"
 for flow in "${FLOWS[@]}"; do
   name="kratos-$flow-submits"
   middleware="$(object Middleware "$name")"
   shape="$(yq -N '[(.spec | keys | join(",")),
      (.spec.rateLimit.sourceCriterion | to_entries | map(.key + "=" + (.value | tostring)) | join(",")),
      .metadata.annotations."argocd.argoproj.io/sync-wave"] | join("|")' <<<"$middleware")"
-  [ "$shape" = "rateLimit|requestHeaderName=True-Client-IP|-1" ] \
-    || bad "$name is '$shape' (want a rateLimit keyed on True-Client-IP alone, at sync wave -1)"
+  [ "$shape" = "rateLimit|requestHeaderName=$key|-1" ] \
+    || bad "$name is '$shape' (want a rateLimit keyed on $key alone, at sync wave -1)"
   budget="$(yq -N '.spec.rateLimit | [(.average // 0), (.burst // 0), (.period // "")] | join("|")' <<<"$middleware")"
   IFS='|' read -r average burst period <<<"$budget"
   if ! [[ "$average" =~ ^[1-9][0-9]*$ && "$burst" =~ ^[1-9][0-9]*$ && "$period" =~ ^[1-9][0-9]*[smh]$ ]]; then

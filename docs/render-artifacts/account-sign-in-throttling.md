@@ -21,7 +21,7 @@ Read without signing in, on 2026-12-13, from Render's public dashboard bundle (`
 
 ## bex's budgets
 
-bex counts **submits only**: the `POST /self-service/<flow>?flow=<id>` that checks a password, sends a code or redeems one. Creating a flow, reading it back and every other Kratos path go unbudgeted. Render's banner, likewise, follows an attempt and never a page load. The budgets live in [`deploy/gitops/charts/kratos-submit-limits/middleware.yaml`](../../deploy/gitops/charts/kratos-submit-limits/middleware.yaml), one Traefik RateLimit per flow, keyed by the client's address (`True-Client-IP`).
+bex counts **submits only**: the `POST /self-service/<flow>?flow=<id>` that checks a password, sends a code or redeems one. Creating a flow, reading it back and every other Kratos path go unbudgeted. Render's banner, likewise, follows an attempt and never a page load. The budgets live in [`deploy/gitops/charts/kratos-submit-limits/middleware.yaml`](../../deploy/gitops/charts/kratos-submit-limits/middleware.yaml), one Traefik RateLimit per flow, keyed by the client's address (`True-Client-IP`), an IPv6 client's by its `/64`.
 
 ### What an ordinary run submits
 
@@ -45,14 +45,14 @@ One run of each flow through the dashboard on dev-7 (2026-12-13, the browser's n
 
 Past a budget, Traefik answers `429 Too Many Requests` with `Retry-After` before Kratos sees the request, so a refused recovery or verification sends no mail. The dashboard then shows Render's words on all four forms, keeping the email the person typed.
 
-### How far one address gets
+### How far one client gets
 
 The buckets are Traefik's own, held in memory, so they are looser than the table reads. All of these were confirmed in Traefik v3.7.17's source and on the mock cluster (w7/m1091 t003):
 
-- **Idle reset.** A client's bucket is forgotten after `1 + period / average` seconds without a request: 31 s for sign-in and sign-up, 301 s for recovery and verification. A client that waits that long starts again with a full burst. One address therefore gets at most about 10 sign-in guesses per 31 s, or 5 recovery mails per 5 minutes, through one bucket.
-- **Per replica.** Each Traefik replica keeps its own buckets. Production runs 2 replicas.
+- **Idle reset.** A client's bucket is forgotten after `1 + period / average` seconds without a request: 31 s for sign-in and sign-up, 301 s for recovery and verification. A client that waits that long starts again with a full burst. One client therefore gets at most about 10 sign-in guesses per 31 s, or 5 recovery mails per 5 minutes, through one bucket.
+- **Per replica.** Each Traefik replica keeps its own buckets. Production runs 3 replicas.
 - **Per entrypoint.** HTTPS (`websecure`) and HTTP (`web`) would keep separate buckets. The origin also answers `auth.bex.co` on plain HTTP, so since w7/107 the `web` routes answer a submit `307` to HTTPS and forward nothing, which leaves one budget per client.
 - **Reloads.** Every Traefik configuration reload empties every bucket. Production reloads about 470 times a day as Apps and domains change.
-- **IPv6** is counted per address, not per /64.
+- **IPv6** is counted per `/64` since 2027-01-01, the smallest block one subscriber holds, so every address in it spends one budget. IPv4 is counted per address.
 
-Taken together, one address can reach about 2 × 10 sign-in guesses per 31 s, against unlimited before. That is still too few to guess a password. A shared bucket across replicas, kept through reloads, needs Traefik's Redis-backed RateLimit and a platform Redis, filed as a follow-up. A per-account lockout is not built: Kratos has none and `.pm/DO_NOT_DO.md` `#AUTH-UPSTREAM` rules out a bex-side one.
+Taken together, one client can reach about 3 × 10 sign-in guesses per 31 s, against unlimited before. That is still too few to guess a password. A shared bucket across replicas, kept through reloads, needs Traefik's Redis-backed RateLimit and a platform Redis, filed as a follow-up. A per-account lockout is not built: Kratos has none and `.pm/DO_NOT_DO.md` `#AUTH-UPSTREAM` rules out a bex-side one.

@@ -2,11 +2,10 @@
 
 Argo CD gives Traefik the routes and budgets of
 deploy/gitops/charts/kratos-submit-limits (ADR012 §8h), which the chart's
-validator reads as text. This runs them: the
-chart's own rules and middlewares, on the image
-base/values/traefik.values.yaml pins, with the client-identity plugin loaded
-as the entrypoints run it, in front of a stand-in for Kratos that answers
-with what it was sent.
+validator reads as text. This runs them: the chart's own rules and middlewares,
+on the image base/values/traefik.values.yaml pins, with the client-identity
+plugin loaded as the entrypoints run it, in front of a stand-in for Kratos
+that answers with what it was sent.
 
 Run: python3 -m unittest scripts/test_edge_sign_in_submits.py -v
 Requires Docker and yq v4; no cluster or credentials. BEX_TRAEFIK_IMAGE tries a
@@ -207,6 +206,30 @@ class EdgeSignInSubmitsTest(unittest.TestCase):
                     status, sent = self.edge.send("GET", url + query)
                     self.assertEqual((status, sent and sent["path"]),
                                      (200, "/self-service/verification?flow=f1" + query))
+
+    def submit(self, flow, client, host=f"https://{AUTH}", headers=()):
+        status, sent = self.edge.send("POST", f"{host}/self-service/{flow}?flow=f1", client, headers)
+        if sent:  # Kratos reads the client's whole address
+            self.assertEqual(dict(sent["headers"])["True-Client-Ip"], client)
+        return status
+
+    def test_a_budget_counts_an_ipv4_address_or_an_ipv6_64(self):
+        bursts = {item["metadata"]["name"]: item["spec"]["rateLimit"]["burst"]
+                  for item in chart() if "rateLimit" in item["spec"]}
+        for n, flow in enumerate(FLOWS):
+            burst = bursts[f"kratos-{flow}-submits"]
+            network = f"2001:db8:{n + 1}:2:"
+            hosts = (f"https://{AUTH}", f"https://{DASHBOARD}/kratos")
+            with self.subTest(flow=flow, client="an IPv6 /64"):
+                taken = [self.submit(flow, f"{network}:{i + 1:x}", hosts[i % 2]) for i in range(burst)]
+                self.assertEqual(taken, [200] * burst)
+                for headers in ((), [(SUBMIT_KEY, "198.51.100.99")]):
+                    self.assertEqual(self.submit(flow, f"{network}ffff:ffff:ffff:ffff", headers=headers), 429)
+                self.assertEqual(self.submit(flow, f"2001:db8:{n + 1}:3::1"), 200)
+            with self.subTest(flow=flow, client="an IPv4 address"):
+                taken = [self.submit(flow, f"198.51.100.{n + 1}", hosts[i % 2]) for i in range(burst + 1)]
+                self.assertEqual(taken, [200] * burst + [429])
+                self.assertEqual(self.submit(flow, f"198.51.100.{n + 101}"), 200)
 
     def test_a_tenant_app_reads_no_rate_limit_key(self):
         client = "2001:db8:1:2::1"

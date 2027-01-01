@@ -9,14 +9,15 @@
 #
 # Method: copy the chart and the values it is checked against into a fixture,
 # point the validator at them with CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES /
-# KRATOS_APP / DASHBOARD_INGRESS, mutate one fact per case, and assert the exit
-# code and the message.
+# KRATOS_APP / DASHBOARD_INGRESS / CLIENT_IP_PLUGIN, mutate one fact per case,
+# and assert the exit code and the message.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 SCRIPT="$here/kratos-submit-limits-validate.sh"
 CHART="deploy/gitops/charts/kratos-submit-limits"
+flows=(login registration recovery verification) # the order of kratos-submits' routes
 
 fails=0
 tmp="$(mktemp -d)"
@@ -30,6 +31,7 @@ fixture() {
   cp "$root/deploy/gitops/base/values/kratos.values.yaml" "$dir/kratos.values.yaml"
   cp "$root/deploy/gitops/base/values/traefik.values.yaml" "$dir/traefik.values.yaml"
   cp "$root/dashboard/deploy/ingress.yaml" "$dir/dashboard-ingress.yaml"
+  cp "$root/deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go" "$dir/clientipheaders.go"
   yq ".spec.sources[2].path = \"$dir/chart\"" "$root/deploy/gitops/base/kratos.yaml" >"$dir/kratos.yaml"
   echo "$dir"
 }
@@ -43,7 +45,7 @@ assert() {
   set +e
   err="$(CHART_DIR="$dir/chart" KRATOS_VALUES="$dir/kratos.values.yaml" \
     TRAEFIK_VALUES="$dir/traefik.values.yaml" KRATOS_APP="$dir/kratos.yaml" \
-    DASHBOARD_INGRESS="$dir/dashboard-ingress.yaml" bash "$SCRIPT" 2>&1 >/dev/null)"
+    DASHBOARD_INGRESS="$dir/dashboard-ingress.yaml" CLIENT_IP_PLUGIN="$dir/clientipheaders.go" bash "$SCRIPT" 2>&1 >/dev/null)"
   got=$?
   set -e
   if [ "$got" -ne "$want" ]; then
@@ -107,7 +109,7 @@ assert "login budgeted again on the dashboard's host" 1 "$d" "kratos-submits rou
 
 # Without the stripPrefix Kratos answers a submit under /kratos/ 404.
 d="$(fixture submit-unstripped)"
-edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[1].middlewares) |= .[:2]"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[1].middlewares) |= .[:3]"
 assert "registration without the prefix stripped" 1 "$d" "kratos-submits routes are"
 
 # The dashboard's host renamed in its Ingress and not here.
@@ -118,8 +120,20 @@ assert "the dashboard on another host" 1 "$d" "kratos-submits routes are"
 # Its budget swapped for another flow's: the two would share nothing, but
 # recovery's mail budget would then be login's.
 d="$(fixture swapped)"
-edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[2].middlewares[1].name) = \"kratos-login-submits\""
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[2].middlewares[2].name) = \"kratos-login-submits\""
 assert "recovery on login's budget" 1 "$d" "kratos-submits routes are"
+
+# A submit whose client nothing names: every client would share one bucket.
+for i in "${!flows[@]}"; do
+  d="$(fixture "no-key-${flows[i]}")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[$i].middlewares) |= map(select(.name != \"kratos-submit-key\"))"
+  assert "${flows[i]} with its client unnamed" 1 "$d" "kratos-submits routes are"
+done
+
+# Named only after the budget has counted it.
+d="$(fixture late-key)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) |= [.[0], .[2], .[1], .[3]]"
+assert "login with its client named too late" 1 "$d" "kratos-submits routes are"
 
 # No CORS ahead of the limiter: the browser hides the 429 from the dashboard.
 d="$(fixture no-cors)"
@@ -191,25 +205,61 @@ edit "$d" chart/ingressroute.yaml '(select(.metadata.name == "kratos-submits").s
 assert "websecure on another certificate" 1 "$d" "the chart's IngressRoutes are"
 
 # ── RED: budgets ─────────────────────────────────────────────────────────────
+# A budget counts an IPv6 client by its /64, which the plugin's key holds.
+for flow in "${flows[@]}"; do
+  d="$(fixture "whole-address-$flow")"
+  edit "$d" chart/middleware.yaml "(select(.metadata.name == \"kratos-$flow-submits\") | .spec.rateLimit.sourceCriterion.requestHeaderName) = \"True-Client-IP\""
+  assert "$flow keyed on the whole address" 1 "$d" "kratos-$flow-submits is"
+done
+
+sel='select(.metadata.name == "kratos-submit-key")'
+
+d="$(fixture key-gone)"
+edit "$d" chart/middleware.yaml "del($sel)"
+assert "the client's key removed" 1 "$d" "kratos-submit-key is"
+
+# Without its mode the plugin is the entrypoint's sanitizer and names no client.
+d="$(fixture key-mode)"
+edit "$d" chart/middleware.yaml "($sel | .spec.plugin.bexClientIPHeaders) = {}"
+assert "the plugin without its mode" 1 "$d" "kratos-submit-key is"
+
+# A mode the plugin reads first would win over it.
+d="$(fixture key-other-mode)"
+edit "$d" chart/middleware.yaml "($sel | .spec.plugin.bexClientIPHeaders.staticSite) = true"
+assert "the plugin in another mode as well" 1 "$d" "kratos-submit-key is"
+
+d="$(fixture key-no-wave)"
+edit "$d" chart/middleware.yaml "del($sel | .metadata.annotations)"
+assert "the client's key without its sync wave" 1 "$d" "kratos-submit-key is"
+
+d="$(fixture key-renamed)"
+sed -i 's/^const submitKeyHeader = .*/const submitKeyHeader = "X-Bex-Other-Key"/' "$d/clientipheaders.go"
+assert "the plugin writing another header" 1 "$d" "keyed on X-Bex-Other-Key alone"
+
+# A caller's own key would reach every other route's app.
+d="$(fixture key-kept)"
+sed -i 's/, "x-bex-submit-rate-limit-key": true//' "$d/clientipheaders.go"
+assert "a caller's key kept on other routes" 1 "$d" "so that no caller names its own client"
+
 sel='select(.metadata.name == "kratos-login-submits")'
 
 # Keyed on the hop the caller forges, or on the TCP peer (every client is
 # Cloudflare or the load balancer there).
 d="$(fixture xff)"
 edit "$d" chart/middleware.yaml "($sel | .spec.rateLimit.sourceCriterion) = {\"ipStrategy\": {\"depth\": 1}}"
-assert "keyed on X-Forwarded-For" 1 "$d" "keyed on True-Client-IP alone"
+assert "keyed on X-Forwarded-For" 1 "$d" "keyed on X-Bex-Submit-Rate-Limit-Key alone"
 
 d="$(fixture peer)"
 edit "$d" chart/middleware.yaml "del($sel | .spec.rateLimit.sourceCriterion)"
-assert "keyed on the TCP peer" 1 "$d" "keyed on True-Client-IP alone"
+assert "keyed on the TCP peer" 1 "$d" "keyed on X-Bex-Submit-Rate-Limit-Key alone"
 
 d="$(fixture other-header)"
 edit "$d" chart/middleware.yaml "($sel | .spec.rateLimit.sourceCriterion.requestHeaderName) = \"X-Real-Ip\""
-assert "keyed on X-Real-Ip" 1 "$d" "keyed on True-Client-IP alone"
+assert "keyed on X-Real-Ip" 1 "$d" "keyed on X-Bex-Submit-Rate-Limit-Key alone"
 
 d="$(fixture extra-key)"
 edit "$d" chart/middleware.yaml "($sel | .spec.rateLimit.sourceCriterion.requestHost) = true"
-assert "keyed on the host as well" 1 "$d" "keyed on True-Client-IP alone"
+assert "keyed on the host as well" 1 "$d" "keyed on X-Bex-Submit-Rate-Limit-Key alone"
 
 d="$(fixture no-wave)"
 edit "$d" chart/middleware.yaml "del($sel | .metadata.annotations)"
