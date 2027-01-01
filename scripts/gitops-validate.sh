@@ -206,6 +206,7 @@ independent bash scripts/gitops-checks/argocd-install-needs-no-patch.sh
 independent bash scripts/gitops-checks/kpack-controller-holds-only-build-rights.sh
 independent bash scripts/gitops-checks/tenant-pods-stay-on-tenant-pools.sh
 independent bash scripts/gitops-checks/operator-serves-no-platform-host.sh
+independent bash scripts/gitops-checks/no-service-takes-external-ips.sh
 independent bash scripts/gitops-checks/workspace-pods-reach-no-node-or-metadata.sh
 independent bash scripts/gitops-checks/platform-backups-share-operator-age-key.sh
 independent bash scripts/gitops-checks/platform-backup-stages-hold-only-what-they-use.sh

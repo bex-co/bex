@@ -28,6 +28,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -132,6 +133,16 @@ var _ = Describe("Operator platform host admission", func() {
 			verdict("a TLS entry for "+host, create(ingress("new", certifying(host))), ingressHostRule)
 		}
 		verdict("a rule for any host", create(ingress("new", serving(""))), ingressHostRule)
+		// The API server itself refuses a host in capitals or with a dot at its end
+		// (422) before the policy, whose patterns are lower case and end without
+		// that dot, reads it.
+		for _, host := range []string{"Auth.Bex.Co", "auth.bex.co."} {
+			for part, change := range map[string]ingressChange{"rule": serving(host), "TLS entry": certifying(host)} {
+				if err := operator.Create(ctx, ingress("new", change), client.DryRunAll); !apierrors.IsInvalid(err) {
+					wrong = append(wrong, fmt.Sprintf("a %s for %q: %v, not the API server's own 422", part, host, err))
+				}
+			}
+		}
 		verdict("a default backend", create(ingress("new", fallback("svc"))), ingressHostRule)
 		verdict("a default backend alone", create(ingress("new", fallback("svc"), func(ing *networkingv1.Ingress) { ing.Spec.Rules = nil })), ingressHostRule)
 		for key, value := range map[string]string{

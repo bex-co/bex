@@ -423,6 +423,18 @@ refuses $platform_hosts 'status.onbex.co' \
   '(select(.kind == "Ingress" and .metadata.name == "bex-platform-host-fallback") | .spec.rules[0].host) = "status.onbex.co"'
 refuses $platform_hosts 'has no servedHost' "${platform_host/platformHost/servedHost} = \"\"" prod-apps
 refuses $platform_hosts '*.kv.bex.co' "${platform_host/platformHost/servedHost} |= sub(\"kv\|\", \"\")" prod-apps
+external_ips=no-service-takes-external-ips
+external_ips_binding='select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-service-external-ips")'
+external_ips_policy='select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-service-external-ips")'
+refuses $external_ips "missing: binding bex-service-external-ips Deny,Audit in every namespace" "del($external_ips_binding)" prod-apps
+refuses $external_ips "extra:   binding bex-service-external-ips Audit in every namespace" \
+  "($external_ips_binding | .spec.validationActions) = [\"Audit\"]" prod-apps
+refuses $external_ips "extra:   binding bex-service-external-ips Deny,Audit in some namespaces" \
+  "($external_ips_binding | .spec.matchResources.namespaceSelector.matchLabels) = {\"app.bex.co/regime\": \"hosting\"}" prod-apps
+refuses $external_ips "extra:   policy bex-service-external-ips Fail services CREATE for every writer" \
+  "($external_ips_policy | .spec.matchConstraints.resourceRules[0].operations) = [\"CREATE\"]" prod-apps
+refuses $external_ips "extra:   policy bex-service-external-ips Fail services CREATE,UPDATE for some writers" \
+  "($external_ips_policy | .spec.matchConditions) = [{\"name\": \"operator\", \"expression\": \"request.userInfo.username == 'system:serviceaccount:bex-system:bex-controller-manager'\"}]" prod-apps
 refuses $platform_hosts 'leaves to the ops workspace; add them to its servedHost' \
   '(select(.kind == "Ingress" and .metadata.name == "bex-api") | .spec.rules[0].host) = "status.bex.co"'
 backup_key=platform-backups-share-operator-age-key

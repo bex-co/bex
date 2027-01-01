@@ -1,0 +1,43 @@
+# API-server CEL guard: no Service takes an external IP, whoever writes it and in
+# whichever namespace. A Service may keep or drop the external IPs it already
+# has, as under Kubernetes' own DenyServiceExternalIPs admission plugin, which
+# this is in place of: a policy ships through GitOps, the plugin only with a
+# kube-apiserver flag and a roll of every control-plane node.
+#
+# Nothing bex runs sets spec.externalIPs. bex-operator-service-exposure
+# (operator-workload-admission.yaml) also keeps the operator's Services, and
+# the ones CloudNativePG makes for it, to ClusterIP and ExternalName.
+# lego/operator/internal/controller/service_external_ips_admission_test.go
+# writes one as the operator, as the OpenSandbox server in a sandbox namespace
+# and as an administrator; scripts/gitops-checks/no-service-takes-external-ips.sh
+# keeps production's binding denying everywhere.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-service-external-ips
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  validations:
+    - expression: >-
+        object.spec.?externalIPs.orValue([]).all(ip,
+          oldObject != null && ip in oldObject.spec.?externalIPs.orValue([]))
+      reason: Forbidden
+      message: a Service takes no external IP it did not already have
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-service-external-ips
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-service-external-ips
+  validationActions: [Deny, Audit]

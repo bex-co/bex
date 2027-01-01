@@ -83,6 +83,7 @@ resources:
   - build-pod-admission.yaml # API-server CEL guard: every Pod of bex-build keeps the limits of a build's Job, as mutation left it
   - sandbox-pod-admission.yaml # API-server guard: every sandbox Pod must retain gVisor/placement/token invariants (w3/m35)
   - sandbox-claim-admission.yaml # API-server CEL guard: a sandbox namespace's only claim is shared-filesystems on bex-sfs, and bex-sfs serves no other namespace (w6/m888)
+  - service-external-ips-admission.yaml # API-server CEL guard: no Service takes an external IP, whoever writes it
   - sfs-store-storageclass.yaml # LUKS + XFS prjquota class for the shared-filesystems store's one volume, Retain (w6/m888, ADR104 § Shared filesystems)
   - sfs-csi-nfs.yaml # csi-driver-nfs + the bex-sfs class: sandbox nodes mount their workspace's directory of the store; declares the bex-sfs namespace (w6/m888); local overlay drops the driver
   - managed-oidc-csi.yaml # the CSIDriver of managed-oidc.csi.bex.co, Managed OIDC's node driver: each pod reads tokens of its own (w41/m9, docs/ADR116-managed-oidc.md D9); its DaemonSet is lego/operator/config/oidc-csi
