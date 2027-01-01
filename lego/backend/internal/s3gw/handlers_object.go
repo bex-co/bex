@@ -145,6 +145,29 @@ func (rq *request) getObject() *Error {
 	opts := conditionsFrom(rq.r.Header, "")
 	opts.Range = rq.r.Header.Get("Range")
 	rd, open, err := rq.g.cfg.Service.OpenObjectWith(rq.ctx, rq.workspaceID, b, rq.objectKey, opts)
+	// If-Range is not a condition the store takes, and Wasabi ignores it, so a
+	// ranged answer for an object that changed would corrupt a resumed download.
+	// Judge it by the opened object, as S3 does (#777): a match keeps the range,
+	// a mismatch serves the whole object. A range past the end opens nothing to
+	// judge, so a stat names the object there; a match keeps its 416 below.
+	if ifRange := rq.r.Header.Get("If-Range"); ifRange != "" && opts.Range != "" {
+		whole := func() {
+			if rd != nil {
+				_ = rd.Close()
+			}
+			opts.Range = ""
+			rd, open, err = rq.g.cfg.Service.OpenObjectWith(rq.ctx, rq.workspaceID, b, rq.objectKey, opts)
+		}
+		switch {
+		case err == nil && open.ContentRange != "" && !objectstorage.IfRangeMatches(ifRange, rd.Info.ETag, rd.Info.LastModified):
+			whole()
+		case errors.Is(err, objectstorage.ErrRangeNotSatisfiable):
+			if info, serr := rq.g.cfg.Service.StatObject(rq.ctx, rq.workspaceID, b, rq.objectKey); serr == nil &&
+				!objectstorage.IfRangeMatches(ifRange, info.ETag, info.LastModified) {
+				whole()
+			}
+		}
+	}
 	switch {
 	case errors.Is(err, objectstorage.ErrNotModified):
 		rq.addCORS(b)

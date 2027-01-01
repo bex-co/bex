@@ -291,6 +291,63 @@ func TestConditionalReadsAnswer304And412AsS3Does(t *testing.T) {
 	}
 }
 
+// TestARangeWithIfRangeAnswersAsS3Does: a ranged read whose If-Range matches the
+// object (its ETag, weak or strong, or its Last-Modified date) is partial, and one
+// whose validator is stale serves the whole object, so a resumed download is never
+// spliced onto bytes of a changed object (#777). A range past the end is 416 only
+// on a match; on a mismatch it is the whole object.
+func TestARangeWithIfRangeAnswersAsS3Does(t *testing.T) {
+	p := newPGRig(t)
+	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)
+	p.bucket("bkt", objectstorage.Oregon)
+	data := payload(1000)
+	p.do(p.signed(k, "PUT", "/bkt/o", bytes.NewReader(data), func(r *http.Request) { r.ContentLength = int64(len(data)) }))
+	head, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil))
+	etag, lastModified := head.Header().Get("ETag"), head.Header().Get("Last-Modified")
+	lm, err := http.ParseTime(lastModified)
+	if err != nil || etag == "" {
+		t.Fatalf("HEAD validators = %q %q (%v)", etag, lastModified, err)
+	}
+	staleDate := lm.Add(-time.Hour).UTC().Format(http.TimeFormat)
+	for _, c := range []struct {
+		name, ifRange string
+		want          int
+	}{
+		{"a matching tag", etag, 206}, {"a weak matching tag", "W/" + etag, 206},
+		{"a matching date", lastModified, 206}, {"a stale tag", `"other"`, 200}, {"a stale date", staleDate, 200},
+	} {
+		rec, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, func(r *http.Request) {
+			r.Header.Set("Range", "bytes=0-9")
+			r.Header.Set("If-Range", c.ifRange)
+		}))
+		if rec.Code != c.want {
+			t.Errorf("%s: Range with If-Range %q = %d, want %d", c.name, c.ifRange, rec.Code, c.want)
+			continue
+		}
+		if c.want == http.StatusPartialContent && (!bytes.Equal(rec.Body.Bytes(), data[:10]) || rec.Header().Get("Content-Range") != "bytes 0-9/1000") {
+			t.Errorf("%s: partial body = %d bytes %q, want the first 10", c.name, rec.Body.Len(), rec.Header().Get("Content-Range"))
+		}
+		if c.want == http.StatusOK && (!bytes.Equal(rec.Body.Bytes(), data) || rec.Header().Get("Content-Range") != "") {
+			t.Errorf("%s: body = %d bytes %q, want the whole object and no Content-Range", c.name, rec.Body.Len(), rec.Header().Get("Content-Range"))
+		}
+	}
+	// A range past the end: 416 on a match, the whole object on a mismatch.
+	for _, c := range []struct {
+		name, ifRange string
+		want          int
+	}{
+		{"matching tag", etag, 416}, {"stale tag", `"other"`, 200}, {"stale date", staleDate, 200},
+	} {
+		rec, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, func(r *http.Request) {
+			r.Header.Set("Range", "bytes=1000-")
+			r.Header.Set("If-Range", c.ifRange)
+		}))
+		if rec.Code != c.want || (c.want == http.StatusOK && !bytes.Equal(rec.Body.Bytes(), data)) {
+			t.Errorf("past-the-end range, %s: = %d (%d bytes), want %d", c.name, rec.Code, rec.Body.Len(), c.want)
+		}
+	}
+}
+
 func TestCopyObjectRunsInsideTheStoreKeepsOrReplacesMetadataAndNeedsTheSourceRead(t *testing.T) {
 	p := newPGRig(t)
 	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)
