@@ -86,7 +86,7 @@ func TestUnknownHostOnTheDeployedTraefik(t *testing.T) {
 		middlewares: tenantEdgeMiddlewares(map[string]any{
 			"service": httpsRedirectSpec, "static": staticSiteRedirectSpec, "unknown": platformFallbackRedirectSpec,
 		}),
-		readyPath: "/", readyStatus: http.StatusForbidden, // an address, over plain HTTP
+		readyPath: "/", readyStatus: http.StatusMovedPermanently,
 		dockerArgs: dockerArgs, traefikArgs: traefikArgs,
 	})
 

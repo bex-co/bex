@@ -429,15 +429,22 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-// waitForRoute waits until Traefik serves the router, which answers url
-// with status, failing with its log.
+// waitForRoute waits until Traefik serves the router, which answers url for
+// probe.onbex.co with status, failing with its log. It names a host because
+// the edge answers an address no router takes yet with a 403 of its own, which
+// a test of a route that refuses would take for its route's; a name gets 409.
 func waitForRoute(t *testing.T, container, url string, status int) {
 	t.Helper()
 	// The answer itself, not where a redirect leads.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	deadline := time.Now().Add(60 * time.Second)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "probe.onbex.co"
 	for time.Now().Before(deadline) {
-		if resp, err := client.Get(url); err == nil {
+		if resp, err := client.Do(req); err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == status {
 				return
