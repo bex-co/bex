@@ -24,6 +24,38 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 )
 
+// IfRangeMatches follows what S3 answers: a quoted tag matches disregarding a weak
+// prefix, and a date matches when the object has not changed since.
+func TestIfRangeMatches(t *testing.T) {
+	modified := time.Date(2026, 12, 30, 12, 0, 0, 500_000_000, time.UTC)
+	const etag = `"abc123"`
+	second := modified.Truncate(time.Second).UTC().Format(http.TimeFormat)
+	for name, tc := range map[string]struct {
+		ifRange  string
+		etag     string
+		modified time.Time
+		want     bool
+	}{
+		"strong tag":       {etag, etag, modified, true},
+		"weak tag":         {"W/" + etag, etag, modified, true},
+		"unquoted tag":     {"abc123", etag, modified, false},
+		"stale tag":        {`"other"`, etag, modified, false},
+		"matching date":    {second, etag, modified, true},
+		"stale date":       {modified.Add(-time.Hour).UTC().Format(http.TimeFormat), etag, modified, false},
+		"later date":       {modified.Add(time.Hour).UTC().Format(http.TimeFormat), etag, modified, true},
+		"any tag":          {"*", etag, modified, false},
+		"empty value":      {"", etag, modified, false},
+		"no etag to match": {`""`, "", modified, false},
+		"date, no modify":  {second, etag, time.Time{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := objectstorage.IfRangeMatches(tc.ifRange, tc.etag, tc.modified); got != tc.want {
+				t.Fatalf("IfRangeMatches(%q, %q) = %v, want %v", tc.ifRange, tc.etag, got, tc.want)
+			}
+		})
+	}
+}
+
 // ConditionStatus follows RFC 7232's order (RFC 9110 §13.2.2): If-Match is
 // judged first, and If-Unmodified-Since only when If-Match is absent; likewise
 // If-Modified-Since only when If-None-Match is absent. HEAD answers from this
