@@ -1,5 +1,5 @@
 (function () {
-  var waits = [0, 1000, 3000];
+  var waits = [0, 1000, 2000, 4000, 8000, 16000];
   addEventListener(
     "error",
     function (event) {

@@ -40,13 +40,16 @@ function reloadsAfter(path: string) {
   return at;
 }
 
-it("reloads three times for each entry script that would not load, waiting longer each time", () => {
+it("reloads six times for each entry script that would not load, waiting longer each time", () => {
   // An element's error event reaches window only while it is captured.
   expect(capture).toBe(true);
   expect(reloadsAfter("/_assets/index-old.js")).toBe(0);
   expect(reloadsAfter("/_assets/index-old.js")).toBe(1000);
   expect(reloadsAfter("/_assets/index-new.js")).toBe(0);
-  expect(reloadsAfter("/_assets/index-old.js")).toBe(3000);
+  expect(reloadsAfter("/_assets/index-old.js")).toBe(2000);
+  expect(reloadsAfter("/_assets/index-old.js")).toBe(4000);
+  expect(reloadsAfter("/_assets/index-old.js")).toBe(8000);
+  expect(reloadsAfter("/_assets/index-old.js")).toBe(16000);
   expect(reloadsAfter("/_assets/index-old.js")).toBeUndefined();
   expect(reloadsAfter("/_assets/index-new.js")).toBe(1000);
 });

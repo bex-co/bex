@@ -33,7 +33,9 @@ const OUTPUT = fileURLToPath(new URL("../.output", import.meta.url));
 const ASSETS = "_assets";
 const LOADS = 12;
 /** How often entry-reload-script.js.txt reloads a page for one entry address. */
-const RELOADS = 3;
+const RELOADS = 6;
+/** The waits before those reloads add up to 31 seconds: here, to 1.5. */
+const HURRIED = `{ const { setTimeout } = window; window.setTimeout = (run, ms) => setTimeout(run, ms / 20); }`;
 // A public page that reads no backend, and a link to another route's chunk.
 const PAGE = "/auth/error";
 
@@ -109,6 +111,15 @@ const edge = new Map();
 const documents = [];
 /** What the policy refused, as the pages reported it (`report-uri`). */
 const refusals = [];
+/** What happened in each tab, by its session: printed for a load that fails. */
+const histories = new Map();
+const HISTORY = {
+  "Network.responseReceived": ({ response }) =>
+    `${response.status} ${response.url.replace(origin, "")}`,
+  "Network.loadingFailed": ({ canceled, errorText }) => !canceled && errorText,
+  "Runtime.exceptionThrown": ({ exceptionDetails }) =>
+    exceptionDetails.exception?.description ?? exceptionDetails.text,
+};
 
 function freePort() {
   return new Promise((resolve) => {
@@ -186,6 +197,8 @@ async function startBrowser() {
   const pending = new Map();
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
+    const line = HISTORY[message.method]?.(message.params);
+    if (line) histories.get(message.sessionId)?.push(line);
     const waiting = pending.get(message.id);
     pending.delete(message.id);
     if (message.error) waiting?.reject(new Error(message.error.message));
@@ -198,8 +211,9 @@ async function startBrowser() {
     });
 }
 
-/** A tab with storage and cache of its own. */
-async function openTab(path) {
+/** A tab with storage and cache of its own. `setup` runs before each page's own
+ * scripts. */
+async function openTab(path, setup = "") {
   const { browserContextId } = await cdp("Target.createBrowserContext");
   const { targetId } = await cdp("Target.createTarget", {
     url: "about:blank",
@@ -209,9 +223,19 @@ async function openTab(path) {
     targetId,
     flatten: true,
   });
+  const history = [];
+  histories.set(sessionId, history);
   await cdp("Page.enable", {}, sessionId);
+  await cdp("Network.enable", {}, sessionId);
+  await cdp("Runtime.enable", {}, sessionId);
+  await cdp(
+    "Page.addScriptToEvaluateOnNewDocument",
+    { source: setup },
+    sessionId,
+  );
   await cdp("Page.navigate", { url: origin + path }, sessionId);
   return {
+    history,
     async run(expression) {
       const { result, exceptionDetails } = await cdp(
         "Runtime.evaluate",
@@ -238,7 +262,8 @@ async function openTab(path) {
   };
 }
 
-const HEADING = `document.querySelector("h1")?.textContent ?? ""`;
+// PAGE and the error screen have the same heading, but not the same links.
+const SHOWN = `[...document.querySelectorAll("h1, a")].map((node) => node.textContent).join(" | ")`;
 // React has attached to the document: what a reload of a stale page restores.
 const HYDRATED = `[...document.querySelectorAll("body *")].some((node) => Object.keys(node).some((key) => key.startsWith("__reactFiber")))`;
 
@@ -395,24 +420,38 @@ for (let meets = 1; meets <= RELOADS; meets++) {
       documents.length <= loaded + meets
         ? 0
         : 1;
-    const tab = await openTab(PAGE);
+    const tab = await openTab(PAGE, HURRIED);
     await until("the page hydrates", () => tab.run(HYDRATED));
     assert.deepEqual(documents.slice(loaded), Array(meets + 1).fill(PAGE));
     await tab.close();
   });
 }
 
+test("a page whose language catalog came from the other pod twice running reloads and hydrates", async () => {
+  edge.clear();
+  const loaded = documents.length;
+  route = (req) =>
+    req.url.startsWith(`/${ASSETS}/resources-en-`) &&
+    documents.length <= loaded + 2
+      ? 1
+      : 0;
+  const tab = await openTab(PAGE);
+  await until("the page hydrates", () => tab.run(HYDRATED));
+  assert.deepEqual(documents.slice(loaded), Array(3).fill(PAGE));
+  await tab.close();
+});
+
 test(`an entry script neither pod has reloads the page ${RELOADS} times, not forever`, async () => {
   edge.clear();
   const loaded = documents.length;
   route = (req) => (req.headers["sec-fetch-dest"] === "document" ? 0 : 1);
-  const tab = await openTab(PAGE);
+  const tab = await openTab(PAGE, HURRIED);
   await until(
     "the page reloads",
     async () => documents.length > loaded + RELOADS,
   );
   // Longer than the longest wait before a reload.
-  await delay(5_000);
+  await delay(2_000);
   assert.deepEqual(documents.slice(loaded), Array(RELOADS + 1).fill(PAGE));
   await tab.close();
 });
@@ -422,9 +461,9 @@ test(`${LOADS} loads while both builds answer: none ends on the error screen`, a
     route = () => 0;
     const tab = await openTab(PAGE);
     await until("the page hydrates", () => tab.run(HYDRATED));
-    const heading = await tab.run(HEADING);
+    const shown = await tab.run(SHOWN);
     await tab.close();
-    return heading;
+    return shown;
   })();
   edge.clear();
   const before = misses;
@@ -435,20 +474,29 @@ test(`${LOADS} loads while both builds answer: none ends on the error screen`, a
       const tab = await openTab(`${PAGE}?id=${i}`);
       const state = () =>
         tab.run(
-          `({ heading: ${HEADING}, hydrated: ${HYDRATED}, loaded: performance.timeOrigin })`,
+          `({ shown: ${SHOWN}, hydrated: ${HYDRATED}, loaded: performance.timeOrigin })`,
         );
       // A page already reloading for a missing chunk can still hydrate before
       // the next document arrives: the end is one still there a second on.
       // A load that never ends fails below, with the others' ends beside it.
-      const { heading, hydrated } = await until("the load ends", async () => {
+      const settled = async () => {
         const seen = await state();
         if (!seen.hydrated) return undefined;
         await delay(1_000);
         const now = await state();
         return now.hydrated && now.loaded === seen.loaded && now;
-      }).catch(state);
+      };
+      // Its reloads may take 31 seconds.
+      const { shown, hydrated } = await until(
+        "the load ends",
+        settled,
+        45_000,
+      ).catch(state);
       await tab.close();
-      return { heading, hydrated };
+      if (shown !== want || !hydrated) {
+        console.log(`# load ${i}:\n${tab.history.join("\n")}`);
+      }
+      return { shown, hydrated };
     }),
   );
   assert.ok(misses > before, "no load met a chunk from the other build");
@@ -456,6 +504,6 @@ test(`${LOADS} loads while both builds answer: none ends on the error screen`, a
     `# ${misses - before} misses; ${ends.filter((e) => e.hydrated).length}/${LOADS} loads hydrated`,
   );
   for (const end of ends) {
-    assert.deepEqual(end, { heading: want, hydrated: true });
+    assert.deepEqual(end, { shown: want, hydrated: true });
   }
 });

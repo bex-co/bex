@@ -66,9 +66,16 @@ describe("the catalogs a document loads before hydration", () => {
   });
 
   it.each(["en", "zh"] as const)(
-    "a %s page without any catalog never starts hydrating, which would show raw keys",
+    "a %s page without any catalog never starts hydrating, which would show raw keys, and asks for a reload",
     async (language) => {
       blocked = ["en", "zh"];
+      // What EntryReloadScript listens for, on window while it is captured.
+      const entry = document.createElement("script");
+      entry.type = "module";
+      entry.setAttribute("src", "/_assets/index-old.js");
+      const failed = vi.fn();
+      entry.addEventListener("error", failed);
+      document.body.append(entry);
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
       const { hydrateDocumentLanguage } = await freshClient();
       const hydrated = vi.fn();
@@ -76,6 +83,8 @@ describe("the catalogs a document loads before hydration", () => {
       await vi.waitFor(() => expect(error).toHaveBeenCalledOnce());
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(hydrated).not.toHaveBeenCalled();
+      expect(failed).toHaveBeenCalledOnce();
+      entry.remove();
     },
   );
 });
