@@ -99,12 +99,17 @@ func CurrentNativeBase(id IdentifiedNativeBase) (target CurrentNativeTarget, rea
 		target.PrimaryArtifact = cmp.Or(nativeRuntimeArtifacts[line.image], line.image)
 
 		currentPrimary := cmp.Or(id.PrimaryArtifact, id.Primary)
+		// A non-Bookworm Elixir line's /usr/local/ is not its official image's:
+		// it is an Erlang compiled for the common base, by bex or in the build
+		// itself, with Elixir copied onto it. The official image it was built
+		// from says whether it is current, and swapping /usr/local/ is unsafe.
+		compiledErlang := id.Runtime == nativeElixirRuntime && line.debian != "bookworm"
+		if compiledErlang {
+			currentPrimary = id.Primary
+		}
 		if currentPrimary != "" && currentPrimary != target.PrimaryArtifact {
 			target.PrimaryChanged = true
-			// Non-Bookworm Elixir lines (Trixie) compile/stage OTP onto Bookworm
-			// inside BuildKit rather than copying /usr/local/ directly from the
-			// upstream image, so swapping /usr/local/ directly is unsafe.
-			if id.Runtime == nativeElixirRuntime && line.debian != "bookworm" {
+			if compiledErlang {
 				target.CanSwapPrimary = false
 				target.CannotSwapReason = fmt.Sprintf("%s runtime update requires a fresh build", target.RuntimeLabel)
 			} else if id.PrimaryLayerIdx < 0 {

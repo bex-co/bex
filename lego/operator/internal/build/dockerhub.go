@@ -69,8 +69,6 @@ const (
 	erlangRepo = "erlang"
 	// hexpmElixirRepo publishes Elixir built on each Erlang/OTP release.
 	hexpmElixirRepo = "hexpm/elixir"
-	// hexpmErlangRepo supplies exact OTP builds for the common Bookworm base.
-	hexpmErlangRepo = "hexpm/erlang"
 	// bunRepo is Bun's official image, which floating tags (latest, canary)
 	// and exact releases are resolved from.
 	bunRepo = "oven/bun"
@@ -79,7 +77,7 @@ const (
 // exactRepos are the repositories an exact version may name: the official
 // toolchain repositories, the official erlang images and hexpm's Elixir.
 var exactRepos = map[string]bool{nativePythonRuntime: true, nativeNodeRuntime: true, nativeRubyRuntime: true, nativeElixirRuntime: true,
-	erlangRepo: true, hexpmElixirRepo: true, hexpmErlangRepo: true, bunRepo: true}
+	erlangRepo: true, hexpmElixirRepo: true, bunRepo: true}
 
 // repoPath is a repo's Docker Hub path: official images live under library/.
 func repoPath(repo string) string {

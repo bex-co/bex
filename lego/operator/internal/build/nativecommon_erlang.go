@@ -21,9 +21,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/bex-co/bex/lego/types/renderlog"
 )
 
-var commonErlangTag = regexp.MustCompile(`^(\d+(?:\.\d+){1,3})-debian-bookworm-(\d{8}(?:\.\d+)?)$`)
 var otpSourceChecksum = regexp.MustCompile(`(?:^|[\t ;&])OTP_DOWNLOAD_SHA256="([a-f0-9]{64})"(?:[\t ;&]|$)`)
 
 func pinCommonNativePrimary(ctx context.Context, exact ExactImageResolver, runtime string, choice NativeChoice) (NativeChoice, error) {
@@ -59,9 +60,8 @@ func pinCommonNativePrimary(ctx context.Context, exact ExactImageResolver, runti
 		choice.elixirVersion = strings.TrimPrefix(version, "v")
 	}
 	choice.commonOTP = otp
-	donor, err := commonBookwormOTP(ctx, exact, otp)
-	if err != nil {
-		return NativeChoice{}, err
+	if choice.primaryImage = shippedErlang(otp); choice.primaryImage != "" {
+		return choice, nil
 	}
 	checksum, err := commonOTPSourceChecksum(history)
 	if err != nil {
@@ -70,16 +70,27 @@ func pinCommonNativePrimary(ctx context.Context, exact ExactImageResolver, runti
 	// BuildKit caches this immutable common-base/version/checksum tuple. No
 	// apt operation, moving release, or new unavailable-version result.
 	choice.primaryImage = "bex-otp-bookworm"
-	choice.primaryStage = "FROM " + nativeCommonBase + " AS bex-otp-bookworm\n"
-	if donor != "" {
-		choice.primaryStage += "COPY --link --from=" + donor + " /usr/local/ /usr/local/\n"
-	}
-	// Some providers omit wx and native headers. Compare the same OTP's
-	// official application/NIF/header inventory; fill it by building the exact
-	// source release rather than silently losing those applications.
-	choice.primaryStage += "RUN --mount=type=bind,from=" + choice.Image + ",source=/usr/local/lib/erlang,target=/opt/bex-otp-reference,readonly /usr/libexec/bex-native/build-otp " + otp + " " + checksum + "\n"
+	choice.primaryStage = "FROM " + nativeCommonBase + " AS bex-otp-bookworm\n" + erlangCompileStep(choice.Image, otp, checksum) + "\n"
 	return choice, nil
 }
+
+// erlangCompileStep compiles an Erlang/OTP release from its source in the build
+// itself, and compares it with the official image's applications, drivers and
+// headers, so that a service loses none of them. hexpm's Bookworm builds of a
+// release save no time here: they have no wx driver and no application's
+// sources, so none passes (docs/ADR060 D7, w8-routine/m1007).
+func erlangCompileStep(official, otp, checksum string) string {
+	return "RUN --mount=type=bind,from=" + official + ",source=/usr/local/lib/erlang,target=/opt/bex-otp-reference,readonly " +
+		"echo '" + erlangCompileOpening + otp + " from source, which takes about 5 minutes...' && " +
+		"/usr/libexec/bex-native/build-otp " + otp + " " + checksum
+}
+
+// erlangCompileOpening starts the line a build's log gets when the build starts
+// to compile its Erlang, minutes in which nothing else reaches the log. The step
+// prints it, so a build that finds the result in its layer cache does not, and
+// nativeLogDisplay lets it through. Render's line for a runtime it installs
+// reads `==> Installing Python version 3.13.7...`; none is on record for Erlang.
+var erlangCompileOpening = renderlog.Plain.Line("Installing Erlang version ")
 
 func commonImageVariable(env []string, key string) (string, error) {
 	value := ""
@@ -96,46 +107,6 @@ func commonImageVariable(env []string, key string) (string, error) {
 		return "", fmt.Errorf("image environment lacks %s", key)
 	}
 	return value, nil
-}
-
-func commonBookwormOTP(ctx context.Context, exact ExactImageResolver, otp string) (string, error) {
-	prefix := otp + "-debian-bookworm-"
-	tags, err := exact.ListTags(ctx, hexpmErlangRepo, prefix)
-	if err != nil {
-		return "", fmt.Errorf("look up exact Bookworm OTP %s: %w", otp, err)
-	}
-	candidates := make([]string, 0, len(tags))
-	for _, tag := range tags {
-		m := commonErlangTag.FindStringSubmatch(tag)
-		if m != nil && m[1] == otp {
-			candidates = append(candidates, tag)
-		}
-	}
-	slices.Sort(candidates)
-	slices.Reverse(candidates)
-	for _, tag := range candidates {
-		digest, found, err := exact.ResolveTag(ctx, hexpmErlangRepo, tag)
-		if err != nil {
-			return "", err
-		}
-		if !found {
-			continue
-		}
-		if !digestPattern.MatchString(digest) {
-			return "", fmt.Errorf("bookworm OTP donor is not digest pinned")
-		}
-		image := hexpmErlangRepo + ":" + tag + "@" + digest
-		_, history, err := exact.ImageMetadata(ctx, image)
-		if err != nil {
-			return "", err
-		}
-		suite, err := nativeDebianSuite(history)
-		if err != nil || suite != "bookworm" {
-			return "", fmt.Errorf("OTP donor does not have verified Bookworm provenance")
-		}
-		return image, nil
-	}
-	return "", nil
 }
 
 func commonOTPSourceChecksum(history []string) (string, error) {

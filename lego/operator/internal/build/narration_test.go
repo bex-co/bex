@@ -220,7 +220,8 @@ func TestNodeEndOfLifeCoversEveryLine(t *testing.T) {
 
 // w32/098: bex assembles every primary language runtime and Bun from prebuilt
 // OCI images copied onto nativeCommonBase (never running an in-build runtime
-// installer), while Poetry and uv install inside BuildKit after native-resolve
+// installer but for an Erlang bex has not compiled, whose step prints its own
+// line: TestNativeBuildLogSaysThatErlangIsBeingCompiled), while Poetry and uv install inside BuildKit after native-resolve
 // has already narrated every runtime and companion. Neither path emits Render's
 // `==> Installing <Runtime> version <v>...` line.
 func TestNativeResolveOmitsInstallingLineAndUsesPrebuiltOCIImages(t *testing.T) {

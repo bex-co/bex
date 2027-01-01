@@ -523,6 +523,11 @@ bex_display() {
           }
           print line
           fflush()
+        } else if (step == "" && index($0, "#" n " " $2 " ` + erlangCompileOpening + `") == 1) {
+          # A step before the command says what the next minutes are for.
+          sub(/^#[0-9]+ [^ ]+ /, "")
+          print
+          fflush()
         }
         next
       }

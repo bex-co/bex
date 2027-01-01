@@ -1,6 +1,9 @@
 #!/bin/sh
-# Same-release fallback when no exact Bookworm OTP artifact is published.
-# Its source checksum comes from the selected immutable official image history.
+# Compiles one Erlang/OTP release for this Bookworm base: build-otp RELEASE SHA256
+# The source's checksum comes from the history of the official image of that
+# release, whose Erlang is at /opt/bex-otp-reference for the comparison at the
+# end. native-image-copies.yml runs it once for each release bex has reviewed
+# (deploy/native-erlang/Dockerfile), and a customer's build for any other.
 set -eu
 [ "$#" -eq 2 ]
 printf '%s\n' "$1" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}$'
@@ -9,23 +12,6 @@ printf '%s\n' "$2" | grep -Eq '^[a-f0-9]{64}$'
 [ "$VERSION_CODENAME" = bookworm ]
 version=$1
 checksum=$2
-check_version() {
-  actual=$(erl -noshell -eval '{ok,B}=file:read_file(filename:join([code:root_dir(),"releases",erlang:system_info(otp_release),"OTP_VERSION"])), io:put_chars(string:trim(binary_to_list(B))), halt(0).')
-  [ "$actual" = "$version" ]
-}
-check_features() {
-  /usr/bin/python3 -I /usr/libexec/bex-native/otp-features.py /opt/bex-otp-reference /usr/local/lib/erlang
-}
-if [ -x /usr/local/bin/erl ]; then
-  check_version
-  if check_features; then
-    echo 'Exact Bookworm OTP donor retains the selected application/NIF/header inventory'
-    exit 0
-  else
-    result=$?
-    [ "$result" -eq 1 ] || exit "$result"
-  fi
-fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 curl --proto '=https' --fail --location --retry 3 --connect-timeout 30 \
@@ -35,7 +21,6 @@ curl --proto '=https' --fail --location --retry 3 --connect-timeout 30 \
 printf '%s  %s\n' "$checksum" "$work/otp.tar.gz" | sha256sum -c -
 mkdir "$work/source"
 tar -xzf "$work/otp.tar.gz" -C "$work/source" --strip-components=1
-# Avoid merging a reduced provider build with a differently configured one.
 # shellcheck disable=SC2114 # This is the isolated common-base runtime builder; tools live outside /usr/local.
 rm -rf /usr/local
 mkdir -p /usr/local
@@ -46,6 +31,6 @@ export ERL_TOP="$PWD"
 make -j2
 make -j2 docs DOC_TARGETS=chunks
 make install install-docs DOC_TARGETS=chunks
-# Keep the same release identity before the final image copies this tree.
-check_version
-check_features
+actual=$(erl -noshell -eval '{ok,B}=file:read_file(filename:join([code:root_dir(),"releases",erlang:system_info(otp_release),"OTP_VERSION"])), io:put_chars(string:trim(binary_to_list(B))), halt(0).')
+[ "$actual" = "$version" ]
+/usr/bin/python3 -I /usr/libexec/bex-native/otp-features.py /opt/bex-otp-reference /usr/local/lib/erlang

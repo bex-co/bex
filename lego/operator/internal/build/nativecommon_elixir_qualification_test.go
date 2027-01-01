@@ -36,7 +36,10 @@ func commonElixirCases() []commonElixirCase {
 	for _, line := range nativeToolchains[nativeElixirRuntime].lines {
 		cases = append(cases, commonElixirCase{name: "elixir-" + line.line, version: line.line, elixir: line.version})
 	}
-	return append(cases, commonElixirCase{name: "elixir-exact-otp280", version: "1.18.4", elixir: "1.18.4", otp: "28.0"})
+	// bex has compiled the Erlang of every line that needs one. 1.18.4's own
+	// image has a release it has not, so the common base's build-otp compiles it.
+	return append(cases, commonElixirCase{name: "elixir-exact-otp280", version: "1.18.4", elixir: "1.18.4", otp: "28.0"},
+		commonElixirCase{name: "elixir-compiled-otp", version: "1.18.4", elixir: "1.18.4"})
 }
 
 func commonElixirEnvironment(tc commonElixirCase) map[string]string {
@@ -108,23 +111,19 @@ func commonElixirFixtureFiles(t *testing.T) map[string]string {
 }
 
 func commonElixirQualificationRecipe(recipe string, primary NativeChoice) (string, bool, error) {
-	if primary.commonOTP == "" {
+	if primary.primaryStage == "" {
 		return recipe, false, nil
 	}
 	// Acquiring the checksum-bound platform OTP source is a prerequisite, not
 	// an authored project command. Only that canonical builder RUN may use
 	// network access; the actual fixture build/runtime retain network=none.
-	line := "RUN --mount=type=bind,from=" + primary.Image + ",source=/usr/local/lib/erlang,target=/opt/bex-otp-reference,readonly /usr/libexec/bex-native/build-otp " + primary.commonOTP + " "
-	var selected string
-	for candidate := range strings.SplitSeq(primary.primaryStage, "\n") {
-		if checksum, found := strings.CutPrefix(candidate, line); found {
-			if !digestPattern.MatchString("sha256:" + checksum) {
-				return "", false, fmt.Errorf("OTP source builder checksum changed")
-			}
-			selected = candidate
-		}
+	stage := strings.TrimSuffix(primary.primaryStage, "\n")
+	checksum := stage[strings.LastIndex(stage, " ")+1:]
+	if !digestPattern.MatchString("sha256:" + checksum) {
+		return "", false, fmt.Errorf("OTP source builder checksum changed")
 	}
-	if selected == "" || strings.Count(primary.primaryStage, line) != 1 || strings.Count(recipe, "\n"+selected+"\n") != 1 || strings.Count(recipe, " /usr/libexec/bex-native/build-otp ") != 1 {
+	selected := erlangCompileStep(primary.Image, primary.commonOTP, checksum)
+	if strings.Count(primary.primaryStage, "\n"+selected+"\n") != 1 || strings.Count(recipe, "\n"+selected+"\n") != 1 || strings.Count(recipe, " /usr/libexec/bex-native/build-otp ") != 1 {
 		return "", false, fmt.Errorf("OTP prerequisite must have one canonical source-builder command")
 	}
 	executed, err := nativeUtilityPrerequisiteRecipe(recipe, selected)
@@ -272,15 +271,18 @@ func TestCommonElixirQualificationCanonicalRecipes(t *testing.T) {
 	for _, tc := range commonElixirCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeExact{digests: map[string]string{}, envByImage: map[string]fakeExactMetadata{}}
-			for runtime, chain := range nativeToolchains {
-				for _, line := range chain.lines {
-					fake.envByImage[line.image] = commonReviewedFixtureMetadata(runtime, line)
-				}
+			for _, image := range nativeImages().byDigest {
+				fake.envByImage[image.Image] = fakeExactMetadata{env: image.Env, history: image.History}
 			}
 			if tc.otp != "" {
 				tag := tc.elixir + "-erlang-28.0-debian-bookworm-20260610"
 				fake.digests["erlang:28.0.0.0"], fake.digests[hexpmElixirRepo+":"+tag] = exactDigest, otherDigest
 				fake.envByImage["erlang:28.0.0.0@"+exactDigest] = fakeExactMetadata{env: []string{"OTP_VERSION=28.0", "REBAR_VERSION=2.6.4", "REBAR3_VERSION=3.27.0"}, history: commonOTPSyntheticHistory("bookworm")}
+			}
+			compiles := tc.name == "elixir-compiled-otp"
+			if compiles {
+				fake.digests["elixir:"+tc.elixir] = exactDigest
+				fake.envByImage["elixir:"+tc.elixir+"@"+exactDigest] = fakeExactMetadata{env: []string{"OTP_VERSION=28.5.0.8", "ELIXIR_VERSION=v" + tc.elixir, "REBAR_VERSION=2.6.4", "REBAR3_VERSION=3.27.0"}, history: commonOTPSyntheticHistory("trixie")}
 			}
 			o := nativeOptions()
 			o.Runtime, o.BuildCommand, o.StartCommand = nativeElixirRuntime, "/usr/bin/python3 check.py build", "/usr/bin/python3 check.py runtime"
@@ -298,7 +300,7 @@ func TestCommonElixirQualificationCanonicalRecipes(t *testing.T) {
 			}
 			executed, overlay, err := commonElixirQualificationRecipe(string(recipe), choices[0])
 			must(t, err)
-			if overlay != (choices[0].commonOTP != "") || strings.Count(executed, "RUN --network=default ") != map[bool]int{false: 0, true: 1}[overlay] {
+			if overlay != compiles || strings.Count(executed, "RUN --network=default ") != map[bool]int{false: 0, true: 1}[overlay] {
 				t.Fatal("OTP source preparation changed another network boundary")
 			}
 			if overlay {
@@ -425,7 +427,7 @@ func TestCommonElixirEmulationRecipePreservesAuthoredBytes(t *testing.T) {
 func TestCommonElixirEmulationComposesWithSourcePrerequisite(t *testing.T) {
 	const common = "ghcr.io/bex-co/bex-cnb-run@" + exactDigest
 	primary := NativeChoice{Image: "erlang:28.0@" + otherDigest, commonOTP: "28.0"}
-	selected := "RUN --mount=type=bind,from=" + primary.Image + ",source=/usr/local/lib/erlang,target=/opt/bex-otp-reference,readonly /usr/libexec/bex-native/build-otp 28.0 " + strings.Repeat("a", 64)
+	selected := erlangCompileStep(primary.Image, "28.0", strings.Repeat("a", 64))
 	primary.primaryStage = "FROM " + common + " AS bex-otp-bookworm\n" + selected + "\n"
 	body := "RUN --network=none original-authored-build\nCMD [\"original-authored-runtime\"]\n"
 	canonical := "# syntax=docker/dockerfile:1.7\n" + primary.primaryStage + "\nFROM " + common + "\n" + body

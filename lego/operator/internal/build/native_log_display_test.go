@@ -818,3 +818,39 @@ func TestNativeBuildLogOmitsInstallingLineForRuntimeLayersAndPythonTools(t *test
 		})
 	}
 }
+
+// A build that compiles its Erlang says so before the minutes that takes
+// (w8-routine/m1007), with the line the step itself prints, and shows nothing of
+// the compiler's own output. A build that finds the step in its layer cache has
+// no such minutes and no such line.
+func TestNativeBuildLogSaysThatErlangIsBeingCompiled(t *testing.T) {
+	const command = "mix deps.get"
+	fake := &fakeExact{envByImage: map[string]fakeExactMetadata{}}
+	line, _ := nativeToolchains[nativeElixirRuntime].find("1.18")
+	fake.envByImage[line.image] = fakeExactMetadata{[]string{"OTP_VERSION=28.5.0.8", "ELIXIR_VERSION=v1.18.4"}, commonOTPSyntheticHistory("trixie")}
+	_, recipe := resolveExact(t, fake, nativeElixirRuntime, map[string]string{"ELIXIR_VERSION": "1.18"}, nil)
+	_, step, found := strings.Cut(recipe, "\nRUN --mount=type=bind,from="+line.image)
+	step, _, _ = strings.Cut(step, "\n")
+	_, echo, _ := strings.Cut(step, "echo '")
+	said, _, quoted := strings.Cut(echo, "'")
+	if !found || !quoted {
+		t.Fatalf("the recipe has no step that says it compiles Erlang:\n%s", recipe)
+	}
+	rest := rendersShellLine("Running build command '"+command+"'...") + "\n" + nativeCommandOutput + rendersRuntimeLine("Uploading build...") + "\n"
+	withEachAwk(t, func(t *testing.T) {
+		for name, output := range map[string]string{
+			"compiled": "#7 0.144 " + said + "\n#7 0.612 a98f2b1c  /tmp/tmp.x/otp.tar.gz: OK\n#7 12.040 checking for gcc... gcc\n#7 DONE 266.0s\n",
+			"cached":   "#7 CACHED\n",
+		} {
+			log, _, exit := runBuildkit(t, nativeLogOptions(command), "#7 [bex-otp-bookworm 2/2] RUN --mount=type=bind,from="+line.image+step+"\n"+output+
+				nativeTranscript(command, ""), 0)
+			want := rest
+			if name == "compiled" {
+				want = "==> Installing Erlang version 28.5.0.8 from source, which takes about 5 minutes...\n" + rest
+			}
+			if exit != 0 || log != want {
+				t.Errorf("%s: exit %d, log:\n%q\nwant:\n%q", name, exit, log, want)
+			}
+		}
+	})
+}

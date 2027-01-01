@@ -36,7 +36,7 @@ def complete(reference, target):
     if not payload:
         raise ValueError("exact OTP reference inventory has no installed payload")
     if missing:
-        print("Exact OTP donor needs same-release source build:", ", ".join(missing[:10]))
+        print("The compiled Erlang lacks what the official image's has:", ", ".join(missing[:10]))
     return not missing
 
 

@@ -21,55 +21,41 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/operator/internal/registry"
 )
 
 func commonOTPSyntheticHistory(suite string) []string {
 	return []string{"# debian.sh --arch 'amd64' out/ '" + suite + "' '@1793059200'", `RUN /bin/sh -c set -xe && OTP_DOWNLOAD_URL="https://github.com/erlang/otp/releases/download/OTP-${OTP_VERSION}/otp_src_${OTP_VERSION}.tar.gz" && OTP_DOWNLOAD_SHA256="` + strings.Repeat("a", 64) + `" && curl -fSL -o otp-src.tar.gz "$OTP_DOWNLOAD_URL"`}
 }
 
+// An Erlang/OTP release bex has not compiled is compiled in the build, from the
+// source its official image was compiled from, and the log says so first
+// (w8-routine/m1007). Nothing else of the selection changes.
 func TestCommonElixirKeepsExactOTPAndFullRuntimeFeatures(t *testing.T) {
 	original := nativeCommonBase
 	t.Cleanup(func() { nativeCommonBase = original })
 	nativeCommonBase = commonFixtureImage
-	for _, tc := range []struct {
-		line, elixir, otp string
-		missing           bool
-	}{
-		{"1.18", "1.18.4", "28.5.0.8", false}, {"1.20", "1.20.4", "29.1.2", false}, {"1.18", "1.18.4", "28.5.0.8", true},
-	} {
-		t.Run(tc.elixir+"/"+tc.otp+map[bool]string{true: "/source", false: "/donor"}[tc.missing], func(t *testing.T) {
+	for _, tc := range []struct{ line, elixir, otp string }{{"1.18", "1.18.4", "28.5.0.8"}, {"1.20", "1.20.4", "29.1.2"}} {
+		t.Run(tc.elixir+"/"+tc.otp, func(t *testing.T) {
 			env := map[string]string{"ELIXIR_VERSION": tc.line}
 			reviewed, err := ResolveNativeVersion(nativeElixirRuntime, env, files(nil))
 			must(t, err)
-			tag := tc.otp + "-debian-bookworm-20261027"
 			fake := &fakeExact{digests: map[string]string{}, envByImage: map[string]fakeExactMetadata{}}
 			sourceEnv := []string{"OTP_VERSION=" + tc.otp, "ELIXIR_VERSION=v" + tc.elixir, "REBAR_VERSION=2.6.4", "REBAR3_VERSION=3.27.0", "PATH=/usr/local/bin:/usr/bin"}
 			fake.envByImage[reviewed.Image] = fakeExactMetadata{sourceEnv, commonOTPSyntheticHistory("trixie")}
 			nodeLine, _ := nativeToolchains[nativeNodeRuntime].find("24")
 			fake.envByImage[nodeLine.image] = fakeExactMetadata{env: []string{"NODE_VERSION=" + nodeLine.version, "PATH=/usr/local/bin:/usr/bin"}}
-			for _, bad := range []string{tc.otp + "-debian-trixie-20261029", tc.otp + "-debian-bookworm-20261030-slim", tc.otp + "-debian-bookworm-invalid", "29.9-debian-bookworm-20261030"} {
-				fake.digests[hexpmErlangRepo+":"+bad] = otherDigest
-			}
-			if !tc.missing {
-				fake.digests[hexpmErlangRepo+":"+tag] = otherDigest
-				fake.digests[hexpmErlangRepo+":"+tc.otp+"-debian-bookworm-20261020"] = exactDigest
-				fake.envByImage[hexpmErlangRepo+":"+tag+"@"+otherDigest] = fakeExactMetadata{[]string{"LANG=C.UTF-8"}, commonOTPSyntheticHistory("bookworm")}
-			}
-			o := nativeOptions()
-			o.Runtime = nativeElixirRuntime
-			bundle, path, source := writeResolveFixture(t, o, env, nil)
-			choices, err := ResolveNativeBuildExact(context.Background(), fake, time.Time{}, o.Runtime, bundle, path, source, "")
-			must(t, err)
-			raw, err := os.ReadFile(path)
-			must(t, err)
-			recipe := string(raw)
+			choices, recipe := resolveExact(t, fake, nativeElixirRuntime, env, nil)
 			choice := choices[0]
 			if choice.Image != reviewed.Image || choice.Line != tc.line || choice.commonOTP != tc.otp {
 				t.Fatalf("selected version was changed: %+v", choice)
 			}
 			for _, want := range []string{
-				"FROM " + commonFixtureImage + " AS bex-otp-bookworm\n",
-				"source=/usr/local/lib/erlang,target=/opt/bex-otp-reference,readonly /usr/libexec/bex-native/build-otp " + tc.otp + " " + strings.Repeat("a", 64),
+				"FROM " + commonFixtureImage + " AS bex-otp-bookworm\n" +
+					"RUN --mount=type=bind,from=" + reviewed.Image + ",source=/usr/local/lib/erlang,target=/opt/bex-otp-reference,readonly " +
+					"echo '==> Installing Erlang version " + tc.otp + " from source, which takes about 5 minutes...' && " +
+					"/usr/libexec/bex-native/build-otp " + tc.otp + " " + strings.Repeat("a", 64) + "\n",
 				"COPY --link --from=bex-otp-bookworm /usr/local/ /usr/local/\n",
 				"COPY --link --from=" + reviewed.Image + " /usr/local/lib/elixir /usr/local/lib/elixir\n",
 				"COPY --link --from=" + reviewed.Image + " /usr/local/bin/rebar3 /usr/local/bin/rebar3\n",
@@ -80,22 +66,98 @@ func TestCommonElixirKeepsExactOTPAndFullRuntimeFeatures(t *testing.T) {
 					t.Fatalf("missing exact/common runtime component %q:\n%s", want, recipe)
 				}
 			}
-			donorCopy := "COPY --link --from=" + hexpmErlangRepo + ":" + tag + "@" + otherDigest + " /usr/local/ /usr/local/\n"
-			if strings.Contains(recipe, donorCopy) == tc.missing {
-				t.Fatalf("donor/source fallback routing wrong:\n%s", recipe)
-			}
-			final := strings.Index(recipe, "\nFROM "+commonFixtureImage+"\n")
-			primary := strings.Index(recipe, "COPY --link --from=bex-otp-bookworm /usr/local/")
-			rebar := strings.Index(recipe, " /usr/local/bin/rebar3 /usr/local/bin/rebar3")
-			node := strings.Index(recipe, " /usr/local/bin/node /usr/local/bin/node")
-			elixir := strings.Index(recipe, " /usr/local/lib/elixir /usr/local/lib/elixir")
-			if final < 0 || primary < final || rebar < primary || node < rebar || elixir < primary {
-				t.Fatalf("primary/tool/companion order lost:\n%s", recipe)
-			}
+			assertElixirAssemblyOrder(t, recipe, "bex-otp-bookworm")
 			if strings.Contains(recipe, "apt-get") {
 				t.Fatal("OTP compatibility installed tenant apt packages")
 			}
 		})
+	}
+}
+
+// assertElixirAssemblyOrder fails unless a recipe on commonFixtureImage copies
+// Erlang from primary, then its tools, then Node.js.
+func assertElixirAssemblyOrder(t *testing.T, recipe, primary string) {
+	t.Helper()
+	final := strings.Index(recipe, "\nFROM "+commonFixtureImage+"\n")
+	erlang := strings.Index(recipe, "COPY --link --from="+primary+" /usr/local/ /usr/local/\n")
+	rebar := strings.Index(recipe, " /usr/local/bin/rebar3 /usr/local/bin/rebar3")
+	node := strings.Index(recipe, " /usr/local/bin/node /usr/local/bin/node")
+	elixir := strings.Index(recipe, " /usr/local/lib/elixir /usr/local/lib/elixir")
+	if final < 0 || erlang < final || rebar < erlang || node < rebar || elixir < erlang {
+		t.Fatalf("primary/tool/companion order lost:\n%s", recipe)
+	}
+}
+
+// No service on a reviewed Elixir line, or on the pair of Render's version page,
+// compiles Erlang in its build (w8-routine/m1007): what an official image cannot
+// give the common base, bex has compiled. A line that moves to another
+// Erlang/OTP release has to bring its own.
+func TestReviewedElixirNeverCompilesErlang(t *testing.T) {
+	pair := map[string]string{"ELIXIR_VERSION": "1.19.5", "ERLANG_VERSION": "28.3"}
+	requests := map[string]map[string]string{"Render's page": pair}
+	for _, line := range nativeToolchains[nativeElixirRuntime].lines {
+		env, _ := nativeLineSignal(nativeElixirRuntime, line.line)
+		requests[line.line] = env
+	}
+	official := shippedImageOf(t, "erlang:28.3.3.0")
+	hexpm := hexpmElixirRepo + ":1.19.5-erlang-28.3.3-debian-trixie-20260824"
+	for name, env := range requests {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeExact{digests: map[string]string{hexpm: otherDigest}, envByImage: map[string]fakeExactMetadata{}}
+			ref, digest, _ := strings.Cut(official.Image, "@")
+			fake.digests[ref] = digest
+			for _, image := range nativeImages().byDigest {
+				fake.envByImage[image.Image] = fakeExactMetadata{image.Env, image.History}
+			}
+			choices, recipe := resolveExact(t, fake, nativeElixirRuntime, env, nil)
+			if strings.Contains(recipe, "build-otp") || strings.Contains(recipe, "Installing Erlang") {
+				t.Fatalf("the build compiles Erlang/OTP %s: run `gh workflow run native-image-copies.yml -f image=%s`, then "+
+					"`python3 scripts/lib/toolchain-freshness.py native-images`:\n%s", choices[0].commonOTP, choices[0].Image, recipe)
+			}
+			held, _ := shippedImage(choices[0].Image[strings.Index(choices[0].Image, "@")+1:])
+			suite, err := nativeDebianSuite(held.History)
+			must(t, err)
+			primary := choices[0].Image
+			if suite != "bookworm" {
+				primary = held.Erlang
+				if !strings.HasPrefix(primary, "ghcr.io/bex-co/bex-cnb-run:otp-"+choices[0].commonOTP+"-bookworm@") {
+					t.Fatalf("%s is on Debian %s, and its Erlang/OTP %s is %q", choices[0].Image, suite, choices[0].commonOTP, primary)
+				}
+				// The image's own check of the release it got stays.
+				if !strings.Contains(recipe, `"`+choices[0].commonOTP+`"=string:trim(`) {
+					t.Errorf("the recipe no longer checks the release it runs on:\n%s", recipe)
+				}
+			}
+			for _, want := range []string{"COPY --link --from=" + primary + " /usr/lib/os-release /opt/bex-primary-os-release\n",
+				"COPY --link --from=" + primary + " /usr/local/ /usr/local/\n"} {
+				if !strings.Contains(recipe, want) {
+					t.Errorf("the recipe lacks %q:\n%s", want, recipe)
+				}
+			}
+		})
+	}
+}
+
+// shippedImageOf is what native-images.json holds of repo:tag.
+func shippedImageOf(t *testing.T, ref string) nativeImage {
+	t.Helper()
+	image, ok := nativeImages().byDigest[nativeImages().digests[ref]]
+	if !ok {
+		t.Fatalf("native-images.json does not hold %s", ref)
+	}
+	return image
+}
+
+// The Erlang images are linux/amd64's, so a cluster of another platform
+// compiles its own.
+func TestCompiledErlangIsLinuxAMD64Alone(t *testing.T) {
+	t.Cleanup(func() { registry.SetHostingPlatform(registry.DefaultPlatform) })
+	if shippedErlang("28.3.3") == "" || shippedErlang("28.3.2") != "" {
+		t.Fatalf("28.3.3 is %q and 28.3.2 %q", shippedErlang("28.3.3"), shippedErlang("28.3.2"))
+	}
+	registry.SetHostingPlatform(registry.Platform{OS: "linux", Architecture: "arm64"})
+	if got := shippedErlang("28.3.3"); got != "" {
+		t.Fatalf("linux/arm64 was given %s", got)
 	}
 }
 

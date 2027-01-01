@@ -590,3 +590,25 @@ func TestNativeRollbackRebaseFallbacks(t *testing.T) {
 		}
 	})
 }
+
+// An Elixir service's Erlang is never its official image's (w8-routine/m1007):
+// bex compiled it for the common base, or its own build did. So the official
+// image the build was made from says whether a rollback's runtime is current.
+func TestCompiledErlangIsCurrentWithItsOfficialImage(t *testing.T) {
+	line, _ := nativeToolchains[nativeElixirRuntime].find("1.18")
+	for name, tc := range map[string]struct {
+		primary, artifact string
+		changed           bool
+	}{
+		"bex compiled it":          {line.image, shippedErlang("28.5.0.11"), false},
+		"its own build did":        {line.image, "", false},
+		"an older official image":  {"elixir:1.18@" + exactDigest, shippedErlang("28.5.0.11"), true},
+		"older, compiled by build": {"elixir:1.18@" + exactDigest, "", true},
+	} {
+		target, reason, ok := CurrentNativeBase(IdentifiedNativeBase{Runtime: nativeElixirRuntime, Line: "1.18", CommonBase: true,
+			Primary: tc.primary, PrimaryArtifact: tc.artifact, PrimaryLayerIdx: 2})
+		if !ok || target.PrimaryChanged != tc.changed || target.CanSwapPrimary {
+			t.Errorf("%s: %+v %q %v, want changed %v and no swap", name, target, reason, ok, tc.changed)
+		}
+	}
+}

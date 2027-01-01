@@ -1,18 +1,18 @@
 # w8-routine · m1007 — An Elixir service that names its versions no longer compiles Erlang in its first build
 
-**Worker:** worker8 **Goal:** a first build of an Elixir service on any version bex has reviewed reaches the customer's build command in about the time the default version takes, as on Render. **Status:** todo
+**Worker:** worker8 **Goal:** a first build of an Elixir service on any version bex has reviewed reaches the customer's build command in about the time the default version takes, as on Render. **Status:** todo (t001, t002, t003, t006 and t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Which Erlang tree a service needs, and what each way to get it costs | 45m | — |
-| [t002](t002.md) | bex publishes a Bookworm Erlang for the versions it has reviewed | 1h30m | t001 |
-| [t003](t003.md) | A build takes the published tree, and the log says when it compiles one instead | 45m | t002 |
+| [t001](done/t001.md) | Which Erlang tree a service needs, and what each way to get it costs — **DONE** | 45m | — |
+| [t002](done/t002.md) | bex publishes a Bookworm Erlang for the versions it has reviewed — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | A build takes the published tree, and the log says when it compiles one instead — **DONE** | 45m | t002 |
 | [t004](t004.md) | Production is walked: three version pairs, first and cleared builds | 30m | t003 |
 | [t005](t005.md) | Render parity | 15m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 ## Definition of done

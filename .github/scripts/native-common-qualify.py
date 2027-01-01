@@ -75,7 +75,7 @@ PROFILES = {
                 ("go", "rust"), 75, 105),
     "elixir": ("TestCommonElixirOfflineQualification", "BEX_NATIVE_ELIXIR_INTEGRATION",
                ("elixir-1.18", "elixir-1.17", "elixir-1.19", "elixir-1.20",
-                "elixir-exact-otp280"), 90, 120),
+                "elixir-exact-otp280", "elixir-compiled-otp"), 90, 120),
     "native-init": ("TestCommonNativeInitQualification", "BEX_NATIVE_TEST_INIT_PROFILE",
                     ("all-launches",), 60, 90),
 }

@@ -246,11 +246,9 @@ func TestExactVersionLeavesLineRequestsAlone(t *testing.T) {
 			resolveExact(t, fake, tc.runtime, tc.env, tc.files)
 			asked := fake.asked
 			if nativeCommonBase != "" {
-				// The common base reads each selected image's environment and
-				// looks for a Bookworm OTP; neither is an exact-tag lookup.
-				asked = slices.DeleteFunc(slices.Clone(asked), func(entry string) bool {
-					return strings.HasPrefix(entry, "env ") || strings.HasPrefix(entry, "list "+hexpmErlangRepo+":")
-				})
+				// The common base reads each selected image's environment, which
+				// is no exact-tag lookup.
+				asked = slices.DeleteFunc(slices.Clone(asked), func(entry string) bool { return strings.HasPrefix(entry, "env ") })
 			}
 			if len(asked) != 0 {
 				t.Errorf("registry consulted: %v", fake.asked)

@@ -902,23 +902,12 @@
       ]
     },
     {
-      "id": "native-erlang-28-5-0-11",
+      "id": "native-erlang-28-3-3",
       "kind": "native-base",
-      "upstream": "docker.io/hexpm/erlang:28.5.0.11-debian-bookworm-20261218",
-      "committed": "hexpm/erlang:28.5.0.11-debian-bookworm-20261218@sha256:2fe287ed775b9c7b3f00a4b6a6ac3ee4f0f41e4cc607f94d8aac2e88fe69fa3b",
-      "resolved_at": "2026-12-31T20:30:00Z",
-      "source": "Docker Hub hexpm/erlang:28.5.0.11-debian-bookworm-20261218, hexpm's newest Bookworm build of the Elixir 1.18 and 1.19 lines' Erlang/OTP on 2026-12-31, when every build still looked it up (w8-routine/m1004): their images are Debian trixie, and the common base is Bookworm. It moves with those images' OTP_VERSION",
-      "files": [
-        "lego/operator/internal/build/native-images.json"
-      ]
-    },
-    {
-      "id": "native-erlang-29-2-1",
-      "kind": "native-base",
-      "upstream": "docker.io/hexpm/erlang:29.2.1-debian-bookworm-20261218",
-      "committed": "hexpm/erlang:29.2.1-debian-bookworm-20261218@sha256:1cff2571a82356a33f7abc21f11948474a900751607666e94ed00aac2585b63f",
-      "resolved_at": "2026-12-31T20:30:00Z",
-      "source": "Docker Hub hexpm/erlang:29.2.1-debian-bookworm-20261218, hexpm's newest Bookworm build of the Elixir 1.20 line's Erlang/OTP on 2026-12-31, when every build still looked it up (w8-routine/m1004): their images are Debian trixie, and the common base is Bookworm. It moves with those images' OTP_VERSION",
+      "upstream": "docker.io/library/erlang:28.3.3.0",
+      "committed": "erlang:28.3.3.0@sha256:25bd90fdc5ea1af0e075e8d329fd0a18884d840c68541423aa1259fb016d5ebb",
+      "resolved_at": "2027-01-01T09:30:00Z",
+      "source": "Docker Hub erlang:28.3.3.0, its digest since 2026-03-04 (w8-routine/m1007): the release that ERLANG_VERSION=28.3 selects, the example of Render's own version page, with Elixir 1.19.5. The image is Debian trixie, so a build takes bex's Erlang of the release, compiled for the Bookworm common base (the entry's erlang in native-images.json)",
       "files": [
         "lego/operator/internal/build/native-images.json"
       ]

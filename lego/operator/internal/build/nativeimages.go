@@ -49,18 +49,23 @@ var nativeImagesJSON []byte
 
 // nativeImage is one pinned image: bex's copy of it, and what ImageMetadata
 // returns of it, its linux/amd64 config's environment and build history.
+// Erlang is set for an official image whose own Erlang cannot run on the common
+// base: bex's image of the same Erlang/OTP release, compiled for that base
+// (native-image-copies.yml, w8-routine/m1007).
 type nativeImage struct {
 	Image   string   `json:"image"`
 	Copy    string   `json:"copy"`
 	Env     []string `json:"env"`
 	History []string `json:"history"`
+	Erlang  string   `json:"erlang"`
 }
 
-// nativeImageTable is nativeImagesJSON by digest, and the digests by
-// repo:tag.
+// nativeImageTable is nativeImagesJSON by digest, the digests by repo:tag, and
+// the Erlang images by Erlang/OTP release.
 type nativeImageTable struct {
 	byDigest map[string]nativeImage
 	digests  map[string]string
+	erlangs  map[string]string
 }
 
 var nativeImages = sync.OnceValue(func() nativeImageTable {
@@ -69,10 +74,17 @@ var nativeImages = sync.OnceValue(func() nativeImageTable {
 		// It is part of the binary, and TestReviewedImagesShipTheirMetadata reads it.
 		panic(fmt.Sprintf("native-images.json: %v", err))
 	}
-	table := nativeImageTable{map[string]nativeImage{}, map[string]string{}}
+	table := nativeImageTable{map[string]nativeImage{}, map[string]string{}, map[string]string{}}
 	for _, image := range images {
 		ref, digest, _ := strings.Cut(image.Image, "@")
 		table.byDigest[digest], table.digests[ref] = image, digest
+		if image.Erlang != "" {
+			otp, err := commonImageVariable(image.Env, "OTP_VERSION")
+			if err != nil {
+				panic(fmt.Sprintf("native-images.json: %s: %v", image.Image, err))
+			}
+			table.erlangs[otp] = image.Erlang
+		}
 	}
 	return table
 })
@@ -92,13 +104,23 @@ func shippedImage(digest string) (nativeImage, bool) {
 // service that names the version of a pinned default gets the same image.
 func shippedDigest(repo, tag string) string { return nativeImages().digests[repo+":"+tag] }
 
+// shippedErlang is bex's image of an Erlang/OTP release compiled for the common
+// base, "" when bex has none for the platform. It serves whichever official
+// image the build chose the release from: all compile the same source.
+func shippedErlang(otp string) string {
+	if registry.HostingPlatform() != registry.DefaultPlatform {
+		return ""
+	}
+	return nativeImages().erlangs[otp]
+}
+
 // shippedBuilds are the tags with prefix that bex pins of one release's builds.
 // hexpm publishes a release again under a new tag for each Debian date, and
-// every listing asked of it names one release (pinErlangVersion,
-// commonBookwormOTP), so a pinned build settles the listing. Any other
-// repository's tags are releases, whose newest only the registry knows.
+// every listing asked of it names one release (pinErlangVersion), so a pinned
+// build settles the listing. Any other repository's tags are releases, whose
+// newest only the registry knows.
 func shippedBuilds(repo, prefix string) []string {
-	if repo != hexpmElixirRepo && repo != hexpmErlangRepo {
+	if repo != hexpmElixirRepo {
 		return nil
 	}
 	var tags []string

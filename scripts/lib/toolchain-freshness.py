@@ -508,7 +508,7 @@ def line_version_mismatches(images: list[dict], fields: dict[str, dict[str, str 
 # rust-apply move their image's entry with its pin; native-images writes the
 # entry of any other new pin, and TestReviewedImagesShipTheirMetadata names it.
 NATIVE_IMAGES = "native-images.json"
-NATIVE_IMAGE_REPOS = frozenset({*IMAGE_VERSION_KEYS, "library/golang", "library/erlang", "hexpm/elixir", "hexpm/erlang"})
+NATIVE_IMAGE_REPOS = frozenset({*IMAGE_VERSION_KEYS, "library/golang", "library/erlang", "hexpm/elixir"})
 
 
 def native_images_path() -> Path:

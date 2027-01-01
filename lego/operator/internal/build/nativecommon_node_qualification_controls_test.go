@@ -347,13 +347,12 @@ func TestNativeSourcePrerequisiteNetworkRegression(t *testing.T) {
 	must(t, err)
 	node.primaryStage = stage
 	primary := NativeChoice{Image: "erlang:28.0@" + exactDigest, commonOTP: "28.0"}
-	otp := "RUN --mount=type=bind,from=" + primary.Image + ",source=/usr/local/lib/erlang,target=/opt/bex-otp-reference,readonly /usr/libexec/bex-native/build-otp 28.0 " + strings.Repeat("a", 64) + "\n"
-	primary.primaryStage = otp
+	primary.primaryStage = "FROM platform-source\n" + erlangCompileStep(primary.Image, primary.commonOTP, strings.Repeat("a", 64)) + "\n"
 	for _, name := range []string{"Node", "OTP"} {
 		t.Run(name, func(t *testing.T) {
 			prefix := stage
 			if name == "OTP" {
-				prefix = "FROM platform-source\n" + otp
+				prefix = primary.primaryStage
 			}
 			canonical := prefix + "FROM " + commonFixtureImage + "\nRUN preserve-tool-setup\nCOPY . .\nRUN --mount=type=secret,id=render-env [\"/bin/bash\",\"-c\",\". /opt/bex/load-env\\noriginal-authored-build\"]\nCMD [\"original-runtime\"]\n"
 			var executed string
