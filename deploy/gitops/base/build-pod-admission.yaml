@@ -6,19 +6,19 @@
 # run, and a container added to it later (pods/ephemeralcontainers):
 #
 #   - it runs in a Pod user namespace, which confines BuildKit's capabilities
-#     and root itself, or as non-root with no capability added (kpack's Pods);
+#     and root itself;
 #   - `buildkit` alone holds more than a restricted container, no more than
 #     build.go gives it, and only in that user namespace;
 #   - it mounts what a build mounts, and no ServiceAccount token.
 #
 # tenant-pod-admission.yaml keeps the same Pods off their node and on the tenant
-# pools, and kpack-build-pod-admission.yaml holds kpack's to a narrower shape.
+# pools. kpack's Pods run in bex-build-kpack (kpack-build-pod-admission.yaml).
 # `kubectl debug` on one takes `--profile=restricted`.
 #
 # A build step that needs another volume or capability changes this policy and
 # bex-build-job-shape in the same commit:
 # lego/operator/internal/controller/build_pod_admission_test.go admits every Pod
-# a build, a publish and kpack create.
+# a build and a publish create.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -53,16 +53,9 @@ spec:
     - name: buildkitCaps
       expression: "['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD', 'NET_ADMIN', 'NET_BIND_SERVICE', 'NET_RAW', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_ADMIN', 'SYS_CHROOT']"
   validations:
-    - expression: >-
-        variables.userNamespace ||
-        (object.spec.?securityContext.?runAsNonRoot.orValue(false) &&
-         variables.containers.all(c,
-           c.?securityContext.?runAsNonRoot.orValue(true) &&
-           c.?securityContext.?capabilities.?add.orValue([]).size() == 0))
+    - expression: variables.userNamespace
       reason: Forbidden
-      message: >-
-        a Pod of bex-build runs in a Pod user namespace (hostUsers=false), unless
-        every container of it is non-root and adds no capability
+      message: a Pod of bex-build runs in a Pod user namespace (hostUsers=false)
     # A publish's extract and upload read files they did not write, whatever
     # their owner and mode (internal/publish readAnyFile): DAC_OVERRIDE alone.
     - expression: >-
@@ -86,7 +79,7 @@ spec:
     # A ServiceAccount's token arrives as a projected volume, so its automount
     # needs no rule of its own.
     - expression: >-
-        object.spec.?serviceAccountName.orValue('default').matches('^(default|bex-kpack-.+)$') &&
+        object.spec.?serviceAccountName.orValue('default') == 'default' &&
         variables.volumes.all(v,
           has(v.emptyDir) || has(v.image) ||
           (has(v.secret) && !(v.secret.secretName in variables.crownSecrets)) ||
@@ -94,10 +87,9 @@ spec:
             has(s.secret) && !(s.secret.name in variables.crownSecrets))))
       reason: Forbidden
       message: >-
-        a Pod of bex-build runs as the default or a bex-kpack- ServiceAccount,
-        with no token, and mounts only emptyDir, a non-crown Secret, a projected
-        volume whose every source is a non-crown Secret, or the native builds'
-        ready copy
+        a Pod of bex-build runs as the default ServiceAccount, with no token, and
+        mounts only emptyDir, a non-crown Secret, a projected volume whose every
+        source is a non-crown Secret, or the native builds' ready copy
     - expression: >-
         variables.volumes.filter(v, has(v.image)).all(v,
           v.name == 'native-ready' &&

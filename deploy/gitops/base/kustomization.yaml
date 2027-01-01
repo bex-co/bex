@@ -78,7 +78,7 @@ resources:
   - node-fence-admission.yaml # API-server CEL guard: the node fence may only mark an unreachable node out of service, lift that from a Ready one, and label a Machine joined (w10/m779)
   - node-fence-egress.yaml # Cilium allow-only egress: the node fence's pods reach api.hetzner.cloud:443, the API server and DNS for that one name (ADR127 F8, w10/m779); local overlay drops it (Calico CNI)
   - activator-admission.yaml # API-server CEL guard: the activator may only set its two wake annotations on an App and raise a Deployment from zero to one replica (w21/m409)
-  - kpack-build-pod-admission.yaml # API-server CEL guard: kpack's controller creates only the build Pods bex asks for, in a build namespace, restricted, on the tenant pool
+  - kpack-build-pod-admission.yaml # API-server CEL guard: kpack's controller creates only the build Pods bex asks for, in bex-build-kpack, restricted, on the tenant pool
   - tenant-pod-admission.yaml # API-server CEL guard: every Pod of a workspace, of the build namespaces and of the legacy namespace stays off the host and on the tenant pools, as mutation left it
   - build-pod-admission.yaml # API-server CEL guard: every Pod of bex-build keeps the limits of a build's Job, as mutation left it
   - sandbox-pod-admission.yaml # API-server guard: every sandbox Pod must retain gVisor/placement/token invariants (w3/m35)

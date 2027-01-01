@@ -44,7 +44,7 @@ import (
 // The rules of operator-workload-admission.yaml this file holds, by message.
 const (
 	serviceNamespaceRule = "the bex operator may mutate Services only in canonical tenant hosting or legacy bootstrap namespaces"
-	objectNamespaceRule  = "the bex operator may mutate managed objects only in canonical tenant hosting or legacy bootstrap namespaces, and only kpack objects and NetworkPolicies in bex-build and kpack objects in bex-build-kpack"
+	objectNamespaceRule  = "the bex operator may mutate managed objects only in canonical tenant hosting or legacy bootstrap namespaces, and only NetworkPolicies in bex-build and kpack objects in bex-build-kpack"
 	pooledSliceRule      = "a PgBouncer EndpointSlice may list only Pods of its own namespace on port 5432"
 	poolerTemplateRule   = "a Pooler may choose no ServiceAccount, and its Pod template may set only the PgBouncer container's command and resources and the priority class bex-datastore"
 	clusterPodRule       = "a Cluster may not patch its Pods, place them on chosen nodes, change their security context, identity or volumes, or name a priority class but bex-datastore"
@@ -111,7 +111,7 @@ var _ = Describe("Operator datastore and build object admission", func() {
 				Should(HavePrefix("the bex operator may mutate"), "%T", probe)
 		}
 
-		By("writing in bex-build only kpack's objects and NetworkPolicies, and in bex-build-kpack only kpack's objects")
+		By("writing in bex-build only NetworkPolicies, and in bex-build-kpack only kpack's objects")
 		slice := func(namespace string, pods ...corev1.Pod) *discoveryv1.EndpointSlice {
 			return pooledEndpointSlice(&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: namespace, UID: "svc-uid"}}, pods)
 		}
@@ -135,11 +135,16 @@ var _ = Describe("Operator datastore and build object admission", func() {
 			} {
 				refused[kind+" in "+namespace] = refusal{create(o), objectNamespaceRule}
 			}
-			image := kpackAdmissionImage()
-			image.SetNamespace(namespace)
-			Expect(operator.Create(ctx, image)).To(Succeed(), namespace)
-			Expect(operator.Delete(ctx, image)).To(Succeed(), namespace)
 		}
+		image := kpackAdmissionImage()
+		Expect(operator.Create(ctx, image)).To(Succeed())
+		Expect(operator.Delete(ctx, image)).To(Succeed())
+		// One that an earlier operator wrote beside the build Jobs still goes.
+		beside := kpackAdmissionImage()
+		beside.SetNamespace("bex-build")
+		refused["an Image in bex-build"] = refusal{create(beside), objectNamespaceRule}
+		Expect(admin.Create(ctx, beside)).To(Succeed())
+		Expect(operator.Delete(ctx, beside)).To(Succeed())
 		refused["a NetworkPolicy in bex-build-kpack"] = refusal{create(egressPolicy(kpackBuildNamespace)), objectNamespaceRule}
 		egress := egressPolicy("bex-build")
 		Expect(operator.Create(ctx, egress)).To(Succeed())

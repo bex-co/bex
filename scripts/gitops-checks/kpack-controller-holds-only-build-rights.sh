@@ -10,10 +10,7 @@ cd "$(dirname "$0")/../.."
 # or through a group it is in, beyond kpack's own resources. A kpack upgrade or
 # setting that needs another one changes this list on purpose.
 echo "==> kpack's controller reads Secrets and writes Pods only for its builds"
-want="bex-build /pods/log: get
-bex-build /pods: create,patch
-bex-build /secrets: get
-bex-build-kpack /pods/log: get
+want="bex-build-kpack /pods/log: get
 bex-build-kpack /pods: create,patch
 bex-build-kpack /secrets: get
 bex-system /secrets[bex-registry-push-kpack]: get

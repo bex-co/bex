@@ -37,38 +37,6 @@ subjects:
     name: controller
     namespace: kpack
 ---
-# The same in bex-build, where the operator asks for builds today.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: kpack-controller-builds
-  namespace: bex-build
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-rules:
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["create", "patch"]
-  - apiGroups: [""]
-    resources: ["pods/log", "secrets"]
-    verbs: ["get"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: kpack-controller-builds
-  namespace: bex-build
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: kpack-controller-builds
-subjects:
-  - kind: ServiceAccount
-    name: controller
-    namespace: kpack
----
 # bex-system: the credential it publishes the ClusterBuilder with, the only
 # Secret bex-kpack-builder (platform.yaml) lists.
 apiVersion: rbac.authorization.k8s.io/v1

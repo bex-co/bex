@@ -7,8 +7,8 @@
 # controller-roles.yaml) grow into, a Pod the identity creates or updates must
 # be that Pod:
 #
-#   - in bex-build-kpack, or in bex-build, labelled kpack.io/build (on an update,
-#     already so labelled), never through a subresource;
+#   - in bex-build-kpack, labelled kpack.io/build (on an update, already so
+#     labelled), never through a subresource;
 #   - run as an operator-made bex-kpack- ServiceAccount, with no token;
 #   - on the tenant pool by the default scheduler, tolerating only the build
 #     pool's taint and the not-ready/unreachable defaults, with no node or
@@ -58,11 +58,11 @@ spec:
   validations:
     - expression: >-
         request.?subResource.orValue('') == '' &&
-        request.namespace in ['bex-build-kpack', 'bex-build'] &&
+        request.namespace == 'bex-build-kpack' &&
         object.metadata.?labels['kpack.io/build'].orValue('') != '' &&
         (request.operation != 'UPDATE' || oldObject.metadata.?labels['kpack.io/build'].orValue('') != '')
       reason: Forbidden
-      message: kpack's controller writes only its own build Pods, in bex-build-kpack or bex-build
+      message: kpack's controller writes only its own build Pods, in bex-build-kpack
     - expression: >-
         variables.pod.?serviceAccountName.orValue('').startsWith('bex-kpack-') &&
         !variables.pod.?automountServiceAccountToken.orValue(false)

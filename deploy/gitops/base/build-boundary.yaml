@@ -66,6 +66,8 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
+  # kpack builds in bex-build-kpack; these are for what an operator that built
+  # here left behind, which bex-api still cancels and meters.
   - apiGroups: ["kpack.io"]
     resources: ["images"]
     verbs: ["get", "list", "delete"]

@@ -399,8 +399,13 @@ refuses $rights "> cluster-wide /persistentvolumeclaims: delete,get,list,watch" 
 refuses $rights "> cluster-wide */*: *" "$(grant kpack-controller-admin "*" "*" "*")" argo-sources
 refuses $rights "> bex-system /secrets: get" \
   'del(select(.kind == "Role" and .metadata.name == "kpack-controller-builder-credential") | .rules[0].resourceNames)' argo-sources
-refuses $rights "< bex-build /pods/log: get" \
+refuses $rights "< bex-build-kpack /pods/log: get" \
   'del(select(.kind == "Role" and .metadata.name == "kpack-controller-builds") | .rules[1].resources[0])' argo-sources
+# Its builds' Role put in bex-build, where it holds nothing.
+for right in "/pods/log: get" "/pods: create,patch" "/secrets: get"; do
+  refuses $rights "> bex-build $right" \
+    '(select((.kind == "Role" or .kind == "RoleBinding") and .metadata.name == "kpack-controller-builds") | .metadata.namespace) = "bex-build"' argo-sources
+done
 # Through the upstream ClusterRole that aggregates others by label, and through a group.
 refuses $rights "> cluster-wide /secrets: get" \
   "$(grant bex-operator-day-to-day "" secrets get) | (select(.kind == \"ClusterRole\" and .metadata.name == \"bex-operator-day-to-day\") | .metadata.labels) = {\"servicebinding.io/controller\": \"true\"}" prod-apps

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,21 +48,25 @@ const (
 	kpackBuildNamespace  = "bex-build-kpack"
 )
 
+// barePod sets nothing that Pod Security's restricted level or a build Pod's
+// policy asks for.
+func barePod(namespace string) *corev1.Pod {
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{GenerateName: "bare-", Namespace: namespace},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "busybox"}}}}
+}
+
 // setPodSecurity makes namespace enforce level ("" for none), so that a test can
 // ask an admission policy alone about a Pod that Pod Security would refuse too.
 func setPodSecurity(admin client.Client, namespace, level string) {
 	GinkgoHelper()
-	labels, err := json.Marshal(map[string]any{"pod-security.kubernetes.io/enforce": level})
-	Expect(err).NotTo(HaveOccurred())
-	if level == "" {
-		labels = []byte(`{"pod-security.kubernetes.io/enforce":null}`)
+	enforce := "null" // removes the label
+	if level != "" {
+		enforce = strconv.Quote(level)
 	}
 	Expect(admin.Patch(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}},
-		client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"metadata":{"labels":%s}}`, labels)))).To(Succeed())
-	bare := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{GenerateName: "bare-", Namespace: namespace},
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "busybox"}}}}
+		client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"metadata":{"labels":{"pod-security.kubernetes.io/enforce":%s}}}`, enforce)))).To(Succeed())
 	Eventually(func() bool {
-		err := admin.Create(ctx, bare.DeepCopy(), client.DryRunAll)
+		err := admin.Create(ctx, barePod(namespace), client.DryRunAll)
 		return err != nil && strings.Contains(err.Error(), "violates PodSecurity")
 	}, 20*time.Second, 100*time.Millisecond).Should(Equal(level == "restricted"), "the API server must see the namespace's level")
 }
@@ -269,7 +274,7 @@ var _ = Describe("kpack build Pod admission", func() {
 
 		// The policy's rules, by message.
 		const (
-			place      = "kpack's controller writes only its own build Pods, in bex-build-kpack or bex-build"
+			place      = "kpack's controller writes only its own build Pods, in bex-build-kpack"
 			identity   = "a kpack build Pod runs as an operator-made bex-kpack- ServiceAccount, with no token"
 			scheduling = "a kpack build Pod is scheduled onto the tenant pool like any build, with no node, priority class or toleration of its own"
 			host       = "a kpack build Pod shares no host namespace and mounts only emptyDir and Secret volumes"
@@ -298,9 +303,7 @@ var _ = Describe("kpack build Pod admission", func() {
 
 		// The namespace enforces Pod Security's restricted level, which the Pods
 		// kpack makes meet.
-		bare := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: kpackBuildNamespace},
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "busybox"}}}}
-		Expect(admin.Create(ctx, bare, client.DryRunAll)).To(MatchError(ContainSubstring(`violates PodSecurity "restricted:latest"`)))
+		Expect(admin.Create(ctx, barePod(kpackBuildNamespace), client.DryRunAll)).To(MatchError(ContainSubstring(`violates PodSecurity "restricted:latest"`)))
 
 		// kpack's own writes, with its own rights: the build Pod, and once
 		// the scheduler has bound it, the two patches the controller makes
@@ -308,9 +311,6 @@ var _ = Describe("kpack build Pod admission", func() {
 		Expect(kpack.Create(ctx, kpackBuildPod(image, true), client.DryRunAll)).To(Succeed(), "the rebase Pod")
 		running := buildPod()
 		Expect(kpack.Create(ctx, running)).To(Succeed(), "the build Pod")
-		beside := buildPod()
-		beside.Namespace = "bex-build"
-		Expect(kpack.Create(ctx, beside, client.DryRunAll)).To(Succeed(), "the build Pod of an Image in bex-build")
 		Expect(admin.SubResource("binding").Create(ctx, running, &corev1.Binding{
 			ObjectMeta: metav1.ObjectMeta{Name: running.Name, Namespace: running.Namespace},
 			Target:     corev1.ObjectReference{Kind: "Node", Name: "bex-tenant-0-gk6gs-57sxk"},
@@ -340,6 +340,15 @@ var _ = Describe("kpack build Pod admission", func() {
 			{"watch", "pods", "", ""}:                                         true,
 			{"list", "persistentvolumeclaims", "", ""}:                        true,
 			{"watch", "persistentvolumeclaims", "", ""}:                       true,
+
+			// Where every other build's credentials are, it holds nothing.
+			{"get", "secrets", "bex-build", "bex-static-publish-s3"}:  false,
+			{"get", "secrets", "bex-build", "bex-build-cache-s3"}:     false,
+			{"get", "secrets", "bex-build", "web-native-env"}:         false,
+			{"get", "secrets", "bex-build", "bld-web-kpack-registry"}: false,
+			{"get", "pods/log", "bex-build", "bld-web-gen-3-abcde"}:   false,
+			{"create", "pods", "bex-build", ""}:                       false,
+			{"patch", "pods", "bex-build", "bld-web-gen-3-abcde"}:     false,
 
 			{"list", "secrets", kpackBuildNamespace, ""}:                  false,
 			{"get", "secrets", "bex-system", "another"}:                   false,
@@ -407,6 +416,7 @@ var _ = Describe("kpack build Pod admission", func() {
 				p.Labels = map[string]string{"kpack.io/build": "x"}
 				return anyRight.Create(ctx, p, client.DryRunAll)
 			}(), identity},
+			"the build Pod in bex-build":   {pod(func(p *corev1.Pod) { p.Namespace = "bex-build" }), place},
 			"the build Pod in kube-system": {pod(func(p *corev1.Pod) { p.Namespace = "kube-system" }), place},
 			"the build Pod unlabelled":     {pod(func(p *corev1.Pod) { delete(p.Labels, "kpack.io/build") }), place},
 			"Argo CD's application controller": {anyRight.Create(ctx, &corev1.Pod{

@@ -34,9 +34,9 @@ import (
 
 // The rules of build-pod-admission.yaml, by message.
 const (
-	buildUserRule      = "a Pod of bex-build runs in a Pod user namespace (hostUsers=false), unless every container of it is non-root and adds no capability"
+	buildUserRule      = "a Pod of bex-build runs in a Pod user namespace (hostUsers=false)"
 	buildContainerRule = "in a Pod of bex-build only the buildkit container may be powerful, within its pinned capability set and a Pod user namespace; every other container is restricted, with allowPrivilegeEscalation set to false, ALL capabilities dropped and RuntimeDefault seccomp"
-	buildMountRule     = "a Pod of bex-build runs as the default or a bex-kpack- ServiceAccount, with no token, and mounts only emptyDir, a non-crown Secret, a projected volume whose every source is a non-crown Secret, or the native builds' ready copy"
+	buildMountRule     = "a Pod of bex-build runs as the default ServiceAccount, with no token, and mounts only emptyDir, a non-crown Secret, a projected volume whose every source is a non-crown Secret, or the native builds' ready copy"
 	buildReadyCopyRule = "the only image a Pod of bex-build may mount as a volume is the native builds' ready copy, ghcr.io/bex-co/bex-cnb-run by digest, read-only and in the buildkit container alone"
 )
 
@@ -61,28 +61,24 @@ var _ = Describe("Build Pod admission", func() {
 		create := func(pod *corev1.Pod) string {
 			return operatorRefusal(admin.Create(ctx, pod.DeepCopy(), client.DryRunAll))
 		}
-		bare := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: "bex-build"},
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "busybox"}}}}
-		Eventually(func() string { return create(bare) }, 20*time.Second, 100*time.Millisecond).
+		Eventually(func() string { return create(barePod("bex-build")) }, 20*time.Second, 100*time.Millisecond).
 			Should(Equal(buildUserRule), "the binding must become active")
-		elsewhere := bare.DeepCopy()
-		elsewhere.Namespace = metav1.NamespaceDefault
-		Expect(create(elsewhere)).To(BeEmpty(), "another namespace's Pod is not judged")
+		Expect(create(barePod(metav1.NamespaceDefault))).To(BeEmpty(), "another namespace's Pod is not judged")
 
-		By("admitting every Pod a build, a publish and kpack create")
+		By("admitting every Pod a build and a publish create, and kpack's in its own namespace")
 		for _, pod := range buildPods(workspace) {
 			Expect(create(pod)).To(BeEmpty(), cmp.Or(pod.Name, pod.GenerateName))
 		}
 
-		// The three kinds of Pod every change below starts from.
+		// The two kinds of Pod every change below starts from.
 		shapes := admissionBuildJobShapes(build.Options{Repo: "https://github.com/bex-co/hello", Ref: "main", Name: "hello", AppUID: "uid-hello",
 			Registry: "zot.bex-registry.svc:5000", Revision: "gen-7", Namespace: "bex-build"})
 		readyCopy := slices.IndexFunc(shapes, func(s admissionBuildJobShape) bool { return s.opts.NativeReadyImage != "" })
 		native := admissionPod(admissionBuildJob(shapes[readyCopy].opts))
 		site := admissionPod(admissionPublishJobShapes("bex-build", workspace)[0].job)
-		// As an Image in bex-build makes it.
 		kpack := kpackBuildPod(kpackAdmissionImage(), false)
 		kpack.Namespace = "bex-build"
+		Expect(create(kpack)).To(Equal(buildUserRule), "kpack builds in its own namespace, not in bex-build")
 
 		step := func(name string, change func(*corev1.Container)) podChange {
 			return func(p *corev1.Pod) { change(podStep(p, name)) }
@@ -107,9 +103,6 @@ var _ = Describe("Build Pod admission", func() {
 			"a build with no user namespace":   {native, buildUserRule, func(p *corev1.Pod) { p.Spec.HostUsers = nil }},
 			"a build with the node's users":    {native, buildUserRule, func(p *corev1.Pod) { p.Spec.HostUsers = new(true) }},
 			"a publish with no user namespace": {site, buildUserRule, func(p *corev1.Pod) { p.Spec.HostUsers = nil }},
-			"kpack's Pod as any user":          {kpack, buildUserRule, func(p *corev1.Pod) { p.Spec.SecurityContext.RunAsNonRoot = nil }},
-			"a kpack step as root":             {kpack, buildUserRule, step("build", func(c *corev1.Container) { c.SecurityContext.RunAsNonRoot = new(false) })},
-			"a kpack step with a capability":   {kpack, buildUserRule, step("build", adding("NET_RAW"))},
 
 			"BuildKit privileged":                {native, buildContainerRule, step("buildkit", func(c *corev1.Container) { c.SecurityContext.Privileged = new(true) })},
 			"BuildKit with /proc unmasked":       {native, buildContainerRule, step("buildkit", func(c *corev1.Container) { c.SecurityContext.ProcMount = new(corev1.UnmaskedProcMount) })},
@@ -118,14 +111,12 @@ var _ = Describe("Build Pod admission", func() {
 			"BuildKit's rights in another step":  {native, buildContainerRule, func(p *corev1.Pod) { podStep(p, "push").SecurityContext = podStep(p, "buildkit").SecurityContext }},
 			"a build step reading any file":      {native, buildContainerRule, step("push", adding("DAC_OVERRIDE"))},
 			"a publish step with more than that": {site, buildContainerRule, step("upload", adding("CHOWN"))},
-			"BuildKit's name in kpack's Pod": {kpack, buildContainerRule, step("build", func(c *corev1.Container) {
-				c.Name, c.SecurityContext.AllowPrivilegeEscalation = "buildkit", new(true)
-			})},
 			"an added init container": {native, buildContainerRule, func(p *corev1.Pod) {
 				p.Spec.InitContainers = append(p.Spec.InitContainers, corev1.Container{Name: "added", Image: "busybox"})
 			}},
 
 			"another ServiceAccount": {native, buildMountRule, func(p *corev1.Pod) { p.Spec.ServiceAccountName = "another" }},
+			"kpack's ServiceAccount": {native, buildMountRule, func(p *corev1.Pod) { p.Spec.ServiceAccountName = kpack.Spec.ServiceAccountName }},
 			"a directory of the node": {native, buildMountRule,
 				mounting(corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/"}})},
 			"a claim": {native, buildMountRule,
@@ -174,12 +165,6 @@ var _ = Describe("Build Pod admission", func() {
 			{"a restricted container in a build", native, "", restricted()},
 			{"any other container in a build", native, buildContainerRule, nil},
 			{"a privileged container in a build", native, buildContainerRule, &corev1.SecurityContext{Privileged: new(true)}},
-			{"a restricted container in kpack's Pod", kpack, "", restricted()},
-			{"a container as root in kpack's Pod", kpack, buildUserRule, func() *corev1.SecurityContext {
-				root := restricted()
-				root.RunAsNonRoot, root.RunAsUser = new(false), new(int64(0))
-				return root
-			}()},
 		} {
 			running := added.pod.DeepCopy()
 			running.Name, running.GenerateName = "", "running-"
