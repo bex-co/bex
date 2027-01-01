@@ -51,7 +51,9 @@ import (
 
 const (
 	defaultMetricsAddr = ":9101"
-	maxAppCounters     = 16 * 1024
+	// maxOverflowApps bounds the ids behind bex_websocket_meter_overflow_apps,
+	// which stays there once it has counted so many.
+	maxOverflowApps = 1024
 	// proxyFlushInterval is Traefik's default responseForwarding.flushInterval:
 	// how often its proxy flushes a body of known length.
 	proxyFlushInterval = 100 * time.Millisecond
@@ -70,10 +72,14 @@ type Config struct {
 
 func CreateConfig() *Config { return &Config{MetricsAddr: defaultMetricsAddr} }
 
+// maxAppCounters is how many Apps one process keeps counters for, which bounds
+// its memory and a scrape's size. An App past them is served without counters
+// of its own (countersFor). A variable so that a test can lower it.
+var maxAppCounters = 16 * 1024
+
 var processState = struct {
 	once     sync.Once
 	ready    atomic.Bool
-	count    atomic.Int64
 	counters sync.Map // string app id -> *atomic.Uint64, server→client bytes
 	// ingress mirrors counters' keys with client→server bytes (w1/m161). Kept in
 	// its own map so the egress counter — which bills — keeps its exact meaning.
@@ -85,7 +91,15 @@ var processState = struct {
 	// drainedFile is the file bex's Traefik build writes once it has
 	// drained, empty when none is named.
 	drainedFile string
-}{started: time.Now()}
+	// mu guards apps, how many Apps have counters, and overflowApps, the first
+	// maxOverflowApps ids that found none left.
+	mu           sync.Mutex
+	apps         int
+	overflowApps map[string]struct{}
+	// Every App past maxAppCounters counts into these three together. No series
+	// exports them: what they hold is no one App's.
+	overflow, overflowIngress, overflowStarts atomic.Uint64
+}{started: time.Now(), overflowApps: map[string]struct{}{}}
 
 type middleware struct {
 	next    http.Handler
@@ -115,17 +129,32 @@ func New(_ context.Context, next http.Handler, config *Config, _ string) (http.H
 		processState.drainedFile = os.Getenv(drainedFileEnv)
 		go serveMetrics(listener)
 	})
-	value, loaded := processState.counters.LoadOrStore(config.AppID, &atomic.Uint64{})
-	if !loaded && processState.count.Add(1) > maxAppCounters {
-		processState.counters.CompareAndDelete(config.AppID, value)
-		processState.count.Add(-1)
-		return nil, fmt.Errorf("websocket egress App counter limit reached")
+	counter, ingress, starts := countersFor(config.AppID)
+	return &middleware{next: next, appID: config.AppID, counter: counter, ingress: ingress, starts: starts}, nil
+}
+
+// countersFor returns the counters of an App, created at zero when its id is
+// new. The process never forgets an id, so a series never restarts; once
+// maxAppCounters Apps have theirs, any other App gets the shared overflow
+// counters, since a middleware that fails takes the App's route with it. Its
+// WebSocket bytes are then on no series, which the overflow gauge reports.
+func countersFor(appID string) (counter, ingress, starts *atomic.Uint64) {
+	processState.mu.Lock()
+	defer processState.mu.Unlock()
+	if _, known := processState.counters.Load(appID); !known {
+		if processState.apps >= maxAppCounters {
+			if len(processState.overflowApps) < maxOverflowApps {
+				processState.overflowApps[appID] = struct{}{}
+			}
+			return &processState.overflow, &processState.overflowIngress, &processState.overflowStarts
+		}
+		processState.apps++
 	}
-	// Allocated only past the cap check above, so the App cap bounds every map.
-	inbound, _ := processState.ingress.LoadOrStore(config.AppID, &atomic.Uint64{})
-	starts, _ := processState.starts.LoadOrStore(config.AppID, &atomic.Uint64{})
-	return &middleware{next: next, appID: config.AppID,
-		counter: value.(*atomic.Uint64), ingress: inbound.(*atomic.Uint64), starts: starts.(*atomic.Uint64)}, nil
+	own := func(counters *sync.Map) *atomic.Uint64 {
+		value, _ := counters.LoadOrStore(appID, &atomic.Uint64{})
+		return value.(*atomic.Uint64)
+	}
+	return own(&processState.counters), own(&processState.ingress), own(&processState.starts)
 }
 
 func (m *middleware) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -401,6 +430,12 @@ func metricsBody(drained bool) string {
 		healthy = 1
 	}
 	body.WriteString("bex_websocket_meter_healthy " + strconv.Itoa(healthy) + "\n")
+	body.WriteString("# HELP bex_websocket_meter_overflow_apps Apps served without counters of their own because the process already keeps its maximum, counted up to " + strconv.Itoa(maxOverflowApps) + ".\n")
+	body.WriteString("# TYPE bex_websocket_meter_overflow_apps gauge\n")
+	processState.mu.Lock()
+	overflowing := len(processState.overflowApps)
+	processState.mu.Unlock()
+	body.WriteString("bex_websocket_meter_overflow_apps " + strconv.Itoa(overflowing) + "\n")
 	body.WriteString("# HELP bex_websocket_meter_process_start_time_seconds Unix time when this process-local WebSocket counter started.\n")
 	body.WriteString("# TYPE bex_websocket_meter_process_start_time_seconds gauge\n")
 	body.WriteString("bex_websocket_meter_process_start_time_seconds " + strconv.FormatInt(processState.started.Unix(), 10) + "\n")

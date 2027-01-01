@@ -405,6 +405,132 @@ func TestAppCounterStartsAtZeroAndSurvivesMiddlewareRebuilds(t *testing.T) {
 	}
 }
 
+// The meter keeps counters for maxAppCounters Apps, and a route never depends
+// on having its own: every App past them is served alike, HTTP and upgraded
+// connections, counts into the shared overflow counters, adds no series, and
+// shows in the overflow gauge once, however often Traefik rebuilds its
+// middleware. An App that has counters keeps them.
+func TestAppsPastTheCounterLimitAreServed(t *testing.T) {
+	// Counters outlive a test run (-count=N), so each run names its own Apps.
+	run := time.Now().UnixNano()
+	app := func(i int) string { return fmt.Sprintf("srv-limit-%d-%d", run, i) }
+	meterRoomFor(t, 3)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") == "" {
+			_, _ = io.WriteString(w, "ok")
+			return
+		}
+		conn, buffered, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = buffered.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: raw\r\nConnection: Upgrade\r\n\r\n")
+		_ = buffered.Flush()
+		sent := make([]byte, len("hello"))
+		if _, err := io.ReadFull(buffered, sent); err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = conn.Write(append(sent, " back"...))
+	})
+	build := func(i int) *middleware {
+		t.Helper()
+		handler, err := New(t.Context(), next, &Config{AppID: app(i), MetricsAddr: "127.0.0.1:0"}, app(i))
+		if err != nil {
+			t.Fatalf("App %d got no handler, so its route would not exist: %v", i, err)
+		}
+		return handler.(*middleware)
+	}
+	overflowing := func(want int) {
+		t.Helper()
+		body := metricsBody(false)
+		if !strings.Contains(body, "# TYPE bex_websocket_meter_overflow_apps gauge\n") ||
+			!strings.Contains(body, fmt.Sprintf("\nbex_websocket_meter_overflow_apps %d\n", want)) {
+			t.Fatalf("want bex_websocket_meter_overflow_apps %d:\n%s", want, body)
+		}
+	}
+
+	first := build(1)
+	build(2)
+	build(3)
+	overflowing(0)
+	for i := 4; i <= 5; i++ {
+		handler := build(i)
+		server := httptest.NewServer(handler)
+		defer server.Close()
+		response, err := http.Get(server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, _ := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK || string(answer) != "ok" {
+			t.Errorf("App %d answered %d %q over HTTP, want 200 ok", i, response.StatusCode, answer)
+		}
+		conn, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: app\r\nConnection: Upgrade\r\nUpgrade: raw\r\n\r\nhello")
+		answer, _ = io.ReadAll(conn)
+		_ = conn.Close()
+		if got := string(answer); !strings.HasPrefix(got, "HTTP/1.1 101 ") || !strings.HasSuffix(got, "\r\n\r\nhello back") {
+			t.Errorf("App %d answered %q on an upgraded connection", i, got)
+		}
+		overflowing(i - 3)
+		if rebuilt := build(i); rebuilt.counter != handler.counter {
+			t.Errorf("App %d counts into new counters after a rebuild", i)
+		}
+		overflowing(i - 3)
+		if strings.Contains(metricsBody(false), app(i)) {
+			t.Errorf("App %d has a series past the limit", i)
+		}
+	}
+	if fourth, fifth := build(4), build(5); fourth.counter != fifth.counter || fourth.ingress != fifth.ingress || fourth.starts != fifth.starts {
+		t.Error("Apps past the limit do not share their counters")
+	}
+	if again := build(1); again.counter != first.counter || again.ingress != first.ingress || again.starts != first.starts {
+		t.Error("an App that has counters lost them once the meter was full")
+	}
+	if strings.Count(metricsBody(false), app(1)) != 3 {
+		t.Error("an App that has counters lost its series once the meter was full")
+	}
+}
+
+// The ids behind the overflow gauge are bounded too: past maxOverflowApps the
+// gauge stays there, and Apps are still served.
+func TestOverflowGaugeIsBounded(t *testing.T) {
+	meterRoomFor(t, 0)
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	for i := range maxOverflowApps + 10 {
+		appID := fmt.Sprintf("srv-overflow-%d", i)
+		if _, err := New(t.Context(), next, &Config{AppID: appID, MetricsAddr: "127.0.0.1:0"}, appID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := fmt.Sprintf("\nbex_websocket_meter_overflow_apps %d\n", maxOverflowApps); !strings.Contains(metricsBody(false), want) {
+		t.Fatalf("metrics body missing %q", want)
+	}
+}
+
+// meterRoomFor leaves the meter room for n more Apps until the test ends.
+func meterRoomFor(t *testing.T, n int) {
+	t.Helper()
+	processState.mu.Lock()
+	defer processState.mu.Unlock()
+	limit := maxAppCounters
+	maxAppCounters = processState.apps + n
+	t.Cleanup(func() {
+		processState.mu.Lock()
+		defer processState.mu.Unlock()
+		maxAppCounters = limit
+		clear(processState.overflowApps)
+	})
+}
+
 // A draining edge pod's WebSocket bytes reach a reader only through a scrape
 // after bex's Traefik build has drained (traefik-patches/0012, w37/064): a
 // scrape reports bex_websocket_meter_drained 1 only once the build has

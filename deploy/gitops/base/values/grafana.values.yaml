@@ -8609,7 +8609,7 @@ dashboards:
              "id": 9,
              "type": "timeseries",
              "title": "Egress meter fleet: expected vs up vs unhealthy",
-             "description": "EgressMeterTargetMissing's own comparison: scrapeable meters vs the nodes the meter DaemonSet can schedule on, i.e. nodes with no pool taint plus the serving and sandbox pools (the alert fires when they differ — do not collect affected hourly windows). Unhealthy reads 0 only while meters are scrapeable and No data when none are, so a vanished fleet cannot render as healthy.",
+             "description": "EgressMeterTargetMissing's own comparison: scrapeable meters vs the nodes the meter DaemonSet can schedule on, i.e. nodes with no pool taint plus the serving and sandbox pools (the alert fires when they differ — do not collect affected hourly windows). Unhealthy reads 0 only while meters are scrapeable and No data when none are, so a vanished fleet cannot render as healthy. The last line is the edge's WebSocket meter: Apps it serves without counters of their own, the fullest pod's.",
              "gridPos": { "h": 9, "w": 12, "x": 0, "y": 18 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
@@ -8631,6 +8631,11 @@ dashboards:
                  "refId": "C",
                  "expr": "count(bex_egress_meter_healthy == 0) or (count(up{job=\"bex-egress-meter\"} == 1) * 0)",
                  "legendFormat": "unhealthy (EgressMeterUnhealthy at ≥1)"
+                },
+                {
+                 "refId": "D",
+                 "expr": "max(bex_websocket_meter_overflow_apps)",
+                 "legendFormat": "Apps past the WebSocket meter's limit (WebSocketEgressMeterOverflow at ≥1)"
                 }
               ]
             },

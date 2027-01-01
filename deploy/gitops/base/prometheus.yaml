@@ -675,7 +675,7 @@ spec:
                   # check reads the request-arrival counter (w4/m164), and the
                   # drained gauge closes a draining pod's egress (w37/064).
                   - source_labels: [__name__]
-                    regex: bex_websocket_(egress_bytes_total|ingress_bytes_total|meter_healthy|meter_process_start_time_seconds|meter_drained)|bex_http_request_starts_total
+                    regex: bex_websocket_(egress_bytes_total|ingress_bytes_total|meter_healthy|meter_overflow_apps|meter_process_start_time_seconds|meter_drained)|bex_http_request_starts_total
                     action: keep
               # The edge plugin's room for held request bodies (w37/m1148):
               # what each edge pod holds against its room, read by the

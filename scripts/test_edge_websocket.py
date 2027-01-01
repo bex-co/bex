@@ -24,6 +24,9 @@ metrics one have drained, the meter reports it with the final counters, and the
 process exits only once both its own metrics and the meter have been scraped
 since (traefik-patches/0012).
 
+An App that the meter has no counters left for is served like any other
+(EdgeWebSocketFullMeterTest).
+
 Run: python3 -m unittest scripts/test_edge_websocket.py -v
 Requires Docker and yq v4; no cluster or credentials. BEX_TRAEFIK_IMAGE tries a
 candidate image before its pin.
@@ -326,6 +329,8 @@ class EdgeContainer:
     ARGS = ()
     ENV = {}
     PORTS = ("8000", "8443", "9101")
+    # How many Apps the meter keeps counters for, when not its own limit.
+    MAX_APPS = None
 
     @classmethod
     def setUpClass(cls):
@@ -356,6 +361,11 @@ class EdgeContainer:
         plugin.mkdir()
         for name in PLUGIN_FILES:
             shutil.copy(PLUGIN / name, plugin / name)
+        if cls.MAX_APPS is not None:
+            source = plugin / "websocketegress.go"
+            limit = "var maxAppCounters = "
+            before, after = source.read_text().split(limit)
+            source.write_text(f"{before}{limit}{cls.MAX_APPS} //{after}")
         dynamic = cls.tmp / "dynamic.yml"
         dynamic.write_text(dynamic_config(cls.backend.server_address[1]))
         timeout = f"{READ_TIMEOUT}s"
@@ -407,6 +417,11 @@ class EdgeContainer:
         cls.backend.shutdown()
         cls.backend.server_close()
         shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def scrape(self, port):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.ports[port]}/metrics", timeout=5) as response:
+            lines = response.read().decode().splitlines()
+        return {line.rsplit(" ", 1)[0]: float(line.rsplit(" ", 1)[1]) for line in lines if line and not line.startswith("#")}
 
 
 class EdgeWebSocketTest(EdgeContainer, unittest.TestCase):
@@ -490,6 +505,26 @@ class EdgeWebSocketTest(EdgeContainer, unittest.TestCase):
             self.assertLess(got, want)
 
 
+class EdgeWebSocketFullMeterTest(EdgeContainer, unittest.TestCase):
+    """The meter has counters left for no App. The routes exist all the same:
+    setUpClass waits for one to answer over HTTP."""
+
+    MAX_APPS = 0
+
+    def test_an_app_past_the_meters_limit_is_served(self):
+        for port, tls in (("8000", False), ("8443", True)):
+            with self.subTest(port=port):
+                ws = WebSocket(self.ports[port], tls)
+                self.addCleanup(ws.sock.close)
+                self.assertIn(" 101 ", ws.status)
+                self.assertEqual(ws.call(1, b"hello"), (1, b"hello"))
+        meter = self.scrape("9101")
+        self.assertEqual(meter["bex_websocket_meter_healthy"], 1)
+        # One App, though two routers carry it.
+        self.assertEqual(meter["bex_websocket_meter_overflow_apps"], 1)
+        self.assertEqual([series for series in meter if APP_ID in series], [])
+
+
 class EdgeWebSocketDrainTest(EdgeContainer, unittest.TestCase):
     """An edge pod's drain, as an edge roll's SIGTERM starts it (w37/064)."""
 
@@ -502,11 +537,6 @@ class EdgeWebSocketDrainTest(EdgeContainer, unittest.TestCase):
         "--metrics.prometheus.entryPoint=metrics",
     )
     PORTS = ("8000", "8443", "9100", "9101")
-
-    def scrape(self, port):
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.ports[port]}/metrics", timeout=5) as response:
-            lines = response.read().decode().splitlines()
-        return {line.rsplit(" ", 1)[0]: float(line.rsplit(" ", 1)[1]) for line in lines if line and not line.startswith("#")}
 
     def running(self):
         state = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", self.container],

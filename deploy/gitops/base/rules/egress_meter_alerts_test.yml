@@ -271,6 +271,43 @@ tests:
               summary: "WebSocket outbound accounting is unavailable"
               description: "The Traefik hijack-path byte meter is missing or unhealthy. Public WebSocket usage windows must fail rather than omit frames. Debug: kubectl -n traefik logs -l app.kubernetes.io/name=traefik; kubectl -n traefik get pods -o wide"
 
+  # One pod that ran out of counters is enough, and a meter with room, or an
+  # edge pod that does not export the gauge, is not.
+  - name: websocket egress meter out of App counters
+    interval: 1m
+    input_series:
+      - series: 'bex_websocket_meter_overflow_apps{job="traefik-websocket-meter", pod="traefik-a"}'
+        values: "0x10 7x20"
+      - series: 'bex_websocket_meter_overflow_apps{job="traefik-websocket-meter", pod="traefik-b"}'
+        values: "0x10 2x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WebSocketEgressMeterOverflow
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: WebSocketEgressMeterOverflow
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: WebSocketEgressMeterOverflow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The edge serves 7 Apps that its WebSocket meter has no counters left for"
+              description: "An edge pod's meter already keeps counters for its maximum of 16,384 Apps, every App since the pod started, deleted ones included. Later Apps are served as usual, but their WebSocket egress is not metered, and the idle check does not see their WebSockets or a response still streaming, so a Free service can sleep under one. bex_websocket_meter_overflow_apps by pod counts them, up to 1,024. New edge pods count from nothing: kubectl -n traefik rollout restart deploy/traefik (open WebSockets close as each old pod drains). If the Apps live at once are near the maximum, raise maxAppCounters in deploy/gitops/charts/traefik-plugins/websocketegress/websocketegress.go instead."
+
+  - name: websocket egress meter with room, and one without the gauge
+    interval: 1m
+    input_series:
+      - series: 'bex_websocket_meter_overflow_apps{job="traefik-websocket-meter", pod="traefik-a"}'
+        values: "0x20"
+      - series: 'bex_websocket_meter_healthy{job="traefik-websocket-meter", pod="traefik-b"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: WebSocketEgressMeterOverflow
+        exp_alerts: []
+
   - name: datastore proxy accounting health
     interval: 1m
     input_series:
