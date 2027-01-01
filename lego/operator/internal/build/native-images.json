@@ -25,7 +25,9 @@
       "ENV ELIXIR_VERSION=v1.17.3 LANG=C.UTF-8",
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"6116c14d5e61ec301240cebeacbf9e97125a4d45cd9071e65e0b958d5ebf3890\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
-    ]
+    ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.17-230d6d952c8f-tools@sha256:e48322ea550686a3688b2112b77ffb2549f210851c87237f47f918600c3a5bee",
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-27.3.4.21-bookworm@sha256:80e5759376fbd2017d5a64205c7db342a3ab37ab62d922a8ebf3e5497d734d54"
   },
   {
     "image": "elixir:1.18.4@sha256:17e900a5657265d248499a1525b00c64c33e7f93f9a71c766614c8e910656351",
@@ -54,6 +56,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"8e136c0a92160cdad8daa74560e0e9c6810486bd232fbce1709d40fcc426b5e0\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.18.4-17e900a56572-tools@sha256:255bc5bf403d0f4e51ee78f2a614517983e4ddee85f9fba5d95cf6a8831ae3d4",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.8-bookworm@sha256:59770082127ed1d868db23e941abb5b02b3402a177c841bef0e425b030acdbb1"
   },
   {
@@ -83,6 +86,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"6fd16559e2526644644aa013c8773066f4328faf9b6e77ea6861cbbbba816088\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.18-655f4e816c97-tools@sha256:9c77e37cf9ed091a5df56c74c79b731cc9d6a476da562195ca4c099358ce3590",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.11-bookworm@sha256:1a6742b6879cbe3b07ce13b1dd274581f628de2ab1a3120fe86be75cedc7a0d5"
   },
   {
@@ -112,6 +116,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"a2df9d5411fc53d97ec17c069765c8fb781f8dc36c4e06ec1cd4b189340d364b\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.19.4-d3c050c253b4-tools@sha256:95ad3c1b7598a5b86dffee9c37932a9f9cc4acd84a1d2d624fcf699968269316",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.3.1-bookworm@sha256:efa82a41cb83eb314c9af2a0440f38d752adcb95b215530140134f85ad8ce000"
   },
   {
@@ -141,6 +146,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"10750b8bd74b10ac1e25afab6df03e3d86999890fa359b5f02aa81de18a78e36\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.19.5-d170fadffd75-tools@sha256:00fde07f3730c3c0a98c690187b8661476c9c2ce99b5ff3696388b1e8d116bb8",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.6-bookworm@sha256:5b3ba2e022c9b9b8a1dc238a5d96fc6fbf512f0ed4972edb9a66bf96dfb5e36e"
   },
   {
@@ -170,6 +176,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"9c27c00eb9e88666ce7a3c576c1b2160875a56db10e80a49a24a8568c864d071\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.19.6-8f4027522705-tools@sha256:779d043eee004e0a88827e53e45cc98a45a2dc72cb49a68374305b90ab00c2e6",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.8-bookworm@sha256:59770082127ed1d868db23e941abb5b02b3402a177c841bef0e425b030acdbb1"
   },
   {
@@ -199,6 +206,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"a8fa0829edab5fba1394df18b2db884532be320697e2f5bd8cdf78bd9af417b3\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.19-e25114769797-tools@sha256:f4f130ef22152597b7f3bdda8fe701d643d46038fc387685b8e6ed8ee2d246b7",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.11-bookworm@sha256:1a6742b6879cbe3b07ce13b1dd274581f628de2ab1a3120fe86be75cedc7a0d5"
   },
   {
@@ -228,6 +236,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"70f6cb721f238fa5dd33eb29aa5b19e5ccc3807e41cd5f9b65d5c715b669438c\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20.0-a931fadd86d6-tools@sha256:03f7661b6923c9df2f9fd1811fcf1b10b84b8b9d333c69964920462572fcfceb",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.1-bookworm@sha256:041b004a48a6efbb29126e17dbc1748fab1bd205b504c13ec909a92c32e6a2e3"
   },
   {
@@ -257,6 +266,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"baed8756da722c1b8d71613655c7223ab952051bc391a965cd79e320a93aaf77\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20.1-19ee088049ac-tools@sha256:eb54be86b9fdebcd9c5af20806ee41e8b259dee46024c31b3f98defc15e3e784",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.3-bookworm@sha256:a8c6f3122b49e1dcdeb0d4964a2729c1f1797855aef0a583b3b76027f3ffcc5d"
   },
   {
@@ -286,6 +296,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"1a25bbf9a9016651fc332eecc02bb9681d0b8e722c2e256e73ddb88fbce6e6b0\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20.2-c915d900894e-tools@sha256:db01adc1ff68a39d25bea8a0f9e9a85f8ec9715c2a7761deb1d73a18c28e492e",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.5-bookworm@sha256:bfae68b93538b198555ff940e05df0f19fc2cfda8f2a20a56e6b34073c73c0a7"
   },
   {
@@ -315,6 +326,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"ff22a894b130631443db1a193b4e8cb4762f697128566e43da848fd16c3777bd\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20.3-5159e0bdb2c4-tools@sha256:3ee164fa072ebea472ceb9822857c0a5ccb48dd517ca115ef23885ced50b69d1",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.5-bookworm@sha256:bfae68b93538b198555ff940e05df0f19fc2cfda8f2a20a56e6b34073c73c0a7"
   },
   {
@@ -344,6 +356,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"2f87be1702583ecbeee82c0ad4d6353de96463cfa0fa6e7557e05f68d90da869\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20.4-c904ce753c35-tools@sha256:8864ec24be5f36d90f10cb66c0a1cca2cd9175bdffa7148f753d99b0929174aa",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.1.2-bookworm@sha256:26e118b1425267ec5928bfd160faabc43166c9fb4eb1bfb1678a850b20b7c65b"
   },
   {
@@ -373,6 +386,7 @@
       "RUN /bin/sh -c set -xe \t&& ELIXIR_DOWNLOAD_URL=\"https://github.com/elixir-lang/elixir/archive/${ELIXIR_VERSION}.tar.gz\" \t&& ELIXIR_DOWNLOAD_SHA256=\"3d99f2e129418800817e0e5a3ce4812c34537a32d50e37578189e90c79de7062\" \t&& curl -fSL -o elixir-src.tar.gz $ELIXIR_DOWNLOAD_URL \t&& echo \"$ELIXIR_DOWNLOAD_SHA256  elixir-src.tar.gz\" | sha256sum -c - \t&& mkdir -p /usr/local/src/elixir \t&& tar -xzC /usr/local/src/elixir --strip-components=1 -f elixir-src.tar.gz \t&& rm elixir-src.tar.gz \t&& cd /usr/local/src/elixir \t&& make install clean \t&& find /usr/local/src/elixir/ -type f -not -regex \"/usr/local/src/elixir/lib/[^\\/]*/lib.*\" -exec rm -rf {} + \t&& find /usr/local/src/elixir/ -type d -depth -empty -delete # buildkit",
       "CMD [\"iex\"]"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:elixir-1.20-236299437b11-tools@sha256:8787d755eaf09624c21eeffbe7f27beccaa02e2b5117cb934b2e47fda54746ca",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.2.1-bookworm@sha256:7186cb058b62950460d174ffcf5a396fcf8b826139b7ce0ae487f4f93b27954d"
   },
   {
@@ -396,7 +410,9 @@
       "ENV REBAR_VERSION=2.6.4",
       "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
       "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"7d3f42dc0e126e18fb73e4366129f11dd37bad14d404f461e0a3129ce8903440\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
-    ]
+    ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:erlang-28.0.2.0-bf9213a78489-tools@sha256:0c2b902a65facb5ad5f5806f9ace6ac110a43d01cb4fa5915556a8ac4a9cc226",
+    "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.0.2-bookworm@sha256:c178b883abb30f9bb446e359edb6d52ad3ecea8a42997c17e86782a7b1d594f5"
   },
   {
     "image": "erlang:28.3.3.0@sha256:25bd90fdc5ea1af0e075e8d329fd0a18884d840c68541423aa1259fb016d5ebb",
@@ -420,6 +436,7 @@
       "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
       "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"a151dc4a07805490e9f217a099e597ac9774814875f55da2c66545c333fdff64\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:erlang-28.3.3.0-25bd90fdc5ea-tools@sha256:cef452b0e07d74e60b01383083b3affb4fe4c150de2db2d489f37c0071e93aef",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.3.3-bookworm@sha256:a52e8959759593ac17a4db7527c51576f3a8ded0f2a3b8c9df84956fcd41c8af"
   },
   {
@@ -444,6 +461,7 @@
       "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
       "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"a151dc4a07805490e9f217a099e597ac9774814875f55da2c66545c333fdff64\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:erlang-28.4.2.0-a7864977a31a-tools@sha256:9abbbf562d2a515b7f69bcd3fc7848afeeed3a90fc76ca203601377e8346bf09",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.4.2-bookworm@sha256:7abebaee467b24c7a3d02b68aa0e4d99ecb0e1bea778f8f16fa731ad0965f401"
   },
   {
@@ -468,6 +486,7 @@
       "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
       "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"a151dc4a07805490e9f217a099e597ac9774814875f55da2c66545c333fdff64\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:erlang-28.5.0.2-dc7e60b050b1-tools@sha256:5132caf2eb977097b9bd5153dc01dd79c3c76e22efe6ade36a06fcfdc1962df7",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.2-bookworm@sha256:9556d6f7749d750c7c1819747c32726ffd4a3feb65ff273d91cd26646a14c49c"
   },
   {
@@ -492,6 +511,7 @@
       "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
       "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:erlang-28.5.0.5-5fe486804957-tools@sha256:0714da2378c694314563de65c8b2a5407b8f9c181c3bc99218219708884fddea",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-28.5.0.5-bookworm@sha256:2c92d97f8e07bc56d16b72ad3c9d1eb391d9e7bce9922be25f93275e91c84080"
   },
   {
@@ -516,6 +536,7 @@
       "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
       "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:erlang-29.0.2.0-2cf1f5e44b56-tools@sha256:9208d28817e662372cefb2a7dffbce43a2c0cc8f0508682ad7935110bdcf1b7a",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.2-bookworm@sha256:88bb1365c5c7dcb522c72cff0afa02518a01ed38f73c70200d0151c359a51558"
   },
   {
@@ -540,6 +561,7 @@
       "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
       "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:erlang-29.0.6.0-7163f61868f0-tools@sha256:eeba6311408454cab3cbf3d170750c0946c519b0580b7bf357e08de421885ac4",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.0.6-bookworm@sha256:39f515978732ba5e99ead7e4423424d05eb9d525f43ea62f230de74983170d23"
   },
   {
@@ -564,6 +586,7 @@
       "RUN /bin/sh -c set -xe \t&& REBAR_DOWNLOAD_URL=\"https://github.com/rebar/rebar/archive/${REBAR_VERSION}.tar.gz\" \t&& REBAR_DOWNLOAD_SHA256=\"577246bafa2eb2b2c3f1d0c157408650446884555bf87901508ce71d5cc0bd07\" \t&& mkdir -p /usr/src/rebar-src \t&& curl -fSL -o rebar-src.tar.gz \"$REBAR_DOWNLOAD_URL\" \t&& echo \"$REBAR_DOWNLOAD_SHA256 rebar-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar-src.tar.gz -C /usr/src/rebar-src --strip-components=1 \t&& rm rebar-src.tar.gz \t&& cd /usr/src/rebar-src \t&& ./bootstrap \t&& install -v ./rebar /usr/local/bin/ \t&& rm -rf /usr/src/rebar-src # buildkit",
       "RUN /bin/sh -c set -xe \t&& REBAR3_DOWNLOAD_URL=\"https://github.com/erlang/rebar3/archive/${REBAR3_VERSION}.tar.gz\" \t&& REBAR3_DOWNLOAD_SHA256=\"985cae6e957334cfa549190b9f5efb9185c184a18fc181c87b8dde096ba79f38\" \t&& mkdir -p /usr/src/rebar3-src \t&& curl -fSL -o rebar3-src.tar.gz \"$REBAR3_DOWNLOAD_URL\" \t&& echo \"$REBAR3_DOWNLOAD_SHA256 rebar3-src.tar.gz\" | sha256sum -c - \t&& tar -xzf rebar3-src.tar.gz -C /usr/src/rebar3-src --strip-components=1 \t&& rm rebar3-src.tar.gz \t&& cd /usr/src/rebar3-src \t&& HOME=$PWD ./bootstrap \t&& install -v ./rebar3 /usr/local/bin/ \t&& rm -rf /usr/src/rebar3-src # buildkit"
     ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:erlang-29.1.3.0-f495329a673a-tools@sha256:224ae109950814644a941bfc7e818a3899f370181741c4ef6d73a3a9249579ba",
     "erlang": "ghcr.io/bex-co/bex-cnb-run:otp-29.1.3-bookworm@sha256:221d7a9e0cf29a81d5b133b6752c358fb4d118fc6ca184c48d841d877e2ac497"
   },
   {
@@ -602,7 +625,8 @@
       "COPY /usr/local /usr/local # buildkit",
       "ENV LANG=C.UTF-8",
       "COPY /ELIXIR_LOCAL/usr/local /usr/local # buildkit"
-    ]
+    ],
+    "tools": "ghcr.io/bex-co/bex-cnb-run:hexpm-elixir-1.18.4-erlang-28.0.2-debian-trixie-20260610-72349e8bd393-tools@sha256:74629a245b1a04861c9c0d6fffc388024163cbcada06aa1dc54e7e25839203f2"
   },
   {
     "image": "node:14-bullseye@sha256:c0bff0d29a742f40650d5f0305dd581351c10954e6cb6676fc96f47590b9666e",

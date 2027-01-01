@@ -36,10 +36,15 @@ func commonElixirCases() []commonElixirCase {
 	for _, line := range nativeToolchains[nativeElixirRuntime].lines {
 		cases = append(cases, commonElixirCase{name: "elixir-" + line.line, version: line.line, elixir: line.version})
 	}
-	// bex has compiled the Erlang of every line that needs one and of every
-	// minor's newest release. 29.2 is the newest it has not (w8-routine/628), so
+	// Render's default pair has an Erlang of bex's and an Elixir of hexpm's. The
+	// newest 28.0 is on the common base's Debian and not bex's, so a build takes
+	// its official image whole.
+	//
+	// bex has compiled the Erlang of every line and of every minor's newest
+	// release from 28.3 on. 29.2 is the newest it has not (w8-routine/628), so
 	// the common base's build-otp compiles it. 29.2.0 names it: 29.2 is 29.2.1.
-	return append(cases, commonElixirCase{name: "elixir-exact-otp280", version: "1.18.4", elixir: "1.18.4", otp: "28.0"},
+	return append(cases, commonElixirCase{name: "elixir-default", version: "1.18.4", elixir: "1.18.4", otp: "28.0.2"},
+		commonElixirCase{name: "elixir-exact-otp280", version: "1.18.4", elixir: "1.18.4", otp: "28.0"},
 		commonElixirCase{name: "elixir-compiled-otp", version: "1.20.5", elixir: "1.20.5", otp: "29.2.0"})
 }
 

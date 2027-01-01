@@ -16,6 +16,7 @@ limitations under the License.
 package build
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -41,7 +42,9 @@ func pinCommonNativePrimary(ctx context.Context, exact ExactImageResolver, runti
 	if err != nil {
 		return NativeChoice{}, err
 	}
-	if suite == "bookworm" {
+	// The Erlang of an official image on the common base's own Debian runs there,
+	// so a build takes that image whole unless bex pins it and has the small ones.
+	if suite == commonDebian && shippedTools(choice.Image) == "" {
 		return choice, nil
 	}
 	otp, err := commonImageVariable(choice.imageEnv, "OTP_VERSION")
@@ -135,7 +138,10 @@ func commonErlangToolLines(choice NativeChoice) string {
 	if choice.commonOTP == "" {
 		return ""
 	}
-	return "COPY --link --from=" + choice.Image + " /usr/local/bin/rebar /usr/local/bin/rebar\n" +
-		"COPY --link --from=" + choice.Image + " /usr/local/bin/rebar3 /usr/local/bin/rebar3\n" +
+	// Every official image of a release that bex has compiled has its rebar and
+	// rebar3: a service on 28.5 has the 1.19 line's, as no erlang:28.5 is pinned.
+	tools := cmp.Or(shippedTools(choice.Image), shippedRelease(choice.commonOTP).Tools, choice.Image)
+	return "COPY --link --from=" + tools + " /usr/local/bin/rebar /usr/local/bin/rebar\n" +
+		"COPY --link --from=" + tools + " /usr/local/bin/rebar3 /usr/local/bin/rebar3\n" +
 		"RUN --network=none erl -noshell -eval '{ok,B}=file:read_file(filename:join([code:root_dir(),\"releases\",erlang:system_info(otp_release),\"OTP_VERSION\"])), \"" + choice.commonOTP + "\"=string:trim(binary_to_list(B)), halt(0).' && rebar --version && rebar3 --version\n"
 }

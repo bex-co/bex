@@ -85,6 +85,9 @@ var nativeImageEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 var nativeDebianHistory = regexp.MustCompile(`^# debian\.sh --arch '(?:amd64|arm64)' out/ '(bullseye|bookworm|trixie)' '@[0-9]+'$`)
 var nativeLegacyDebianHistory = regexp.MustCompile(`^(?:/bin/sh -c #\(nop\) )?ADD file:[a-f0-9]{64} in /$`)
 
+// commonDebian is the Debian of nativeCommonBase.
+const commonDebian = "bookworm"
+
 // nativeDebianSuite accepts only Debian's own root-image provenance format.
 // The legacy ADD format names no suite; callers must not infer one from dates.
 func nativeDebianSuite(history []string) (string, error) {

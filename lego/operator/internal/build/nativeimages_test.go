@@ -68,7 +68,8 @@ func refusingDockerHub(t *testing.T) (resolver *DockerHubResolver, asked func() 
 
 // resolveRefused runs the resolve phase for o, a service created at created,
 // as native-resolve does, against a Docker Hub that refuses everything. It fails
-// unless the phase needs no answer and the Dockerfile no image of Docker Hub's.
+// unless the phase needs no answer and the Dockerfile no image of Docker Hub's,
+// nor a whole one that bex has small images in place of.
 func resolveRefused(t *testing.T, o Options, created time.Time, env, files map[string]string) (choices []NativeChoice, dockerfile string) {
 	t.Helper()
 	bundle, path, source := writeResolveFixture(t, o, env, files)
@@ -84,6 +85,11 @@ func resolveRefused(t *testing.T, o Options, created time.Time, env, files map[s
 	if images := dockerHubImages(string(resolved)); len(images) != 0 {
 		t.Errorf("the build pulls %v from Docker Hub, which bex has no copy of: run native-image-copies.yml with each image and pin it in "+
 			"toolchain-freshness.json, then run `python3 scripts/lib/toolchain-freshness.py native-images`", images)
+	}
+	for digest, image := range nativeImages().byDigest {
+		if image.Tools != "" && strings.Contains(string(resolved), digest) {
+			t.Errorf("the build pulls %s whole:\n%s", image.Image, resolved)
+		}
 	}
 	return choices, string(resolved)
 }
@@ -118,7 +124,7 @@ func TestReviewedLinesResolveWhileDockerHubRefuses(t *testing.T) {
 				o.Runtime = runtime
 				env, files := nativeLineSignal(runtime, line.line)
 				choices, dockerfile := resolveRefused(t, o, time.Time{}, env, files)
-				if choices[0].Image != line.image || !strings.Contains(dockerfile, cmp.Or(nativeRuntimeArtifacts[line.image], copyOfImage(line.image))) {
+				if choices[0].Image != line.image || !strings.Contains(dockerfile, cmp.Or(nativeRuntimeArtifacts[line.image], shippedTools(line.image), copyOfImage(line.image))) {
 					t.Fatalf("resolved to %s, want %s:\n%s", choices[0].Image, line.image, dockerfile)
 				}
 			})

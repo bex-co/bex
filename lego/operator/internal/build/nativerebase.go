@@ -99,11 +99,13 @@ func CurrentNativeBase(id IdentifiedNativeBase) (target CurrentNativeTarget, rea
 		target.PrimaryArtifact = cmp.Or(nativeRuntimeArtifacts[line.image], line.image)
 
 		currentPrimary := cmp.Or(id.PrimaryArtifact, id.Primary)
-		// A non-Bookworm Elixir line's /usr/local/ is not its official image's:
-		// it is an Erlang compiled for the common base, by bex or in the build
-		// itself, with Elixir copied onto it. The official image it was built
-		// from says whether it is current, and swapping /usr/local/ is unsafe.
-		compiledErlang := id.Runtime == nativeElixirRuntime && line.debian != "bookworm"
+		// An Elixir build's /usr/local/ is not its official image's: it is an
+		// Erlang compiled for the common base, by bex or in the build itself,
+		// with Elixir copied onto it. The official image it was built from says
+		// whether it is current, and swapping /usr/local/ is unsafe. A Bookworm
+		// line's build took that image whole until w8-routine/634, and names it
+		// as its artifact too.
+		compiledErlang := id.Runtime == nativeElixirRuntime && (line.debian != commonDebian || id.PrimaryArtifact != id.Primary)
 		if compiledErlang {
 			currentPrimary = id.Primary
 		}

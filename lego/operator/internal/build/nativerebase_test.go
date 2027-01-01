@@ -593,22 +593,31 @@ func TestNativeRollbackRebaseFallbacks(t *testing.T) {
 
 // An Elixir service's Erlang is never its official image's (w8-routine/m1007):
 // bex compiled it for the common base, or its own build did. So the official
-// image the build was made from says whether a rollback's runtime is current.
+// image the build was made from says whether a rollback's runtime is current. A
+// 1.17 build from before w8-routine/634 has that image's own, which can be
+// swapped for a later one's.
 func TestCompiledErlangIsCurrentWithItsOfficialImage(t *testing.T) {
-	line, _ := nativeToolchains[nativeElixirRuntime].find("1.18")
+	image := func(line string) string {
+		found, _ := nativeToolchains[nativeElixirRuntime].find(line)
+		return found.image
+	}
 	for name, tc := range map[string]struct {
-		primary, artifact string
-		changed           bool
+		line, primary, artifact string
+		changed, swap           bool
 	}{
-		"bex compiled it":          {line.image, shippedErlang("28.5.0.11"), false},
-		"its own build did":        {line.image, "", false},
-		"an older official image":  {"elixir:1.18@" + exactDigest, shippedErlang("28.5.0.11"), true},
-		"older, compiled by build": {"elixir:1.18@" + exactDigest, "", true},
+		"bex compiled it":                     {"1.18", image("1.18"), shippedErlang("28.5.0.11"), false, false},
+		"its own build did":                   {"1.18", image("1.18"), "", false, false},
+		"an older official image":             {"1.18", "elixir:1.18@" + exactDigest, shippedErlang("28.5.0.11"), true, false},
+		"older, compiled by build":            {"1.18", "elixir:1.18@" + exactDigest, "", true, false},
+		"1.17, bex compiled it":               {"1.17", image("1.17"), shippedErlang("27.3.4.21"), false, false},
+		"1.17, an older official image":       {"1.17", "elixir:1.17@" + exactDigest, shippedErlang("27.3.4.21"), true, false},
+		"1.17, the official image's own":      {"1.17", image("1.17"), image("1.17"), false, false},
+		"1.17, an older official image's own": {"1.17", "elixir:1.17@" + exactDigest, "elixir:1.17@" + exactDigest, true, true},
 	} {
-		target, reason, ok := CurrentNativeBase(IdentifiedNativeBase{Runtime: nativeElixirRuntime, Line: "1.18", CommonBase: true,
+		target, reason, ok := CurrentNativeBase(IdentifiedNativeBase{Runtime: nativeElixirRuntime, Line: tc.line, CommonBase: true,
 			Primary: tc.primary, PrimaryArtifact: tc.artifact, PrimaryLayerIdx: 2})
-		if !ok || target.PrimaryChanged != tc.changed || target.CanSwapPrimary {
-			t.Errorf("%s: %+v %q %v, want changed %v and no swap", name, target, reason, ok, tc.changed)
+		if !ok || target.PrimaryChanged != tc.changed || target.CanSwapPrimary != tc.swap {
+			t.Errorf("%s: %+v %q %v, want changed %v and swap %v", name, target, reason, ok, tc.changed, tc.swap)
 		}
 	}
 }

@@ -17,6 +17,7 @@ limitations under the License.
 package build
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -223,7 +224,7 @@ func otpName(release string) string {
 // official elixir image does on its own: the tree in /usr/local/lib/elixir, its
 // commands linked into /usr/local/bin, and the image's LANG and ELIXIR_VERSION.
 func nativeElixirTreeLines(elixirImage, version string) string {
-	return "COPY --link --from=" + elixirImage + " /usr/local/lib/elixir /usr/local/lib/elixir\n" +
+	return "COPY --link --from=" + cmp.Or(shippedTools(elixirImage), elixirImage) + " /usr/local/lib/elixir /usr/local/lib/elixir\n" +
 		"RUN ln -s ../lib/elixir/bin/elixir ../lib/elixir/bin/elixirc ../lib/elixir/bin/iex ../lib/elixir/bin/mix /usr/local/bin/\n" +
 		"ENV LANG=C.UTF-8 ELIXIR_VERSION=v" + version + "\n"
 }

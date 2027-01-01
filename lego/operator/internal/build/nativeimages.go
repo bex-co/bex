@@ -49,23 +49,27 @@ var nativeImagesJSON []byte
 
 // nativeImage is one pinned image: bex's copy of it, and what ImageMetadata
 // returns of it, its linux/amd64 config's environment and build history.
-// Erlang is set for an official image whose own Erlang cannot run on the common
-// base: bex's image of the same Erlang/OTP release, compiled for that base
-// (native-image-copies.yml, w8-routine/m1007).
+//
+// An Elixir or Erlang image has two small images beside its copy, and a build
+// takes those in its place (native-image-copies.yml). Erlang is the same
+// Erlang/OTP release compiled for the common base (w8-routine/m1007). Tools is
+// the image's own layers of rebar, rebar3 and Elixir, and no other
+// (w8-routine/634); one of hexpm's has Elixir alone, and no Erlang beside it.
 type nativeImage struct {
 	Image   string   `json:"image"`
 	Copy    string   `json:"copy"`
 	Env     []string `json:"env"`
 	History []string `json:"history"`
 	Erlang  string   `json:"erlang"`
+	Tools   string   `json:"tools"`
 }
 
 // nativeImageTable is nativeImagesJSON by digest, the digests by repo:tag, and
-// the Erlang images by Erlang/OTP release.
+// an image of each Erlang/OTP release that bex has compiled, by release.
 type nativeImageTable struct {
 	byDigest map[string]nativeImage
 	digests  map[string]string
-	erlangs  map[string]string
+	erlangs  map[string]nativeImage
 }
 
 var nativeImages = sync.OnceValue(func() nativeImageTable {
@@ -74,7 +78,7 @@ var nativeImages = sync.OnceValue(func() nativeImageTable {
 		// It is part of the binary, and TestReviewedImagesShipTheirMetadata reads it.
 		panic(fmt.Sprintf("native-images.json: %v", err))
 	}
-	table := nativeImageTable{map[string]nativeImage{}, map[string]string{}, map[string]string{}}
+	table := nativeImageTable{map[string]nativeImage{}, map[string]string{}, map[string]nativeImage{}}
 	for _, image := range images {
 		ref, digest, _ := strings.Cut(image.Image, "@")
 		table.byDigest[digest], table.digests[ref] = image, digest
@@ -83,7 +87,7 @@ var nativeImages = sync.OnceValue(func() nativeImageTable {
 			if err != nil {
 				panic(fmt.Sprintf("native-images.json: %s: %v", image.Image, err))
 			}
-			table.erlangs[otp] = image.Erlang
+			table.erlangs[otp] = image
 		}
 	}
 	return table
@@ -104,26 +108,45 @@ func shippedImage(digest string) (nativeImage, bool) {
 // service that names the version of a pinned default gets the same image.
 func shippedDigest(repo, tag string) string { return nativeImages().digests[repo+":"+tag] }
 
-// shippedErlang is bex's image of an Erlang/OTP release compiled for the common
-// base, "" when bex has none for the platform. It serves whichever official
-// image the build chose the release from: all compile the same source.
-func shippedErlang(otp string) string {
+// shippedRelease is an image of an Erlang/OTP release that bex has compiled,
+// empty when there is none for the platform.
+func shippedRelease(otp string) nativeImage {
 	if registry.HostingPlatform() != registry.DefaultPlatform {
-		return ""
+		return nativeImage{}
 	}
 	return nativeImages().erlangs[otp]
 }
 
+// shippedErlang is bex's image of an Erlang/OTP release compiled for the common
+// base, "" when bex has none for the platform. It serves whichever official
+// image the build chose the release from: all compile the same source.
+func shippedErlang(otp string) string { return shippedRelease(otp).Erlang }
+
 // newestShippedErlang is the newest Erlang/OTP release that a request covers and
-// bex has compiled for the common base, "" when there is none.
+// that a build would have to compile if bex had not, "" when there is none. A
+// release on the common base's own Debian is not one: 28.0.2, of Render's default
+// pair, would hold a service on 28.0 back from 28.0.4, whose official image a
+// build can use.
 func newestShippedErlang(request string) string {
 	newest := ""
-	for otp := range nativeImages().erlangs {
-		if shippedErlang(otp) != "" && otpMatches(otp, request) && (newest == "" || compareOTP(otp, newest) > 0) {
+	for otp, image := range nativeImages().erlangs {
+		if suite, _ := nativeDebianSuite(image.History); suite == commonDebian || shippedErlang(otp) == "" {
+			continue
+		}
+		if otpMatches(otp, request) && (newest == "" || compareOTP(otp, newest) > 0) {
 			newest = otp
 		}
 	}
 	return newest
+}
+
+// shippedTools is bex's image of the layers a build takes from an Elixir or
+// Erlang image beside Erlang, "" when bex has made none. Without it BuildKit
+// pulls and unpacks the image whole to copy one file of it.
+func shippedTools(image string) string {
+	_, digest, _ := strings.Cut(image, "@")
+	shipped, _ := shippedImage(digest)
+	return shipped.Tools
 }
 
 // shippedTag is the first by name of the tags FindTag looks for that bex pins an

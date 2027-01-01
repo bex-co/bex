@@ -16,6 +16,7 @@ limitations under the License.
 package build
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"strings"
@@ -55,15 +56,16 @@ func TestCommonElixirKeepsExactOTPAndFullRuntimeFeatures(t *testing.T) {
 			if choice.Image != reviewed.Image || choice.Line != tc.line || choice.commonOTP != tc.otp {
 				t.Fatalf("selected version was changed: %+v", choice)
 			}
+			tools := shippedTools(reviewed.Image)
 			for _, want := range []string{
 				"FROM " + commonFixtureImage + " AS bex-otp-bookworm\n" +
 					"RUN --mount=type=bind,from=" + reviewed.Image + ",source=/usr/local/lib/erlang,target=/opt/bex-otp-reference,readonly " +
 					"echo '==> Installing Erlang version " + tc.otp + " from source, which takes about 5 minutes...' && " +
 					"/usr/libexec/bex-native/build-otp " + tc.otp + " " + strings.Repeat("a", 64) + "\n",
 				"COPY --link --from=bex-otp-bookworm /usr/local/ /usr/local/\n",
-				"COPY --link --from=" + reviewed.Image + " /usr/local/lib/elixir /usr/local/lib/elixir\n",
-				"COPY --link --from=" + reviewed.Image + " /usr/local/bin/rebar3 /usr/local/bin/rebar3\n",
-				"COPY --link --from=" + reviewed.Image + " /usr/local/bin/rebar /usr/local/bin/rebar\n",
+				"COPY --link --from=" + tools + " /usr/local/lib/elixir /usr/local/lib/elixir\n",
+				"COPY --link --from=" + tools + " /usr/local/bin/rebar3 /usr/local/bin/rebar3\n",
+				"COPY --link --from=" + tools + " /usr/local/bin/rebar /usr/local/bin/rebar\n",
 				"ENV OTP_VERSION=\"" + tc.otp + "\"", "ENV LANG=C.UTF-8 ELIXIR_VERSION=v" + tc.elixir,
 			} {
 				if !strings.Contains(recipe, want) {
@@ -112,8 +114,10 @@ var preparedErlangs = []struct{ elixir, minor, otp string }{
 
 // No service on a reviewed Elixir line, on an exact Elixir release or on a minor
 // of Erlang/OTP compiles Erlang in its build (w8-routine/m1007, w8-routine/626,
-// w8-routine/628): what an official image cannot give the common base, bex has
-// compiled. A line that moves to another Erlang/OTP release has to bring its own.
+// w8-routine/628), or pulls an official image, which is 620 to 690 MB, for the
+// few it takes of one (w8-routine/634): bex has compiled the Erlang, and has the
+// rest in an image of its own. A line that moves to another Erlang/OTP release
+// has to bring its own.
 func TestReviewedElixirNeverCompilesErlang(t *testing.T) {
 	type request struct {
 		env map[string]string
@@ -141,6 +145,11 @@ func TestReviewedElixirNeverCompilesErlang(t *testing.T) {
 		fake.envByImage[image+"@"+exactDigest] = fakeExactMetadata{[]string{"OTP_VERSION=" + tc.otp, "PATH=/usr/local/bin:/usr/bin"}, commonOTPSyntheticHistory("trixie")}
 		requests[tc.elixir+" on "+tc.minor] = request{map[string]string{"ELIXIR_VERSION": tc.elixir, "ERLANG_VERSION": tc.minor}, tc.otp}
 	}
+	// Render's default pair has an Elixir of hexpm's.
+	for _, ref := range []string{"erlang:28.0.2.0", hexpmElixirRepo + ":" + defaultOTPElixir} {
+		_, fake.digests[ref], _ = strings.Cut(shippedImageOf(t, ref).Image, "@")
+	}
+	requests["Render's default pair"] = request{map[string]string{"ELIXIR_VERSION": "1.18.4", "ERLANG_VERSION": "28.0.2"}, "28.0.2"}
 	for name, request := range requests {
 		t.Run(name, func(t *testing.T) {
 			choices, recipe := resolveExact(t, fake, nativeElixirRuntime, request.env, nil)
@@ -149,24 +158,24 @@ func TestReviewedElixirNeverCompilesErlang(t *testing.T) {
 				t.Fatalf("the build compiles Erlang/OTP %s: run `gh workflow run native-image-copies.yml -f image=%s@<its digest>`, pin it in "+
 					"toolchain-freshness.json, then run `python3 scripts/lib/toolchain-freshness.py native-images`:\n%s", choices[0].commonOTP, ref, recipe)
 			}
-			suite, err := nativeDebianSuite(fake.envByImage[choices[0].Image].history)
-			must(t, err)
-			primary := choices[0].Image
-			if suite != "bookworm" {
-				primary = shippedErlang(choices[0].commonOTP)
-				if !strings.HasPrefix(primary, "ghcr.io/bex-co/bex-cnb-run:otp-"+choices[0].commonOTP+"-bookworm@") {
-					t.Fatalf("%s is on Debian %s, and its Erlang/OTP %s is %q", choices[0].Image, suite, choices[0].commonOTP, primary)
-				}
-				// The image's own check of the release it got stays.
-				if !strings.Contains(recipe, `"`+choices[0].commonOTP+`"=string:trim(`) {
-					t.Errorf("the recipe no longer checks the release it runs on:\n%s", recipe)
-				}
+			primary := shippedErlang(choices[0].commonOTP)
+			if !strings.HasPrefix(primary, "ghcr.io/bex-co/bex-cnb-run:otp-"+choices[0].commonOTP+"-bookworm@") {
+				t.Fatalf("the Erlang/OTP %q of %s is %q", choices[0].commonOTP, choices[0].Image, primary)
 			}
 			if request.otp != "" && choices[0].commonOTP != request.otp {
 				t.Errorf("runs on Erlang/OTP %s, want %s", choices[0].commonOTP, request.otp)
 			}
+			if strings.Contains(recipe, choices[0].Image) {
+				t.Errorf("the build pulls %s whole:\n%s", choices[0].Image, recipe)
+			}
+			tools := cmp.Or(shippedTools(choices[0].Image), shippedRelease(choices[0].commonOTP).Tools)
 			for _, want := range []string{"COPY --link --from=" + primary + " /usr/lib/os-release /opt/bex-primary-os-release\n",
-				"COPY --link --from=" + primary + " /usr/local/ /usr/local/\n"} {
+				"COPY --link --from=" + primary + " /usr/local/ /usr/local/\n",
+				"COPY --link --from=" + tools + " /usr/local/bin/rebar /usr/local/bin/rebar\n",
+				"COPY --link --from=" + tools + " /usr/local/bin/rebar3 /usr/local/bin/rebar3\n",
+				"COPY --link --from=" + cmp.Or(shippedTools(choices[0].elixirImage), choices[0].elixirImage) + " /usr/local/lib/elixir /usr/local/lib/elixir\n",
+				// The image's own check of the release it got stays.
+				`"` + choices[0].commonOTP + `"=string:trim(`} {
 				if !strings.Contains(recipe, want) {
 					t.Errorf("the recipe lacks %q:\n%s", want, recipe)
 				}
@@ -185,15 +194,20 @@ func shippedImageOf(t *testing.T, ref string) nativeImage {
 	return image
 }
 
-// The Erlang images are linux/amd64's, so a cluster of another platform
-// compiles its own.
+// The Erlang images are linux/amd64's, as are those of an official image's
+// tools, so a cluster of another platform compiles its own Erlang and takes the
+// tools from the official image.
 func TestCompiledErlangIsLinuxAMD64Alone(t *testing.T) {
 	t.Cleanup(func() { registry.SetHostingPlatform(registry.DefaultPlatform) })
 	if shippedErlang("28.3.3") == "" || shippedErlang(uncompiledOTP) != "" {
 		t.Fatalf("28.3.3 is %q and %s %q", shippedErlang("28.3.3"), uncompiledOTP, shippedErlang(uncompiledOTP))
 	}
+	line, _ := nativeToolchains[nativeElixirRuntime].find("1.20")
+	if shippedTools(line.image) == "" || shippedTools("elixir:1.20@"+exactDigest) != "" {
+		t.Fatalf("the tools of %s are %q", line.image, shippedTools(line.image))
+	}
 	registry.SetHostingPlatform(registry.Platform{OS: "linux", Architecture: "arm64"})
-	if got := shippedErlang("28.3.3"); got != "" {
+	if got := shippedErlang("28.3.3") + shippedTools(line.image); got != "" {
 		t.Fatalf("linux/arm64 was given %s", got)
 	}
 }
