@@ -86,7 +86,7 @@ What is left here belongs to [w8-routine/609](../609.md), but for `no-transform`
 - **Source:** routine `cli-qa`, sweep `7f3c`, 2026-12-31: it built public repositories that Render serves, by the bex CLI from the same commit, and compared the answers. Pages, scripts and stylesheets were the same byte for byte wherever the build's variables were. The images were not.
 - **Severity:** minor. Every image shows; it weighs 1.5 to 14 times what it weighs on Render.
 - **Already known:** [edge-headers.md](../../../../docs/render-artifacts/edge-headers.md) and ADR029 record that bex sends no Polish headers. No record says the images themselves are smaller.
-- **Not the CDN decision:** [w4/742](../../../w4/blocked/742.md) asks the user about a CDN in front of static sites. This needs none. If the user puts Cloudflare there, its Polish could take this over.
+- **Not the CDN decision:** [w4/742](../../../w4/done/742.md) asks the user about a CDN in front of static sites. This needs none. If the user puts Cloudflare there, its Polish could take this over.
 - **Goal linkage:** ADR008 § Render parity first.
 - **Expected outcome:** a page with photos loads on bex with about the bytes it takes on Render.
 - **Why now:** a site moved from Render gets heavier without a word, and its owner pays for the bytes.
