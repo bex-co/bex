@@ -10,7 +10,8 @@ name: native image copies (Docker Hub → ghcr.io)
 #
 # A pin may only name a copy that exists. So a pin that moves by hand is
 # copied first, from this workflow with `image`, and native-images refuses to
-# write the pin's entry before that. go-line-bump.yml and rust-line-bump.yml
+# write the pin's entry before that. Runs wait for each other, so several such
+# images go in one run. go-line-bump.yml and rust-line-bump.yml
 # copy the image they pin themselves. A push that changes the inventory makes
 # whatever copy is still missing.
 #
@@ -32,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: One image to copy, as name:tag@sha256:<digest>; every pinned one without it
+        description: Images to copy, each as name:tag@sha256:<digest>, with a space between; every pinned one without it
         type: string
         default: ""
 
@@ -72,13 +73,16 @@ jobs:
       - name: Copy what bex's package lacks
         env:
           IMAGE: ${{ inputs.image }}
-        run: python3 scripts/lib/toolchain-freshness.py copies --publish ${IMAGE:+"$IMAGE"}
+        run: |
+          read -ra images <<<"$IMAGE"
+          python3 scripts/lib/toolchain-freshness.py copies --publish "${images[@]}"
       - name: Name the Erlang releases bex has yet to compile
         id: erlangs
         env:
           IMAGE: ${{ inputs.image }}
         run: |
-          rows="$(python3 scripts/lib/toolchain-freshness.py missing-erlangs ${IMAGE:+"$IMAGE"})"
+          read -ra images <<<"$IMAGE"
+          rows="$(python3 scripts/lib/toolchain-freshness.py missing-erlangs "${images[@]}")"
           echo "$rows"
           echo "rows=$rows" >> "$GITHUB_OUTPUT"
 

@@ -629,7 +629,7 @@ for target; do :; done
 SH
 chmod +x "$tmp/copies/bin/skopeo"
 if copies_out="$(COPIES="$tmp/copies" PATH="$tmp/copies/bin:$PATH" python3 - "$here/lib/toolchain-freshness.py" "$tmp/copies" <<'PY' 2>&1
-import importlib.util, json, os, sys
+import contextlib, importlib.util, io, json, os, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("freshness", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
@@ -665,7 +665,10 @@ def refused(*args):
     except SystemExit:
         return True
     return False
-assert refused("--check") and not (root / "skopeo.log").exists()
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    assert refused("--check") and not (root / "skopeo.log").exists()
+assert f"native-image-copies.yml -f image='{node} {bun}'" in err.getvalue(), err.getvalue()
 (root / "broken").touch()
 assert refused("--publish", node), "a copy that cannot be pulled passed"
 (root / "broken").unlink()
@@ -768,6 +771,38 @@ PY
   echo "ok: a pinned Elixir or Erlang image has its Erlang compiled for the common base"
 else
   echo "FAIL: compiled Erlang releases — $erlangs_out" >&2
+  fails=$((fails + 1))
+fi
+
+# One run of the copy workflow takes several images, because its runs wait for
+# each other (w8-routine/628): both steps that read its input hand on every
+# image as an argument of its own, and none for an empty input. The file is
+# named in full, as the bump workflows are below.
+if copies_wf_out="$(python3 - "$root/.github/workflows/native-image-copies.yml" "$tmp/copies-wf" <<'PY' 2>&1
+import os, re, subprocess, sys, textwrap
+from pathlib import Path
+job = Path(sys.argv[1]).read_text().split("\n  copy:\n")[1].split("\n  erlang:\n")[0]
+steps = [textwrap.dedent(step) for step in re.findall(r"(?m)^ +run: \|\n((?: {10}.*\n)+)", job)]
+assert len(steps) == 2 and all("IMAGE: ${{ inputs.image }}" in part for part in job.split("- name: ")[1:]), steps
+root = Path(sys.argv[2])
+(root / "bin").mkdir(parents=True)
+stub = root / "bin/python3"
+stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >>"$CALLS"\n')
+stub.chmod(0o755)
+a, b = ("elixir:1.20.%d@sha256:%s" % (n, str(n) * 64) for n in (1, 2))
+for given, want in (("", []), (a, [a]), (f"{a} {b}", [a, b])):
+    calls = root / "calls"
+    calls.write_text("")
+    for step in steps:
+        subprocess.run(["bash", "-e", "-c", step], check=True, stdout=subprocess.DEVNULL, env={
+            "PATH": f"{stub.parent}:{os.environ['PATH']}", "CALLS": str(calls), "IMAGE": given, "GITHUB_OUTPUT": str(root / "output")})
+    script = "scripts/lib/toolchain-freshness.py"
+    assert calls.read_text().splitlines() == [script, "copies", "--publish", *want, script, "missing-erlangs", *want], (given, calls.read_text())
+PY
+)"; then
+  echo "ok: one run of native-image-copies.yml takes several images"
+else
+  echo "FAIL: native-image-copies.yml's image input — $copies_wf_out" >&2
   fails=$((fails + 1))
 fi
 

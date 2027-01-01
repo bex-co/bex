@@ -699,8 +699,8 @@ def publish_copy(image: str) -> None:
 def require_copies(images: list[str]) -> None:
     missing = missing_copies(images)
     if missing:
-        fail("no copy that can be pulled without a credential, so no build can use the pin; run "
-             "`gh workflow run native-image-copies.yml -f image=<image>`:\n  " + "\n  ".join(missing))
+        fail("no copy that can be pulled without a credential, so no build can use the pin; run\n  "
+             f"gh workflow run native-image-copies.yml -f image='{' '.join(missing)}'")
 
 
 def copies(args: list[str]) -> None:
