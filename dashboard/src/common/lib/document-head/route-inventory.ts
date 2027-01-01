@@ -67,6 +67,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "databases.$databaseId.plan.tsx",
     "databases.$databaseId.recovery.tsx",
     "databases.$databaseId.version-upgrade.tsx",
+    "documents.tsx",
     "env-groups.tsx",
     "env-groups_.$groupId.tsx",
     "i.$invoiceId.view.$.tsx",

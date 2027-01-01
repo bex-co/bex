@@ -48,6 +48,7 @@ import {
   useSearchResources,
   type PaletteResource,
 } from "./use-search-resources";
+import { useDocuments } from "@/features/documents/hooks/use-documents";
 import { useWorkspaceAdmin } from "@/features/capabilities/hooks/use-workspace-admin";
 import type { en } from "@/i18n";
 
@@ -276,10 +277,13 @@ function Matches({
   // Render's search shortcuts to a Settings section or a docs page (w4/711).
   // Like Render's, they answer only a query of three or more characters. Audit
   // Logs is only on an Admin's Workspace Settings, so only an Admin is offered
-  // it.
+  // it; the documents only while there are some.
   const admin = useWorkspaceAdmin() === true;
+  const { documents } = useDocuments();
   const shortcuts = SEARCH_SHORTCUTS.filter(
-    (shortcut) => admin || !shortcut.adminOnly,
+    (shortcut) =>
+      (admin || !shortcut.adminOnly) &&
+      (documents.length > 0 || !shortcut.documentsOnly),
   ).map((shortcut) => ({
     id: shortcut.id,
     label: t(shortcut.labelKey),

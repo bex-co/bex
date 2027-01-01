@@ -258,9 +258,13 @@ func pitrRetentionDays(plan string) int64 {
 // discretion, which bex does not apply (core.concurrentSandboxes).
 func concurrentSandboxes(plan string) int64 { return int64(core.ConcurrentSandboxes(plan)) }
 
-// The ADR018 row and board item a gap names for Render's compliance documents,
-// which Render's dashboard serves on its Compliance and Documents page (w4/746).
-const gapComplianceDocuments = "ADR018 Compliance and Documents page, w4/746 (the user decides which documents bex offers)"
+// Render's compliance documents, which its dashboard serves on the Compliance
+// and Documents page. The user decided on 2026-12-31 that every workspace gets
+// the GDPR DPA, and that bex has no audit report and claims none.
+const (
+	gapDPA              = "ADR018 Compliance and Documents page, w4/m1211 (published once the user has approved its text)"
+	nonGoalAuditReports = "ADR018 Compliance and Documents page: no audit reports, a divergence the user signed off on 2026-12-31"
+)
 
 // The ADR018 row an Email or Chat support row names: bex answers Email at
 // support@bex.co, and Chat stays a divergence awaiting the user's sign-off
@@ -359,10 +363,10 @@ var planDispositions = map[string]planDisposition{
 	"pricing: OIDC authentication":        gap("ADR018 Managed OIDC for AI providers, w2/m476–m480"),
 	"pricing: Audit logs":                 gate(core.FeatureAuditLogs),
 	// Compliance
-	"pricing: GDPR DPA":                  gap(gapComplianceDocuments),
-	"pricing: SOC 2 Type II":             gap(gapComplianceDocuments),
-	"pricing: ISO 27001":                 gap(gapComplianceDocuments),
-	"pricing: SOC 2 & ISO documentation": gap(gapComplianceDocuments),
+	"pricing: GDPR DPA":                  gap(gapDPA),
+	"pricing: SOC 2 Type II":             nonGoal(nonGoalAuditReports),
+	"pricing: ISO 27001":                 nonGoal(nonGoalAuditReports),
+	"pricing: SOC 2 & ISO documentation": nonGoal(nonGoalAuditReports),
 	"pricing: HIPAA BAA":                 nonGoal("DO_NOT_DO: HIPAA-enabled workspaces; ADR018 HIPAA-enabled workspaces"),
 	// Support
 	"pricing: Email":                                      gap(gapHelpAndSupport),
@@ -396,7 +400,7 @@ var planDispositions = map[string]planDisposition{
 			}
 		}
 	}},
-	"features: Compliance documentation": gap(gapComplianceDocuments),
+	"features: Compliance documentation": nonGoal(nonGoalAuditReports),
 	"features: Audit logs":               minimumGate(core.FeatureAuditLogs),
 	"features: OIDC":                     gap("ADR018 Managed OIDC for AI providers, w2/m476–m480"),
 	"features: SAML SSO and SCIM":        nonGoal("DO_NOT_DO: SSO/SAML · SCIM"),

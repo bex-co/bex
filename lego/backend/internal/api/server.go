@@ -67,6 +67,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/deploys"
 	"github.com/bex-co/bex/lego/backend/internal/diskusage"
+	"github.com/bex-co/bex/lego/backend/internal/documents"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
 	"github.com/bex-co/bex/lego/backend/internal/environments"
@@ -126,6 +127,7 @@ type Server struct {
 	Accounts      *accounts.Service
 	Appearance    *appearance.Service
 	Avatars       *avatars.Service
+	Documents     *documents.Service
 	Router        *router.Service
 	SSHKeys       *sshkeys.Service
 	Sandbox       *sandbox.Service
@@ -1654,6 +1656,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		SSHKeys:               &sshkeys.Service{Base: base, Store: d.SSHKeysStore},
 		Appearance:            appearanceSvc,
 		Avatars:               &avatars.Service{Base: base, Store: d.AvatarStore, PublicURL: d.DeployHookBaseURL},
+		Documents:             &documents.Service{Base: base, Documents: documents.Published, PublicURL: d.DeployHookBaseURL},
 		Sandbox:               sandboxSvc,
 		AgentSessions:         agentSessionsSvc,
 		BlueprintRecovery:     &apps.BlueprintRecoverer{Store: d.BlueprintsStore},
@@ -2024,6 +2027,7 @@ func (s *Server) features() []any {
 	out = appendFeature(out, s.Accounts)
 	out = appendFeature(out, s.Appearance)
 	out = appendFeature(out, s.Avatars)
+	out = appendFeature(out, s.Documents)
 	out = appendFeature(out, s.SSHKeys)
 	out = appendFeature(out, s.Router)
 	out = appendFeature(out, s.Sandbox)
@@ -2324,6 +2328,11 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// body.
 	gatedREST := core.AnswerHangUps(withPathAsSent(restMux, rest.contract, withRenderNotFound(restMux, withRenderErrorCodes(restMux, rest.contract, withRoutes(restMux, s.withRequestBudget(auth(restRL(withUnmatchedBodyUnread(restMux, restBodyLimit(s.MaxBodyBytes)(s.withRESTGates(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, rest)))))))))))))
 	mux.Handle(restMountPattern, gatedREST)
+	// A document bex offers (w4/m1211), at the address documentDownloadURL
+	// answers: behind the gate, which reads the browser's session cookie.
+	if s.Documents != nil {
+		mux.Handle(documents.DownloadPattern, s.withRequestBudget(auth(rl(s.Documents.DownloadHandler()))))
+	}
 	// A signed-out invitee's sign-up page previews the emailed invite with
 	// no credential, as Render's reads teamInvite(code) (w10/m1207,
 	// signed_out_invites.go). The token in the body is the credential; the

@@ -241,6 +241,12 @@ beforeEach(() => {
   mocks.environments[0].serviceIds = ["srv-api", "srv-worker"];
 });
 
+// The documents bex offers: none, unless a test says so.
+const offered = vi.hoisted(() => ({ documents: [] as { id: string }[] }));
+vi.mock("@/features/documents/hooks/use-documents", () => ({
+  useDocuments: () => offered,
+}));
+
 /** The search palette's headings, in order. */
 const headings = () =>
   [...document.querySelectorAll("[cmdk-group-heading]")].map(
@@ -285,6 +291,37 @@ describe("dashboard topbar navigation", () => {
     expect(
       screen.queryByRole("menuitem", { name: "CLI guide" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("adds Compliance and documents above Contact support once there is a document (w4/m1211)", async () => {
+    const user = userEvent.setup();
+    offered.documents = [{ id: "handbook" }];
+    const router = buildRouter("/", HelpMenu);
+    render(<RouterProvider router={router} />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Help and resources" }),
+    );
+    const entry = await screen.findByRole("menuitem", {
+      name: "Compliance and documents",
+    });
+    expect(entry).toHaveAttribute("href", "/documents");
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      "Documentation",
+      "API reference",
+      "MCP Server",
+      "Community",
+      "Feedback",
+      "Compliance and documents",
+      "Contact support",
+    ]);
+    expect(
+      screen.getByRole("separator").compareDocumentPosition(entry) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    offered.documents = [];
   });
 
   it("shows a switchable project / environment / service hierarchy", async () => {

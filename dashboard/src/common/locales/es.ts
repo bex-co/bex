@@ -86,6 +86,9 @@ const esCommon: Record<string, string> = {
     "Añade un dominio personalizado a un servicio",
   "common.searchShortcutGitCredentials": "Credenciales de Git",
   "common.searchShortcutGitCredentialsDescription": "Conecta GitHub",
+  "common.searchShortcutDocuments": "Cumplimiento y documentos",
+  "common.searchShortcutDocumentsDescription":
+    "Consulta cumplimiento y documentos",
   "common.searchShortcutAuditLogs": "Registros de auditoría",
   "common.searchShortcutAuditLogsDescription": "Exporta registros de auditoría",
   "common.searchShortcutMetricsStreamDescription":

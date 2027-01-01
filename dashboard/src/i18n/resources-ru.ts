@@ -17,6 +17,7 @@ import ruNotifications from "@/features/notifications/locales/ru";
 import ruProjects from "@/features/projects/locales/ru";
 import ruEnvironments from "@/features/environments/locales/ru";
 import ruObservability from "@/features/observability/locales/ru";
+import ruDocuments from "@/features/documents/locales/ru";
 import ruRegistryCredentials from "@/features/registry-credentials/locales/ru";
 import ruConnectedAgents from "@/features/connected-agents/locales/ru";
 import ruSessions from "@/features/sessions/locales/ru";
@@ -67,6 +68,7 @@ const ru: Record<string, string> = {
   ...ruProjects,
   ...ruEnvironments,
   ...ruObservability,
+  ...ruDocuments,
   ...ruRegistryCredentials,
   ...ruConnectedAgents,
   ...ruSessions,

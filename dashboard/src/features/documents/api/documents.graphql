@@ -1,0 +1,16 @@
+# The documents bex gives every workspace (backend/internal/documents/graphql.go,
+# w4/m1211): Render's documents and documentDownloadURL. The address is no
+# credential: opening it asks for the session and the membership again.
+
+query Documents($ownerId: String!) {
+  documents(ownerId: $ownerId) {
+    id
+    name
+    date
+    description
+  }
+}
+
+mutation DocumentDownloadUrl($ownerId: String!, $documentId: String!) {
+  documentDownloadURL(ownerId: $ownerId, documentId: $documentId)
+}

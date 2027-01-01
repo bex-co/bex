@@ -88,6 +88,9 @@ const ruCommon: Record<string, string> = {
     "Добавьте пользовательский домен к сервису",
   "common.searchShortcutGitCredentials": "Учётные данные Git",
   "common.searchShortcutGitCredentialsDescription": "Подключите GitHub",
+  "common.searchShortcutDocuments": "Соответствие требованиям и документы",
+  "common.searchShortcutDocumentsDescription":
+    "Откройте соответствие требованиям и документы",
   "common.searchShortcutAuditLogs": "Журналы аудита",
   "common.searchShortcutAuditLogsDescription": "Экспортируйте журналы аудита",
   "common.searchShortcutMetricsStreamDescription":

@@ -54,6 +54,7 @@ func TestRenderEventVerbsExist(t *testing.T) {
 		core.AuditVerbViewEnvVarValues:          true,
 		core.AuditVerbViewConnectionInfo:        true,
 		core.AuditVerbDownloadDatabaseBackup:    true,
+		core.AuditVerbDownloadDocument:          true,
 		core.AuditVerbProjectServiceMoved:       true,
 		core.AuditVerbEnvironmentServiceMoved:   true,
 		// w9/m449: a member leaving, a cron job's create and delete, an env

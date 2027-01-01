@@ -24,6 +24,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { supportMailto } from "@/common/lib/support";
 import { MailtoLink } from "@/common/components/email-address";
 import { cn } from "@/common/lib/utils/utils";
+import { DocumentsMenuItem } from "@/features/documents/components/documents-menu-item";
 import { DashboardBreadcrumbs } from "./dashboard-breadcrumbs";
 import { GlobalSearch } from "./global-search";
 import { NewResourceMenu } from "./new-resource-menu";
@@ -149,6 +150,7 @@ export function HelpMenu() {
           </a>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
+        <DocumentsMenuItem />
         <DropdownMenuItem asChild>
           <MailtoLink href={supportMailto()}>
             <LifeBuoy />

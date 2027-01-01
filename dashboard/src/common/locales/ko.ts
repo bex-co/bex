@@ -81,6 +81,8 @@ const koCommon: Record<string, string> = {
     "서비스에 사용자 지정 도메인 추가",
   "common.searchShortcutGitCredentials": "Git 자격 증명",
   "common.searchShortcutGitCredentialsDescription": "GitHub 연결",
+  "common.searchShortcutDocuments": "규정 준수 및 문서",
+  "common.searchShortcutDocumentsDescription": "규정 준수 및 문서 보기",
   "common.searchShortcutAuditLogs": "감사 로그",
   "common.searchShortcutAuditLogsDescription": "감사 로그 내보내기",
   "common.searchShortcutMetricsStreamDescription": "관측성에서 메트릭 관리",

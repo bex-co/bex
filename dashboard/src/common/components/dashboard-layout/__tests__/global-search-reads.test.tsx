@@ -54,6 +54,7 @@ function answers(): Record<string, Answers> {
     BuildSources: { buildSources: [] },
     SandboxGroups: { sandboxGroups: [] },
     WebhookEndpoints: { webhookEndpoints: [] },
+    Documents: { documents: [] },
     EnvGroupScopeIndex: {
       projects: [project],
       workspaceEnvironments: [
@@ -102,8 +103,11 @@ describe("GlobalSearchDialog's reads (w39/m8)", () => {
       const row = () => screen.getByRole("option", { name: /^api / });
       expect(row()).toHaveTextContent("shop / Production");
       expect(row()).toHaveTextContent("Running");
-      // With nothing cached, the projects are also read on their own.
-      expect(api.names().sort()).toEqual([...LISTS, "Projects"].sort());
+      // With nothing cached, the projects are also read on their own, and the
+      // documents once for good: only a release changes them (w4/m1211).
+      expect(api.names().sort()).toEqual(
+        [...LISTS, "Documents", "Projects"].sort(),
+      );
 
       rerender(dialog(false));
       await settle();

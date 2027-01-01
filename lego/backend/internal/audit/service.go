@@ -322,6 +322,7 @@ var renderEvents = map[string]string{
 	core.AuditVerbOrgUpdatePaymentMethod:     "UpdateOrgPaymentMethodEvent",
 	// A list that handed out a Postgres logical backup's download URL (w21/105).
 	core.AuditVerbDownloadDatabaseBackup: "DownloadDatabaseBackupEvent",
+	core.AuditVerbDownloadDocument:       "DocumentDownloadEvent",
 
 	// The rest of Render's workspace events bex has the action for (w9/m449;
 	// renderWorkspaceEvents is the inventory). A member leaving is Render's

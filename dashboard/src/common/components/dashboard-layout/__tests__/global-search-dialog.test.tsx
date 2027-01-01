@@ -22,6 +22,11 @@ const role = vi.hoisted(() => ({ admin: true as boolean | null }));
 vi.mock("@/features/capabilities/hooks/use-workspace-admin", () => ({
   useWorkspaceAdmin: () => role.admin,
 }));
+// The documents bex offers: none, unless a test says so.
+const offered = vi.hoisted(() => ({ documents: [] as { id: string }[] }));
+vi.mock("@/features/documents/hooks/use-documents", () => ({
+  useDocuments: () => offered,
+}));
 // Mutable per test: each list carries its rows and whether its first read is
 // still pending.
 const lists = vi.hoisted(() => ({
@@ -580,6 +585,28 @@ describe("GlobalSearchDialog", () => {
       );
       enter(input);
       expect(navigate).toHaveBeenCalledWith({ to, hash });
+    });
+
+    // w4/m1211: the page is offered only while bex has a document, and never
+    // under the name of a report that Render has and bex does not.
+    it("finds Compliance and documents only while there is a document", () => {
+      const WORDS = ["dpa", "gdpr", "compliance", "documents", "privacy"];
+      const hits = (words: string[]) =>
+        words.filter((word) => {
+          typeQuery(word);
+          return optionNames().some((n) => /^Compliance and documents/.test(n));
+        });
+      const first = render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      expect(hits(WORDS)).toEqual([]);
+      first.unmount();
+
+      offered.documents = [{ id: "handbook" }];
+      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
+      expect(hits(WORDS)).toEqual(WORDS);
+      expect(hits(["soc 2", "iso 27001", "iso", "hipaa"])).toEqual([]);
+      enter(typeQuery("data processing"));
+      expect(navigate).toHaveBeenCalledWith({ to: "/documents" });
+      offered.documents = [];
     });
 
     it.each([

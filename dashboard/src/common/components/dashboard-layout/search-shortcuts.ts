@@ -5,6 +5,7 @@ import {
   Box,
   Camera,
   Container,
+  FileText,
   GitBranch,
   KeyRound,
   ScrollText,
@@ -36,11 +37,14 @@ export type SearchShortcut = {
   icon: LucideIcon;
   /** Only an Admin's Workspace Settings has the section. */
   adminOnly?: boolean;
+  /** Only while bex offers a document. */
+  documentsOnly?: boolean;
 } & (
   | {
-      /** A section of a page: the route and the section's anchor. */
-      to: "/settings" | "/workspace/settings" | "/observability";
-      hash: string;
+      /** A page that the palette does not list, or a section of one: the
+       *  route and the section's anchor. */
+      to: "/documents" | "/settings" | "/workspace/settings" | "/observability";
+      hash?: string;
     }
   | {
       /** A bex docs page, opened in a new tab as Render opens its docs. */
@@ -73,6 +77,24 @@ export const SEARCH_SHORTCUTS: readonly SearchShortcut[] = [
     icon: GitBranch,
     to: "/settings",
     hash: "integrations",
+  },
+  {
+    id: "documents",
+    labelKey: "common.searchShortcutDocuments",
+    descriptionKey: "common.searchShortcutDocumentsDescription",
+    // Render's also name the audit reports it has. bex has none, and a hit
+    // would say that it does (w4/m1211).
+    keywords: [
+      "dpa",
+      "gdpr",
+      "data processing",
+      "compliance",
+      "documents",
+      "privacy",
+    ],
+    icon: FileText,
+    documentsOnly: true,
+    to: "/documents",
   },
   {
     id: "audit-logs",

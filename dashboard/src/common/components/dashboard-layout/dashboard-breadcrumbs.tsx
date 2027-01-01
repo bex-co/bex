@@ -10,6 +10,7 @@ import {
   Boxes,
   CreditCard,
   Database,
+  FileText,
   FolderKanban,
   Globe2,
   KeyRound,
@@ -1332,6 +1333,11 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/automations"),
     labelKey: "common.navAutomations",
     icon: CalendarClock,
+  },
+  {
+    match: (path) => path === "/documents",
+    labelKey: "documents.pageTitle",
+    icon: FileText,
   },
   {
     match: (path) => path.startsWith("/observability"),

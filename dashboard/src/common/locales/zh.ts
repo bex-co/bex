@@ -77,6 +77,8 @@ const zhCommon: Record<string, string> = {
   "common.searchShortcutCustomDomainsDocsDescription": "为服务添加自定义域名",
   "common.searchShortcutGitCredentials": "Git 凭据",
   "common.searchShortcutGitCredentialsDescription": "连接 GitHub",
+  "common.searchShortcutDocuments": "合规与文档",
+  "common.searchShortcutDocumentsDescription": "查看合规与文档",
   "common.searchShortcutAuditLogs": "审计日志",
   "common.searchShortcutAuditLogsDescription": "导出审计日志",
   "common.searchShortcutMetricsStreamDescription": "在可观测性中管理指标",

@@ -81,6 +81,9 @@ const jaCommon: Record<string, string> = {
     "サービスにカスタムドメインを追加",
   "common.searchShortcutGitCredentials": "Git 認証情報",
   "common.searchShortcutGitCredentialsDescription": "GitHub を接続",
+  "common.searchShortcutDocuments": "コンプライアンスとドキュメント",
+  "common.searchShortcutDocumentsDescription":
+    "コンプライアンスとドキュメントを表示",
   "common.searchShortcutAuditLogs": "監査ログ",
   "common.searchShortcutAuditLogsDescription": "監査ログをエクスポート",
   "common.searchShortcutMetricsStreamDescription":

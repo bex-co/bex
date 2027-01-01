@@ -42,6 +42,7 @@ import {
   PROJECT_HEADER_ROW_CLASS,
 } from "@/features/projects/lib/project-header-layout";
 import { WebhooksPageHeader } from "@/features/webhooks/components/webhooks-page-header";
+import { DocumentsPageHeader } from "@/features/documents/components/documents-page-header";
 import { ObservabilityPageHeader } from "@/features/observability/components/observability-page-header";
 import { ServiceCreateHeader } from "@/features/services/components/service-create-header";
 import {
@@ -1509,6 +1510,21 @@ function EnvGroupsTableRowsSkeleton({ rows }: { rows: number }) {
         </TableRow>
       ))}
     </TableBody>
+  );
+}
+
+/** Compliance and Documents' pending frame: its heading and one document's card. */
+export function DocumentsPageSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <PageFrame pending="documents" header={<DocumentsPageHeader />}>
+      <Region name="documents" className="space-y-4">
+        <h2 className="text-base font-semibold">
+          {t("documents.sectionTitle")}
+        </h2>
+        <CardSkeleton rows={2} />
+      </Region>
+    </PageFrame>
   );
 }
 

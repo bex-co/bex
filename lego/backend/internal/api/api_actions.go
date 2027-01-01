@@ -1271,6 +1271,11 @@ var apiActions = []apiAction{
 	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Query.workspaceLoginRequirementImpact", "GQL Query.workspaceNonCompliantMembers"}},
 	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyWorkspaceSettingsManage}, ops: []string{"GQL Query.workspacePlanChangeBlockers", "GQL Query.workspacePlanChangeEffects"}},
 	{class: core.OpClassRead, key: []core.KeyAction{core.KeyAnyGrant}, ops: []string{"GQL Query.workspacePlans"}},
+	// The Compliance and Documents page is the dashboard's alone, so its verbs take a
+	// browser session and no key or token (documents.Service, w4/m1211). Render has no
+	// documents in its REST API or MCP server.
+	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.documents"}},
+	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.documentDownloadURL"}},
 
 	// --- Organizations ---
 

@@ -59,6 +59,9 @@ vi.mock("@/features/webhooks/hooks/use-webhooks", () => ({
 vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
   useSandboxGroups: () => ({ groups: [], loading: false }),
 }));
+vi.mock("@/features/documents/hooks/use-documents", () => ({
+  useDocuments: () => ({ documents: [] }),
+}));
 vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
   useEnvGroups: () => ({ groups: [], loading: false }),
 }));

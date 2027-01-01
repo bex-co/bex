@@ -17,6 +17,7 @@ import enNotifications from "@/features/notifications/locales/en";
 import enProjects from "@/features/projects/locales/en";
 import enEnvironments from "@/features/environments/locales/en";
 import enObservability from "@/features/observability/locales/en";
+import enDocuments from "@/features/documents/locales/en";
 import enRegistryCredentials from "@/features/registry-credentials/locales/en";
 import enConnectedAgents from "@/features/connected-agents/locales/en";
 import enSessions from "@/features/sessions/locales/en";
@@ -69,6 +70,7 @@ const en: Record<string, string> = {
   ...extractMessages(enProjects),
   ...extractMessages(enEnvironments),
   ...extractMessages(enObservability),
+  ...extractMessages(enDocuments),
   ...extractMessages(enRegistryCredentials),
   ...extractMessages(enConnectedAgents),
   ...extractMessages(enSessions),

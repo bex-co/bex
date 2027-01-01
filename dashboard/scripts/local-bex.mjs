@@ -4512,6 +4512,9 @@ function resolveGraphQL({ operationName, variables = {} }) {
         },
       };
     }
+    // bex offers no document yet (w4/m1211).
+    case "Documents":
+      return { documents: [] };
     default:
       return {};
   }

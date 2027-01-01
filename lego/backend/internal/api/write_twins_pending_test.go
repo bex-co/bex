@@ -123,6 +123,7 @@ GQL Mutation.deployPostgresAdminApp | lifecycle or action verb (suspend, resume,
 GQL Mutation.disableAutoscaling | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 GQL Mutation.disconnectBlueprint | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.disconnectGit | delete or revoke: removes a resource and takes no field to compare
+GQL Mutation.documentDownloadURL | changes nothing: answers the address of a document (documents.DownloadURL)
 GQL Mutation.duplicateSavedSearch | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.editQueuedAgentSessionMessage | update with comparable fields, not yet aliased: agent sessions, skills, automations and secrets
 GQL Mutation.enableKeyValueInternalAuth | update with comparable fields, not yet aliased: datastore settings (PUT ip-allow-list, read replicas, high availability) with no row yet

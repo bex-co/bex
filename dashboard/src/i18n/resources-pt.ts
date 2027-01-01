@@ -17,6 +17,7 @@ import ptNotifications from "@/features/notifications/locales/pt";
 import ptProjects from "@/features/projects/locales/pt";
 import ptEnvironments from "@/features/environments/locales/pt";
 import ptObservability from "@/features/observability/locales/pt";
+import ptDocuments from "@/features/documents/locales/pt";
 import ptRegistryCredentials from "@/features/registry-credentials/locales/pt";
 import ptConnectedAgents from "@/features/connected-agents/locales/pt";
 import ptSessions from "@/features/sessions/locales/pt";
@@ -67,6 +68,7 @@ const pt: Record<string, string> = {
   ...ptProjects,
   ...ptEnvironments,
   ...ptObservability,
+  ...ptDocuments,
   ...ptRegistryCredentials,
   ...ptConnectedAgents,
   ...ptSessions,

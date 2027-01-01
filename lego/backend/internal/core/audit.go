@@ -459,6 +459,11 @@ const (
 	// RecordSecretsViewed, and none for a list that returned none.
 	AuditVerbDownloadDatabaseBackup = "postgres.DownloadDatabaseBackup"
 
+	// AuditVerbDownloadDocument is Render's DocumentDownloadEvent: a member
+	// downloaded one of the documents bex offers (w4/m1211).
+	// RecordDocumentDownloaded writes it once per file served.
+	AuditVerbDownloadDocument = "documents.DownloadDocument"
+
 	// AuditVerbStartShell / AuditVerbEndShell are a shell session into a
 	// service instance opening and closing (w9/m451), Render's StartShellEvent
 	// and EndShellEvent: the SSH gateway writes them for native SSH and the

@@ -17,6 +17,7 @@ import jaNotifications from "@/features/notifications/locales/ja";
 import jaProjects from "@/features/projects/locales/ja";
 import jaEnvironments from "@/features/environments/locales/ja";
 import jaObservability from "@/features/observability/locales/ja";
+import jaDocuments from "@/features/documents/locales/ja";
 import jaRegistryCredentials from "@/features/registry-credentials/locales/ja";
 import jaConnectedAgents from "@/features/connected-agents/locales/ja";
 import jaSessions from "@/features/sessions/locales/ja";
@@ -67,6 +68,7 @@ const ja: Record<string, string> = {
   ...jaProjects,
   ...jaEnvironments,
   ...jaObservability,
+  ...jaDocuments,
   ...jaRegistryCredentials,
   ...jaConnectedAgents,
   ...jaSessions,

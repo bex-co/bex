@@ -364,6 +364,16 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "One-line description beside the Git credentials search shortcut; bex connects GitHub only",
   },
+  "common.searchShortcutDocuments": {
+    message: "Compliance and documents",
+    description:
+      "Help-menu entry and search shortcut that open the Compliance and Documents page, as on Render",
+  },
+  "common.searchShortcutDocumentsDescription": {
+    message: "View compliance and documents",
+    description:
+      "One-line description beside the Compliance and documents search shortcut",
+  },
   "common.searchShortcutAuditLogs": {
     message: "Audit Logs",
     description: "Search shortcut to Workspace Settings → Audit Logs",

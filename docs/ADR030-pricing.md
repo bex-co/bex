@@ -226,7 +226,7 @@ Besides the gates in the table above, two limits follow the plan since w7/m429: 
 | Non-goal | HIPAA BAA (pricing), HIPAA-enabled workspaces (features by plan) | DO_NOT_DO: HIPAA-enabled workspaces; ADR018 HIPAA-enabled workspaces (signed off 2026-12-29) |
 | Open gap | Performance build pipeline (pricing), Performance build pipeline (features by plan) | ADR018 Performance pipeline tier, w6/m310 |
 | Open gap | OIDC authentication (pricing), OIDC (features by plan) | ADR018 Managed OIDC for AI providers, w2/m476–m480 |
-| Open gap | GDPR DPA (pricing), SOC 2 Type II (pricing), ISO 27001 (pricing), SOC 2 & ISO documentation (pricing), Compliance documentation (features by plan) | ADR018 Compliance and Documents page, w4/m1211: the user decided on 2026-12-31 that every workspace gets the GDPR DPA, and that bex has no audit report and claims none (a signed-off divergence). These rows read "Commercial term, not a product surface" until 2026-11-27, but Render serves the documents on its dashboard's Compliance and Documents page |
+| Open gap | GDPR DPA (pricing) | ADR018 Compliance and Documents page, w4/m1211: the user decided on 2026-12-31 that every workspace gets it, and it is published once the user has approved its text. This row and the audit reports' rows read "Commercial term, not a product surface" until 2026-11-27, but Render serves the documents on its dashboard's Compliance and Documents page |
 | Open gap | Email (pricing), Chat (pricing) | ADR018 Help menu and support contact, w2/132: Email is matched through `support@bex.co` (w2/m1124); Chat is a divergence awaiting the user's sign-off. These rows read "Commercial term, not a product surface" until 2026-12-14, but Render's dashboard reaches both from every "contact support" link |
 | Commercial term, not a product surface | Premium support (pricing), Private Slack channel (pricing), Dedicated technical account team (pricing), Support response SLAs (pricing), Migration assistance & architecture review (pricing) | per row in `plan_table_test.go` |
 
@@ -247,6 +247,7 @@ Besides the gates in the table above, two limits follow the plan since w7/m429: 
 | Open gap | `4c-32g`, `8c-64g`, `12c-48g`, `12c-96g` (compute and cron) | w6/blocked/114 (dedicated-vCPU limit) |
 | Open gap | the 18 plans from `2c-8g` to `128c-1024g` (Postgres) | w6/blocked/192 (node capacity) |
 | Non-goal | all 6 (Workflows) | DO_NOT_DO: Workflows & tasks; ADR018 Workflows & tasks |
+| Non-goal | SOC 2 Type II (pricing), ISO 27001 (pricing), SOC 2 & ISO documentation (pricing), Compliance documentation (features by plan) | ADR018 Compliance and Documents page: bex has no audit report and claims none, a divergence the user signed off on 2026-12-31 |
 | Commercial | Enterprise (plans); the migration-services and support questions (FAQ) | priced by contract, no catalog fee; support |
 | Rule | the other 8 FAQ questions | per question in `price_table_test.go`: the plan fee is §2 and its waiver §19 (both charged from `BEX_STRIPE_PLAN_FEE_START`), proration is per second, the $1 card check has no counterpart (a setup-mode SetupIntent saves the card with no charge, ADR040) |
 

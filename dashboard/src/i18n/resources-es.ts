@@ -17,6 +17,7 @@ import esNotifications from "@/features/notifications/locales/es";
 import esProjects from "@/features/projects/locales/es";
 import esEnvironments from "@/features/environments/locales/es";
 import esObservability from "@/features/observability/locales/es";
+import esDocuments from "@/features/documents/locales/es";
 import esRegistryCredentials from "@/features/registry-credentials/locales/es";
 import esConnectedAgents from "@/features/connected-agents/locales/es";
 import esSessions from "@/features/sessions/locales/es";
@@ -67,6 +68,7 @@ const es: Record<string, string> = {
   ...esProjects,
   ...esEnvironments,
   ...esObservability,
+  ...esDocuments,
   ...esRegistryCredentials,
   ...esConnectedAgents,
   ...esSessions,

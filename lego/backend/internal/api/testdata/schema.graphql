@@ -1828,6 +1828,13 @@ type DiskSnapshotHealth {
   state: String
 }
 
+type Document {
+  date: String!
+  description: String!
+  id: String!
+  name: String!
+}
+
 type EdgeCacheTrigger {
   manual: Boolean
   system: Boolean
@@ -2551,6 +2558,7 @@ type Mutation {
   disableAutoscaling(id: String!): Boolean
   disconnectBlueprint(id: String!, ownerId: String): Boolean
   disconnectGit(installationId: Float, ownerId: String): Boolean
+  documentDownloadURL(documentId: String!, ownerId: String!): String!
   duplicateSavedSearch(id: String!): SavedSearch
   editQueuedAgentSessionMessage(id: String!, messageId: String!, prompt: String!): AgentSessionQueuedMessage!
   enableKeyValueInternalAuth(id: String!): KeyValue
@@ -3223,6 +3231,7 @@ type Query {
   diskSnapshotHealth(id: String!): DiskSnapshotHealth
   diskSnapshots(id: String!): [DiskSnapshot]
   disks(createdAfter: String, createdBefore: String, cursor: String, diskId: [String!], limit: Int, name: [String!], serviceId: String, updatedAfter: String, updatedBefore: String): [Disk]
+  documents(ownerId: String!): [Document!]!
   enforcedLoginCheck(loginTypes: [LoginType!]!, organizationId: String!): EnforcedLoginCheck!
   envGroup(id: String!): EnvGroup
   envGroupActions(id: String!, ownerId: String): [ActionDecision!]!

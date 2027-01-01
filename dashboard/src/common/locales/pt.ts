@@ -87,6 +87,8 @@ const ptCommon: Record<string, string> = {
     "Adicione um domínio personalizado a um serviço",
   "common.searchShortcutGitCredentials": "Credenciais do Git",
   "common.searchShortcutGitCredentialsDescription": "Conecte o GitHub",
+  "common.searchShortcutDocuments": "Conformidade e documentos",
+  "common.searchShortcutDocumentsDescription": "Veja conformidade e documentos",
   "common.searchShortcutAuditLogs": "Logs de auditoria",
   "common.searchShortcutAuditLogsDescription": "Exporte logs de auditoria",
   "common.searchShortcutMetricsStreamDescription":

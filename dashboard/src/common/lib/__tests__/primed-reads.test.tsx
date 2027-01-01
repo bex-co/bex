@@ -10,6 +10,7 @@ import {
   useSandboxGroup,
   useSandboxGroups,
 } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
+import { useDocuments } from "@/features/documents/hooks/use-documents";
 import { useMetricsStream } from "@/features/observability/hooks/use-metrics-stream";
 import { useLogStreams } from "@/features/observability/hooks/use-log-streams";
 import { useBuildSourcesList } from "@/features/build-sources/hooks/use-build-sources-list";
@@ -37,6 +38,7 @@ import { useRegistryCredentials } from "@/features/registry-credentials/hooks/us
 import { useRecovery } from "@/features/databases/hooks/use-recovery";
 import { Route as SandboxGroupsRoute } from "@/routes/sandbox-groups";
 import { Route as SandboxGroupRoute } from "@/routes/sandbox-groups_.$sandboxGroupId";
+import { Route as DocumentsRoute } from "@/routes/documents";
 import { Route as ObservabilityRoute } from "@/routes/observability";
 import { Route as BuildSourcesRoute } from "@/routes/build-sources";
 import { Route as BuildSourceRoute } from "@/routes/build-sources_.$buildSourceId";
@@ -75,6 +77,7 @@ const ANSWERS: Record<string, Answers> = {
   LogStreamSettings: {},
   LogStreamEligibility: {},
   OtelIntegration: {},
+  Documents: { documents: [] },
   BuildSources: { buildSources: [] },
   BuildSource: {
     buildSource: { __typename: "BuildSource", id: "bsr-1", name: "web" },
@@ -192,6 +195,12 @@ describe("a primed page mounts from its loader's read", () => {
         }),
       usePrimed: () => useSandboxGroup("sbg-1"),
       reads: ["SandboxGroup"],
+    },
+    {
+      page: "/documents",
+      load: (context) => loaderOf(DocumentsRoute)({ context, cause: "enter" }),
+      usePrimed: () => useDocuments(),
+      reads: ["Documents"],
     },
     {
       page: "/observability",

@@ -17,6 +17,7 @@ import koNotifications from "@/features/notifications/locales/ko";
 import koProjects from "@/features/projects/locales/ko";
 import koEnvironments from "@/features/environments/locales/ko";
 import koObservability from "@/features/observability/locales/ko";
+import koDocuments from "@/features/documents/locales/ko";
 import koRegistryCredentials from "@/features/registry-credentials/locales/ko";
 import koConnectedAgents from "@/features/connected-agents/locales/ko";
 import koSessions from "@/features/sessions/locales/ko";
@@ -67,6 +68,7 @@ const ko: Record<string, string> = {
   ...koProjects,
   ...koEnvironments,
   ...koObservability,
+  ...koDocuments,
   ...koRegistryCredentials,
   ...koConnectedAgents,
   ...koSessions,

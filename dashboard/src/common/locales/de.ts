@@ -86,6 +86,9 @@ const deCommon: Record<string, string> = {
     "Einem Service eine benutzerdefinierte Domain hinzufügen",
   "common.searchShortcutGitCredentials": "Git-Zugangsdaten",
   "common.searchShortcutGitCredentialsDescription": "GitHub verbinden",
+  "common.searchShortcutDocuments": "Compliance und Dokumente",
+  "common.searchShortcutDocumentsDescription":
+    "Compliance und Dokumente ansehen",
   "common.searchShortcutAuditLogs": "Audit-Logs",
   "common.searchShortcutAuditLogsDescription": "Audit-Logs exportieren",
   "common.searchShortcutMetricsStreamDescription":

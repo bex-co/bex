@@ -25,6 +25,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/avatars"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/documents"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
@@ -148,9 +149,13 @@ var gatedWildcards = map[string]bool{
 	// invite previews is answered from a schema holding nothing else, behind
 	// the client-address limiter (w10/m1207, signed_out_invites.go); every
 	// other credential-less document reaches the gate's 401.
-	"POST /graphql":      true,
-	"/mcp":               true,
-	cloudAgentsMountPath: true, // narrow toolset of the same MCP server; same auth gate + rate limiter (ADR094)
+	"POST /graphql": true,
+	"/mcp":          true,
+	// A document bex offers, at the address documentDownloadURL answers
+	// (w4/m1211): the gate reads the browser's session cookie, and the verb takes
+	// no other credential.
+	documents.DownloadPattern: true,
+	cloudAgentsMountPath:      true, // narrow toolset of the same MCP server; same auth gate + rate limiter (ADR094)
 }
 
 func TestGraphQLIsPostOnly(t *testing.T) {

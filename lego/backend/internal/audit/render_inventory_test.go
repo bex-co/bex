@@ -113,8 +113,8 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	"DeleteSandboxCredentialEvent":  {verbs: []string{"sandbox.DeleteGroupCredential"}},
 	"RestoreSandboxCredentialEvent": {verbs: []string{"sandbox.RestoreGroupCredential"}},
 	// Compliance documents.
-	"DocumentDownloadEvent":  {notYet: "compliance documents disposition in w4/746"},
-	"SignNDAEvent":           {notYet: "compliance documents disposition in w4/746"},
+	"DocumentDownloadEvent":  {verbs: []string{core.AuditVerbDownloadDocument}},
+	"SignNDAEvent":           {notYet: "the user's answer about a security policy under a non-disclosure agreement (w4/m1211)"},
 	"CreatePrivateLinkEvent": {nonGoal: "AWS private links (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
 	"DeletePrivateLinkEvent": {nonGoal: "AWS private links (.pm/DO_NOT_DO.md, Enterprise surfaces)"},
 	// Added to Render's enum on 2026-12-14 (round 14, w2/m1156), given a verb

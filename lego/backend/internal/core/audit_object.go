@@ -61,10 +61,11 @@ const (
 // auditedViews are the verbs of a read that records a row when it SUCCEEDS,
 // against the rule that a successful read stays unrecorded (readRelations): a view
 // of secret values, a view of connection info, a download of a Postgres logical
-// backup and a download of an object. It is closed on purpose. Each is a read
-// Render audits as a view or a download of customer data, once per request
-// (ViewEnvVarValuesEvent, ViewConnectionInfoEvent, DownloadDatabaseBackupEvent),
-// or the object store's twin of it. recordView refuses any other verb, and the
+// backup, a download of an object and a download of one of bex's documents. It is
+// closed on purpose. Each is a read Render audits as a view or a download, once
+// per request (ViewEnvVarValuesEvent, ViewConnectionInfoEvent,
+// DownloadDatabaseBackupEvent, DocumentDownloadEvent), or the object store's twin
+// of it. recordView refuses any other verb, and the
 // audit sweeps in internal/api fail an allowed read that records a row under a
 // verb that is not listed here.
 var auditedViews = map[string]bool{
@@ -72,6 +73,7 @@ var auditedViews = map[string]bool{
 	AuditVerbViewConnectionInfo:     true,
 	AuditVerbDownloadDatabaseBackup: true,
 	AuditVerbGetObject:              true,
+	AuditVerbDownloadDocument:       true,
 }
 
 // AuditedViewVerbs lists the verbs of auditedViews, sorted.
@@ -94,6 +96,12 @@ func (b *Base) recordView(ctx context.Context, verb, workspaceID, target, target
 // the route's ObjectTarget.
 func (b *Base) RecordObjectViewed(ctx context.Context, workspaceID, target string) {
 	b.recordView(ctx, AuditVerbGetObject, workspaceID, target, "")
+}
+
+// RecordDocumentDownloaded records one download of a document bex offers
+// (internal/documents), by its id, name and version.
+func (b *Base) RecordDocumentDownloaded(ctx context.Context, workspaceID, documentID, nameAndVersion string) {
+	b.recordView(ctx, AuditVerbDownloadDocument, workspaceID, "document:"+documentID, nameAndVersion)
 }
 
 // BucketTarget is the AuditEvent.Target of a verb acting on one bucket, by the

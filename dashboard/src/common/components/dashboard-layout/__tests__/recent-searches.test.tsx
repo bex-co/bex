@@ -16,6 +16,9 @@ vi.mock("@tanstack/react-router", async () => ({
 vi.mock("@/features/capabilities/hooks/use-workspace-admin", () => ({
   useWorkspaceAdmin: () => true,
 }));
+vi.mock("@/features/documents/hooks/use-documents", () => ({
+  useDocuments: () => ({ documents: [] }),
+}));
 vi.mock("@/config/use-growthbook", () => ({
   useAgentsFeatureEnabled: () => true,
 }));

@@ -165,6 +165,12 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "build-source-settings",
     regions: ["build-settings"],
   },
+  "/documents": {
+    kind: "render",
+    owner: "routes/documents.tsx",
+    shape: "documents",
+    regions: ["documents"],
+  },
   "/env-groups": {
     kind: "render",
     owner: "routes/env-groups.tsx",
