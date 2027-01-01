@@ -55,13 +55,13 @@ spec:
     path: lego/operator/config/default
     kustomize:
       images:
-        - controller=ghcr.io/bex-co/bex-operator@sha256:3293e2027c092de96289d1a72086749056ad85640ed2134bafbe36bab92a57a1
+        - controller=ghcr.io/bex-co/bex-operator@sha256:0123d9296593e27fe9c4e0edf9452a3c51efa0f29ae8616dea0633baf6c8cbde
         - kv-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:3293e2027c092de96289d1a72086749056ad85640ed2134bafbe36bab92a57a1
         - pg-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:3293e2027c092de96289d1a72086749056ad85640ed2134bafbe36bab92a57a1
-        - static-server=ghcr.io/bex-co/bex-operator@sha256:3293e2027c092de96289d1a72086749056ad85640ed2134bafbe36bab92a57a1
+        - static-server=ghcr.io/bex-co/bex-operator@sha256:0123d9296593e27fe9c4e0edf9452a3c51efa0f29ae8616dea0633baf6c8cbde
         - apiserver-handoff=ghcr.io/bex-co/bex-operator@sha256:e96b1548b1ccfa0a3f834d71a697703fc77de4dc23ad54634417ab31d7eac498
         - sfs-agent=ghcr.io/bex-co/bex-operator@sha256:6a7f028a0cfbbd35243711482eeb476721d1a5a1a3a561244ed010838b1e2f7a
-        - agent-image=ghcr.io/bex-co/bex-agent-sandbox@sha256:8abec11b5d57e8a0c66d369368559b2894c6a01c06b980bf63ee303c888a3bfe
+        - agent-image=ghcr.io/bex-co/bex-agent-sandbox@sha256:31b7df09669ee64dc818597a7be60a6e1723b20b0977ab153472243e65e159f5
   destination:
     server: https://kubernetes.default.svc
     namespace: bex-system
