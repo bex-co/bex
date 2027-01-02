@@ -340,9 +340,6 @@ const esCommon: Record<string, string> = {
   "common.createAdvanced": "Avanzado",
   "common.planListShowAll": "Mostrar todos los planes",
   "common.planListShowFewer": "Mostrar menos planes",
-  "common.createBlockedName": "Introduce un nombre para continuar.",
-  "common.createBlockedFields":
-    "Completa o corrige los campos de arriba para continuar.",
   "common.createTypePostgres": "Postgres",
   "common.createTypeSwitcher": "Elegir un tipo de servicio",
   "common.createTypeProject": "Proyecto",
@@ -350,10 +347,11 @@ const esCommon: Record<string, string> = {
   "common.createTypeBuildSource": "Fuente de compilación",
   "common.createTypeSandboxGroup": "Grupo de sandbox",
   "common.createTypeWebhook": "Webhook",
-  "common.createBlockedNameTaken":
-    "Elige un nombre que no esté en uso para continuar.",
   "common.createRequired": "Obligatorio",
+  "common.createErrors": "Hay errores arriba. Corrígelos para continuar.",
   "common.createBlockedLoadingPlans": "Cargando planes…",
+  "common.createBlockedPlans":
+    "Los planes no están disponibles en este momento.",
   "common.datastoreServiceId": "ID del servicio:",
   "common.datastoreCopyServiceId": "Copiar ID del servicio",
   "common.datastoreUpgradeInstance": "Mejora tu instancia",

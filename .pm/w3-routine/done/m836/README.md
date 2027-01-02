@@ -1,21 +1,21 @@
 # w3-routine · m836 — A create form's button can be pressed at any time, and marks what is missing, as on Render
 
-**Worker:** worker3 **Goal:** one press on an incomplete create form creates nothing and shows everything that is missing, at the fields. **Status:** todo
+**Worker:** worker3 **Goal:** one press on an incomplete create form creates nothing and shows everything that is missing, at the fields. **Status:** done 2027-01-01
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The shared form and its bar take a press on an incomplete form | 25m | — |
-| [t002](t002.md) | New service, all five types | 35m | t001 |
-| [t003](t003.md) | New Postgres and New Key Value | 15m | t001 |
-| [t004](t004.md) | New Build Source | 15m | t001 |
-| [t005](t005.md) | New Blueprint | 15m | t001 |
-| [t006](t006.md) | New Environment Group and New Sandbox Group | 10m | t001 |
-| [t007](t007.md) | Render parity | 25m | t002, t003, t004, t005, t006 |
-| [t008](t008.md) | Simplify | 10m | t007 |
-| [t009](t009.md) | Test coverage | 10m | t007 |
-| [t010](t010.md) | Closeout | 30m | t008, t009 |
+| [t001](done/t001.md) | The shared form and its bar take a press on an incomplete form — **DONE** | 25m | — |
+| [t002](done/t002.md) | New service, all five types — **DONE** | 35m | t001 |
+| [t003](done/t003.md) | New Postgres and New Key Value — **DONE** | 15m | t001 |
+| [t004](done/t004.md) | New Build Source — **DONE** | 15m | t001 |
+| [t005](done/t005.md) | New Blueprint — **DONE** | 15m | t001 |
+| [t006](done/t006.md) | New Environment Group and New Sandbox Group — **DONE** | 10m | t001 |
+| [t007](done/t007.md) | Render parity — **DONE** | 25m | t002, t003, t004, t005, t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 10m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 10m | t007 |
+| [t010](done/t010.md) | Closeout — **DONE** | 30m | t008, t009 |
 
 ## Definition of done
 
@@ -51,7 +51,7 @@ Read in Render's public bundle on 2027-01-01, not seen signed in. Each is a form
 
 ## What the bar says
 
-The fields say what is missing, so the line does not say it again. This replaces the sentences of [w3-routine/382](../done/382.md), which named the empty fields because the button was off.
+The fields say what is missing, so the line does not say it again. This replaces the sentences of [w3-routine/382](../382.md), which named the empty fields because the button was off.
 
 | State | Button | Words in the bar |
 | --- | --- | --- |
@@ -72,14 +72,14 @@ None of these is a field to fill in, and Render has no button to press in the fi
 
 ## What must stay
 
-- **Enter** ([w3-routine/351](../done/351.md)): it presses the page's button, once, and the fields with an Enter of their own keep it.
-- **The two plan pages** (`update-plan-page.tsx`, `update-plan-confirm-page.tsx`) use the same bar and keep a disabled button, as [Render's do](../../../docs/render-artifacts/workspace-plan-change.md).
+- **Enter** ([w3-routine/351](../351.md)): it presses the page's button, once, and the fields with an Enter of their own keep it.
+- **The two plan pages** (`update-plan-page.tsx`, `update-plan-confirm-page.tsx`) use the same bar and keep a disabled button, as [Render's do](../../../../docs/render-artifacts/workspace-plan-change.md).
 - **A blank variable name** already follows Render (`useBlankEnvRowCheck`, w4/776).
 - **The bar's height** while the image check or the review runs again (`reserve`, w1/184), and the loading frames' bars (w1/190).
 
 ## Source + Goal linkage
 
-- **Source:** [w3-routine/385](../done/385.md), found by [w3-routine/382](../done/382.md), promoted 2027-01-01: Render's other create forms behave the same, so they come with it.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). Render parity is a task because every create page changes.
+- **Source:** [w3-routine/385](../385.md), found by [w3-routine/382](../382.md), promoted 2027-01-01: Render's other create forms behave the same, so they come with it.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). Render parity is a task because every create page changes.
 - **Expected outcome:** a customer who presses Deploy too early sees every missing field at once and stands in the first, by mouse or keyboard.
 - **Why now:** these pages are where every resource starts, and w3-routine/382 has just rewritten the sentences this replaces.

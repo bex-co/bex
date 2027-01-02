@@ -50,7 +50,9 @@ import {
 } from "@/features/env-groups/hooks/use-handed-env-group-contents";
 import { NewEnvGroupPage } from "@/features/env-groups/pages/new-env-group-page";
 import { EnvGroupsDocument, EnvironmentsDocument } from "@/graphql/definitions";
+import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
 import { press } from "@/test/press";
+import { expectPressMarksFields } from "@/test/press-marks-fields";
 
 const scope = { projectId: "prj-1", environmentId: "evm-staging" };
 const submit = () =>
@@ -72,7 +74,59 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     expect(screen.getAllByRole("textbox", { name: /key/i })).toHaveLength(1);
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  // w3-routine/m836: the button was off until there was a name, where Render's
+  // takes the press and marks the field. Render has no line by the button.
+  it("marks an empty name when pressed, then creates one group however often it is pressed", async () => {
+    const landing = held<void>();
+    navigate.mockReturnValueOnce(landing.promise);
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await expectPressMarksFields({
+      user,
+      button: submit,
+      create: createGroup,
+      fields: { "Group name": { says: "Required", fill: "shared" } },
+      line: null,
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await expectEnterCreatesOnce({
+      user,
+      field: screen.getByLabelText("Group name"),
+      create: createGroup,
+      created: "evg-new",
+    });
     expect(submit()).toBeDisabled();
+    landing.release();
+    await waitFor(() => expect(submit()).toBeEnabled());
+  });
+
+  it("marks an empty name and the rows the server would refuse in one press", async () => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await user.type(screen.getByRole("textbox", { name: /key/i }), "TOKEN");
+    await user.click(
+      screen.getByRole("button", { name: "Add Environment Variable" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Add Secret File" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Secret file 1 contents" }),
+      "pem",
+    );
+    await expectPressMarksFields({
+      user,
+      button: submit,
+      create: createGroup,
+      fields: {
+        "Group name": { says: "Required", fill: "shared" },
+        "Variable 2 key": { says: "Required", fill: "OTHER" },
+        "File name for secret file 1": { says: "Required", fill: "cert.pem" },
+      },
+      line: "Fix the variables and files marked above before creating the group.",
+    });
+    await user.click(submit());
+    expect(createGroup).toHaveBeenCalledTimes(1);
   });
 
   it("creates a workspace group, leaving out the blank row, and lands on the list", async () => {
@@ -294,6 +348,7 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(message);
     await user.click(submit());
     expect(createGroup).not.toHaveBeenCalled();
+    expect(document.activeElement).toHaveAttribute("aria-invalid", "true");
   });
 
   // w4/771: Render's words for a blank and a repeated name. A row nothing was

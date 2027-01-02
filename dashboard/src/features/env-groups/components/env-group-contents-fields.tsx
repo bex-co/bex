@@ -8,7 +8,6 @@ import { Textarea } from "@/common/components/ui/textarea";
 import { LabelError } from "@/common/components/label-error";
 import { isInvalidLabel } from "@/common/lib/utils/resource-label";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { isValidEnvGroupName } from "@/features/env-groups/lib/validation";
 import { EnvImportDialog } from "@/features/services/components/env-import-dialog";
 import { takeDotenvPaste } from "@/features/services/lib/dotenv-import";
 import {
@@ -35,8 +34,12 @@ import {
  */
 export function EnvGroupContentsFields({
   draft,
+  pressed,
 }: {
   draft: EnvGroupContentsDraft;
+  /** The form was pressed: an empty name, or a blank row's key beside other
+   *  rows, reads `Required`, as on Render. */
+  pressed: boolean;
 }) {
   const { t } = useTranslations();
   const {
@@ -46,8 +49,6 @@ export function EnvGroupContentsFields({
     setEnvVars,
     secretFiles,
     setSecretFiles,
-    invalid,
-    setInvalid,
     importOpen,
     setImportOpen,
     repeatedKeys,
@@ -57,6 +58,7 @@ export function EnvGroupContentsFields({
     importEnvVars,
     pasteEnvVars,
   } = draft;
+  const nameMissing = pressed && name.trim() === "";
   // Render's page goes on in the row it adds, after a press by mouse too.
   function addRow(add: () => number, field: "var-key" | "file-name") {
     const id = flushSync(add);
@@ -69,30 +71,27 @@ export function EnvGroupContentsFields({
         <Input
           id="env-group-name"
           value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            setInvalid(false);
-          }}
+          onChange={(event) => setName(event.target.value)}
           placeholder={t("envGroups.namePlaceholder")}
-          aria-invalid={
-            (invalid && !isValidEnvGroupName(name)) || isInvalidLabel(name)
-          }
+          aria-invalid={nameMissing || isInvalidLabel(name)}
           aria-describedby={
-            isInvalidLabel(name)
-              ? "env-group-name-label-error"
-              : invalid && !isValidEnvGroupName(name)
-                ? "env-group-name-invalid"
-                : undefined
+            nameMissing || isInvalidLabel(name)
+              ? "env-group-name-error"
+              : undefined
           }
           autoComplete="off"
         />
-        {isInvalidLabel(name) ? (
-          <LabelError id="env-group-name-label-error" value={name} />
-        ) : invalid && !isValidEnvGroupName(name) ? (
-          <p id="env-group-name-invalid" className="text-destructive text-sm">
-            {t("envGroups.invalidName")}
+        {nameMissing ? (
+          <p
+            id="env-group-name-error"
+            role="alert"
+            className="text-destructive text-sm"
+          >
+            {t("common.createRequired")}
           </p>
-        ) : null}
+        ) : (
+          <LabelError id="env-group-name-error" value={name} />
+        )}
       </div>
 
       <section className="space-y-3 rounded-md border p-4">
@@ -107,13 +106,13 @@ export function EnvGroupContentsFields({
           // A rule breaks as it is typed, as in the create wizard; a lone
           // blank row is left out of the create, so it breaks none. A blank
           // key on a row with a value is Required, in Render's words
-          // (w4/771), and so, once the create was refused, is a blank row
+          // (w4/771), and so, once the form was pressed, is a blank row
           // beside others (w4/776).
           const keyRule = envKeyRuleError(key);
           const keyError =
             key === ""
               ? blankEnvVar(variable) &&
-                !(invalid && blankEnvVarRefused(variable, envVars))
+                !(pressed && blankEnvVarRefused(variable, envVars))
                 ? null
                 : t("services.environmentNameRequired")
               : keyRule
@@ -144,7 +143,6 @@ export function EnvGroupContentsFields({
                         row.id === variable.id ? { ...row, key } : row,
                       ),
                     );
-                    setInvalid(false);
                   }}
                   // A .env pasted here becomes its variables' rows in place of
                   // this one, as on Render (w4/m739).
@@ -152,7 +150,6 @@ export function EnvGroupContentsFields({
                     const entries = takeDotenvPaste(event);
                     if (entries.length > 0) {
                       pasteEnvVars(variable.id, entries);
-                      setInvalid(false);
                     }
                   }}
                   // Named by its row as Remove is (w4/544); the visible label
@@ -220,7 +217,6 @@ export function EnvGroupContentsFields({
                         : row,
                     ),
                   );
-                  setInvalid(false);
                 }}
               >
                 <WandSparkles />
@@ -304,7 +300,6 @@ export function EnvGroupContentsFields({
                         row.id === file.id ? { ...row, name: fileName } : row,
                       ),
                     );
-                    setInvalid(false);
                   }}
                   aria-label={t("services.fileRowName", {
                     n: String(index + 1),
@@ -379,20 +374,4 @@ export function EnvGroupContentsFields({
       />
     </>
   );
-}
-
-/** Why a create was refused before it was sent: a variable or file name the
- *  server would refuse. */
-export function EnvGroupContentsInvalid({
-  draft,
-}: {
-  draft: EnvGroupContentsDraft;
-}) {
-  const { t } = useTranslations();
-  const { invalid, contentsValid } = draft;
-  return invalid && !contentsValid ? (
-    <p className="text-destructive text-sm" role="alert">
-      {t("envGroups.invalidInitialContents")}
-    </p>
-  ) : null;
 }

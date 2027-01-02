@@ -275,6 +275,7 @@ const koBlueprints: Record<string, string> = {
   "blueprints.createBlockedReviewing": "Blueprint 파일을 검토하는 중…",
   "blueprints.createBlockedReview":
     "계속하려면 검토에서 발견된 문제를 해결하세요.",
+  "blueprints.createErrors": "위에 오류가 있습니다. 수정한 후 다시 시도하세요.",
   "blueprints.navResources": "리소스",
   "blueprints.navSyncs": "동기화 기록",
   "blueprints.navSettings": "설정",

@@ -279,6 +279,8 @@ const jaBlueprints: Record<string, string> = {
   "blueprints.createBlockedReviewing": "Blueprint ファイルを確認しています…",
   "blueprints.createBlockedReview":
     "続行するには、確認で見つかった問題を解決してください。",
+  "blueprints.createErrors":
+    "上に入力エラーがあります。修正してからもう一度お試しください。",
   "blueprints.navResources": "リソース",
   "blueprints.navSyncs": "同期履歴",
   "blueprints.navSettings": "設定",

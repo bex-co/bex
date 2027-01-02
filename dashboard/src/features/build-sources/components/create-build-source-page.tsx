@@ -14,6 +14,8 @@ import {
   CreateSelectField,
 } from "@/common/components/create-form";
 import { CreateTextField } from "@/common/components/create-text-field";
+import { useCreatePress } from "@/common/hooks/use-create-press";
+import { goToField } from "@/common/lib/go-to-field";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { LabelError } from "@/common/components/label-error";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
@@ -48,7 +50,6 @@ import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { PathList } from "@/features/services/components/build-deploy-section";
 import { CreateEnvVarEditor } from "@/features/services/components/create-env-var-editor";
-import { useBlankEnvRowCheck } from "@/features/services/hooks/use-blank-env-row-check";
 import { CreateSecretFileEditor } from "@/features/services/components/create-secret-file-editor";
 import { CreateSourceSummary } from "@/features/services/components/create-source-summary";
 import { RegistryCredentialSelect } from "@/features/services/components/registry-credential-select";
@@ -78,6 +79,7 @@ import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
 import { branchToCheck } from "@/features/git/lib/branch-lookup";
 import {
   buildCreateBuildSourceParams,
+  createBuildSourceEmptyFields,
   getCreateBuildSourceFieldErrors,
   isBuildSourceSourceChosen,
   isCreateBuildSourceSubmittable,
@@ -209,18 +211,22 @@ export function CreateBuildSourcePage({
   // Render looks a typed branch up before it creates (w2/m863).
   const branchTarget = branchToCheck(form);
   const branchCheck = useBranchCheck(branchTarget);
-  const submittable =
-    canCreate &&
-    !busy &&
-    !branchCheck.checking &&
-    !showNameTaken &&
-    !branchCheck.held &&
-    isCreateBuildSourceSubmittable(form);
-
-  const envKeys = useBlankEnvRowCheck("bds-env", form.envVars);
+  const press = useCreatePress(
+    !showNameTaken && isCreateBuildSourceSubmittable(form),
+  );
+  const empty = createBuildSourceEmptyFields(form);
+  const nameMissing = press.pressed && empty.name;
+  // What holds the button that is no field to fill in: Render's form is inert
+  // until it has a source.
+  const blocked = !canCreate
+    ? { reason: t(reasonKey("can_create") ?? "capabilities.actionChecking") }
+    : !sourceChosen
+      ? { reason: t("buildSources.createBlockedSource") }
+      : null;
+  const submittable = blocked === null && !busy && !branchCheck.checking;
 
   const advancedInvalid = Boolean(
-    envKeys.blocking ||
+    (press.pressed && empty.envKey) ||
     fieldErrors.buildFilter ||
     fieldErrors.envVarsInvalid ||
     fieldErrors.secretFilesInvalid ||
@@ -252,8 +258,9 @@ export function CreateBuildSourcePage({
   }
 
   function setSource(next: Partial<SourceFields>) {
-    // Another source brings its own name.
+    // Another source brings its own name and starts the form afresh.
     clearNameTaken();
+    press.reset();
     setSourceFields((prev) => ({ ...prev, ...next }));
   }
 
@@ -284,29 +291,17 @@ export function CreateBuildSourcePage({
     return reason ? t(reason) : null;
   };
 
-  const blocked: { reason: string; fieldId?: string } = !sourceChosen
-    ? { reason: t("buildSources.createBlockedSource") }
-    : !isValidLabel(form.name)
-      ? { reason: t("common.createBlockedName"), fieldId: "bds-name" }
-      : showNameTaken
-        ? { reason: t("common.createBlockedNameTaken"), fieldId: "bds-name" }
-        : branchCheck.error && branchCheck.held
-          ? { reason: branchCheck.error, fieldId: "bds-branch" }
-          : { reason: t("common.createBlockedFields") };
-
   async function handleSubmit() {
-    if (
-      !submittable ||
-      currentWorkspaceId === null ||
-      !allows("can_create") ||
-      !envKeys.admits()
-    ) {
+    if (!submittable || currentWorkspaceId === null || !allows("can_create")) {
       return;
     }
     let branch = form.branch;
     if (branchTarget) {
       const checked = await branchCheck.check();
-      if (checked === null) return;
+      if (checked === null) {
+        goToField(document.getElementById("bds-branch"));
+        return;
+      }
       // The repository's own spelling is the one saved, as on Render.
       if (checked !== branchTarget.branch) {
         branch = checked;
@@ -370,7 +365,7 @@ export function CreateBuildSourcePage({
 
   return (
     <DashboardLayout>
-      <CreateForm onSubmit={handleSubmit}>
+      <CreateForm admits={press.admits} onSubmit={handleSubmit}>
         <PageFrame
           width="standard"
           header={header}
@@ -381,15 +376,11 @@ export function CreateBuildSourcePage({
               busy={busy || branchCheck.checking}
               cancelLabel={t("common.cancel")}
               onCancel={() => void navigate({ to: "/build-sources" })}
-              blocked={
-                canCreate
-                  ? blocked
-                  : {
-                      reason: t(
-                        reasonKey("can_create") ??
-                          "capabilities.actionChecking",
-                      ),
-                    }
+              blocked={blocked}
+              errors={
+                press.failed || branchCheck.error
+                  ? t("common.createErrors")
+                  : null
               }
             />
           }
@@ -449,7 +440,6 @@ export function CreateBuildSourcePage({
               <CreateField
                 label={t("buildSources.fieldSource")}
                 description={t("buildSources.fieldSourceDescription")}
-                required
                 ownEnter
               >
                 {form.tab === "github" &&
@@ -494,7 +484,6 @@ export function CreateBuildSourcePage({
                 label={t("buildSources.fieldName")}
                 htmlFor="bds-name"
                 description={t("buildSources.fieldNameDescription")}
-                required
               >
                 <Input
                   id="bds-name"
@@ -505,9 +494,9 @@ export function CreateBuildSourcePage({
                   }}
                   placeholder={t("buildSources.fieldNamePlaceholder")}
                   autoComplete="off"
-                  aria-invalid={showNameInvalid || showNameTaken}
+                  aria-invalid={showNameInvalid || showNameTaken || nameMissing}
                   aria-describedby={
-                    showNameInvalid || showNameTaken
+                    showNameInvalid || showNameTaken || nameMissing
                       ? "bds-name-error"
                       : undefined
                   }
@@ -515,15 +504,17 @@ export function CreateBuildSourcePage({
                 />
                 {showNameInvalid ? (
                   <LabelError id="bds-name-error" value={form.name} />
-                ) : showNameTaken ? (
+                ) : showNameTaken || nameMissing ? (
                   <p
                     id="bds-name-error"
                     role="alert"
                     className="text-destructive text-sm"
                   >
-                    {t("buildSources.errorNameTaken", {
-                      name: form.name.trim(),
-                    })}
+                    {nameMissing
+                      ? t("buildSources.errorNameRequired")
+                      : t("buildSources.errorNameTaken", {
+                          name: form.name.trim(),
+                        })}
                   </p>
                 ) : null}
               </CreateField>
@@ -601,7 +592,6 @@ export function CreateBuildSourcePage({
                   <CreateTextField
                     id="bds-build-command"
                     label={t("services.createFieldBuildCommand")}
-                    optional
                     command
                     value={form.buildCommand}
                     onChange={build.setBuildCommand}
@@ -609,6 +599,11 @@ export function CreateBuildSourcePage({
                     description={t(
                       "services.createFieldBuildCommandDescription",
                     )}
+                    error={
+                      press.pressed && empty.buildCommand
+                        ? t("buildSources.errorBuildCommandRequired")
+                        : undefined
+                    }
                   />
                 ) : (
                   <>
@@ -722,7 +717,7 @@ export function CreateBuildSourcePage({
                     id="bds-env"
                     rows={form.envVars}
                     onChange={(envVars) => patch({ envVars })}
-                    showRequired={envKeys.showRequired}
+                    showRequired={press.pressed}
                   />
 
                   <CreateSecretFileEditor

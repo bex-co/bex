@@ -22,6 +22,7 @@ import { NewKeyValuePage } from "@/features/keyvalue/pages/new-key-value-page";
 import { KeyValueCreatePageSkeleton } from "@/common/components/datastore-create-skeletons";
 import { expectSameSections } from "@/test/page-sections";
 import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
+import { expectPressMarksFields } from "@/test/press-marks-fields";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import type { KeyValueInstanceTypeView } from "@/features/keyvalue/types";
 import { CREATE_PLAN_ROWS } from "@/common/components/compute-plan-list";
@@ -158,24 +159,35 @@ describe("NewKeyValuePage", () => {
     }
   });
 
-  it("keeps submit disabled until there is a name, whatever it is", async () => {
+  // w3-routine/m836: Create was off until there was a name, where Render's
+  // takes the press and marks the field.
+  it("marks an empty name when pressed, and refuses no other", async () => {
+    create.mockResolvedValue(null);
     const user = userEvent.setup();
     renderPage();
-
-    const submit = await screen.findByRole("button", {
-      name: "Create Key Value Instance",
+    const submit = () =>
+      screen.getByRole("button", { name: "Create Key Value Instance" });
+    const input = await screen.findByLabelText("Name");
+    // Emptied, it is marked only by a press, as on Render.
+    await user.type(input, "x{Backspace}");
+    expect(input).toHaveAttribute("aria-invalid", "false");
+    await expectPressMarksFields({
+      user,
+      button: submit,
+      create,
+      fields: { Name: { says: "Required", fill: "cache" } },
     });
-    expect(submit).toBeDisabled(); // empty name
 
     // Any other name is accepted, as on Render (w6/465), even one shaped like
     // a resource ID (w5/m118 reversed w8/049).
-    const input = screen.getByLabelText("Name");
     for (const name of [" ", "x".repeat(101), "red-abcdefghij0123456789"]) {
       await user.clear(input);
-      expect(submit).toBeDisabled();
       await user.click(input);
       await user.paste(name);
-      expect(submit).toBeEnabled();
+      await user.click(submit());
+      expect(create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name }),
+      );
     }
   });
 
@@ -393,6 +405,7 @@ describe("NewKeyValuePage plan region while the catalog loads (w4/330)", () => {
       name: "Create Key Value Instance",
     });
     expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription("Loading plans…");
 
     instanceTypesState.instanceTypes = [FREE, STARTER];
     instanceTypesState.loading = false;

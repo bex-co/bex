@@ -1869,16 +1869,6 @@ const zhServices: Record<string, string> = {
   "services.createFieldPlanDescription": "服务运行所用的实例，可随时更改。",
   "services.createEnvVarsDescription":
     "设置特定于环境的配置和密钥（如 API 密钥），然后在代码中读取这些值。",
-  "services.createBlockedPublishPath": "请输入发布目录后继续。",
-  "services.createBlockedSchedule": "请输入有效的计划表达式后继续。",
-  "services.createBlockedBuildCommand": "请输入构建命令后继续。",
-  "services.createBlockedStartCommand": "请输入启动命令后继续。",
-  "services.createBlockedCommand": "请输入命令后继续。",
-  "services.createBlockedCommands": "请输入构建命令和启动命令后继续。",
-  "services.createBlockedCronCommands": "请输入构建命令和命令后继续。",
-  "services.createBlockedDiskMountPath": "请输入有效的磁盘挂载路径后继续。",
-  "services.createBlockedDiskSize": "请输入有效的磁盘容量后继续。",
-  "services.createBlockedDisk": "请输入有效的磁盘挂载路径和容量后继续。",
   "services.createBuildSourceAutoDeployHint":
     "每当所关联构建源的新构建成功时，自动部署此服务。",
   "services.buildSourceKindGit": "Git 仓库",

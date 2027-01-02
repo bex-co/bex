@@ -70,6 +70,8 @@ const ruBuildSources: Record<string, string> = {
   "buildSources.fieldNamePlaceholder": "my-shared-api",
   "buildSources.errorNameTaken":
     "Источник сборки с именем «{name}» уже существует в этом рабочем пространстве.",
+  "buildSources.errorNameRequired": "Укажите название",
+  "buildSources.errorBuildCommandRequired": "Укажите команду сборки",
   "buildSources.fieldProject": "Проект",
   "buildSources.fieldProjectDescription":
     "При необходимости ограничьте источник сборки одним проектом.",

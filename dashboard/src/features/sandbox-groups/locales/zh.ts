@@ -8,6 +8,7 @@ const zhSandboxGroups: Record<string, string> = {
     "创建后将此沙箱组添加到项目和环境中。",
   "sandboxGroups.createCancel": "取消",
   "sandboxGroups.createSubmit": "创建沙箱组",
+  "sandboxGroups.createFieldError": "上面有一处错误，请修正后继续。",
   "sandboxGroups.createError": "无法创建沙箱组。要重试吗？",
   "sandboxGroups.errorNameTaken": "名称已被使用",
   "sandboxGroups.errorNameInvalid":

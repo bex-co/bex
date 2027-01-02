@@ -37,6 +37,9 @@ import {
   CreateSection,
 } from "@/common/components/create-form";
 import { CreateTextField } from "@/common/components/create-text-field";
+import { useCreatePress } from "@/common/hooks/use-create-press";
+import { afterPress } from "@/common/lib/after-press";
+import type { CreateHeld } from "@/common/lib/create-held";
 import { repoNameSlug, gitUrlSlug } from "@/common/lib/utils/slug";
 import { isValidGitUrl } from "@/common/lib/utils/git-url";
 import {
@@ -154,49 +157,32 @@ function reviewVerdict(preview: BlueprintPreviewResult | null) {
   return { reviewedAsNew, previewConflictOnly, previewBlocks };
 }
 
-/** Whether Deploy is offered, and if not, why, in words. */
-function deployReadiness(
+/**
+ * What holds Deploy, in words for the action bar (create-form.tsx), or null:
+ * Render draws no button until the file is planned. A name that is refused
+ * holds nothing: the press marks it.
+ */
+function deployHeld(
   {
     sourceValid,
-    name,
-    nameTaken,
     branch,
-    busy,
     previewLoading,
     previewBlocks,
   }: {
     sourceValid: boolean;
-    name: string;
-    nameTaken: boolean;
     branch: string;
-    busy: boolean;
     previewLoading: boolean;
     previewBlocks: boolean;
   },
   t: Translate,
-): { canSubmit: boolean; blockedReason: string | null } {
-  const canSubmit =
-    sourceValid &&
-    !nameTaken &&
-    // A blank name falls back to the repo's; a typed one is a label (w21/036).
-    !isInvalidLabel(name) &&
-    branch.trim() !== "" &&
-    !busy &&
-    !previewLoading &&
-    !previewBlocks;
-  // Why Deploy is held, in words, for the action bar (create-form.tsx).
-  const blockedReason = !sourceValid
-    ? t("blueprints.createBlockedSource")
-    : isInvalidLabel(name) || nameTaken
-      ? t("common.createBlockedFields")
-      : previewLoading
-        ? t("blueprints.createBlockedReviewing")
-        : branch.trim() === ""
-          ? t("blueprints.createBlockedBranch")
-          : previewBlocks
-            ? t("blueprints.createBlockedReview")
-            : null;
-  return { canSubmit, blockedReason };
+): CreateHeld | null {
+  if (!sourceValid) return { reason: t("blueprints.createBlockedSource") };
+  if (previewLoading) return { reason: t("blueprints.createBlockedReviewing") };
+  if (branch.trim() === "") {
+    return { reason: t("blueprints.createBlockedBranch") };
+  }
+  if (previewBlocks) return { reason: t("blueprints.createBlockedReview") };
+  return null;
 }
 
 /**
@@ -367,7 +353,9 @@ function previewFailureCopy(
 
 /**
  * Blueprint Name, with the label rule's message (w21/036) and the refusal of
- * a name an approved Blueprint has (w8/250).
+ * a name an approved Blueprint has (w8/250). An empty one is marked once the
+ * form was pressed or, with a source to name it, once the field was left, as on
+ * Render.
  */
 function BlueprintNameField({
   name,
@@ -375,6 +363,8 @@ function BlueprintNameField({
   inputRef,
   nameTaken,
   taken,
+  sourceValid,
+  pressed,
   descriptionId,
 }: {
   name: string;
@@ -382,9 +372,13 @@ function BlueprintNameField({
   inputRef: Ref<HTMLInputElement>;
   nameTaken: boolean;
   taken: { name: string } | null;
+  sourceValid: boolean;
+  pressed: boolean;
   descriptionId: string;
 }) {
   const { t } = useTranslations();
+  const [left, setLeft] = useState(false);
+  const missing = name.trim() === "" && (pressed || (left && sourceValid));
   return (
     <CreateField
       label={t("blueprints.createNameLabel")}
@@ -395,9 +389,9 @@ function BlueprintNameField({
       <Input
         id="bp-name"
         ref={inputRef}
-        aria-invalid={isInvalidLabel(name) || nameTaken}
+        aria-invalid={isInvalidLabel(name) || nameTaken || missing}
         aria-describedby={
-          isInvalidLabel(name)
+          isInvalidLabel(name) || missing
             ? `${descriptionId} bp-name-error`
             : nameTaken
               ? `${descriptionId} bp-name-taken`
@@ -405,11 +399,17 @@ function BlueprintNameField({
         }
         value={name}
         onChange={(e) => onChange(e.target.value)}
+        onBlur={() => afterPress(() => setLeft(true))}
         placeholder={t("blueprints.createNamePlaceholder")}
         autoComplete="off"
         className={CREATE_INPUT_CLASS}
       />
       <LabelError id="bp-name-error" value={name} />
+      {missing ? (
+        <p id="bp-name-error" role="alert" className="text-destructive text-sm">
+          {t("common.createRequired")}
+        </p>
+      ) : null}
       {nameTaken ? (
         <p id="bp-name-taken" role="alert" className="text-xs text-destructive">
           {t("blueprints.createNameTaken", {
@@ -861,21 +861,21 @@ export function NewBlueprintPage() {
     reviewVerdict(preview);
   // Names are unique whatever their case, as bex-api compares them.
   const nameTaken = taken !== null && name.trim().toLowerCase() === taken.field;
-  const { canSubmit, blockedReason } = deployReadiness(
-    {
-      sourceValid,
-      name,
-      nameTaken,
-      branch,
-      busy,
-      previewLoading,
-      previewBlocks,
-    },
+  const held = deployHeld(
+    { sourceValid, branch, previewLoading, previewBlocks },
     t,
+  );
+  const canSubmit = held === null && !busy;
+  const press = useCreatePress(
+    name.trim() !== "" && !isInvalidLabel(name) && !nameTaken,
   );
   const nameDescriptionId = useId();
 
   const prompts = useSecretPrompts(preview?.validation?.plan);
+
+  async function handleSubmit() {
+    if (canSubmit) await handleCreate();
+  }
 
   async function handleCreate(confirmation?: string) {
     const suppliedValues = prompts.hasPerServicePrompts
@@ -945,7 +945,7 @@ export function NewBlueprintPage() {
 
   return (
     <DashboardLayout>
-      <CreateForm onSubmit={() => handleCreate()}>
+      <CreateForm admits={press.admits} onSubmit={handleSubmit}>
         <PageFrame
           width="standard"
           header={
@@ -961,7 +961,8 @@ export function NewBlueprintPage() {
               busy={busy}
               cancelLabel={t("blueprints.createCancel")}
               onCancel={() => void navigate({ to: "/blueprints" })}
-              blocked={blockedReason ? { reason: blockedReason } : null}
+              blocked={held}
+              errors={press.failed ? t("blueprints.createErrors") : null}
               // The file is reviewed again on every branch or path edit.
               reserve={
                 sourceValid ? t("blueprints.createBlockedReviewing") : null
@@ -996,6 +997,8 @@ export function NewBlueprintPage() {
               inputRef={nameInput}
               nameTaken={nameTaken}
               taken={taken}
+              sourceValid={sourceValid}
+              pressed={press.pressed}
               descriptionId={nameDescriptionId}
             />
 

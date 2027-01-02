@@ -9,6 +9,8 @@ const ptSandboxGroups: Record<string, string> = {
     "Adicione este grupo de sandbox a um projeto e ambiente após criá-lo.",
   "sandboxGroups.createCancel": "Cancelar",
   "sandboxGroups.createSubmit": "Criar grupo de sandbox",
+  "sandboxGroups.createFieldError":
+    "Há um erro acima. Corrija-o para continuar.",
   "sandboxGroups.createError":
     "Não foi possível criar o grupo de sandbox. Tentar novamente?",
   "sandboxGroups.errorNameTaken": "Nome já em uso",

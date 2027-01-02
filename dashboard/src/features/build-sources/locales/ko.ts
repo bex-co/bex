@@ -67,6 +67,8 @@ const koBuildSources: Record<string, string> = {
   "buildSources.fieldNamePlaceholder": "my-shared-api",
   "buildSources.errorNameTaken":
     '"{name}" 이름의 빌드 소스가 이 워크스페이스에 이미 있습니다.',
+  "buildSources.errorNameRequired": "이름은 필수입니다",
+  "buildSources.errorBuildCommandRequired": "빌드 명령은 필수입니다",
   "buildSources.fieldProject": "프로젝트",
   "buildSources.fieldProjectDescription":
     "선택적으로 이 빌드 소스를 단일 프로젝트로 제한합니다.",

@@ -872,7 +872,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
       "$0.00/month0.1 CPU25 MB RAM",
     ],
   ])(
-    "reserves the %s bar's plan summary and opening reason",
+    "reserves the %s bar's plan summary, and no reason: it opens free to press",
     (_name, frame, readCatalog, summary) => {
       const barRow = () => {
         const { container, unmount } = render(frame());
@@ -887,15 +887,9 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
         return boxes;
       };
       // Before the read: the ready bar's own loading place for the price.
-      expect(barRow()).toEqual([
-        { text: "", loading: true },
-        { text: "Enter a name to continue.", loading: false },
-      ]);
+      expect(barRow()).toEqual([{ text: "", loading: true }]);
       readCatalog();
-      expect(barRow()).toEqual([
-        { text: summary, loading: false },
-        { text: "Enter a name to continue.", loading: false },
-      ]);
+      expect(barRow()).toEqual([{ text: summary, loading: false }]);
     },
   );
 

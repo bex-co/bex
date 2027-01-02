@@ -68,6 +68,8 @@ const ptBuildSources: Record<string, string> = {
   "buildSources.fieldNamePlaceholder": "my-shared-api",
   "buildSources.errorNameTaken":
     'Já existe uma fonte de build chamada "{name}" neste workspace.',
+  "buildSources.errorNameRequired": "O nome é obrigatório",
+  "buildSources.errorBuildCommandRequired": "O comando de build é obrigatório",
   "buildSources.fieldProject": "Projeto",
   "buildSources.fieldProjectDescription":
     "Opcionalmente restrinja esta fonte de build a um único projeto.",

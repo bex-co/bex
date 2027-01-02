@@ -26,7 +26,6 @@ const esEnvGroups: Record<string, string> = {
     "Corrige las variables y los archivos marcados arriba antes de crear el grupo.",
   "envGroups.nameLabel": "Nombre del grupo",
   "envGroups.namePlaceholder": "shared-production",
-  "envGroups.invalidName": "Introduce un nombre de grupo.",
   "envGroups.cancel": "Cancelar",
   "envGroups.createSubmit": "Crear grupo de entorno",
   "envGroups.emptyTitle": "No tienes grupos de entorno.",

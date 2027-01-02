@@ -3,7 +3,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
-import i18n from "@/i18n/init";
 import {
   RouterProvider,
   createRouter,
@@ -15,6 +14,7 @@ import { NewDatabasePage } from "@/features/databases/pages/new-database-page";
 import { DatabaseCreatePageSkeleton } from "@/common/components/datastore-create-skeletons";
 import { expectSameSections } from "@/test/page-sections";
 import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
+import { expectPressMarksFields } from "@/test/press-marks-fields";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import type { DatabaseInstanceTypeView } from "@/features/databases/types";
 import type { UseCreateDatabaseResult } from "@/features/databases/hooks/use-create-database";
@@ -225,36 +225,67 @@ describe("NewDatabasePage", () => {
     }
   });
 
-  it("keeps submit disabled until there is a name, whatever it is", async () => {
+  it("refuses no name but an empty one", async () => {
+    create.mockResolvedValue(null);
     const user = userEvent.setup();
     renderPage();
-    const submit = await screen.findByRole("button", {
-      name: "Create database",
-    });
-    expect(submit).toBeDisabled(); // empty name
-    expect(
-      screen.getByText(i18n.t("common.createBlockedName")),
-    ).toBeInTheDocument();
+    const input = await screen.findByLabelText("Name");
+    expect(input).toHaveAttribute("aria-invalid", "false");
 
     // Any other name is accepted, as on Render (w6/465), even one shaped like
     // a resource ID (w5/m118 reversed w8/049).
-    const input = screen.getByLabelText("Name");
     for (const name of [" ", "x".repeat(101), "dpg-abcdefghij0123456789"]) {
-      await user.clear(input);
-      expect(submit).toBeDisabled();
       await user.click(input);
       await user.paste(name);
-      expect(submit).toBeEnabled();
+      expect(input).toHaveAttribute("aria-invalid", "false");
+      await user.click(submitButton());
+      expect(create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name }),
+      );
+      // Render's form marks it as soon as it is emptied.
+      await user.clear(input);
+      expect(input).toHaveAccessibleDescription(/Required/);
     }
-    expect(screen.queryByText(i18n.t("common.createBlockedName"))).toBeNull();
+    expect(create).toHaveBeenCalledTimes(3);
   });
 
-  // w4/m170: names PostgreSQL owns block Create with their own message.
-  it("blocks a reserved database user or name before submit", async () => {
+  // w3-routine/m836: Create was off until the form was complete, where Render's
+  // takes the press and marks what is missing.
+  it("marks an empty name and a refused user and database when pressed, then creates", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(await screen.findByLabelText("User"), "postgres");
+    await user.type(screen.getByLabelText("Database"), "Orders-Data");
+    await expectPressMarksFields({
+      user,
+      button: submitButton,
+      create,
+      fields: {
+        Name: { says: "Required", fill: "shop-db" },
+        Database: { says: "lowercase", fill: "orders" },
+        User: { says: "reserved by PostgreSQL", fill: "orders_owner" },
+      },
+    });
+    await user.click(submitButton());
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        name: "shop-db",
+        databaseName: "orders",
+        databaseUser: "orders_owner",
+      }),
+    );
+  });
+
+  // w4/m170: names PostgreSQL owns are refused with their own message.
+  it("refuses a reserved database user or name", async () => {
     const user = userEvent.setup();
     renderPage();
     await user.type(await screen.findByLabelText("Name"), "shop-db");
-    const submit = submitButton();
+    const refused = async (label: string) => {
+      await user.click(submitButton());
+      expect(create).not.toHaveBeenCalled();
+      expect(screen.getByLabelText(label)).toHaveFocus();
+    };
 
     await user.type(screen.getByLabelText("User"), "postgres");
     expect(
@@ -262,11 +293,7 @@ describe("NewDatabasePage", () => {
         "“postgres” is reserved by PostgreSQL. Choose another name.",
       ),
     ).toBeInTheDocument();
-    expect(submit).toBeDisabled();
-    // The action bar says why, in the shared create-page words.
-    expect(
-      screen.getByText(i18n.t("common.createBlockedFields")),
-    ).toBeInTheDocument();
+    await refused("User");
 
     // w6/290: datadog is Datadog monitoring's, and Render's own usernames,
     // refused for a new credential, are a database user Render's create
@@ -278,12 +305,15 @@ describe("NewDatabasePage", () => {
         "“datadog” is reserved for Datadog monitoring. Choose another name.",
       ),
     ).toBeInTheDocument();
-    expect(submit).toBeDisabled();
+    await refused("User");
     for (const owner of ["render", "primaryuser"]) {
       await user.clear(screen.getByLabelText("User"));
       await user.type(screen.getByLabelText("User"), owner);
       expect(screen.queryByText(/is reserved/)).toBeNull();
-      expect(submit).toBeEnabled();
+      expect(screen.getByLabelText("User")).toHaveAttribute(
+        "aria-invalid",
+        "false",
+      );
     }
 
     await user.clear(screen.getByLabelText("User"));
@@ -293,11 +323,12 @@ describe("NewDatabasePage", () => {
         "“template1” is reserved by PostgreSQL. Choose another name.",
       ),
     ).toBeInTheDocument();
-    expect(submit).toBeDisabled();
+    await refused("Database");
 
     await user.clear(screen.getByLabelText("Database"));
     await user.type(screen.getByLabelText("Database"), "orders_data");
-    expect(submit).toBeEnabled();
+    await user.click(submitButton());
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it("submits with the default plan and the default version, 18, and lands on the new database", async () => {
@@ -599,30 +630,6 @@ describe("NewDatabasePage", () => {
     );
   });
 
-  it("validates and submits optional physical PostgreSQL names", async () => {
-    const user = userEvent.setup();
-    renderPage();
-    await user.type(await screen.findByLabelText("Name"), "shop-db");
-    await user.type(screen.getByLabelText("Database"), "Orders-Data");
-    expect(submitButton()).toBeDisabled();
-    expect(screen.getByLabelText("Database")).toHaveAttribute(
-      "aria-invalid",
-      "true",
-    );
-
-    await user.clear(screen.getByLabelText("Database"));
-    await user.type(screen.getByLabelText("Database"), "orders_data");
-    await user.type(screen.getByLabelText("User"), "orders_owner");
-    await user.click(submitButton());
-
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        databaseName: "orders_data",
-        databaseUser: "orders_owner",
-      }),
-    );
-  });
-
   // w4/376: Free's disk is fixed at 1 GB. The row states it in words rather
   // than showing an input that looks editable but ignores typing, and a
   // "between 1 and 1 GB" range message never appears.
@@ -656,10 +663,10 @@ describe("NewDatabasePage", () => {
     expect(disk()).toHaveAttribute("max", "25");
     await user.type(disk(), "26");
     expect(screen.getByText(/between 1 and 25 GB/i)).toBeVisible();
-    expect(submitButton()).toBeDisabled();
+    expect(disk()).toHaveAttribute("aria-invalid", "true");
     await user.clear(disk());
     await user.type(disk(), "25");
-    expect(submitButton()).toBeEnabled();
+    expect(disk()).toHaveAttribute("aria-invalid", "false");
     // Free's disk is fixed (w4/376): it reads 1 GB and creates, while the
     // entered size is kept for when a paid plan is chosen again.
     await pickPlan(user, /^Free/);
@@ -682,6 +689,9 @@ describe("NewDatabasePage", () => {
     await user.type(await screen.findByLabelText("Name"), "shop-db");
     expect(screen.getByRole("spinbutton", { name: "Storage" })).toBeDisabled();
     expect(submitButton()).toBeDisabled();
+    expect(submitButton()).toHaveAccessibleDescription(
+      "Plans aren't available right now.",
+    );
     expect(create).not.toHaveBeenCalled();
   });
 
@@ -970,7 +980,10 @@ describe("NewDatabasePage with a failed plan catalog (w4/m218)", () => {
     await screen.findByLabelText("Name");
     expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(screen.queryByText("Plans couldn't load")).toBeNull();
+    await userEvent.keyboard("{Enter}");
     expect(submitButton()).toBeDisabled();
+    expect(submitButton()).toHaveAccessibleDescription("Loading plans…");
+    expect(screen.queryByText(/^There are errors above/)).toBeNull();
   });
 });
 
@@ -1122,7 +1135,8 @@ describe("NewDatabasePage's Enter", () => {
     await pickPlan(user, /Basic 1GB/);
     const storage = screen.getByRole("spinbutton");
     await user.type(storage, "99999{Enter}");
-    expect(submitButton()).toBeDisabled();
+    expect(storage).toHaveAttribute("aria-invalid", "true");
+    expect(storage).toHaveFocus();
     expect(create).not.toHaveBeenCalled();
     await user.clear(storage);
     await user.type(storage, "20{Enter}");

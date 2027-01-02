@@ -69,6 +69,9 @@ const esBuildSources: Record<string, string> = {
   "buildSources.fieldNamePlaceholder": "my-shared-api",
   "buildSources.errorNameTaken":
     'Ya existe una fuente de compilación llamada "{name}" en este espacio de trabajo.',
+  "buildSources.errorNameRequired": "El nombre es obligatorio",
+  "buildSources.errorBuildCommandRequired":
+    "El comando de build es obligatorio",
   "buildSources.fieldProject": "Proyecto",
   "buildSources.fieldProjectDescription":
     "Opcionalmente limita esta fuente de compilación a un solo proyecto.",

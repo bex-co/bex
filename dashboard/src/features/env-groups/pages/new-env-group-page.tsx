@@ -1,15 +1,15 @@
 import { useApolloClient } from "@apollo/client/react";
 import { useNavigate } from "@tanstack/react-router";
-import { Loader2 } from "lucide-react";
-import { Button } from "@/common/components/ui/button";
+import {
+  CreateForm,
+  CreateSubmitButton,
+} from "@/common/components/create-form";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
+import { useCreatePress } from "@/common/hooks/use-create-press";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { EnvGroupsDocument, EnvironmentsDocument } from "@/graphql/definitions";
 import { useEnvGroupMutations } from "@/features/env-groups/hooks/use-env-group-mutations";
-import {
-  EnvGroupContentsFields,
-  EnvGroupContentsInvalid,
-} from "@/features/env-groups/components/env-group-contents-fields";
+import { EnvGroupContentsFields } from "@/features/env-groups/components/env-group-contents-fields";
 import { useEnvGroupContentsDraft } from "@/features/env-groups/hooks/use-env-group-contents-draft";
 import {
   useHandedEnvGroupContents,
@@ -69,7 +69,7 @@ function NewEnvGroupForm({
   });
   // The page it lands on reads from a primed cache: re-read the lists the
   // new group joins first, so it is there on arrival.
-  const { createGroup, busy } = useEnvGroupMutations(() =>
+  const { createGroup } = useEnvGroupMutations(() =>
     Promise.all([
       currentWorkspaceId
         ? client.query({
@@ -87,28 +87,21 @@ function NewEnvGroupForm({
         : null,
     ]),
   );
-  const canSubmit = draft.nameValid && draft.contentsDistinct && !busy;
+  const press = useCreatePress(draft.nameValid && draft.contentsValid);
 
   async function handleSubmit() {
-    if (!canSubmit) return;
-    if (!draft.contentsValid) {
-      draft.setInvalid(true);
-      return;
-    }
     const id = await createGroup({
       ...draft.contents(),
       serviceIds: [],
       environmentId: scope?.environmentId ?? null,
     });
     if (!id) return;
-    if (scope) {
-      void navigate({
-        to: "/project/$projectId/environment/$environmentId",
-        params: scope,
-      });
-    } else {
-      void navigate({ to: "/env-groups" });
-    }
+    await (scope
+      ? navigate({
+          to: "/project/$projectId/environment/$environmentId",
+          params: scope,
+        })
+      : navigate({ to: "/env-groups" }));
   }
 
   return (
@@ -116,21 +109,17 @@ function NewEnvGroupForm({
       width="form"
       header={<PageHeader title={t("envGroups.newButton")} />}
     >
-      <form
-        noValidate
-        className="space-y-6"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void handleSubmit();
-        }}
-      >
-        <EnvGroupContentsFields draft={draft} />
-        <EnvGroupContentsInvalid draft={draft} />
-        <Button type="submit" disabled={!canSubmit}>
-          {busy ? <Loader2 className="animate-spin" /> : null}
-          {t("envGroups.createSubmit")}
-        </Button>
-      </form>
+      <CreateForm admits={press.admits} onSubmit={handleSubmit}>
+        <div className="space-y-6">
+          <EnvGroupContentsFields draft={draft} pressed={press.pressed} />
+          {press.pressed && !draft.contentsValid ? (
+            <p className="text-destructive text-sm" role="alert">
+              {t("envGroups.invalidInitialContents")}
+            </p>
+          ) : null}
+          <CreateSubmitButton>{t("envGroups.createSubmit")}</CreateSubmitButton>
+        </div>
+      </CreateForm>
     </PageFrame>
   );
 }

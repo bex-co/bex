@@ -29,6 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/common/components/ui/table";
+import { useCreatePress } from "@/common/hooks/use-create-press";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import {
@@ -97,6 +98,7 @@ export function NewSandboxGroupPage({
   // the group is not created twice while the landing gets under way.
   const [landing, setLanding] = useState(false);
   const [name, setName] = useState("");
+  const [nameTyped, setNameTyped] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(initialProjectId);
   const [environmentId, setEnvironmentId] = useState<string | null>(
     initialEnvironmentId,
@@ -104,8 +106,14 @@ export function NewSandboxGroupPage({
 
   const trimmed = name.trim();
   const working = busy || landing;
-  const canSubmit = trimmed.length > 0 && !working;
-  const nameRefusal = refusal?.kind === "name" ? refusal.message : null;
+  const press = useCreatePress(trimmed !== "");
+  // Render's form marks it as soon as it is emptied.
+  const nameMissing = trimmed === "" && (nameTyped || press.pressed);
+  const nameError = nameMissing
+    ? t("common.createRequired")
+    : refusal?.kind === "name"
+      ? refusal.message
+      : null;
   const environmentRefusal =
     refusal?.kind === "environment" ? refusal.message : null;
   const limitRefusal = refusal?.kind === "limit" ? refusal.message : null;
@@ -113,7 +121,7 @@ export function NewSandboxGroupPage({
   const genericRefusal = refusal?.kind === "generic" ? refusal.message : null;
 
   async function handleSubmit() {
-    if (!canSubmit) return;
+    if (working) return;
     const group = await create(trimmed, environmentId);
     if (!group) return;
     setLanding(true);
@@ -170,7 +178,7 @@ export function NewSandboxGroupPage({
             className="@container space-y-6"
             onSubmit={(event) => {
               event.preventDefault();
-              void handleSubmit();
+              if (press.admits(event.currentTarget)) void handleSubmit();
             }}
           >
             <div className="space-y-2">
@@ -183,24 +191,25 @@ export function NewSandboxGroupPage({
                 maxLength={SANDBOX_GROUP_NAME_MAX}
                 onChange={(e) => {
                   setName(e.target.value);
+                  setNameTyped(true);
                   clearRefusal();
                 }}
                 placeholder={t("sandboxGroups.fieldNamePlaceholder")}
                 autoComplete="off"
                 autoFocus
                 className={CREATE_INPUT_CLASS}
-                aria-invalid={nameRefusal != null}
+                aria-invalid={nameError != null}
                 aria-describedby={
-                  nameRefusal ? "sandbox-group-name-refusal" : undefined
+                  nameError ? "sandbox-group-name-error" : undefined
                 }
               />
-              {nameRefusal ? (
+              {nameError ? (
                 <p
-                  id="sandbox-group-name-refusal"
+                  id="sandbox-group-name-error"
                   role="alert"
                   className="text-destructive text-sm"
                 >
-                  {nameRefusal}
+                  {nameError}
                 </p>
               ) : null}
             </div>
@@ -254,7 +263,7 @@ export function NewSandboxGroupPage({
             ) : null}
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              <Button type="submit" disabled={!canSubmit}>
+              <Button type="submit" disabled={working}>
                 {working ? <Loader2 className="animate-spin" /> : null}
                 {t("sandboxGroups.createSubmit")}
               </Button>
@@ -267,6 +276,11 @@ export function NewSandboxGroupPage({
                 {t("sandboxGroups.createCancel")}
               </Button>
             </div>
+            {nameMissing ? (
+              <p role="alert" className="text-destructive text-sm">
+                {t("sandboxGroups.createFieldError")}
+              </p>
+            ) : null}
           </form>
 
           <SandboxGroupPreview name={trimmed} />

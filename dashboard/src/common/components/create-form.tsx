@@ -28,6 +28,8 @@ import { Switch } from "@/common/components/ui/switch";
 import type { ComputePlanTier } from "@/common/components/compute-plan-list";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isEnterPress } from "@/common/lib/confirm-on-enter";
+import type { CreateHeld } from "@/common/lib/create-held";
+import { goToField } from "@/common/lib/go-to-field";
 import { planPriceLabel } from "@/common/lib/plan-list";
 import { cn } from "@/common/lib/utils/utils";
 import {
@@ -61,13 +63,17 @@ const SendingContext = createContext(false);
  * bar's button (w3-routine/351), as on Render. That button is off from the
  * press until `onSubmit` settles, which is once the page it opens has loaded,
  * so what costs money is made once. A field inside `ownEnter` keeps its Enter.
+ * A press that `admits` refuses, as `useCreatePress`'s does while a field is
+ * empty or wrong, sends nothing and leaves the button on.
  *
  * It adds no box, so the frame stays the layout's own.
  */
 export function CreateForm({
+  admits,
   onSubmit,
   children,
 }: {
+  admits?: (form: HTMLFormElement) => boolean;
   onSubmit: () => Promise<void>;
   children: ReactNode;
 }) {
@@ -88,12 +94,33 @@ export function CreateForm({
       }}
       onSubmit={(event) => {
         event.preventDefault();
+        if (admits && !admits(event.currentTarget)) return;
         setSending(true);
         void onSubmit().finally(() => setSending(false));
       }}
     >
       <SendingContext value={sending}>{children}</SendingContext>
     </form>
+  );
+}
+
+/** The button that submits the `CreateForm` around it: off, with a spinner,
+ *  while that is under way. */
+export function CreateSubmitButton({
+  busy = false,
+  disabled,
+  children,
+  ...props
+}: ComponentProps<typeof Button> & {
+  /** The create is under way by another sign than the form's. */
+  busy?: boolean;
+}) {
+  const working = use(SendingContext) || busy;
+  return (
+    <Button type="submit" disabled={disabled || working} {...props}>
+      {working ? <Loader2 className="animate-spin" /> : null}
+      {children}
+    </Button>
   );
 }
 
@@ -105,7 +132,6 @@ export function CreateField({
   label,
   htmlFor,
   optional = false,
-  required = false,
   description,
   descriptionId,
   ownEnter,
@@ -115,8 +141,6 @@ export function CreateField({
   /** The control the label names; omit for a group of controls. */
   htmlFor?: string;
   optional?: boolean;
-  /** A field Submit waits for, marked as plainly as the optional ones. */
-  required?: boolean;
   description?: ReactNode;
   /** The description's id, for the control's `aria-describedby`. */
   descriptionId?: string;
@@ -138,10 +162,6 @@ export function CreateField({
           {optional ? (
             <span className="text-muted-foreground text-sm">
               {t("common.createOptional")}
-            </span>
-          ) : required ? (
-            <span className="text-foreground/70 text-sm">
-              {t("common.createRequired")}
             </span>
           ) : null}
         </div>
@@ -278,8 +298,9 @@ export function CreateSection({
 
 /**
  * Render's collapsed "Advanced" card: the settings most services never
- * change. `forceOpen` holds it open while a field inside is invalid, so the
- * reason Deploy is blocked is never folded away.
+ * change. `forceOpen` opens it while a field inside is marked, so what the
+ * form waits for is never folded away. It stays open once the field is right,
+ * with the customer still in it.
  */
 export function CreateAdvanced({
   children,
@@ -290,33 +311,33 @@ export function CreateAdvanced({
 }) {
   const { t } = useTranslations();
   const [open, setOpen] = useState(false);
-  const shown = open || forceOpen;
+  if (forceOpen && !open) setOpen(true);
   const contentId = useId();
   return (
     <section className="rounded-lg border">
       <h2>
         <button
           type="button"
-          aria-expanded={shown}
+          aria-expanded={open}
           aria-controls={contentId}
-          onClick={() => setOpen(!shown)}
+          onClick={() => setOpen(!open)}
           className={cn(
             "flex min-h-12 w-full items-center gap-2 rounded-lg px-4 text-left text-base font-semibold transition-colors",
             "hover:bg-muted/60 focus-visible:outline-ring focus-visible:outline-2 focus-visible:outline-offset-2",
-            shown && "bg-muted/60 rounded-b-none",
+            open && "bg-muted/60 rounded-b-none",
           )}
         >
           <ChevronDown
             aria-hidden
             className={cn(
               "size-4 shrink-0 transition-transform motion-reduce:transition-none",
-              !shown && "-rotate-90",
+              !open && "-rotate-90",
             )}
           />
           {t("common.createAdvanced")}
         </button>
       </h2>
-      {shown ? (
+      {open ? (
         <div id={contentId} className="space-y-8 border-t p-4 sm:p-6">
           {children}
         </div>
@@ -342,11 +363,7 @@ export function GoToFieldButton({
       id={id}
       // The text keeps its line; the tap target reaches 44 px.
       className="text-muted-foreground hover:text-foreground focus-visible:outline-ring relative rounded-sm text-left underline decoration-dotted underline-offset-4 after:absolute after:inset-x-0 after:-inset-y-3 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2"
-      onClick={() => {
-        const field = document.getElementById(fieldId);
-        field?.scrollIntoView?.({ block: "center" });
-        field?.focus({ preventScroll: true });
-      }}
+      onClick={() => goToField(document.getElementById(fieldId))}
     >
       {children}
     </button>
@@ -357,8 +374,11 @@ export function GoToFieldButton({
  * The sticky action bar under every create page (PageFrame's `footer`):
  * the type-specific submit first, Cancel, then what the choice costs, as on
  * Render. Its submit runs the `CreateForm` around it, and nothing outside one.
- * While Submit is held, `blocked` says why in words; with a `fieldId`, the
- * reason is a button that takes the user (and focus) to it.
+ *
+ * Submit can be pressed while a field is empty or wrong. Once it was, and until
+ * the last one is right, `errors` is Render's line above the buttons, where it
+ * moves none of them. What is no field to fill in, as an image still being
+ * checked, holds Submit: `canSubmit` is false and `blocked` says why in words.
  */
 export function CreateActionBar({
   submitLabel,
@@ -369,6 +389,7 @@ export function CreateActionBar({
   summary,
   blocked,
   reserve,
+  errors,
 }: {
   submitLabel: string;
   canSubmit: boolean;
@@ -376,33 +397,38 @@ export function CreateActionBar({
   cancelLabel: string;
   onCancel: () => void;
   summary?: ReactNode;
-  blocked?: { reason: string; fieldId?: string | null } | null;
+  blocked?: CreateHeld | null;
   /** The reason a check that reruns on edits gives while it runs (the image
    *  check, the Blueprint review): its line stays, inkless, once the check
    *  frees Submit, so at phone width, where the reason wraps onto a line of
    *  its own, Submit does not move each time the check answers. */
   reserve?: string | null;
+  errors?: string | null;
 }) {
   const reasonId = useId();
-  const sending = use(SendingContext);
-  const working = busy || sending;
+  const working = use(SendingContext) || busy;
   const held = canSubmit || working ? null : blocked;
   const blockedReason = held?.reason;
   const blockedFieldId = held?.fieldId;
   const reserved = blockedReason ? null : reserve;
+  const shownSummary = held?.forSummary ? null : summary;
   return (
     <HydrationFieldset>
+      {errors && !held && !working ? (
+        <p role="alert" className="text-destructive mb-2 text-sm">
+          {errors}
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button
-          type="submit"
+        <CreateSubmitButton
           size="lg"
           className="h-11 px-5 sm:h-10"
-          disabled={!canSubmit || sending}
+          disabled={!canSubmit}
+          busy={busy}
           aria-describedby={blockedReason ? reasonId : undefined}
         >
-          {working ? <Loader2 className="animate-spin" /> : null}
           {submitLabel}
-        </Button>
+        </CreateSubmitButton>
         <Button
           variant="outline"
           size="lg"
@@ -414,15 +440,21 @@ export function CreateActionBar({
         </Button>
         {/* What the choice costs, then — beside it, where the eye already is
             — why Submit is held. */}
-        {summary || blockedReason || reserved ? (
+        {shownSummary || blockedReason || reserved ? (
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
-            {summary}
+            {shownSummary}
             {blockedReason && blockedFieldId ? (
               <GoToFieldButton id={reasonId} fieldId={blockedFieldId}>
                 {blockedReason}
               </GoToFieldButton>
             ) : blockedReason ? (
-              <p id={reasonId} className="text-muted-foreground">
+              <p
+                id={reasonId}
+                className={cn(
+                  "text-muted-foreground",
+                  held?.forSummary && PLAN_SUMMARY_LOADING_WIDTH,
+                )}
+              >
                 {blockedReason}
               </p>
             ) : reserved ? (
@@ -475,6 +507,10 @@ export function CreateCapLimitAlert({
   );
 }
 
+/** As wide as "$0.00/month  0.1 CPU  128 MB RAM", so what stands in its place
+ *  wraps under the buttons exactly as it will. */
+const PLAN_SUMMARY_LOADING_WIDTH = "w-60";
+
 /** The plan a create page's action bar prices: Render's "$7 / month
  *  0.5 CPU 512 MB RAM". */
 export function PlanSummary({
@@ -490,7 +526,7 @@ export function PlanSummary({
     | undefined;
   runTimePricing?: boolean;
   /** The catalog is still loading: hold the summary's place, so the bar's
-   *  hint and height don't move when the price arrives. */
+   *  height does not change when the price arrives. */
   loading?: boolean;
   /** A loading frame's summary: the plan's words, inkless under a bar, so the
    *  reason beside them wraps as it will on the ready bar (w1/190). */
@@ -504,10 +540,8 @@ export function PlanSummary({
   const { t } = useTranslations();
   if (!plan) {
     return loading ? (
-      // As wide as "$0.00/month  0.1 CPU  128 MB RAM", so the hint beside
-      // it wraps (or not) exactly as it will once the price arrives.
       <span aria-hidden className="flex h-5 items-center">
-        <Skeleton className="h-3.5 w-60" />
+        <Skeleton className={cn("h-3.5", PLAN_SUMMARY_LOADING_WIDTH)} />
       </span>
     ) : null;
   }
@@ -546,14 +580,12 @@ export function CreateFieldSkeleton({
   label,
   description,
   optional,
-  required,
   children,
 }: {
   descriptionLines?: number;
   label?: string;
   description?: ReactNode;
   optional?: boolean;
-  required?: boolean;
   children?: ReactNode;
 }) {
   const control = children ?? (
@@ -568,7 +600,6 @@ export function CreateFieldSkeleton({
           </span>
         }
         optional={optional}
-        required={required}
         description={
           description === undefined ? undefined : (
             <span className="relative block">

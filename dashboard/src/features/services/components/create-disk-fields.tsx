@@ -87,22 +87,15 @@ export function CreateDiskFields({
       </CreateField>
       {disk ? (
         <>
-          {/* An empty path is held by the action bar's reason, not marked
-              red the moment Add Disk is pressed. */}
           <CreateTextField
             id={MOUNT_PATH_ID}
             label={t("services.diskMountPathLabel")}
-            required
             mono
             value={disk.mountPath}
             onChange={(mountPath) => onChange({ ...disk, mountPath })}
             placeholder="/var/data"
             description={t("services.diskMountPathHint")}
-            error={
-              mountPathError && disk.mountPath.trim() !== ""
-                ? t(mountPathError)
-                : undefined
-            }
+            error={mountPathError ? t(mountPathError) : undefined}
           />
           <CreateField
             label={t("services.diskSizeLabel")}

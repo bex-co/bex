@@ -5,6 +5,8 @@ import {
   CreateActionBarSkeleton,
   PlanSummary,
 } from "@/common/components/create-form";
+import { heldByPlans } from "@/common/lib/create-held";
+import i18n from "@/i18n/init";
 
 // w1/184: at 390 px a held reason wraps onto a line of its own under the
 // price, and the bar is pinned to the bottom of the screen. The image check
@@ -113,12 +115,12 @@ describe("CreateActionBar reserve (w1/184)", () => {
     render(
       <Bar
         canSubmit={false}
-        reason="Enter a name to continue."
+        reason="This image can't be deployed."
         reserve={CHECKING}
       />,
     );
     expect(reasonRow().children[1]).toEqual({
-      text: "Enter a name to continue.",
+      text: "This image can't be deployed.",
       hidden: false,
       invisible: false,
     });
@@ -134,6 +136,30 @@ describe("CreateActionBar reserve (w1/184)", () => {
         invisible: false,
       },
     ]);
+  });
+
+  // The frame's bar holds the price's place, so the page's must too: a reason
+  // beside that place wrapped onto one more line until the plans arrived.
+  it("gives a reason that waits for the price the price's own place", () => {
+    const loading = <PlanSummary plan={undefined} loading />;
+    const { container: placeholder } = render(loading);
+    const width = placeholder
+      .querySelector('[data-slot="skeleton"]')!
+      .className.match(/\bw-\S+/)![0];
+    render(
+      <CreateActionBar
+        submitLabel="Create database"
+        canSubmit={false}
+        busy={false}
+        cancelLabel="Cancel"
+        onCancel={vi.fn()}
+        summary={loading}
+        blocked={heldByPlans(true, i18n.t)}
+      />,
+    );
+    const reason = screen.getByText("Loading plans…");
+    expect(reason).toHaveClass(width);
+    expect(reason.parentElement!.children).toHaveLength(1);
   });
 
   it("holds the line with no summary beside it", () => {
@@ -154,11 +180,46 @@ describe("CreateActionBar reserve (w1/184)", () => {
   });
 });
 
-// w1/190: the bar is pinned to the bottom of the screen, and the Postgres and
-// Key Value forms open with Submit held by "Enter a name to continue.", which
-// at 390 px wraps onto a line of its own under the price. The frame's bar
-// drew neither the reason nor the plan's words, so it was 22 px shorter than
-// the bar the form replaced it with.
+// w3-routine/m836: Render's line stands above the buttons, where it moves none
+// of them as it comes and goes, and never beside a reason for a held Submit.
+describe("CreateActionBar errors", () => {
+  const ERRORS = "There are errors above. Please fix them to continue.";
+  const bar = (props: { canSubmit: boolean; busy?: boolean }) => (
+    <CreateActionBar
+      submitLabel="Deploy Web Service"
+      cancelLabel="Cancel"
+      onCancel={vi.fn()}
+      busy={false}
+      blocked={{ reason: CHECKING }}
+      errors={ERRORS}
+      {...props}
+    />
+  );
+
+  it("says the form has errors above the buttons, and nothing while Submit is held or the create is sent", () => {
+    const { rerender } = render(bar({ canSubmit: true }));
+    const line = screen.getByRole("alert");
+    expect(line).toHaveTextContent(ERRORS);
+    expect(
+      line.compareDocumentPosition(
+        screen.getByRole("button", { name: "Deploy Web Service" }),
+      ),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.queryByText(CHECKING)).toBeNull();
+
+    rerender(bar({ canSubmit: false }));
+    expect(screen.getByText(CHECKING)).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    rerender(bar({ canSubmit: true, busy: true }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+// w1/190: the bar is pinned to the bottom of the screen, and a form that opens
+// with Submit held says why on a line that at 390 px wraps under the price. A
+// frame's bar that drew neither the reason nor the plan's words was 22 px
+// shorter than the bar the form replaced it with.
 describe("CreateActionBarSkeleton (w1/190)", () => {
   const FREE = {
     cpu: "100m",
@@ -166,7 +227,7 @@ describe("CreateActionBarSkeleton (w1/190)", () => {
     monthlyUsd: "0.00",
     usdPerMinute: undefined,
   };
-  const NAME = "Enter a name to continue.";
+  const SOURCE = "Choose a source to continue.";
 
   /** The bar's last row: what the choice costs, then why Submit is held. */
   function lastRow(container: HTMLElement) {
@@ -193,7 +254,7 @@ describe("CreateActionBarSkeleton (w1/190)", () => {
           cancelLabel="Cancel"
           onCancel={vi.fn()}
           summary={<PlanSummary plan={FREE} />}
-          blocked={{ reason: NAME, fieldId: "db-name" }}
+          blocked={{ reason: SOURCE }}
         />,
       ).container,
     );
@@ -203,7 +264,7 @@ describe("CreateActionBarSkeleton (w1/190)", () => {
           submitLabel="Create database"
           cancelLabel="Cancel"
           summary={<PlanSummary plan={FREE} reserved />}
-          blocked={NAME}
+          blocked={SOURCE}
         />,
       ).container,
     );
@@ -214,7 +275,7 @@ describe("CreateActionBarSkeleton (w1/190)", () => {
     expect(frame.className).toBe(ready.className);
     expect(frame.boxes.map((box) => box.text)).toEqual([
       "$0.00/month0.1 CPU256 MB RAM",
-      NAME,
+      SOURCE,
     ]);
     expect(frame.boxes.map((box) => box.text)).toEqual(
       ready.boxes.map((box) => box.text),
@@ -240,7 +301,9 @@ describe("CreateActionBarSkeleton (w1/190)", () => {
     ).not.toBeNull();
     expect(reason.firstElementChild).toHaveClass("invisible");
     expect(reason.lastElementChild).toHaveAttribute("data-slot", "skeleton");
-    expect(within(frame.row!).queryByRole("button", { name: NAME })).toBeNull();
+    expect(
+      within(frame.row!).queryByRole("button", { name: SOURCE }),
+    ).toBeNull();
   });
 
   it("holds the summary's loading place beside the reason until the catalog is read", () => {
@@ -249,13 +312,13 @@ describe("CreateActionBarSkeleton (w1/190)", () => {
         submitLabel="Create database"
         cancelLabel="Cancel"
         summary={<PlanSummary plan={undefined} loading reserved />}
-        blocked={NAME}
+        blocked={SOURCE}
       />,
     );
     const { row, boxes } = lastRow(container);
     // The ready bar's own placeholder while its catalog loads.
     expect(row!.querySelector(".w-60")).not.toBeNull();
-    expect(boxes.map((box) => box.text)).toEqual(["", NAME]);
+    expect(boxes.map((box) => box.text)).toEqual(["", SOURCE]);
   });
 
   it("draws no row for a form that opens with Submit free and no summary", () => {

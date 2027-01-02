@@ -222,7 +222,6 @@ export function CreateBuildSourceRouteSkeleton() {
             <CreateFieldSkeleton
               label={t("buildSources.fieldSource")}
               description={t("buildSources.fieldSourceDescription")}
-              required
             >
               <SourcePickerFrame tabs={CREATE_BUILD_SOURCE_TABS} />
             </CreateFieldSkeleton>
@@ -232,7 +231,6 @@ export function CreateBuildSourceRouteSkeleton() {
             <CreateFieldSkeleton
               label={t("buildSources.fieldName")}
               description={t("buildSources.fieldNameDescription")}
-              required
             />
             <CreateFieldSkeleton
               label={t("buildSources.fieldProject")}
@@ -255,7 +253,6 @@ export function CreateBuildSourceRouteSkeleton() {
             <CreateFieldSkeleton
               label={t("services.createFieldBuildCommand")}
               description={t("services.createFieldBuildCommandDescription")}
-              optional
             />
             <CreateFieldSkeleton
               label={t("services.createFieldRootDir")}

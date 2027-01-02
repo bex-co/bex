@@ -9,6 +9,8 @@ const deSandboxGroups: Record<string, string> = {
     "Füge diese Sandbox-Gruppe nach der Erstellung einem Projekt und einer Umgebung hinzu.",
   "sandboxGroups.createCancel": "Abbrechen",
   "sandboxGroups.createSubmit": "Sandbox-Gruppe erstellen",
+  "sandboxGroups.createFieldError":
+    "Oben gibt es einen Fehler. Behebe ihn, um fortzufahren.",
   "sandboxGroups.createError":
     "Sandbox-Gruppe konnte nicht erstellt werden. Erneut versuchen?",
   "sandboxGroups.errorNameTaken": "Name wird bereits verwendet",

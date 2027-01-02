@@ -16,6 +16,7 @@ import type {
 } from "@/features/blueprints/types";
 import i18n from "@/i18n/init";
 import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
+import { expectPressMarksFields } from "@/test/press-marks-fields";
 
 // --- git connection mock ---
 const connectionState: {
@@ -687,8 +688,55 @@ describe("NewBlueprintPage", () => {
     await user.clear(name);
     await user.click(name);
     await user.paste("a".repeat(101));
-    expect(deploy).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("up to 100 characters");
+    // w3-routine/m836: as on Render, the press is taken, and sends nothing.
+    await expectPressMarksFields({
+      user,
+      button: () => deploy,
+      create,
+      fields: {
+        "Blueprint Name": { says: "up to 100 characters", fill: "web" },
+      },
+      line: "There are some errors above. Please fix them and try again.",
+    });
+  });
+
+  // It fell back to the repository's name before, which the field did not say.
+  it("asks for a name that was emptied, and deploys under the one typed", async () => {
+    reposState.repos = [repo()];
+    previewState.preview = validPreview();
+    const user = userEvent.setup();
+    renderPage();
+
+    // With no source yet, the field is still to be filled from one.
+    const name = await screen.findByLabelText("Blueprint Name");
+    await user.click(name);
+    await user.tab();
+    expect(name).toHaveAttribute("aria-invalid", "false");
+
+    await user.click(await screen.findByText("acme/hello-go"));
+    await user.clear(name);
+    // Marked as the field is left, as on Render, with no line before a press.
+    await user.tab();
+    expect(name).toHaveAccessibleDescription(/Required/);
+    expect(screen.queryByText(/^There are some errors above/)).toBeNull();
+    await expectPressMarksFields({
+      user,
+      button: () => screen.getByRole("button", { name: /deploy blueprint/i }),
+      create,
+      fields: { "Blueprint Name": { says: "Required", fill: "web" } },
+      line: "There are some errors above. Please fix them and try again.",
+    });
+    await user.keyboard("{Enter}");
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      "https://github.com/acme/hello-go.git",
+      "main",
+      "render.yaml",
+      "web",
+      undefined,
+      [],
+      undefined,
+    );
   });
 
   // w4/m125 + w5/m125: a preview whose only problems are resources another
@@ -965,17 +1013,19 @@ describe("NewBlueprintPage", () => {
       await user.click(deploy);
 
       const nameField = screen.getByLabelText("Blueprint Name");
-      expect(await screen.findByRole("alert")).toHaveTextContent(
-        "A Blueprint named hello-go already exists in this workspace. Choose another name.",
+      await waitFor(() =>
+        expect(nameField).toHaveAttribute("aria-invalid", "true"),
       );
-      expect(nameField).toHaveAttribute("aria-invalid", "true");
       // The row's description, then the refusal.
       expect(nameField).toHaveAccessibleDescription(
         "A unique name for this Blueprint instance. A Blueprint named hello-go already exists in this workspace. Choose another name.",
       );
       // The field is far above Deploy, so the refusal takes the focus there.
       expect(nameField).toHaveFocus();
-      expect(deploy).toBeDisabled();
+      // The same name is not sent again.
+      await user.click(deploy);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(nameField).toHaveFocus();
       expect(router.state.location.pathname).not.toBe("/blueprints/blp-new1");
 
       await user.type(nameField, "-2");
@@ -2251,6 +2301,9 @@ describe("NewBlueprintPage's Enter", () => {
     const user = await pickedRepository(preview);
     await user.type(screen.getByLabelText("Blueprint Name"), "{Enter}");
     expect(deploy()).toBeDisabled();
+    expect(deploy()).toHaveAccessibleDescription(
+      "Reviewing the Blueprint file…",
+    );
 
     previewState.loading = false;
     await user.type(screen.getByLabelText("Blueprint Name"), "-2");

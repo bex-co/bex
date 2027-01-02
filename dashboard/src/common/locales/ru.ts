@@ -346,9 +346,6 @@ const ruCommon: Record<string, string> = {
   "common.createAdvanced": "Дополнительно",
   "common.planListShowAll": "Показать все планы",
   "common.planListShowFewer": "Показать меньше планов",
-  "common.createBlockedName": "Введите название, чтобы продолжить.",
-  "common.createBlockedFields":
-    "Заполните или исправьте поля выше, чтобы продолжить.",
   "common.createTypePostgres": "Postgres",
   "common.createTypeSwitcher": "Выбрать тип сервиса",
   "common.createTypeProject": "Проект",
@@ -356,10 +353,10 @@ const ruCommon: Record<string, string> = {
   "common.createTypeBuildSource": "Источник сборки",
   "common.createTypeSandboxGroup": "Группа песочниц",
   "common.createTypeWebhook": "Вебхук",
-  "common.createBlockedNameTaken":
-    "Выберите незанятое название, чтобы продолжить.",
-  "common.createRequired": "Обязательно",
+  "common.createRequired": "Обязательное поле",
+  "common.createErrors": "Выше есть ошибки. Исправьте их, чтобы продолжить.",
   "common.createBlockedLoadingPlans": "Загрузка тарифов…",
+  "common.createBlockedPlans": "Тарифы сейчас недоступны.",
   "common.datastoreServiceId": "ID сервиса:",
   "common.datastoreCopyServiceId": "Копировать ID сервиса",
   "common.datastoreUpgradeInstance": "Повысить тариф инстанса",

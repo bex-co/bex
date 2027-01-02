@@ -313,6 +313,8 @@ const ruBlueprints: Record<string, string> = {
   "blueprints.createBlockedReviewing": "Проверяем файл Blueprint…",
   "blueprints.createBlockedReview":
     "Устраните проблемы, найденные при проверке, чтобы продолжить.",
+  "blueprints.createErrors":
+    "Выше есть ошибки. Исправьте их и попробуйте ещё раз.",
   "blueprints.navResources": "Ресурсы",
   "blueprints.navSyncs": "Синхронизации",
   "blueprints.navSettings": "Настройки",

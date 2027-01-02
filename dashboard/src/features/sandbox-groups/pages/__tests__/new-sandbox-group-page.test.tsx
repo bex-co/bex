@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { a11yViolations } from "@/test/axe";
+import { expectPressMarksFields } from "@/test/press-marks-fields";
 import type { SandboxGroupRefusal } from "@/features/sandbox-groups/hooks/use-create-sandbox-group";
 
 const navigate = vi.fn();
@@ -47,7 +48,7 @@ vi.mock("@/common/components/dashboard-layout", () => ({
 }));
 
 const createState: {
-  create: ReturnType<typeof vi.fn>;
+  create: Mock;
   busy: boolean;
   refusal: SandboxGroupRefusal | null;
   clearRefusal: ReturnType<typeof vi.fn>;
@@ -161,9 +162,7 @@ describe("NewSandboxGroupPage (w3/156)", () => {
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Project")).toBeInTheDocument();
     expect(screen.getByLabelText("Environment")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Create Sandbox Group" }),
-    ).toBeDisabled();
+    expect(nameInput).toHaveAttribute("aria-invalid", "false");
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
 
     const preview = screen.getByTestId("sandbox-group-preview");
@@ -172,11 +171,35 @@ describe("NewSandboxGroupPage (w3/156)", () => {
 
     await user.type(nameInput, "agent-pool");
     expect(preview).toHaveTextContent("agent-pool");
-    expect(
-      screen.getByRole("button", { name: "Create Sandbox Group" }),
-    ).toBeEnabled();
 
     expect(await a11yViolations(container)).toEqual([]);
+  });
+
+  // w3-routine/m836: the button was off until there was a name, where Render's
+  // takes the press and marks the field.
+  it("marks an empty name when pressed, or as soon as it is emptied, then creates the group", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<NewSandboxGroupPage />);
+    const line = "There's an error above. Please fix it to continue.";
+    await expectPressMarksFields({
+      user,
+      button: () =>
+        screen.getByRole("button", { name: "Create Sandbox Group" }),
+      create: createState.create,
+      fields: { Name: { says: "Required", fill: "ci-runners" } },
+      line,
+    });
+    const name = screen.getByLabelText("Name");
+    await user.clear(name);
+    expect(name).toHaveAccessibleDescription("Required");
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(await a11yViolations(container)).toEqual([]);
+
+    await user.type(name, "ci-runners{Enter}");
+    expect(createState.create).toHaveBeenCalledExactlyOnceWith(
+      "ci-runners",
+      null,
+    );
   });
 
   it("creates the group with trimmed name and navigates to its Sandboxes page", async () => {
@@ -229,6 +252,7 @@ describe("NewSandboxGroupPage (w3/156)", () => {
     );
 
     await waitFor(() => expect(refetchQueries).toHaveBeenCalledTimes(1));
+    await user.type(screen.getByLabelText("Name"), "{Enter}");
     expect(createState.create).toHaveBeenCalledTimes(1);
     expect(navigate).not.toHaveBeenCalled();
     expect(

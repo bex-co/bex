@@ -57,6 +57,8 @@ const zhBuildSources: Record<string, string> = {
   "buildSources.fieldNameDescription": "在当前工作区内唯一的名称。",
   "buildSources.fieldNamePlaceholder": "my-shared-api",
   "buildSources.errorNameTaken": "当前工作区已存在名为“{name}”的构建源。",
+  "buildSources.errorNameRequired": "名称为必填项",
+  "buildSources.errorBuildCommandRequired": "构建命令为必填项",
   "buildSources.fieldProject": "项目",
   "buildSources.fieldProjectDescription": "可选：将此构建源限定到单个项目。",
   "buildSources.fieldProjectNone": "无（工作区级）",

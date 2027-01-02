@@ -42,7 +42,7 @@ export function ShellCommandTextarea({
         if (event.defaultPrevented || event.shiftKey || !isEnterPress(event))
           return;
         event.preventDefault();
-        // A disabled button ignores the click, so an invalid form stays put.
+        // A disabled button ignores the click.
         event.currentTarget.form
           ?.querySelector<HTMLButtonElement>("button[type=submit]")
           ?.click();

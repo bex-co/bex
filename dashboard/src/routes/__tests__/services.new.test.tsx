@@ -46,6 +46,7 @@ import {
   expectDataCenterRowAndNoRegion,
 } from "@/test/mocks/data-center";
 import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
+import { expectPressMarksFields } from "@/test/press-marks-fields";
 import { holdRepoRuntimes } from "@/test/repo-runtimes";
 
 // The form tells Apollo's cache about its create (useFirstProject); its reads
@@ -811,21 +812,26 @@ describe("NewServicePage", () => {
       );
     });
 
-    it("keeps Deploy disabled only while there is no name (w6/465)", async () => {
+    it("refuses no name but an empty one (w6/465)", async () => {
       const user = userEvent.setup();
       renderPage();
       await user.click(
         await screen.findByRole("button", { name: /acme-corp\/web-frontend/ }),
       );
       const nameInput = screen.getByLabelText("Name");
-      const deploy = () => screen.getByRole("button", { name: /^Deploy / });
       await user.clear(nameInput);
-      expect(deploy()).toBeDisabled();
-      await user.click(nameInput);
+      await user.keyboard("{Enter}");
+      expect(nameInput).toHaveAccessibleDescription(/Required/);
+      expect(create).not.toHaveBeenCalled();
       await user.paste(" ");
-      expect(deploy()).toBeEnabled();
-      await user.paste("x".repeat(101));
-      expect(deploy()).toBeEnabled();
+      expect(nameInput).toHaveAttribute("aria-invalid", "false");
+      const long = ` ${"x".repeat(101)}`;
+      await user.paste(long.trim());
+      expect(nameInput).toHaveAttribute("aria-invalid", "false");
+      await user.keyboard("{Enter}");
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ name: long }),
+      );
     });
 
     // w5/m153: the name is a free-form label, as on Render; bex derives the
@@ -915,7 +921,9 @@ describe("NewServicePage", () => {
       );
 
       expect(screen.getByText("Name is already in use")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: /^Deploy / }));
+      expect(create).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("Name")).toHaveFocus();
 
       await user.click(screen.getByRole("button", { name: "Use web-1" }));
       expect(screen.getByLabelText("Name")).toHaveValue("web-1");
@@ -927,7 +935,10 @@ describe("NewServicePage", () => {
       nameAvailabilityState.suggestion = null;
       await user.type(screen.getByLabelText("Name"), "!");
       await user.keyboard("{Backspace}");
-      expect(screen.getByRole("button", { name: /^Deploy / })).toBeEnabled();
+      await user.click(screen.getByRole("button", { name: /^Deploy / }));
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "web-1" }),
+      );
     });
 
     it("maps a raced create-mutation conflict to the same inline message", async () => {
@@ -2096,44 +2107,13 @@ describe("NewServicePage", () => {
   });
 
   describe("cron job validation", () => {
-    it("keeps Deploy disabled when schedule is empty for cron job", async () => {
-      const user = userEvent.setup();
-      const { router } = renderPage();
-      await pickRepo(user);
-      await chooseType(router, "cron_job");
-      const deploy = screen.getByRole("button", { name: /^Deploy / });
-      expect(deploy).toBeDisabled();
-      // A native cron job needs its command first, then a valid schedule:
-      // the bar names the first thing to fix.
-      expect(deploy).toHaveAccessibleDescription(
-        "Enter a command to continue.",
-      );
-      await user.type(screen.getByLabelText("Command"), "npm run job");
-      await user.clear(screen.getByLabelText("Schedule"));
-      expect(deploy).toHaveAccessibleDescription(
-        "Enter a valid schedule to continue.",
-      );
-    });
-
-    it("keeps Deploy disabled and shows error when schedule has fewer than 5 fields", async () => {
-      const user = userEvent.setup();
-      const { router } = renderPage();
-      await pickRepo(user);
-      await chooseType(router, "cron_job");
-      await user.type(screen.getByLabelText("Schedule"), "* * *");
-      expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
-      expect(
-        screen.getByText(/valid 5-field cron expression/i),
-      ).toBeInTheDocument();
-    });
-
     // "99 99 * * *": five fields but minute/hour out of range; a field-count-only
     // check let it through to the operator, which flipped the service to Failed.
     // "*/0 * * * *": classifying a zero step used to expand it forever, freezing
     // the tab (w5/070). Repo and command are filled, so the schedule alone
-    // keeps Deploy disabled.
-    it.each(["99 99 * * *", "*/0 * * * *"])(
-      "keeps Deploy disabled and shows the format error for %j",
+    // is refused.
+    it.each(["* * *", "99 99 * * *", "*/0 * * * *"])(
+      "deploys nothing and shows the format error for %j",
       async (schedule) => {
         const user = userEvent.setup();
         const { router } = renderPage();
@@ -2141,10 +2121,12 @@ describe("NewServicePage", () => {
         await chooseType(router, "cron_job");
         await user.type(screen.getByLabelText("Command"), "npm run job");
         await user.type(screen.getByLabelText("Schedule"), schedule);
-        expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
         expect(
           screen.getByText(/valid 5-field cron expression/i),
         ).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: /^Deploy / }));
+        expect(create).not.toHaveBeenCalled();
+        expect(screen.getByLabelText("Schedule")).toHaveFocus();
       },
     );
 
@@ -2212,16 +2194,6 @@ describe("NewServicePage", () => {
       }
     });
 
-    it("enables Deploy when schedule and command are valid", async () => {
-      const user = userEvent.setup();
-      const { router } = renderPage();
-      await pickRepo(user);
-      await chooseType(router, "cron_job");
-      await user.type(screen.getByLabelText("Schedule"), "0 0 * * *");
-      await user.type(screen.getByLabelText("Command"), "npm run job");
-      expect(screen.getByRole("button", { name: /^Deploy / })).toBeEnabled();
-    });
-
     it("submits with type=cron_job, schedule, startCommand (no redundant command or publishPath)", async () => {
       const user = userEvent.setup();
       const { router } = renderPage();
@@ -2263,44 +2235,35 @@ describe("NewServicePage", () => {
     });
 
     // w4/332: bex-api refuses a static site with no publish directory, so a
-    // blank or whitespace one keeps Deploy disabled and says why at the field.
-    it("keeps Deploy disabled until a static site has a publish directory", async () => {
+    // blank or whitespace one is never sent.
+    it("asks a static site for its publish directory, and another type for none", async () => {
       const user = userEvent.setup();
       const { router } = renderPage();
       await pickRepo(user);
       await chooseType(router, "static_site");
-      const deploy = screen.getByRole("button", { name: /^Deploy / });
+      const deploy = () => screen.getByRole("button", { name: /^Deploy / });
       const field = screen.getByLabelText("Publish Directory");
-      expect(deploy).toBeDisabled();
-      // The bar names the missing field, not "the fields above".
-      expect(deploy).toHaveAccessibleDescription(
-        "Enter a publish directory to continue.",
-      );
-      // The row is marked Required, and the bar's reason takes the user to it.
-      expect(screen.getByText("Required")).toBeVisible();
-      await user.click(
-        screen.getByRole("button", {
-          name: "Enter a publish directory to continue.",
-        }),
-      );
-      expect(field).toHaveFocus();
       await user.type(field, "   ");
-      expect(deploy).toBeDisabled();
-      await user.click(deploy);
-      expect(create).not.toHaveBeenCalled();
-      await user.clear(field);
-      await user.type(field, ".");
-      expect(deploy).toBeEnabled();
-      expect(deploy).not.toHaveAccessibleDescription();
+      // Nothing is marked before a press, as on Render.
+      expect(field).toHaveAttribute("aria-invalid", "false");
+      await expectPressMarksFields({
+        user,
+        button: deploy,
+        create,
+        fields: { "Publish Directory": { says: "Required", fill: "." } },
+      });
       // Switching to a type that hides the field drops the requirement.
       await user.clear(field);
       await chooseType(router, "web_service");
-      expect(screen.getByRole("button", { name: /^Deploy / })).toBeEnabled();
+      await user.click(deploy());
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "web_service" }),
+      );
     });
 
     // w21/050: what bex-api (or the operator, at deploy) refuses is marked in
     // its field before Deploy Service, as the Settings editors mark it.
-    it("marks a publish directory that leaves the repository and holds Deploy", async () => {
+    it("marks a publish directory that leaves the repository, and deploys without it", async () => {
       const user = userEvent.setup();
       const { router } = renderPage();
       await pickRepo(user);
@@ -2310,14 +2273,19 @@ describe("NewServicePage", () => {
       expect(field).toHaveAttribute("aria-invalid", "true");
       expect(field).toHaveAccessibleDescription(/leaves the repository/);
       const deploy = screen.getByRole("button", { name: /^Deploy / });
-      expect(deploy).toBeDisabled();
+      await user.click(deploy);
+      expect(create).not.toHaveBeenCalled();
+      expect(field).toHaveFocus();
       await user.clear(field);
       await user.type(field, "dist");
       expect(field).not.toHaveAttribute("aria-invalid", "true");
-      expect(deploy).toBeEnabled();
+      await user.click(deploy);
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ publishPath: "dist" }),
+      );
     });
 
-    it("marks a Root Directory with a .. segment and an unusable PORT, and holds Deploy", async () => {
+    it("marks a Root Directory with a .. segment and an unusable PORT, and deploys with neither", async () => {
       const user = userEvent.setup();
       renderPage();
       await user.click(
@@ -2328,23 +2296,32 @@ describe("NewServicePage", () => {
       expect(rootDir).toHaveAttribute("aria-invalid", "true");
       expect(rootDir).toHaveAccessibleDescription(/no \.\. segment/);
       const deploy = screen.getByRole("button", { name: /^Deploy / });
-      expect(deploy).toBeDisabled();
+      await user.click(deploy);
+      expect(rootDir).toHaveFocus();
       await user.clear(rootDir);
       // The spellings the server normalizes still submit.
       await user.type(rootDir, "server/");
       expect(rootDir).not.toHaveAttribute("aria-invalid", "true");
-      expect(deploy).toBeEnabled();
 
-      await user.click(screen.getByRole("button", { name: /Add variable/i }));
       await user.type(screen.getByLabelText("Variable 1 key"), "PORT");
       const value = screen.getByLabelText("Variable 1 value");
       await user.type(value, "abc");
       expect(value).toHaveAttribute("aria-invalid", "true");
       expect(value).toHaveAccessibleDescription(/PORT must be a whole number/);
-      expect(deploy).toBeDisabled();
+      await user.click(deploy);
+      expect(value).toHaveFocus();
+      expect(create).not.toHaveBeenCalled();
       await user.clear(value);
       await user.type(value, "8080");
-      expect(deploy).toBeEnabled();
+      await user.click(deploy);
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            rootDir: "server/",
+            envVars: [{ key: "PORT", value: "8080" }],
+          }),
+        ),
+      );
     });
 
     it("submits type=web_service by default with no schedule, command, or publishPath", async () => {
@@ -2439,7 +2416,7 @@ describe("NewServicePage Branch check (w2/m863)", () => {
     "Branch not found in this repository. Choose another branch.";
   const FAILED = "Couldn't check that branch. Try again.";
 
-  it("refuses a branch the repository lacks with Render's sentence and holds Deploy until it changes", async () => {
+  it("refuses a branch the repository lacks with Render's sentence, and goes to it", async () => {
     checkBranch.mockResolvedValueOnce({ status: "missing" });
     const user = userEvent.setup();
     renderPage();
@@ -2449,10 +2426,15 @@ describe("NewServicePage Branch check (w2/m863)", () => {
     await user.type(branch, "nope");
     await user.click(screen.getByRole("button", { name: /^Deploy / }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(NOT_FOUND);
+    await waitFor(() =>
+      expect(branch).toHaveAccessibleDescription(
+        expect.stringContaining(NOT_FOUND),
+      ),
+    );
+    expect(branch).toHaveFocus();
+    expect(screen.getByText(/^There are errors above/)).toBeInTheDocument();
     expect(checkBranch).toHaveBeenCalledWith(REPO.cloneUrl, "nope", undefined);
     expect(create).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
 
     await user.type(branch, "s");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -2491,7 +2473,7 @@ describe("NewServicePage Branch check (w2/m863)", () => {
     await user.type(screen.getByLabelText(/^Branch/), "dev");
     await user.click(screen.getByRole("button", { name: /^Deploy / }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(FAILED);
+    expect(await screen.findByText(FAILED)).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /^Deploy / })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: /^Deploy / }));
@@ -3362,10 +3344,10 @@ describe("NewServicePage Build Source tab (w2/m612 t003)", () => {
   });
 });
 
-// w3-routine/382: one sentence asked every native service for "the build and
-// start commands", so a cron job, whose field is Command, was asked for a field
-// its form does not have.
-describe("NewServicePage's line for a missing command", () => {
+// w3-routine/m836: Deploy was off until the form was complete, where Render's
+// takes the press and marks what is missing.
+describe("NewServicePage pressed with empty and wrong fields", () => {
+  const deploy = () => screen.getByRole("button", { name: /^Deploy / });
   const pickBuildSource = async (user: ReturnType<typeof userEvent.setup>) => {
     buildSourcesState.sources = [
       {
@@ -3383,48 +3365,138 @@ describe("NewServicePage's line for a missing command", () => {
   const sources = { repository: pickRepo, "Build Source": pickBuildSource };
 
   it.each([
-    ["web_service", "repository", ["Build Command"], "a build command"],
-    ["web_service", "repository", ["Start Command"], "a start command"],
-    [
-      "web_service",
-      "repository",
-      ["Build Command", "Start Command"],
-      "the build and start commands",
-    ],
-    ["private_service", "repository", ["Start Command"], "a start command"],
-    ["background_worker", "repository", ["Start Command"], "a start command"],
-    ["cron_job", "repository", ["Build Command"], "a build command"],
-    ["cron_job", "repository", ["Command"], "a command"],
+    ["web_service", "repository", ["Name", "Build Command", "Start Command"]],
+    ["web_service", "repository", ["Name", "Start Command"]],
+    ["private_service", "repository", ["Name", "Start Command"]],
+    ["background_worker", "repository", ["Name", "Start Command"]],
     [
       "cron_job",
       "repository",
-      ["Build Command", "Command"],
-      "a build command and a command",
+      ["Name", "Build Command", "Schedule", "Command"],
     ],
-    ["web_service", "Build Source", ["Start Command"], "a start command"],
-    ["cron_job", "Build Source", ["Command"], "a command"],
+    ["static_site", "repository", ["Name", "Publish Directory"]],
+    ["web_service", "Build Source", ["Name", "Start Command"]],
+    ["cron_job", "Build Source", ["Schedule", "Command"]],
   ] as const)(
-    "asks a %s from a %s without %j for it, and goes to the first",
-    async (type, source, empty, asked) => {
+    "marks a %s's from a %s: %j, then deploys it once they are filled",
+    async (type, source, empty) => {
       const user = userEvent.setup();
       renderPage(`/?type=${type}`);
       await sources[source](user);
-      if (type === "cron_job") {
-        await user.clear(screen.getByLabelText("Command"));
-        await user.type(screen.getByLabelText("Command"), "npm run job");
-      }
-      const deploy = screen.getByRole("button", { name: /^Deploy / });
-      expect(deploy).toBeEnabled();
-
       for (const label of empty) await user.clear(screen.getByLabelText(label));
-
-      expect(deploy).toBeDisabled();
-      await user.click(
-        screen.getByRole("button", { name: `Enter ${asked} to continue.` }),
-      );
-      expect(screen.getByLabelText(empty[0])).toHaveFocus();
+      await expectPressMarksFields({
+        user,
+        button: deploy,
+        create,
+        fields: Object.fromEntries(
+          empty.map((label) => [
+            label,
+            {
+              says: "Required",
+              fill: label === "Schedule" ? "0 0 * * *" : "filled",
+            },
+          ]),
+        ),
+      });
+      await user.click(deploy());
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ type }));
     },
   );
+
+  // A build command is not every form's: Docker and an image have none.
+  it("asks an image for its name alone", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("tab", { name: /Existing Image/i }),
+    );
+    await user.type(
+      screen.getByPlaceholderText("docker.io/library/nginx:latest"),
+      "nginx:alpine",
+    );
+    await user.clear(screen.getByLabelText("Name"));
+    await expectPressMarksFields({
+      user,
+      button: deploy,
+      create,
+      fields: { Name: { says: "Required", fill: "web" } },
+    });
+  });
+
+  it("marks Name as it is left empty, as on Render, and nothing else before the press", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    const name = screen.getByLabelText("Name");
+    const start = screen.getByLabelText("Start Command");
+    await user.clear(start);
+    await user.clear(name);
+    expect(name).toHaveAttribute("aria-invalid", "false");
+    await user.tab();
+    expect(name).toHaveAccessibleDescription(/Required/);
+    expect(start).toHaveAttribute("aria-invalid", "false");
+    expect(
+      screen.queryByText(/^There are errors above/),
+    ).not.toBeInTheDocument();
+  });
+
+  // The mark under Name moves the page: shown as the mouse goes down it took
+  // Deploy from under the pointer (w3-routine/380).
+  it("marks a name left empty only once the press that left it is over", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    const name = screen.getByLabelText("Name");
+    await user.clear(name);
+    const elsewhere = screen.getByRole("button", { name: "Advanced" });
+    await user.pointer({ keys: "[MouseLeft>]", target: elsewhere });
+    expect(name).not.toHaveFocus();
+    expect(name).toHaveAttribute("aria-invalid", "false");
+    await user.pointer({ keys: "[/MouseLeft]", target: elsewhere });
+    expect(elsewhere).toHaveAttribute("aria-expanded", "true");
+    expect(name).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("starts afresh with another source", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    await user.clear(screen.getByLabelText("Start Command"));
+    await user.click(deploy());
+    expect(screen.getByText(/^There are errors above/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Change source" }));
+    await user.click(screen.getByRole("tab", { name: /Public Git URL/i }));
+    await user.type(
+      screen.getByPlaceholderText("https://github.com/you/your-repo"),
+      "https://github.com/acme-corp/api",
+    );
+    await user.clear(screen.getByLabelText("Start Command"));
+    expect(
+      screen.queryByText(/^There are errors above/),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Required")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [true, "Loading plans…"],
+    [false, "Plans aren't available right now."],
+  ])("holds Deploy without a plan (loading: %s)", async (loading, reason) => {
+    instanceTypesState.instanceTypes = [];
+    instanceTypesState.loading = loading;
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    await user.clear(screen.getByLabelText("Start Command"));
+    await user.keyboard("{Enter}");
+    expect(deploy()).toBeDisabled();
+    expect(deploy()).toHaveAccessibleDescription(reason);
+    expect(screen.queryByText("Required")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/^There are errors above/),
+    ).not.toBeInTheDocument();
+  });
 });
 
 // w4/m651: Render's Advanced card sets a Health Check Path and a Pre-Deploy
@@ -3537,7 +3609,7 @@ describe("NewServicePage Advanced: Health Check Path and Pre-Deploy Command (w4/
     );
   });
 
-  it("holds Deploy on a Health Check Path without a leading / and says so with Settings' message", async () => {
+  it("marks a Health Check Path without a leading / with Settings' message, and deploys without it", async () => {
     const user = userEvent.setup();
     renderPage();
     await pickRepo(user);
@@ -3548,10 +3620,15 @@ describe("NewServicePage Advanced: Health Check Path and Pre-Deploy Command (w4/
       screen.getByText("Must start with /, or be empty for a port-only check"),
     ).toBeInTheDocument();
     expect(healthCheck()).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    expect(healthCheck()).toHaveFocus();
+    expect(create).not.toHaveBeenCalled();
 
     await user.type(healthCheck()!, "{Home}/");
-    expect(screen.getByRole("button", { name: /^Deploy / })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ healthCheckPath: "/healthz" }),
+    );
   });
 
   it("keeps Advanced open while its Health Check Path is invalid", async () => {
@@ -3622,7 +3699,7 @@ describe("NewServicePage Advanced: Docker Build Context Directory and Build Filt
     );
   });
 
-  it("holds Deploy on a build context that leaves the repository", async () => {
+  it("deploys no build context that leaves the repository", async () => {
     const user = userEvent.setup();
     renderPage();
     await pickRepo(user);
@@ -3633,10 +3710,11 @@ describe("NewServicePage Advanced: Docker Build Context Directory and Build Filt
       screen.getByLabelText("Docker Build Context Directory"),
       "../shared",
     );
-    expect(
-      screen.getByLabelText("Docker Build Context Directory"),
-    ).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
+    const context = screen.getByLabelText("Docker Build Context Directory");
+    expect(context).toHaveAttribute("aria-invalid", "true");
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    expect(context).toHaveFocus();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("offers no build context to a native build", async () => {
@@ -3765,34 +3843,35 @@ describe("NewServicePage Advanced: Disk (w4/m652)", () => {
     );
   });
 
-  it("holds Deploy until the disk has a mount path, and marks one bex-api refuses", async () => {
+  it("marks a disk's empty mount path once Deploy was pressed, and one bex-api refuses as it is typed", async () => {
     const user = userEvent.setup();
     renderPage("/?type=background_worker");
     await pickRepo(user);
     await openAdvanced(user);
     await user.click(addDisk()!);
 
-    // Required, but not marked red the moment the button is pressed. The size
-    // opens on a valid one, so the bar asks for the path alone.
-    expect(deploy()).toBeDisabled();
-    expect(deploy()).toHaveAccessibleDescription(
-      "Enter a valid disk mount path to continue.",
-    );
+    // Required, but not marked red the moment Add Disk is pressed.
     expect(mountPath()).toHaveAttribute("aria-invalid", "false");
+    await expectPressMarksFields({
+      user,
+      button: deploy,
+      create,
+      fields: {
+        "Mount path": { says: "Mount path is required", fill: "/var/data" },
+      },
+    });
 
+    await user.clear(mountPath()!);
     await user.type(mountPath()!, "var/data");
     expect(
       screen.getByText("The mount path must be absolute (start with /)."),
     ).toBeInTheDocument();
     expect(mountPath()).toHaveAttribute("aria-invalid", "true");
-    expect(deploy()).toBeDisabled();
-
     await user.type(mountPath()!, "{Home}/");
-    expect(deploy()).toBeEnabled();
+    expect(mountPath()).toHaveAttribute("aria-invalid", "false");
 
     const size = screen.getByLabelText("Size");
     await user.clear(size);
-    expect(deploy()).toBeDisabled();
     expect(
       screen.getByText("Enter a whole number of GB from 1 to 1000."),
     ).toBeInTheDocument();
@@ -3805,22 +3884,16 @@ describe("NewServicePage Advanced: Disk (w4/m652)", () => {
       screen.getByRole("link", { name: "contact support" }),
     ).toHaveAttribute("href", "mailto:support@bex.co");
     expect(size).toHaveAttribute("max", "1000");
-    expect(deploy()).toBeDisabled();
-    // The bar names both fields while both hold Deploy, and the size alone
-    // once the path is right; its reason takes the user to the field.
     await user.clear(mountPath()!);
-    expect(deploy()).toHaveAccessibleDescription(
-      "Enter a valid disk mount path and size to continue.",
-    );
-    await user.type(mountPath()!, "/var/data");
-    await user.click(
-      screen.getByRole("button", {
-        name: "Enter a valid disk size to continue.",
-      }),
-    );
-    expect(size).toHaveFocus();
-    await user.clear(size);
-    await user.type(size, "20");
+    await expectPressMarksFields({
+      user,
+      button: deploy,
+      create,
+      fields: {
+        "Mount path": { says: "Mount path is required", fill: "/var/data" },
+        Size: { says: "For sizes larger than 1 TB", fill: "20" },
+      },
+    });
     await user.click(deploy());
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -3830,14 +3903,25 @@ describe("NewServicePage Advanced: Disk (w4/m652)", () => {
     );
   });
 
-  it("keeps Advanced open while the drafted disk is incomplete", async () => {
+  // A fault folded away is one the press would never show.
+  it("opens Advanced for an empty mount path, goes to it, and leaves the card open once it is right", async () => {
     const user = userEvent.setup();
     renderPage("/?type=private_service");
     await pickRepo(user);
     await openAdvanced(user);
     await user.click(addDisk()!);
     await user.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(mountPath()).toBeInTheDocument();
+    expect(mountPath()).not.toBeInTheDocument();
+    await expectPressMarksFields({
+      user,
+      button: deploy,
+      create,
+      fields: {
+        "Mount path": { says: "Mount path is required", fill: "/var/data" },
+      },
+      from: "Name",
+    });
+    expect(mountPath()).toHaveFocus();
   });
 
   it("sends no disk once it is removed", async () => {
@@ -4088,7 +4172,7 @@ describe("NewServicePage's Enter", () => {
     const name = screen.getByLabelText("Name");
     nameAvailabilityState.taken = true;
     await user.type(name, "s{Enter}");
-    expect(deploy()).toBeDisabled();
+    expect(name).toHaveAttribute("aria-invalid", "true");
     expect(create).not.toHaveBeenCalled();
 
     nameAvailabilityState.taken = false;

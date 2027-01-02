@@ -96,10 +96,6 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     message: "shared-production",
     description: "Env-group name placeholder",
   },
-  "envGroups.invalidName": {
-    message: "Enter a group name.",
-    description: "Invalid env-group name message",
-  },
   "envGroups.cancel": {
     message: "Cancel",
     description: "Cancel an env-group dialog",

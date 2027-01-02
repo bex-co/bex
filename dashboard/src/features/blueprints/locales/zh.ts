@@ -273,6 +273,7 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.createBlockedBranch": "请输入分支后继续。",
   "blueprints.createBlockedReviewing": "正在检查蓝图文件…",
   "blueprints.createBlockedReview": "请先解决检查发现的问题再继续。",
+  "blueprints.createErrors": "上面有一些错误，请修正后重试。",
   "blueprints.navResources": "资源",
   "blueprints.navSyncs": "同步记录",
   "blueprints.navSettings": "设置",

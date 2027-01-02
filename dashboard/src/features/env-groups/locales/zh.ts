@@ -22,7 +22,6 @@ const zhEnvGroups: Record<string, string> = {
   "envGroups.invalidInitialContents": "请先修正上方标出的变量和文件。",
   "envGroups.nameLabel": "组名称",
   "envGroups.namePlaceholder": "shared-production",
-  "envGroups.invalidName": "请输入组名称。",
   "envGroups.cancel": "取消",
   "envGroups.createSubmit": "创建环境组",
   "envGroups.emptyTitle": "你还没有环境组。",

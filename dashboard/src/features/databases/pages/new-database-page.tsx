@@ -19,6 +19,8 @@ import {
   CreateSelectField,
 } from "@/common/components/create-form";
 import { CreateTextField } from "@/common/components/create-text-field";
+import { useCreatePress } from "@/common/hooks/use-create-press";
+import { heldByPlans } from "@/common/lib/create-held";
 import {
   CREATE_PLAN_ROWS,
   ComputePlanList,
@@ -109,6 +111,7 @@ export function NewDatabasePage({
   } = useCreateDatabase();
 
   const [name, setName] = useState("");
+  const [nameTyped, setNameTyped] = useState(false);
   const [databaseName, setDatabaseName] = useState("");
   const [databaseUser, setDatabaseUser] = useState("");
   // Only an explicit user pick is stored; the effective plan defaults to the
@@ -204,14 +207,14 @@ export function NewDatabasePage({
       storageInvalid: !diskValid,
       highAvailability: enableHighAvailability,
     });
-  const canSubmit =
-    nameValid &&
-    databaseNameValid &&
-    databaseUserValid &&
-    diskValid &&
-    selectedPlan != null &&
-    diskCeiling != null &&
-    !busy;
+  const press = useCreatePress(
+    nameValid && databaseNameValid && databaseUserValid && diskValid,
+  );
+  const held =
+    selectedPlan != null && diskCeiling != null
+      ? null
+      : heldByPlans(catalogLoading, t);
+  const canSubmit = held === null && !busy;
 
   async function handleSubmit() {
     if (!canSubmit) return;
@@ -248,7 +251,7 @@ export function NewDatabasePage({
 
   return (
     <DashboardLayout>
-      <CreateForm onSubmit={handleSubmit}>
+      <CreateForm admits={press.admits} onSubmit={handleSubmit}>
         <PageFrame
           width="standard"
           header={
@@ -273,18 +276,8 @@ export function NewDatabasePage({
                   loading={catalogLoading}
                 />
               }
-              blocked={
-                !nameValid
-                  ? {
-                      reason: t("common.createBlockedName"),
-                      fieldId: "db-name",
-                    }
-                  : !databaseNameValid || !databaseUserValid || !diskValid
-                    ? { reason: t("common.createBlockedFields") }
-                    : selectedPlan == null && catalogLoading
-                      ? { reason: t("common.createBlockedLoadingPlans") }
-                      : null
-              }
+              blocked={held}
+              errors={press.failed ? t("common.createErrors") : null}
             />
           }
         >
@@ -299,8 +292,17 @@ export function NewDatabasePage({
                     id="db-name"
                     {...copy("name")}
                     value={name}
-                    onChange={setName}
+                    onChange={(value) => {
+                      setName(value);
+                      setNameTyped(true);
+                    }}
                     placeholder={t("databases.fieldNamePlaceholder")}
+                    // Render's form marks it as soon as it is emptied.
+                    error={
+                      !nameValid && (nameTyped || press.pressed)
+                        ? t("common.createRequired")
+                        : undefined
+                    }
                   />
                 ),
                 "project-environment": (

@@ -34,6 +34,10 @@ import {
   PlanSummary,
 } from "@/common/components/create-form";
 import { CreateTextField } from "@/common/components/create-text-field";
+import { useCreatePress } from "@/common/hooks/use-create-press";
+import { heldByPlans, type CreateHeld } from "@/common/lib/create-held";
+import { afterPress } from "@/common/lib/after-press";
+import { goToField } from "@/common/lib/go-to-field";
 import { cn } from "@/common/lib/utils/utils";
 import {
   buildSourceDisplayLabel,
@@ -59,7 +63,6 @@ import { ServiceSourcePicker } from "@/features/services/components/service-sour
 import { CreateSourceSummary } from "@/features/services/components/create-source-summary";
 import { ServiceCreateHeader } from "@/features/services/components/service-create-header";
 import { CreateEnvVarEditor } from "@/features/services/components/create-env-var-editor";
-import { useBlankEnvRowCheck } from "@/features/services/hooks/use-blank-env-row-check";
 import { buildFilterPatternError } from "@/features/services/lib/build-settings-validation";
 import { CreateSecretFileEditor } from "@/features/services/components/create-secret-file-editor";
 import { CreateDiskFields } from "@/features/services/components/create-disk-fields";
@@ -68,13 +71,12 @@ import {
   buildCreateServiceInput,
   buildShape,
   createFormErrors,
+  emptyFields,
   isSubmittable,
-  missingCommands,
   secretFilesInvalid,
   sourceChosen,
   type BuildShape,
   type CreateFormErrors,
-  type MissingCommands,
   type NewServiceForm,
 } from "@/features/services/lib/create-service-input";
 import {
@@ -188,36 +190,29 @@ export function NewServicePage({
       ? cronScheduleProblem(form.schedule)
       : null;
   const showNameTaken = name.nameValid && (name.nameTaken || nameConflict);
-  const canSubmit =
-    name.nameValid &&
-    !showNameTaken &&
-    !branchCheck.held &&
-    !busy &&
-    !imageHeld &&
-    isSubmittable(form);
-  const envKeys = useBlankEnvRowCheck("svc-env", form.envVars);
+  const press = useCreatePress(
+    name.nameValid && !showNameTaken && isSubmittable(form),
+  );
   const selectedPlan = instanceTypes.find((it) => it.id === form.plan);
-  const blocked = deployBlocked({
+  const blocked = deployHeld({
     t,
-    form,
-    shape,
     chosen,
     imageHeld,
     imageStatus: imageCheck.status,
-    nameValid: name.nameValid,
-    showNameTaken,
-    branchCheck,
-    scheduleProblem,
-    fieldErrors,
+    planMissing: shape.showPlan && form.plan === "",
     catalogLoading: catalog.loading,
   });
+  const canSubmit = blocked === null && !busy;
 
   async function handleSubmit() {
-    if (!canSubmit || !envKeys.admits()) return;
+    if (!canSubmit) return;
     let branch = form.branch;
     if (branchTarget) {
       const checked = await branchCheck.check();
-      if (checked === null) return;
+      if (checked === null) {
+        goToField(document.getElementById("svc-branch"));
+        return;
+      }
       // The repository's own spelling is the one saved, as on Render.
       if (checked !== branchTarget.branch) {
         branch = checked;
@@ -253,7 +248,7 @@ export function NewServicePage({
 
   return (
     <DashboardLayout>
-      <CreateForm onSubmit={handleSubmit}>
+      <CreateForm admits={press.admits} onSubmit={handleSubmit}>
         <PageFrame
           width="standard"
           header={<ServiceCreateHeader serviceType={form.serviceType} />}
@@ -275,6 +270,11 @@ export function NewServicePage({
                   ) : null
                 }
                 blocked={blocked}
+                errors={
+                  press.failed || branchCheck.error
+                    ? t("common.createErrors")
+                    : null
+                }
                 // The image is checked again on every edit (w1/184).
                 reserve={
                   shape.isImageSource
@@ -289,13 +289,15 @@ export function NewServicePage({
             <ServiceSourceField
               form={form}
               setSource={(patch) => {
-                // Another source brings its own name.
+                // Another source brings its own name and starts the form afresh.
                 clearNameConflict();
+                press.reset();
                 setSource(patch);
               }}
               fillFromPage={fillFromPage}
               setTab={(tab) => {
                 clearNameConflict();
+                press.reset();
                 setTab(tab);
               }}
               buildSources={buildSources}
@@ -311,6 +313,7 @@ export function NewServicePage({
                   name={name}
                   showNameTaken={showNameTaken}
                   clearNameConflict={clearNameConflict}
+                  showRequired={press.pressed}
                 />
 
                 {firstProject.hidden ? null : (
@@ -336,6 +339,7 @@ export function NewServicePage({
                   fieldErrors={fieldErrors}
                   branchError={branchCheck.error}
                   scheduleProblem={scheduleProblem}
+                  showRequired={press.pressed}
                 />
 
                 {shape.showPlan ? (
@@ -352,7 +356,7 @@ export function NewServicePage({
                   id="svc-env"
                   rows={form.envVars}
                   onChange={(envVars) => set({ envVars })}
-                  showRequired={envKeys.showRequired}
+                  showRequired={press.pressed}
                 />
 
                 <ServiceAdvancedCard
@@ -362,6 +366,7 @@ export function NewServicePage({
                   shape={shape}
                   fieldErrors={fieldErrors}
                   envGroups={envGroups}
+                  showRequired={press.pressed}
                 />
 
                 {capLimit ? (
@@ -388,37 +393,25 @@ export function NewServicePage({
 }
 
 /**
- * The first thing holding Deploy, in page order: its words for the bar and
- * the field the bar's reason takes the user to, so the bar never points at
- * "the fields above" without saying which.
+ * What holds Deploy that is no field to fill in, in words for the bar: Render
+ * has no form, and so no button, before there is a source it can deploy. Null
+ * when Deploy can be pressed.
  */
-function deployBlocked({
+function deployHeld({
   t,
-  form,
-  shape,
   chosen,
   imageHeld,
   imageStatus,
-  nameValid,
-  showNameTaken,
-  branchCheck,
-  scheduleProblem,
-  fieldErrors,
+  planMissing,
   catalogLoading,
 }: {
   t: Translate;
-  form: NewServiceForm;
-  shape: BuildShape;
   chosen: boolean;
   imageHeld: boolean;
   imageStatus: ImageCheckStatus;
-  nameValid: boolean;
-  showNameTaken: boolean;
-  branchCheck: { error: string | null; held: boolean };
-  scheduleProblem: ReturnType<typeof cronScheduleProblem>;
-  fieldErrors: CreateFormErrors;
+  planMissing: boolean;
   catalogLoading: boolean;
-}): { reason: string; fieldId?: string } {
+}): CreateHeld | null {
   if (!chosen) return { reason: t("services.createBlockedSource") };
   if (imageHeld) {
     return {
@@ -430,86 +423,7 @@ function deployBlocked({
       fieldId: "svc-image",
     };
   }
-  if (!nameValid) {
-    return { reason: t("common.createBlockedName"), fieldId: "svc-name" };
-  }
-  if (showNameTaken) {
-    return { reason: t("common.createBlockedNameTaken"), fieldId: "svc-name" };
-  }
-  if (branchCheck.error && branchCheck.held) {
-    return { reason: branchCheck.error, fieldId: "svc-branch" };
-  }
-  const missing = missingCommands(form, shape);
-  if (missing) {
-    return {
-      reason: t(missingCommandsReason(missing, shape)),
-      fieldId: missing.build ? "svc-build-command" : runCommandFieldId(shape),
-    };
-  }
-  if (
-    shape.isCronType &&
-    (form.schedule.trim() === "" || scheduleProblem !== null)
-  ) {
-    return {
-      reason: t("services.createBlockedSchedule"),
-      fieldId: "svc-schedule",
-    };
-  }
-  if (shape.isStaticType && form.publishPath.trim() === "") {
-    return {
-      reason: t("services.createBlockedPublishPath"),
-      fieldId: "svc-publish-path",
-    };
-  }
-  if (fieldErrors.diskMountPath) {
-    return {
-      reason: t(
-        fieldErrors.diskSize
-          ? "services.createBlockedDisk"
-          : "services.createBlockedDiskMountPath",
-      ),
-      fieldId: "svc-disk-mount-path",
-    };
-  }
-  if (fieldErrors.diskSize) {
-    return {
-      reason: t("services.createBlockedDiskSize"),
-      fieldId: "svc-disk-size",
-    };
-  }
-  // Waiting on the catalog is no fault of the user's.
-  if (shape.showPlan && form.plan === "" && catalogLoading) {
-    return { reason: t("common.createBlockedLoadingPlans") };
-  }
-  return { reason: t("common.createBlockedFields") };
-}
-
-/**
- * The bar's words for a native build's missing commands: the empty fields
- * only, by the names they have on this form, which for a cron job are Build
- * Command and Command (w3-routine/382).
- */
-function missingCommandsReason(
-  { build, run }: MissingCommands,
-  { isCronType }: BuildShape,
-) {
-  if (!run) return "services.createBlockedBuildCommand";
-  if (!build) {
-    return isCronType
-      ? "services.createBlockedCommand"
-      : "services.createBlockedStartCommand";
-  }
-  return isCronType
-    ? "services.createBlockedCronCommands"
-    : "services.createBlockedCommands";
-}
-
-/** The field of the command a native service runs. */
-function runCommandFieldId(shape: BuildShape) {
-  if (shape.isCronType) return "svc-command";
-  return shape.isNativeBuildSource
-    ? "svc-build-source-start-command"
-    : "svc-start-command";
+  return planMissing ? heldByPlans(catalogLoading, t) : null;
 }
 
 /**
@@ -603,18 +517,23 @@ function ServiceSourceField({
 
 /**
  * The Name row: the free-form name, the resource name bex derives from it,
- * and the availability check's progress and answer.
+ * and the availability check's progress and answer. Render marks an empty one
+ * as the field is left, before the form is pressed.
  */
 function ServiceNameField({
   name,
   showNameTaken,
   clearNameConflict,
+  showRequired,
 }: {
   name: NewServiceFormState["name"];
   showNameTaken: boolean;
   clearNameConflict: () => void;
+  showRequired: boolean;
 }) {
   const { t } = useTranslations();
+  const [left, setLeft] = useState(false);
+  const missing = !name.nameValid && (showRequired || left);
   const showChecking = name.checkingName && !showNameTaken;
   return (
     <CreateField
@@ -634,10 +553,13 @@ function ServiceNameField({
             name.editName(e.target.value);
             clearNameConflict();
           }}
+          onBlur={() => afterPress(() => setLeft(true))}
           placeholder={t("services.createFieldNamePlaceholder")}
           autoComplete="off"
-          aria-invalid={showNameTaken}
-          aria-describedby={showNameTaken ? "svc-name-error" : undefined}
+          aria-invalid={showNameTaken || missing}
+          aria-describedby={
+            showNameTaken || missing ? "svc-name-error" : undefined
+          }
           className={`${CREATE_INPUT_CLASS} pr-9`}
         />
         {showChecking ? (
@@ -678,6 +600,14 @@ function ServiceNameField({
             </Button>
           ) : null}
         </p>
+      ) : missing ? (
+        <p
+          id="svc-name-error"
+          role="alert"
+          className="text-destructive text-sm"
+        >
+          {t("common.createRequired")}
+        </p>
       ) : null}
     </CreateField>
   );
@@ -699,6 +629,7 @@ function ServiceBuildFields({
   fieldErrors,
   branchError,
   scheduleProblem,
+  showRequired,
 }: {
   form: NewServiceForm;
   set: NewServiceFormState["set"];
@@ -709,8 +640,13 @@ function ServiceBuildFields({
   fieldErrors: CreateFormErrors;
   branchError: string | null;
   scheduleProblem: ReturnType<typeof cronScheduleProblem>;
+  /** The form was pressed: what is empty reads `Required`. */
+  showRequired: boolean;
 }) {
   const { t, i18n } = useTranslations();
+  const empty = emptyFields(form);
+  const required = (missing: boolean) =>
+    showRequired && missing ? t("common.createRequired") : undefined;
   const scheduleDescription = shape.isCronType
     ? describeCronRun(form.schedule, i18n.language)
     : null;
@@ -770,6 +706,7 @@ function ServiceBuildFields({
             value={form.buildCommand}
             onChange={build.setBuildCommand}
             description={t("services.createFieldBuildCommandDescription")}
+            error={required(empty.buildCommand)}
           />
           {!shape.isCronType ? (
             <CreateTextField
@@ -779,6 +716,7 @@ function ServiceBuildFields({
               value={form.startCommand}
               onChange={build.setStartCommand}
               description={t("services.createFieldStartCommandDescription")}
+              error={required(empty.runCommand)}
             />
           ) : null}
         </>
@@ -794,6 +732,7 @@ function ServiceBuildFields({
             set({ buildSourceStartCommand })
           }
           description={t("services.sourceBuildSourceStartHint")}
+          error={required(empty.runCommand)}
         />
       ) : null}
 
@@ -813,7 +752,7 @@ function ServiceBuildFields({
                 ? t("services.cronScheduleNeverFires")
                 : scheduleProblem === "format"
                   ? t("services.createFieldScheduleError")
-                  : undefined
+                  : required(empty.schedule)
             }
           />
           {shape.isNativeBuild || shape.isNativeBuildSource ? (
@@ -828,6 +767,7 @@ function ServiceBuildFields({
               onChange={(command) => set({ command })}
               placeholder={t("services.createFieldCommandPlaceholder")}
               description={t("services.createFieldCommandHint")}
+              error={required(empty.runCommand)}
             />
           ) : null}
         </>
@@ -854,10 +794,11 @@ function ServiceBuildFields({
           value={form.publishPath}
           onChange={(publishPath) => set({ publishPath })}
           placeholder={t("services.createFieldPublishPathPlaceholder")}
-          required
           description={t("services.createFieldPublishPathHint")}
           error={
-            fieldErrors.publishPath ? t(fieldErrors.publishPath) : undefined
+            fieldErrors.publishPath
+              ? t(fieldErrors.publishPath)
+              : required(empty.publishPath)
           }
         />
       ) : null}
@@ -941,6 +882,7 @@ function ServiceAdvancedCard({
   shape,
   fieldErrors,
   envGroups,
+  showRequired,
 }: {
   form: NewServiceForm;
   set: NewServiceFormState["set"];
@@ -948,12 +890,19 @@ function ServiceAdvancedCard({
   shape: BuildShape;
   fieldErrors: CreateFormErrors;
   envGroups: NewServiceFormState["envGroups"];
+  /** As `ServiceBuildFields`'s. */
+  showRequired: boolean;
 }) {
   const { t } = useTranslations();
-  // An invalid field inside Advanced holds the card open, so the reason
-  // Deploy is held is never folded away.
+  // Add Disk opens on an empty path, which is no error before the press.
+  const mountPathError =
+    showRequired || form.disk?.mountPath.trim()
+      ? fieldErrors.diskMountPath
+      : undefined;
+  // A field marked inside Advanced holds the card open, so what Deploy waits
+  // for is never folded away.
   const advancedInvalid = Boolean(
-    fieldErrors.diskMountPath ||
+    mountPathError ||
     fieldErrors.diskSize ||
     fieldErrors.healthCheckPath ||
     fieldErrors.dockerfilePath ||
@@ -995,7 +944,7 @@ function ServiceAdvancedCard({
         <CreateDiskFields
           disk={form.disk}
           onChange={(disk) => set({ disk })}
-          mountPathError={fieldErrors.diskMountPath}
+          mountPathError={mountPathError}
           sizeError={fieldErrors.diskSize}
         />
       ) : null}

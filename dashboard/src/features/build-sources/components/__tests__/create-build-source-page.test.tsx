@@ -14,6 +14,7 @@ import {
 import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
+import { expectPressMarksFields } from "@/test/press-marks-fields";
 import { holdRepoRuntimes } from "@/test/repo-runtimes";
 import type { Capabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { BuildSourcePartiallyLinked } from "@/features/build-sources/types";
@@ -652,18 +653,21 @@ describe("CreateBuildSourcePage", () => {
       screen.getByRole("button", { name: "Create Build Source" }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Branch not found in this repository. Choose another branch.",
+    await waitFor(() =>
+      expect(branch).toHaveAccessibleDescription(
+        expect.stringContaining(
+          "Branch not found in this repository. Choose another branch.",
+        ),
+      ),
     );
+    expect(branch).toHaveFocus();
+    expect(screen.getByText(/^There are errors above/)).toBeInTheDocument();
     expect(branchLookup.checkBranch).toHaveBeenCalledWith(
       "https://github.com/acme/my-api",
       "nope",
       undefined,
     );
     expect(mockCreate).not.toHaveBeenCalled();
-    expect(
-      screen.getByRole("button", { name: "Create Build Source" }),
-    ).toBeDisabled();
 
     await user.clear(branch);
     await user.type(branch, "Dev");
@@ -814,6 +818,9 @@ describe("CreateBuildSourcePage", () => {
     expect(name).toHaveFocus();
     expect(advanced).toHaveAttribute("aria-expanded", "true");
     expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription(
+      "Checking whether you can perform this action…",
+    );
     expect(
       container.querySelector('[data-route-skeleton="build-source-create"]'),
     ).toBeNull();
@@ -943,6 +950,98 @@ describe("CreateBuildSourcePage", () => {
     expect(
       ready.container.querySelector("[data-page-footer]"),
     ).toHaveTextContent("Choose a Git repository or Docker image to continue.");
+  });
+});
+
+// w3-routine/m836: the button was off until the form was complete, where
+// Render's takes the press and marks what is missing.
+describe("CreateBuildSourcePage pressed with empty and wrong fields", () => {
+  const button = () =>
+    screen.getByRole("button", { name: "Create Build Source" });
+  const line = () => screen.queryByText(/^There are errors above/);
+
+  async function open() {
+    mockCreate.mockResolvedValue({ id: "bds-new", name: "app" });
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage />);
+    await user.click(await screen.findByRole("tab", { name: /Public Git/i }));
+    return user;
+  }
+
+  it("marks an emptied Name and Build Command in Render's words, and a folder it refuses, then creates", async () => {
+    const user = await open();
+    await user.type(
+      screen.getByLabelText("Repository URL"),
+      "https://github.com/acme/app",
+    );
+    await user.clear(screen.getByLabelText("Name"));
+    await user.clear(screen.getByLabelText("Build Command"));
+    await user.type(screen.getByLabelText(/^Root Directory/), "../x");
+    expect(screen.queryByText("Name is required")).toBeNull();
+    await expectPressMarksFields({
+      user,
+      button,
+      create: mockCreate,
+      fields: {
+        Name: { says: "Name is required", fill: "backend" },
+        "Build Command": {
+          says: "Build command is required",
+          fill: "npm run build",
+        },
+        "Root Directory": { says: "no .. segment", fill: "api" },
+      },
+    });
+    await user.click(button());
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+  });
+
+  // Docker builds from its Dockerfile, and an image is built already.
+  it("asks Docker and an image for no build command", async () => {
+    const user = await open();
+    await user.type(
+      screen.getByLabelText("Repository URL"),
+      "https://github.com/acme/app",
+    );
+    await user.click(screen.getByRole("combobox", { name: /Runtime/i }));
+    await user.click(screen.getByRole("option", { name: "Docker" }));
+    const only = {
+      user,
+      button,
+      create: mockCreate,
+      fields: { Name: { says: "Name is required", fill: "backend" } },
+    };
+    await user.clear(screen.getByLabelText("Name"));
+    await expectPressMarksFields(only);
+
+    await user.click(screen.getByRole("tab", { name: /Existing Image/i }));
+    await user.type(screen.getByLabelText("Image URL"), "nginx:1.27");
+    await user.clear(screen.getByLabelText("Name"));
+    await expectPressMarksFields(only);
+  });
+
+  it("is held without a source, whatever else is empty, and starts afresh with another", async () => {
+    const user = await open();
+    const held = "Choose a Git repository or Docker image to continue.";
+    await user.click(screen.getByLabelText("Name"));
+    await user.keyboard("{Enter}");
+    expect(button()).toBeDisabled();
+    expect(button()).toHaveAccessibleDescription(held);
+    expect(document.querySelector('[aria-invalid="true"]')).toBeNull();
+    expect(line()).toBeNull();
+
+    const url = screen.getByLabelText("Repository URL");
+    await user.type(url, "https://github.com/acme/app");
+    await user.clear(screen.getByLabelText("Name"));
+    await user.click(button());
+    expect(line()).toBeInTheDocument();
+
+    await user.clear(url);
+    expect(button()).toHaveAccessibleDescription(held);
+    expect(line()).toBeNull();
+    await user.type(url, "https://github.com/acme/api");
+    await user.clear(screen.getByLabelText("Name"));
+    expect(screen.queryByText("Name is required")).toBeNull();
+    expect(line()).toBeNull();
   });
 });
 

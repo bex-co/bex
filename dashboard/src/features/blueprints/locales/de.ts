@@ -297,6 +297,8 @@ const deBlueprints: Record<string, string> = {
   "blueprints.createBlockedReviewing": "Blueprint-Datei wird geprüft …",
   "blueprints.createBlockedReview":
     "Beheben Sie die bei der Prüfung gefundenen Probleme, um fortzufahren.",
+  "blueprints.createErrors":
+    "Oben gibt es Fehler. Beheben Sie sie und versuchen Sie es erneut.",
   "blueprints.navResources": "Ressourcen",
   "blueprints.navSyncs": "Synchronisierungen",
   "blueprints.navSettings": "Einstellungen",

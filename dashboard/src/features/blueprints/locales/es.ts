@@ -306,6 +306,8 @@ const esBlueprints: Record<string, string> = {
   "blueprints.createBlockedReviewing": "Revisando el archivo del Blueprint…",
   "blueprints.createBlockedReview":
     "Resuelve los problemas que encontró la revisión para continuar.",
+  "blueprints.createErrors":
+    "Hay algunos errores arriba. Corrígelos e inténtalo de nuevo.",
   "blueprints.navResources": "Recursos",
   "blueprints.navSyncs": "Sincronizaciones",
   "blueprints.navSettings": "Configuración",

@@ -68,6 +68,8 @@ const deBuildSources: Record<string, string> = {
   "buildSources.fieldNamePlaceholder": "my-shared-api",
   "buildSources.errorNameTaken":
     "Eine Build-Quelle mit dem Namen „{name}“ existiert in diesem Workspace bereits.",
+  "buildSources.errorNameRequired": "Ein Name ist erforderlich",
+  "buildSources.errorBuildCommandRequired": "Ein Build-Befehl ist erforderlich",
   "buildSources.fieldProject": "Projekt",
   "buildSources.fieldProjectDescription":
     "Optional auf ein einzelnes Projekt beschränken.",

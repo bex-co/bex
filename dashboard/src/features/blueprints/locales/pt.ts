@@ -305,6 +305,8 @@ const ptBlueprints: Record<string, string> = {
   "blueprints.createBlockedReviewing": "Revisando o arquivo do Blueprint…",
   "blueprints.createBlockedReview":
     "Resolva os problemas encontrados na revisão para continuar.",
+  "blueprints.createErrors":
+    "Há alguns erros acima. Corrija-os e tente novamente.",
   "blueprints.navResources": "Recursos",
   "blueprints.navSyncs": "Sincronizações",
   "blueprints.navSettings": "Configurações",

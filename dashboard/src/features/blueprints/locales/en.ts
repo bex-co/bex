@@ -1071,6 +1071,11 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Create-Blueprint action bar: why Deploy is held while the review found problems in the Blueprint file",
   },
+  "blueprints.createErrors": {
+    message: "There are some errors above. Please fix them and try again.",
+    description:
+      "New Blueprint: above the button once it was pressed with an empty or wrong name, in Render's words",
+  },
   "blueprints.navResources": {
     message: "Resources",
     description:

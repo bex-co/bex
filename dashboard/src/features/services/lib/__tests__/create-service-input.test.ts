@@ -324,19 +324,17 @@ describe("isSubmittable duplicates (w21/015)", () => {
     ).toBe(false);
   });
 
-  it("keeps case-different keys and blank placeholders submittable", () => {
-    expect(
-      isSubmittable(
-        form({
-          envVars: [
-            { key: "ALPHA", value: "1" },
-            { key: "Alpha", value: "2" },
-            { key: "", value: "" },
-            { key: "", value: "" },
-          ],
-        }),
-      ),
-    ).toBe(true);
+  // A lone blank row is the editor's placeholder; beside others Render's form
+  // refuses it once pressed (w4/776).
+  it("keeps case-different keys and a lone blank row submittable", () => {
+    const keys = [
+      { key: "ALPHA", value: "1" },
+      { key: "Alpha", value: "2" },
+    ];
+    const blank = { key: "", value: "" };
+    expect(isSubmittable(form({ envVars: keys }))).toBe(true);
+    expect(isSubmittable(form({ envVars: [blank] }))).toBe(true);
+    expect(isSubmittable(form({ envVars: [...keys, blank] }))).toBe(false);
   });
 });
 

@@ -67,6 +67,8 @@ const jaBuildSources: Record<string, string> = {
   "buildSources.fieldNamePlaceholder": "my-shared-api",
   "buildSources.errorNameTaken":
     "「{name}」という名前のビルドソースはこのワークスペースにすでに存在します。",
+  "buildSources.errorNameRequired": "名前は必須です",
+  "buildSources.errorBuildCommandRequired": "ビルドコマンドは必須です",
   "buildSources.fieldProject": "プロジェクト",
   "buildSources.fieldProjectDescription":
     "必要に応じてこのビルドソースを単一のプロジェクトに紐づけます。",

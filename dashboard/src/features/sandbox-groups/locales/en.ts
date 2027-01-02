@@ -33,6 +33,11 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
     message: "Create Sandbox Group",
     description: "Submit button of the new-sandbox-group page",
   },
+  "sandboxGroups.createFieldError": {
+    message: "There's an error above. Please fix it to continue.",
+    description:
+      "New Sandbox Group: under the buttons while the Name is marked empty, in Render's words",
+  },
   "sandboxGroups.createError": {
     message: "Unable to create sandbox group. Try again?",
     description: "Error shown when creating a sandbox group fails",

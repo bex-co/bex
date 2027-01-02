@@ -118,7 +118,7 @@ function DatastoreCreateSkeleton<Kind extends DatastoreCreateKind>({
             submitLabel={t(copy.submit)}
             cancelLabel={t(copy.cancel)}
             summary={summary}
-            blocked={t("common.createBlockedName")}
+            blocked={null}
           />
         </Region>
       }

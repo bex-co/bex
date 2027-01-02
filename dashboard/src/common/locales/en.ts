@@ -1305,16 +1305,6 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Button under an expanded plan list that folds it back to the first plans",
   },
-  "common.createBlockedName": {
-    message: "Enter a name to continue.",
-    description:
-      "Create page action bar: why Submit is held while the name is empty or invalid",
-  },
-  "common.createBlockedFields": {
-    message: "Complete or fix the fields above to continue.",
-    description:
-      "Create page action bar: why Submit is held while a field is missing or invalid",
-  },
   "common.createTypePostgres": {
     message: "Postgres",
     description:
@@ -1347,20 +1337,25 @@ const enCommon: Record<string, TranslationEntry> = {
     description:
       "Webhook in the New menu (bex's own create, after Render's entries)",
   },
-  "common.createBlockedNameTaken": {
-    message: "Choose a name that isn't in use to continue.",
-    description:
-      "Create page action bar: why Submit is held while the name is already in use",
-  },
   "common.createRequired": {
     message: "Required",
     description:
-      "Mark beside a create-page row label whose field must be filled before Submit",
+      "Create page: under an empty field once the create button was pressed (Render's 'Required')",
+  },
+  "common.createErrors": {
+    message: "There are errors above. Please fix them to continue.",
+    description:
+      "Create page: above the create button once it was pressed with an empty or wrong field, in Render's words",
   },
   "common.createBlockedLoadingPlans": {
     message: "Loading plans…",
     description:
       "Create page action bar: Submit waits only for the plan catalog to load (not the user's fault)",
+  },
+  "common.createBlockedPlans": {
+    message: "Plans aren't available right now.",
+    description:
+      "Create page action bar: why the button is held while the plans could not be loaded or none is offered",
   },
   "common.datastoreServiceId": {
     message: "Service ID:",

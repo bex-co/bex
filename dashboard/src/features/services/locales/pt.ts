@@ -2195,25 +2195,6 @@ const ptServices: Record<string, string> = {
     "A instância em que seu serviço roda. Você pode alterá-la a qualquer momento.",
   "services.createEnvVarsDescription":
     "Defina configurações e segredos específicos do ambiente (como chaves de API) e leia esses valores no seu código.",
-  "services.createBlockedPublishPath":
-    "Insira um diretório de publicação para continuar.",
-  "services.createBlockedSchedule":
-    "Insira um agendamento válido para continuar.",
-  "services.createBlockedBuildCommand":
-    "Insira um comando de build para continuar.",
-  "services.createBlockedStartCommand":
-    "Insira um comando de início para continuar.",
-  "services.createBlockedCommand": "Insira um comando para continuar.",
-  "services.createBlockedCommands":
-    "Insira os comandos de build e de início para continuar.",
-  "services.createBlockedCronCommands":
-    "Insira um comando de build e um comando para continuar.",
-  "services.createBlockedDiskMountPath":
-    "Insira um caminho de montagem do disco válido para continuar.",
-  "services.createBlockedDiskSize":
-    "Insira um tamanho de disco válido para continuar.",
-  "services.createBlockedDisk":
-    "Insira um caminho de montagem e um tamanho de disco válidos para continuar.",
   "services.createBuildSourceAutoDeployHint":
     "Faz deploy deste serviço automaticamente sempre que uma nova compilação da origem de build vinculada for concluída com sucesso.",
   "services.buildSourceKindGit": "Repositório Git",

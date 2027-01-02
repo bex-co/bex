@@ -9,6 +9,8 @@ const ruSandboxGroups: Record<string, string> = {
     "Добавьте эту группу песочниц в проект и окружение после создания.",
   "sandboxGroups.createCancel": "Отменить",
   "sandboxGroups.createSubmit": "Создать группу песочниц",
+  "sandboxGroups.createFieldError":
+    "Выше есть ошибка. Исправьте её, чтобы продолжить.",
   "sandboxGroups.createError":
     "Не удалось создать группу песочниц. Попробовать ещё раз?",
   "sandboxGroups.errorNameTaken": "Название уже используется",

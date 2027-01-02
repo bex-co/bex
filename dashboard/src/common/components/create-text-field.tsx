@@ -19,11 +19,11 @@ export const CREATE_COMMAND_CLASS =
  * A create page's text input row (create-form.tsx), in a module of its own:
  * the loading frames bring create-form.tsx into the entry chunk, and no frame
  * draws this row. `description` is the row's standing copy in the label
- * column; `hint` is copy that follows the value (a schedule preview, a
- * required-field reminder) and sits under the input, where `error` replaces
- * it. The input names whichever applies to assistive technology. A `gated`
- * row is Render's GatedInput: the input disabled, with a lock inside its
- * right edge whose tooltip carries the reason (w1/285).
+ * column; `hint` is copy that follows the value (a schedule preview) and sits
+ * under the input, where `error` replaces it. The input names whichever
+ * applies to assistive technology. A `gated` row is Render's GatedInput: the
+ * input disabled, with a lock inside its right edge whose tooltip carries the
+ * reason (w1/285).
  */
 export function CreateTextField({
   id,
@@ -35,7 +35,6 @@ export function CreateTextField({
   hint,
   error,
   optional,
-  required,
   mono = false,
   command = false,
   gated,
@@ -50,7 +49,6 @@ export function CreateTextField({
   hint?: string;
   error?: string;
   optional?: boolean;
-  required?: boolean;
   /** Paths and schedules read in the monospace face, as on Render. */
   mono?: boolean;
   /** A shell command: monospace too, and it keeps its line breaks. */
@@ -93,7 +91,6 @@ export function CreateTextField({
       label={label}
       htmlFor={id}
       optional={optional}
-      required={required}
       description={description}
       descriptionId={descriptionId}
     >

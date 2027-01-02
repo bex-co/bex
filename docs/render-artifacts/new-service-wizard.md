@@ -72,7 +72,7 @@ Read in Render's public bundle, in the chunks the next section names, not seen s
 | --- | --- | --- |
 | Starts on | the suggestion's language (`repoSuggestion.primarySuggestion`), else the repository's `languages` in [an order of the form's own](runtime-inference.md#two-languages-in-one-repository-read-2026-12-31-w3-routine359), else the first in the list | the runtime its manifests name ([runtime-inference.md](runtime-inference.md)), else Node |
 | Commands | the suggestion's, else the language's sample | the runtime's own |
-| New Build Source's Build Command | filled in and required | filled in; empty runs none |
+| New Build Source's Build Command | filled in and required | the same on the form, since [w3-routine/m836](../../.pm/w3-routine/done/m836/README.md); an empty one saved by the API, a Blueprint or Settings runs none |
 | Read again | New Service: on leaving Root Directory, for its folder and the branch. New Build Source: never | both forms: when the branch or Root Directory has settled |
 | Left alone | a later suggestion changes nothing once the customer set the language, a command or the publish path | the same, with Dockerfile Path |
 | Another language by hand | brings its sample commands, except for a command the customer typed | the same, but no Start Command crosses between a native runtime and Docker, whose field is the Docker Command |
@@ -104,7 +104,29 @@ Read in Render's public bundle (`FieldWithLabel-BTXvdiZg.js`, `useNewServiceSave
 
 - **Render's Deploy can be pressed at any time** but while it sends. With a required field empty the press creates nothing: the field reads `Required`, the page scrolls to the first such field, and the line under the form reads "There are errors above. Please fix them to continue.". That line names no field and is the same for every kind of service and source.
 - **The commands it requires** are a native build's Build Command, and the Start Command of a web service, private service or background worker or a cron job's Command. A service on a native Build Source has the Start Command or Command, and no Build Command.
-- **bex holds Deploy** until the form is complete. The line beside it names the empty fields, by the labels they have on that form, and a click on it goes to the first. Render's other create forms take the press too, and bex's follow with w3-routine/m836.
+
+### Every create form (read 2027-01-01, [w3-routine/m836](../../.pm/w3-routine/done/m836/README.md))
+
+Read in the chunks named below, not seen signed in. On each form the button is off only while it sends, and the focus on the first error is the form library's default (`shouldFocusError`), which none of them turns off.
+
+| Form | An empty field reads | The line | Where it stands |
+| --- | --- | --- | --- |
+| New service (`useNewServiceSaverInputs-B08U38U2.js`) | `Required`; a disk: "Mount path is required" | "There are errors above. Please fix them to continue." | in the bar, above the buttons (`useAutoGenerateProject-BtFz_fSg.js`) |
+| New Postgres (`NewDatabase-Do2278FJ.js`), New Key Value (`NewRedis-CRtDGXdD.js`) | `name is a required field`, the validator's own default | the same | the same |
+| New Build Source (`NewArtifactSource-jAKLV6KW.js`) | "Name is required"; "Build command is required" for every language but Docker; "Language is required" and "Branch is required", two fields that open filled in | the same | under the button |
+| New Blueprint (`NewFromIAC-wve6g96I.js`) | `Required` | "There are some errors above. Please fix them and try again." | under the button |
+| New Environment Group (`NewEnvGroup-Kj1AAfTw.js`) | `Required` | none |  |
+| New Sandbox Group (`index-Df17s-O2.js`) | `Required` | "There's an error above. Please fix it to continue." | under the buttons |
+
+- **Before the first press** a service's and a Blueprint's Name is marked when the field is left empty, and a Postgres's and a Sandbox Group's as soon as it is emptied. After it the marks follow the typing; on New Postgres they wait for the next press.
+- **Before there is a source** Render has no button to press: New service shows its form only after **Connect**, New Build Source makes its form inert, and New Blueprint shows **Deploy Blueprint** once the file is planned.
+
+**bex's seven forms do the same** (`dashboard/src/common/hooks/use-create-press.ts`, and `CreateForm` and `CreateActionBar` in `dashboard/src/common/components/create-form.tsx`), seen in Chromium on a built dashboard on 2027-01-01, by mouse and by keyboard, at 390 and 1280 px and in the eight languages. Enter in a field is the same press ([w3-routine/351](../../.pm/w3-routine/done/351.md)).
+
+- **The fields to fix** are the ones the page marks with `aria-invalid`, and the first of them in page order gets the focus. A folded Advanced card opens for a field inside it.
+- **What still holds the button,** with its reason beside it and never the line: no source chosen, an image being checked or refused, a Blueprint file being reviewed or refused or with no branch, plans still loading or not to be had, and a role that may not create a Build Source.
+- **New Build Source's Branch** may stay empty: it then means the repository's default branch, as the field says. Render's opens on that branch.
+- **What differs** is in [ADR018](../ADR018/services-lifecycle.md), for the user's sign-off.
 
 ## The Advanced section (read 2026-11-25, w4/m651 t001)
 

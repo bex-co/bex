@@ -2199,26 +2199,6 @@ const deServices: Record<string, string> = {
     "Die Instanz, auf der Ihr Service läuft. Sie lässt sich jederzeit ändern.",
   "services.createEnvVarsDescription":
     "Legen Sie umgebungsspezifische Konfiguration und Secrets (etwa API-Schlüssel) fest und lesen Sie die Werte in Ihrem Code.",
-  "services.createBlockedPublishPath":
-    "Geben Sie ein Veröffentlichungsverzeichnis ein, um fortzufahren.",
-  "services.createBlockedSchedule":
-    "Geben Sie einen gültigen Zeitplan ein, um fortzufahren.",
-  "services.createBlockedBuildCommand":
-    "Geben Sie einen Build-Befehl ein, um fortzufahren.",
-  "services.createBlockedStartCommand":
-    "Geben Sie einen Startbefehl ein, um fortzufahren.",
-  "services.createBlockedCommand":
-    "Geben Sie einen Befehl ein, um fortzufahren.",
-  "services.createBlockedCommands":
-    "Geben Sie Build- und Startbefehl ein, um fortzufahren.",
-  "services.createBlockedCronCommands":
-    "Geben Sie einen Build-Befehl und einen Befehl ein, um fortzufahren.",
-  "services.createBlockedDiskMountPath":
-    "Geben Sie einen gültigen Mount-Pfad für die Disk ein, um fortzufahren.",
-  "services.createBlockedDiskSize":
-    "Geben Sie eine gültige Größe für die Disk ein, um fortzufahren.",
-  "services.createBlockedDisk":
-    "Geben Sie einen gültigen Mount-Pfad und eine gültige Größe für die Disk ein, um fortzufahren.",
   "services.createBuildSourceAutoDeployHint":
     "Deployt diesen Service automatisch, sobald ein neuer Build der verknüpften Build-Quelle erfolgreich abgeschlossen wird.",
   "services.buildSourceKindGit": "Git-Repository",

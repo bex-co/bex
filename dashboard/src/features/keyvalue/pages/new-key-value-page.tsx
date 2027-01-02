@@ -16,6 +16,8 @@ import {
   PlanSummary,
 } from "@/common/components/create-form";
 import { CreateTextField } from "@/common/components/create-text-field";
+import { useCreatePress } from "@/common/hooks/use-create-press";
+import { heldByPlans } from "@/common/lib/create-held";
 import { useKeyValueInstanceTypes } from "@/features/keyvalue/hooks/use-key-value-instance-types";
 import { useCreateKeyValue } from "@/features/keyvalue/hooks/use-create-key-value";
 import {
@@ -128,7 +130,9 @@ export function NewKeyValuePage({
 
   // Any name but an empty one, sent as typed (w6/465).
   const nameValid = name !== "";
-  const canSubmit = nameValid && plan !== "" && !busy;
+  const press = useCreatePress(nameValid);
+  const held = plan !== "" ? null : heldByPlans(catalogLoading, t);
+  const canSubmit = held === null && !busy;
 
   async function handleSubmit() {
     if (!canSubmit) return;
@@ -158,7 +162,7 @@ export function NewKeyValuePage({
 
   return (
     <DashboardLayout>
-      <CreateForm onSubmit={handleSubmit}>
+      <CreateForm admits={press.admits} onSubmit={handleSubmit}>
         <PageFrame
           width="standard"
           header={
@@ -180,16 +184,8 @@ export function NewKeyValuePage({
               summary={
                 <PlanSummary plan={selectedPlan} loading={catalogLoading} />
               }
-              blocked={
-                !nameValid
-                  ? {
-                      reason: t("common.createBlockedName"),
-                      fieldId: "kv-name",
-                    }
-                  : selectedPlan == null && catalogLoading
-                    ? { reason: t("common.createBlockedLoadingPlans") }
-                    : null
-              }
+              blocked={held}
+              errors={press.failed ? t("common.createErrors") : null}
             />
           }
         >
@@ -206,6 +202,11 @@ export function NewKeyValuePage({
                     value={name}
                     onChange={setName}
                     placeholder={t("keyvalue.fieldNamePlaceholder")}
+                    error={
+                      !nameValid && press.pressed
+                        ? t("common.createRequired")
+                        : undefined
+                    }
                   />
                 ),
                 "project-environment": (

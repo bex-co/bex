@@ -333,9 +333,6 @@ const deCommon: Record<string, string> = {
   "common.createAdvanced": "Erweitert",
   "common.planListShowAll": "Alle Pläne anzeigen",
   "common.planListShowFewer": "Weniger Pläne anzeigen",
-  "common.createBlockedName": "Geben Sie einen Namen ein, um fortzufahren.",
-  "common.createBlockedFields":
-    "Füllen Sie die Felder oben aus oder korrigieren Sie sie, um fortzufahren.",
   "common.createTypePostgres": "Postgres",
   "common.createTypeSwitcher": "Servicetyp wählen",
   "common.createTypeProject": "Projekt",
@@ -343,10 +340,11 @@ const deCommon: Record<string, string> = {
   "common.createTypeBuildSource": "Build-Quelle",
   "common.createTypeSandboxGroup": "Sandbox-Gruppe",
   "common.createTypeWebhook": "Webhook",
-  "common.createBlockedNameTaken":
-    "Wählen Sie einen noch nicht verwendeten Namen, um fortzufahren.",
   "common.createRequired": "Erforderlich",
+  "common.createErrors":
+    "Oben gibt es Fehler. Beheben Sie sie, um fortzufahren.",
   "common.createBlockedLoadingPlans": "Pläne werden geladen …",
+  "common.createBlockedPlans": "Derzeit sind keine Pläne verfügbar.",
   "common.datastoreServiceId": "Service-ID:",
   "common.datastoreCopyServiceId": "Service-ID kopieren",
   "common.datastoreUpgradeInstance": "Instanz upgraden",

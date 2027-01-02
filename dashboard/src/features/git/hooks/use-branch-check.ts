@@ -19,8 +19,8 @@ interface BranchRefusal extends BranchTarget {
  * name to save (the repository's spelling, or the typed name when the
  * repository cannot be read), or to null when the field now says why it
  * cannot. Render's sentence (`error`) shows while the field still holds the
- * refused repository and branch; a branch the repository lacks also holds the
- * save (`held`), while a failed lookup leaves it to try again.
+ * refused repository and branch. `held` is for a form that turns its button off
+ * then: a branch the repository lacks, while a failed lookup can be tried again.
  */
 export function useBranchCheck(target: BranchTarget | null) {
   const { t } = useTranslations();

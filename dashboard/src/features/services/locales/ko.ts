@@ -2090,21 +2090,6 @@ const koServices: Record<string, string> = {
     "서비스가 실행되는 인스턴스입니다. 언제든지 변경할 수 있습니다.",
   "services.createEnvVarsDescription":
     "환경별 설정과 시크릿(API 키 등)을 지정하고 코드에서 그 값을 읽으세요.",
-  "services.createBlockedPublishPath": "계속하려면 게시 디렉터리를 입력하세요.",
-  "services.createBlockedSchedule": "계속하려면 올바른 일정을 입력하세요.",
-  "services.createBlockedBuildCommand": "계속하려면 빌드 명령을 입력하세요.",
-  "services.createBlockedStartCommand": "계속하려면 시작 명령을 입력하세요.",
-  "services.createBlockedCommand": "계속하려면 명령을 입력하세요.",
-  "services.createBlockedCommands":
-    "계속하려면 빌드 명령과 시작 명령을 입력하세요.",
-  "services.createBlockedCronCommands":
-    "계속하려면 빌드 명령과 명령을 입력하세요.",
-  "services.createBlockedDiskMountPath":
-    "계속하려면 올바른 디스크 마운트 경로를 입력하세요.",
-  "services.createBlockedDiskSize":
-    "계속하려면 올바른 디스크 크기를 입력하세요.",
-  "services.createBlockedDisk":
-    "계속하려면 올바른 디스크 마운트 경로와 크기를 입력하세요.",
   "services.createBuildSourceAutoDeployHint":
     "연결된 빌드 소스의 새 빌드가 성공할 때마다 이 서비스를 자동으로 배포합니다.",
   "services.buildSourceKindGit": "Git 저장소",

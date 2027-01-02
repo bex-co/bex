@@ -301,31 +301,37 @@ export function sourceChosen(form: NewServiceForm): boolean {
   );
 }
 
-/** The commands a native build still needs: `run` is the Start Command, or a
- *  cron job's Command. */
-export interface MissingCommands {
-  build: boolean;
-  run: boolean;
+/** The form's required fields that are empty: `Required` once it was pressed. */
+interface EmptyFields {
+  /** A native build's; a Build Source has its own. Render's create form
+   *  requires it, though its API and bex-api take an empty one (its dashboard
+   *  bundle read 2026-12-04, w6/m782). */
+  buildCommand: boolean;
+  /** The Start Command of a native build, or a cron job's Command. */
+  runCommand: boolean;
+  schedule: boolean;
+  /** bex-api refuses a static site without one, and the builder trims a blank
+   *  one away (w4/332). The placeholder is an example, not a default. */
+  publishPath: boolean;
 }
 
-/** The required commands a native build (git or native Build Source) is
- *  missing, or null; a Build Source has its own Build Command.
- *  Render's create form requires a native build's Build Command, though its
- *  API and bex-api take an empty one (its dashboard bundle read 2026-12-04,
- *  w6/m782). */
-export function missingCommands(
-  form: NewServiceForm,
-  shape: BuildShape,
-): MissingCommands | null {
-  if (!shape.isNativeBuild && !shape.isNativeBuildSource) return null;
-  const runCommand = shape.isCronType
-    ? form.command
-    : shape.isNativeBuild
-      ? form.startCommand
-      : (form.buildSourceStartCommand ?? "");
-  const build = shape.isNativeBuild && form.buildCommand.trim() === "";
-  const run = runCommand.trim() === "";
-  return build || run ? { build, run } : null;
+export function emptyFields(form: NewServiceForm): EmptyFields {
+  const shape = buildShape(form);
+  const empty = (owned: boolean, value: string | undefined) =>
+    owned && !value?.trim();
+  return {
+    buildCommand: empty(shape.isNativeBuild, form.buildCommand),
+    runCommand: empty(
+      shape.isNativeBuild || shape.isNativeBuildSource,
+      shape.isCronType
+        ? form.command
+        : shape.isNativeBuild
+          ? form.startCommand
+          : form.buildSourceStartCommand,
+    ),
+    schedule: empty(shape.isCronType, form.schedule),
+    publishPath: empty(shape.isStaticType, form.publishPath),
+  };
 }
 
 /**
@@ -348,7 +354,7 @@ export function isSubmittable(form: NewServiceForm): boolean {
   const shape = buildShape(form);
   return (
     sourceChosen(form) &&
-    missingCommands(form, shape) === null &&
+    !Object.values(emptyFields(form)).includes(true) &&
     // A value the server would refuse (a bad PORT, an entry over the process
     // limit, a NUL) never leaves the browser either (w21/050).
     Object.keys(fieldErrors.envValues).length === 0 &&
@@ -365,15 +371,11 @@ export function isSubmittable(form: NewServiceForm): boolean {
     // A value with no key reads Required, as on Render, rather than being
     // left out of the create (w4/772).
     !form.envVars.some((row) => row.key === "" && row.value !== "") &&
+    firstBlankEnvRow(form.envVars) < 0 &&
     repeatedRows(form.envVars, (row) => row.key).size === 0 &&
     !secretFilesInvalid(form) &&
     (shape.isStaticType || form.plan !== "") &&
-    // bex-api refuses a static site without a publish directory, and the
-    // builder trims a blank one away, so blank never reaches Submit (w4/332).
-    // The placeholder is an example, not a default.
-    (!shape.isStaticType || form.publishPath.trim() !== "") &&
-    (!shape.isCronType ||
-      (form.schedule.trim() !== "" && isValidCron(form.schedule)))
+    (!shape.isCronType || isValidCron(form.schedule))
   );
 }
 

@@ -8,6 +8,8 @@ const koSandboxGroups: Record<string, string> = {
     "생성 후 이 샌드박스 그룹을 프로젝트와 환경에 추가합니다.",
   "sandboxGroups.createCancel": "취소",
   "sandboxGroups.createSubmit": "샌드박스 그룹 만들기",
+  "sandboxGroups.createFieldError":
+    "위에 오류가 있습니다. 계속하려면 수정하세요.",
   "sandboxGroups.createError":
     "샌드박스 그룹을 만들 수 없습니다. 다시 시도할까요?",
   "sandboxGroups.errorNameTaken": "이미 사용 중인 이름입니다",

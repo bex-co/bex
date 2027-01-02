@@ -229,6 +229,16 @@ const enBuildSources: Record<string, TranslationEntry> = {
     message: 'A build source named "{name}" already exists in this workspace.',
     description: "Inline error when BUILD_SOURCE_NAME_TAKEN is returned",
   },
+  "buildSources.errorNameRequired": {
+    message: "Name is required",
+    description:
+      "New Build Source: under an empty Name once the create button was pressed, in Render's words",
+  },
+  "buildSources.errorBuildCommandRequired": {
+    message: "Build command is required",
+    description:
+      "New Build Source: under an empty Build Command once the create button was pressed, in Render's words",
+  },
   "buildSources.fieldProject": {
     message: "Project",
     description: "Create form label for optional Project scope",

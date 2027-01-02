@@ -8,6 +8,8 @@ const jaSandboxGroups: Record<string, string> = {
     "作成後、このサンドボックスグループをプロジェクトと環境に追加します。",
   "sandboxGroups.createCancel": "キャンセル",
   "sandboxGroups.createSubmit": "サンドボックスグループを作成",
+  "sandboxGroups.createFieldError":
+    "上に入力エラーがあります。続行するには修正してください。",
   "sandboxGroups.createError":
     "サンドボックスグループを作成できませんでした。もう一度お試しください。",
   "sandboxGroups.errorNameTaken": "この名前はすでに使用されています",

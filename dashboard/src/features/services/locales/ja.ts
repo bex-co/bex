@@ -2135,25 +2135,6 @@ const jaServices: Record<string, string> = {
     "サービスを実行するインスタンス。いつでも変更できます。",
   "services.createEnvVarsDescription":
     "環境ごとの設定やシークレット（API キーなど）を設定し、コードから読み取ります。",
-  "services.createBlockedPublishPath":
-    "続行するには公開ディレクトリを入力してください。",
-  "services.createBlockedSchedule":
-    "続行するには有効なスケジュールを入力してください。",
-  "services.createBlockedBuildCommand":
-    "続行するにはビルドコマンドを入力してください。",
-  "services.createBlockedStartCommand":
-    "続行するには開始コマンドを入力してください。",
-  "services.createBlockedCommand": "続行するにはコマンドを入力してください。",
-  "services.createBlockedCommands":
-    "続行するにはビルドコマンドと開始コマンドを入力してください。",
-  "services.createBlockedCronCommands":
-    "続行するにはビルドコマンドとコマンドを入力してください。",
-  "services.createBlockedDiskMountPath":
-    "続行するには有効なディスクのマウントパスを入力してください。",
-  "services.createBlockedDiskSize":
-    "続行するには有効なディスクのサイズを入力してください。",
-  "services.createBlockedDisk":
-    "続行するには有効なディスクのマウントパスとサイズを入力してください。",
   "services.createBuildSourceAutoDeployHint":
     "リンクされたビルドソースの新しいビルドが成功するたびに、このサービスを自動的にデプロイします。",
   "services.buildSourceKindGit": "Git リポジトリ",

@@ -319,9 +319,6 @@ const jaCommon: Record<string, string> = {
   "common.createAdvanced": "詳細設定",
   "common.planListShowAll": "すべてのプランを表示",
   "common.planListShowFewer": "表示するプランを減らす",
-  "common.createBlockedName": "続行するには名前を入力してください。",
-  "common.createBlockedFields":
-    "続行するには、上の項目を入力または修正してください。",
   "common.createTypePostgres": "Postgres",
   "common.createTypeSwitcher": "サービスの種類を選択",
   "common.createTypeProject": "プロジェクト",
@@ -329,10 +326,11 @@ const jaCommon: Record<string, string> = {
   "common.createTypeBuildSource": "ビルドソース",
   "common.createTypeSandboxGroup": "サンドボックスグループ",
   "common.createTypeWebhook": "Webhook",
-  "common.createBlockedNameTaken":
-    "続行するには、使われていない名前を選んでください。",
   "common.createRequired": "必須",
+  "common.createErrors":
+    "上に入力エラーがあります。続行するには修正してください。",
   "common.createBlockedLoadingPlans": "プランを読み込み中…",
+  "common.createBlockedPlans": "現在、プランを利用できません。",
   "common.datastoreServiceId": "サービス ID:",
   "common.datastoreCopyServiceId": "サービス ID をコピー",
   "common.datastoreUpgradeInstance": "インスタンスをアップグレード",

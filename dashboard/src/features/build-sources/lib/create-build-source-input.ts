@@ -11,6 +11,7 @@ import {
   rootDirError,
 } from "@/features/services/lib/build-settings-validation";
 import {
+  firstBlankEnvRow,
   submittableEnvVars,
   submittableSecretFiles,
 } from "@/features/services/lib/create-service-input";
@@ -146,11 +147,36 @@ export function getCreateBuildSourceFieldErrors(
   };
 }
 
+/** The form's required fields that are empty: marked once it was pressed. */
+interface CreateBuildSourceEmptyFields {
+  name: boolean;
+  /** Render's form requires it for every language but Docker; its API and
+   *  bex-api take an empty one and run none. */
+  buildCommand: boolean;
+  /** A variable row without a key beside other rows. */
+  envKey: boolean;
+}
+
+export function createBuildSourceEmptyFields(
+  form: CreateBuildSourceFormState,
+): CreateBuildSourceEmptyFields {
+  const isGit = isGitCreateTab(form.tab);
+  return {
+    name: form.name.trim() === "",
+    buildCommand:
+      isGit && form.runtime !== "docker" && form.buildCommand.trim() === "",
+    envKey: isGit && firstBlankEnvRow(form.envVars) >= 0,
+  };
+}
+
 export function isCreateBuildSourceSubmittable(
   form: CreateBuildSourceFormState,
 ): boolean {
   if (!isBuildSourceSourceChosen(form)) return false;
   if (!isValidLabel(form.name)) return false;
+  if (Object.values(createBuildSourceEmptyFields(form)).includes(true)) {
+    return false;
+  }
   const errs = getCreateBuildSourceFieldErrors(form);
   return (
     !errs.rootDir &&

@@ -85,14 +85,12 @@ export function useEnvGroupContentsDraft({
   );
   // The first render's rows took ids 0…n-1.
   const nextRowId = useRef(envVars.length + secretFiles.length);
-  const [invalid, setInvalid] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const filledVars = envVars.filter((row) => !blankEnvVar(row));
   const filledFiles = secretFiles.filter((row) => !blankSecretFile(row));
   // The rows a name repeats on, after its first (w4/772).
   const repeatedKeys = repeatedRows(envVars, (variable) => variable.key);
   const repeatedFiles = repeatedRows(secretFiles, (file) => file.name);
-  const contentsDistinct = repeatedKeys.size === 0 && repeatedFiles.size === 0;
   const contentsValid =
     filledVars.every(
       (variable) =>
@@ -101,7 +99,8 @@ export function useEnvGroupContentsDraft({
     ) &&
     filledFiles.every((file) => isValidSecretFileName(file.name)) &&
     !envVars.some((variable) => blankEnvVarRefused(variable, envVars)) &&
-    contentsDistinct;
+    repeatedKeys.size === 0 &&
+    repeatedFiles.size === 0;
 
   // Both return the new row's id.
   function addEnvVar(): number {
@@ -153,13 +152,10 @@ export function useEnvGroupContentsDraft({
     setEnvVars,
     secretFiles,
     setSecretFiles,
-    invalid,
-    setInvalid,
     importOpen,
     setImportOpen,
     repeatedKeys,
     repeatedFiles,
-    contentsDistinct,
     contentsValid,
     addEnvVar,
     addSecretFile,
