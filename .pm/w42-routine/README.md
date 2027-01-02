@@ -151,3 +151,4 @@
 - [ ] [139](139.md) — Mobile: the storage of a Key Value store or a database reads "Current" although its samples are old (~30m, minor) ← from the 2027-01-02 `mobile-qa` run (thirteenth round)
 - [ ] [140](140.md) — Mobile, Android: on a connected monitor every text and icon of the app is cut (~1h, minor) ← from the 2027-01-02 `mobile-qa` run (thirteenth round)
 - [ ] [141](141.md) — Mobile, Android 12 to 14: Back, Home and Recents keep the wrong color, and on a light page they can hardly be seen (~40m, minor) ← from the 2027-01-02 `mobile-qa` run (thirteenth round)
+- [ ] [142](142.md) — Mobile QA tooling: `--type-field password` fails on Android 14's Chrome although the password arrived (~20m, minor) ← follow-up from the 2027-01-02 `mobile-qa` run that filed 138 to 141
