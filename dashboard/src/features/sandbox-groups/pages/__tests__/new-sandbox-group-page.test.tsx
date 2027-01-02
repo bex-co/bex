@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { a11yViolations } from "@/test/axe";
+import { serverRendered } from "@/test/hydration";
 import { expectPressMarksFields } from "@/test/press-marks-fields";
 import type { SandboxGroupRefusal } from "@/features/sandbox-groups/hooks/use-create-sandbox-group";
 
@@ -63,6 +64,14 @@ vi.mock("@/features/sandbox-groups/hooks/use-create-sandbox-group", () => ({
   useCreateSandboxGroup: () => createState,
 }));
 
+const groupsState = vi.hoisted(() => ({
+  groups: [] as { name: string }[],
+  loading: false,
+}));
+vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
+  useSandboxGroups: () => groupsState,
+}));
+
 const projectsData = vi.hoisted(() => ({
   projects: [
     {
@@ -122,8 +131,18 @@ vi.mock("@/features/environments/hooks/use-protected-placement", () => ({
 import { NewSandboxGroupPage } from "@/features/sandbox-groups/pages/new-sandbox-group-page";
 import { NewSandboxGroupPageSkeleton } from "@/features/sandbox-groups/components/sandbox-group-skeletons";
 
+const named = (...names: string[]) => names.map((name) => ({ name }));
+
+/** Replaces the name the page opens with. */
+async function fillName(user: UserEvent, name: string) {
+  await user.clear(screen.getByLabelText("Name"));
+  await user.type(screen.getByLabelText("Name"), name);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  groupsState.groups = [];
+  groupsState.loading = false;
   router.loadRouteChunk.mockImplementation(async () => undefined);
   createState.busy = false;
   createState.refusal = null;
@@ -167,12 +186,137 @@ describe("NewSandboxGroupPage (w3/156)", () => {
 
     const preview = screen.getByTestId("sandbox-group-preview");
     expect(preview).toHaveClass("hidden", "lg:block");
-    expect(preview).toHaveTextContent("my-sandbox-group");
+    expect(preview).toHaveTextContent("My Sandboxes");
 
+    await user.clear(nameInput);
+    expect(preview).toHaveTextContent("my-sandbox-group");
     await user.type(nameInput, "agent-pool");
     expect(preview).toHaveTextContent("agent-pool");
 
     expect(await a11yViolations(container)).toEqual([]);
+  });
+
+  // w3-routine/387: the field was empty, so the customer had to think of a
+  // name. Render compares whole names in their case, as bex-api does.
+  it.each([
+    [[], "My Sandboxes"],
+    [["My Sandboxes"], "My Sandboxes 2"],
+    [["My Sandboxes", "My Sandboxes 2"], "My Sandboxes 3"],
+    [["My Sandboxes 3", "Default", "My Sandboxes"], "My Sandboxes 2"],
+    [["my sandboxes", "My Sandboxes 2", "My Sandboxes (old)"], "My Sandboxes"],
+  ])(
+    "beside groups %j it opens as %j, and one press creates it",
+    async (names, offered) => {
+      groupsState.groups = named(...names);
+      const user = userEvent.setup();
+      render(<NewSandboxGroupPage />);
+
+      const name = screen.getByLabelText("Name");
+      expect(name).toHaveValue(offered);
+      expect(name).toHaveFocus();
+      await user.click(
+        screen.getByRole("button", { name: "Create Sandbox Group" }),
+      );
+      expect(createState.create).toHaveBeenCalledExactlyOnceWith(offered, null);
+    },
+  );
+
+  it("fills in the name when the groups arrive after the page, the focus where it was", () => {
+    groupsState.loading = true;
+    const { rerender } = render(<NewSandboxGroupPage />);
+    const name = screen.getByLabelText("Name");
+    expect(name).toHaveValue("");
+
+    groupsState.loading = false;
+    groupsState.groups = named("My Sandboxes");
+    rerender(<NewSandboxGroupPage />);
+    expect(name).toHaveValue("My Sandboxes 2");
+    expect(name).toHaveFocus();
+    expect(name).toHaveAttribute("aria-invalid", "false");
+  });
+
+  it.each([
+    ["typed", "ci-runners", "ci-runners"],
+    ["typed and emptied", "c{Backspace}", ""],
+  ])("keeps what was %s before the groups arrived", async (_, keys, kept) => {
+    groupsState.loading = true;
+    const user = userEvent.setup();
+    const { rerender } = render(<NewSandboxGroupPage />);
+    const name = screen.getByLabelText("Name");
+    await user.type(name, keys);
+
+    groupsState.loading = false;
+    groupsState.groups = named("My Sandboxes");
+    rerender(<NewSandboxGroupPage />);
+    expect(name).toHaveValue(kept);
+    expect(name).toHaveFocus();
+  });
+
+  it("creates nothing when pressed before the groups arrive, then offers the name", async () => {
+    groupsState.loading = true;
+    const user = userEvent.setup();
+    const { rerender } = render(<NewSandboxGroupPage />);
+    const submit = screen.getByRole("button", { name: "Create Sandbox Group" });
+    await user.click(submit);
+    const name = screen.getByLabelText("Name");
+    expect(name).toHaveAccessibleDescription("Required");
+    expect(createState.create).not.toHaveBeenCalled();
+
+    groupsState.loading = false;
+    groupsState.groups = named("My Sandboxes");
+    rerender(<NewSandboxGroupPage />);
+    expect(name).toHaveValue("My Sandboxes 2");
+    expect(name).not.toHaveAccessibleDescription();
+    expect(name).toHaveFocus();
+    await user.click(submit);
+    expect(createState.create).toHaveBeenCalledExactlyOnceWith(
+      "My Sandboxes 2",
+      null,
+    );
+  });
+
+  // The server's HTML has the field before React does. A press there would
+  // submit the form natively, which reloads the page.
+  it("keeps what was typed before the page hydrated, and takes the press from then on", async () => {
+    const user = userEvent.setup();
+    const { getByLabelText, getByRole, getByTestId, hydrate } = serverRendered(
+      <NewSandboxGroupPage />,
+    );
+    const name = getByLabelText("Name");
+    const submit = getByRole("button", { name: "Create Sandbox Group" });
+    expect(name).toHaveValue("My Sandboxes");
+    expect(name).toBeEnabled();
+    expect(submit).toBeDisabled();
+    await fillName(user, "ci-runners");
+
+    await hydrate();
+    expect(getByLabelText("Name")).toBe(name);
+    expect(name).toHaveValue("ci-runners");
+    // Not only in the field: the page's next render keeps it.
+    expect(getByTestId("sandbox-group-preview")).toHaveTextContent(
+      "ci-runners",
+    );
+    expect(name).toHaveFocus();
+    await user.click(submit);
+    expect(createState.create).toHaveBeenCalledExactlyOnceWith(
+      "ci-runners",
+      null,
+    );
+  });
+
+  // The create reads the groups again, and the new one is now among them.
+  it("keeps the name it created the group with while the page leaves", async () => {
+    createState.create.mockImplementation(async (name: string) => {
+      groupsState.groups = named(name);
+      return { id: "sbg-new" };
+    });
+    const user = userEvent.setup();
+    render(<NewSandboxGroupPage />);
+    await user.click(
+      screen.getByRole("button", { name: "Create Sandbox Group" }),
+    );
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(screen.getByLabelText("Name")).toHaveValue("My Sandboxes");
   });
 
   // w3-routine/m836: the button was off until there was a name, where Render's
@@ -180,6 +324,7 @@ describe("NewSandboxGroupPage (w3/156)", () => {
   it("marks an empty name when pressed, or as soon as it is emptied, then creates the group", async () => {
     const user = userEvent.setup();
     const { container } = render(<NewSandboxGroupPage />);
+    await user.clear(screen.getByLabelText("Name"));
     const line = "There's an error above. Please fix it to continue.";
     await expectPressMarksFields({
       user,
@@ -206,7 +351,7 @@ describe("NewSandboxGroupPage (w3/156)", () => {
     const user = userEvent.setup();
     render(<NewSandboxGroupPage />);
 
-    await user.type(screen.getByLabelText("Name"), "  ci-runners  ");
+    await fillName(user, "  ci-runners  ");
     await user.click(
       screen.getByRole("button", { name: "Create Sandbox Group" }),
     );
@@ -246,7 +391,7 @@ describe("NewSandboxGroupPage (w3/156)", () => {
     const user = userEvent.setup();
     render(<NewSandboxGroupPage />);
 
-    await user.type(screen.getByLabelText("Name"), "ci-runners");
+    await fillName(user, "ci-runners");
     await user.click(
       screen.getByRole("button", { name: "Create Sandbox Group" }),
     );
@@ -274,7 +419,7 @@ describe("NewSandboxGroupPage (w3/156)", () => {
     const user = userEvent.setup();
     render(<NewSandboxGroupPage />);
 
-    await user.type(screen.getByLabelText("Name"), "ci-runners");
+    await fillName(user, "ci-runners");
     await user.click(
       screen.getByRole("button", { name: "Create Sandbox Group" }),
     );
@@ -292,7 +437,7 @@ describe("NewSandboxGroupPage (w3/156)", () => {
     const user = userEvent.setup();
     render(<NewSandboxGroupPage />);
 
-    await user.type(screen.getByLabelText("Name"), "ci-runners");
+    await fillName(user, "ci-runners");
     await user.click(
       screen.getByRole("button", { name: "Create Sandbox Group" }),
     );
@@ -314,7 +459,7 @@ describe("NewSandboxGroupPage (w3/156)", () => {
       />,
     );
 
-    await user.type(screen.getByLabelText("Name"), "ci-runners");
+    await fillName(user, "ci-runners");
     await user.click(
       screen.getByRole("button", { name: "Create Sandbox Group" }),
     );

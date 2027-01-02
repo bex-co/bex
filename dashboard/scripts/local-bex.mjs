@@ -1727,12 +1727,18 @@ const ENV_GROUPS = [
 // the second (w1/227), and a group of a workspace the local user is not in is
 // one that still draws not found.
 const WORKSPACE_FOREIGN = "tea-localforeign00000003";
+// Where a group runs (w10/m1021), which every read of one names.
+const DATA_CENTER = {
+  __typename: "DataCenter",
+  id: "fsn1",
+  name: "Falkenstein, Germany",
+};
 const SANDBOX_GROUPS = [
   {
     __typename: "SandboxGroup",
     id: "sbg-localdefault",
     name: "default",
-    region: "oregon",
+    dataCenter: DATA_CENTER,
     isDefault: true,
     environmentId: null,
     concurrencyLimit: 20,
@@ -1744,7 +1750,7 @@ const SANDBOX_GROUPS = [
     __typename: "SandboxGroup",
     id: "sbg-localnightly",
     name: "nightly",
-    region: "oregon",
+    dataCenter: DATA_CENTER,
     isDefault: false,
     environmentId: null,
     concurrencyLimit: 20,
@@ -1756,7 +1762,7 @@ const SANDBOX_GROUPS = [
     __typename: "SandboxGroup",
     id: "sbg-localstaging00000001",
     name: "staging-agents",
-    region: "frankfurt",
+    dataCenter: DATA_CENTER,
     isDefault: true,
     environmentId: null,
     concurrencyLimit: 20,
@@ -1768,7 +1774,7 @@ const SANDBOX_GROUPS = [
     __typename: "SandboxGroup",
     id: "sbg-localforeign00000001",
     name: "not-yours",
-    region: "oregon",
+    dataCenter: DATA_CENTER,
     isDefault: true,
     environmentId: null,
     concurrencyLimit: 20,
@@ -4075,7 +4081,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         __typename: "SandboxGroup",
         id: `sbg-local${Date.now().toString(36)}`,
         name: variables.name,
-        region: "oregon",
+        dataCenter: DATA_CENTER,
         isDefault: false,
         environmentId: variables.environmentId ?? null,
         concurrencyLimit: 20,

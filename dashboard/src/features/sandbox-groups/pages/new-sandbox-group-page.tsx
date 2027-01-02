@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useApolloClient } from "@apollo/client/react";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { ArrowUpRight, Loader2 } from "lucide-react";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { CREATE_INPUT_CLASS } from "@/common/components/create-form";
+import { HydrationFieldset } from "@/common/components/hydration-fieldset";
 import {
   Alert,
   AlertDescription,
@@ -36,6 +37,10 @@ import {
   SANDBOX_GROUP_NAME_MAX,
   useCreateSandboxGroup,
 } from "@/features/sandbox-groups/hooks/use-create-sandbox-group";
+import {
+  useSandboxGroups,
+  type SandboxGroupItem,
+} from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import { warmSandboxGroupLanding } from "@/features/sandbox-groups/lib/warm-group-landing";
 import { SandboxGroupsDocument } from "@/graphql/definitions";
 
@@ -45,6 +50,21 @@ export interface NewSandboxGroupPageProps {
   initialProjectId?: string | null;
   /** Preselected environment from `/project/<id>/environment/<envId>/sandbox-group/new`. */
   initialEnvironmentId?: string | null;
+}
+
+const DEFAULT_NAME = "My Sandboxes";
+
+/**
+ * The name Render's form opens with, in English in every language: "My
+ * Sandboxes", or the first of "My Sandboxes 2", "My Sandboxes 3" and so on that
+ * no group of the workspace has. Whole names count, in their case, which is
+ * also how bex-api tells two names apart.
+ */
+function firstFreeName(groups: readonly SandboxGroupItem[]): string {
+  const taken = new Set(groups.map((group) => group.name));
+  let name = DEFAULT_NAME;
+  for (let n = 2; taken.has(name); n += 1) name = `${DEFAULT_NAME} ${n}`;
+  return name;
 }
 
 const PREVIEW_ROWS = [
@@ -75,11 +95,12 @@ const PREVIEW_ROWS = [
  * Render's "New Sandbox Group" create page (`/sandbox-group/new`,
  * `/project/<id>/sandbox-group/new`, and
  * `/project/<id>/environment/<envId>/sandbox-group/new`, w3/156): a Name
- * field (autofocused), the shared Project/Environment pickers, Create Sandbox
- * Group and Cancel actions, inline error states, and from `lg` up a preview of
- * the group's Sandboxes view beside the form. Creating a group toasts
- * "Sandbox Group Created" and lands on its Sandboxes page, as Render's does
- * (w1/170); a refused create stays here with its error inline.
+ * field (autofocused, and filled in with a free name, w3-routine/387), the
+ * shared Project/Environment pickers, Create Sandbox Group and Cancel actions,
+ * inline error states, and from `lg` up a preview of the group's Sandboxes view
+ * beside the form. Creating a group toasts "Sandbox Group Created" and lands on
+ * its Sandboxes page, as Render's does (w1/170); a refused create stays here
+ * with its error inline.
  */
 export function NewSandboxGroupPage({
   initialProjectId = null,
@@ -97,8 +118,22 @@ export function NewSandboxGroupPage({
   // From a group's creation until the page leaves: the form stays busy, so
   // the group is not created twice while the landing gets under way.
   const [landing, setLanding] = useState(false);
-  const [name, setName] = useState("");
-  const [nameTyped, setNameTyped] = useState(false);
+  // The routes' loaders read the groups, so the page opens with the name. It
+  // opens before them where that read was slow or failed, or the server did not
+  // know the workspace yet: the field is then empty until they arrive. Groups
+  // that cannot be read leave the first name, which bex-api refuses if taken.
+  const { groups, loading: groupsLoading } = useSandboxGroups({ primed: true });
+  // What the customer typed or pressed with; until then the field offers a name.
+  const [ownName, setOwnName] = useState<string | null>(null);
+  const name = ownName ?? (groupsLoading ? "" : firstFreeName(groups));
+  // A name typed in the server's HTML, before React took the field over: the
+  // next render would put the offered one in its place.
+  const nameField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const typed = nameField.current?.value;
+    if (typed && typed !== name) setOwnName(typed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as it mounts only
+  }, []);
   const [projectId, setProjectId] = useState<string | null>(initialProjectId);
   const [environmentId, setEnvironmentId] = useState<string | null>(
     initialEnvironmentId,
@@ -108,7 +143,7 @@ export function NewSandboxGroupPage({
   const working = busy || landing;
   const press = useCreatePress(trimmed !== "");
   // Render's form marks it as soon as it is emptied.
-  const nameMissing = trimmed === "" && (nameTyped || press.pressed);
+  const nameMissing = trimmed === "" && (ownName !== null || press.pressed);
   const nameError = nameMissing
     ? t("common.createRequired")
     : refusal?.kind === "name"
@@ -122,6 +157,9 @@ export function NewSandboxGroupPage({
 
   async function handleSubmit() {
     if (working) return;
+    // The new group takes the offered name: kept, or the field would offer the
+    // next one while the page leaves.
+    setOwnName(name);
     const group = await create(trimmed, environmentId);
     if (!group) return;
     setLanding(true);
@@ -186,12 +224,12 @@ export function NewSandboxGroupPage({
                 {t("sandboxGroups.fieldName")}
               </Label>
               <Input
+                ref={nameField}
                 id="sandbox-group-name"
                 value={name}
                 maxLength={SANDBOX_GROUP_NAME_MAX}
                 onChange={(e) => {
-                  setName(e.target.value);
-                  setNameTyped(true);
+                  setOwnName(e.target.value);
                   clearRefusal();
                 }}
                 placeholder={t("sandboxGroups.fieldNamePlaceholder")}
@@ -263,18 +301,20 @@ export function NewSandboxGroupPage({
             ) : null}
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              <Button type="submit" disabled={working}>
-                {working ? <Loader2 className="animate-spin" /> : null}
-                {t("sandboxGroups.createSubmit")}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleCancel}
-                disabled={working}
-              >
-                {t("sandboxGroups.createCancel")}
-              </Button>
+              <HydrationFieldset>
+                <Button type="submit" disabled={working}>
+                  {working ? <Loader2 className="animate-spin" /> : null}
+                  {t("sandboxGroups.createSubmit")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleCancel}
+                  disabled={working}
+                >
+                  {t("sandboxGroups.createCancel")}
+                </Button>
+              </HydrationFieldset>
             </div>
             {nameMissing ? (
               <p role="alert" className="text-destructive text-sm">

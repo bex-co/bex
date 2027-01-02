@@ -80,7 +80,7 @@ const ALLOWED: Record<string, string> = {
   "features/sandbox-group-pages/hooks/use-group-pages.ts: SandboxDetailsDocument":
     "a drawer opened in the page has no loader read, and the cache may hold the sandbox as an earlier opening left it",
   "features/sandbox-groups/hooks/use-sandbox-groups.ts: SandboxGroupsDocument":
-    "primed on /sandbox-groups and the overview; a project's environment cards and ⌘K read it afresh",
+    "primed on /sandbox-groups, New Sandbox Group and the overview; a project's environment cards and ⌘K read it afresh",
   "features/team/hooks/use-team.ts: WorkspaceMembersDocument":
     "primed on Workspace Settings; the Getting Started card reads it afresh",
   "features/workspaces/hooks/use-workspace-ip-allow-list.ts: WorkspaceIpAllowListDocument":

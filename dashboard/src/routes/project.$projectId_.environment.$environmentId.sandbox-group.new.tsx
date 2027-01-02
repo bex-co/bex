@@ -21,7 +21,7 @@ export const Route = createFileRoute(
   loader: (args) =>
     Promise.all([
       loadCreateEnvironment(args),
-      prefetchCreatePage(args, {}),
+      prefetchCreatePage(args, { sandboxGroups: true }),
     ]),
   head: ({ match }) => translatedTitleHead("sandboxGroups.createTitle", match),
 });

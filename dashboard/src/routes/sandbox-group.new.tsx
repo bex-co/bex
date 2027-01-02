@@ -17,7 +17,7 @@ export const Route = createFileRoute("/sandbox-group/new")({
   pendingComponent: NewSandboxGroupPageSkeleton,
   validateSearch: parseProjectCreateSearch,
   beforeLoad: requireAuth(),
-  loader: (args) => prefetchCreatePage(args, {}),
+  loader: (args) => prefetchCreatePage(args, { sandboxGroups: true }),
   head: ({ match }) => translatedTitleHead("sandboxGroups.createTitle", match),
 });
 

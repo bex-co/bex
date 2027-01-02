@@ -37,6 +37,8 @@ import { useAgentEnvironment } from "@/features/agent-environment/hooks/use-agen
 import { useRegistryCredentials } from "@/features/registry-credentials/hooks/use-registry-credentials";
 import { useRecovery } from "@/features/databases/hooks/use-recovery";
 import { Route as SandboxGroupsRoute } from "@/routes/sandbox-groups";
+import { Route as NewSandboxGroupRoute } from "@/routes/sandbox-group.new";
+import { Route as EnvironmentSandboxGroupRoute } from "@/routes/project.$projectId_.environment.$environmentId.sandbox-group.new";
 import { Route as SandboxGroupRoute } from "@/routes/sandbox-groups_.$sandboxGroupId";
 import { Route as DocumentsRoute } from "@/routes/documents";
 import { Route as ObservabilityRoute } from "@/routes/observability";
@@ -72,6 +74,16 @@ const ANSWERS: Record<string, Answers> = {
   },
   Services: { services: [] },
   Projects: { projects: [] },
+  Environments: {
+    environments: [
+      {
+        __typename: "Environment",
+        id: "evm-1",
+        projectId: "prj-1",
+        name: "Staging",
+      },
+    ],
+  },
   Databases: { databases: [] },
   KeyValues: { keyValues: [] },
   LogStreamSettings: {},
@@ -184,6 +196,24 @@ describe("a primed page mounts from its loader's read", () => {
         "SandboxGroups",
         "Services",
       ],
+    },
+    {
+      page: "/sandbox-group/new (the name it opens with)",
+      load: (context) =>
+        loaderOf(NewSandboxGroupRoute)({ context, cause: "enter" }),
+      usePrimed: () => useSandboxGroups({ primed: true }),
+      reads: ["Projects", "SandboxGroups"],
+    },
+    {
+      page: "/project/$id/environment/$envId/sandbox-group/new",
+      load: (context) =>
+        loaderOf(EnvironmentSandboxGroupRoute)({
+          context,
+          params: { projectId: "prj-1", environmentId: "evm-1" },
+          cause: "enter",
+        }),
+      usePrimed: () => useSandboxGroups({ primed: true }),
+      reads: ["Environments", "Projects", "SandboxGroups"],
     },
     {
       page: "/sandbox-groups/$id",

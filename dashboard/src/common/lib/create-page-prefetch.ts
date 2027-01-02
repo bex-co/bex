@@ -7,6 +7,7 @@ import {
   FirstServiceCreationCompletedDocument,
   GitConnectionsDocument,
   ProjectsDocument,
+  SandboxGroupsDocument,
   ServicesDocument,
 } from "@/graphql/definitions";
 
@@ -35,6 +36,7 @@ export function prefetchCreatePage(
     git = false,
     firstResource = false,
     services = false,
+    sandboxGroups = false,
     dataCenter = false,
   }: {
     catalog?: DocumentNode;
@@ -51,6 +53,9 @@ export function prefetchCreatePage(
      *  Source's Link Services card), and its frame draws them from the cache
      *  (w1/247). */
     services?: boolean;
+    /** The form opens with a name none of the workspace's sandbox groups has
+     *  (New Sandbox Group, w3-routine/387). */
+    sandboxGroups?: boolean;
     /** The form states the data center a new resource runs in
      *  (CreateDataCenterField, w10/m1021). Its answer is the same for every
      *  workspace and never changes, so it is read from the cache once held. */
@@ -93,6 +98,7 @@ export function prefetchCreatePage(
             ? [query(FirstServiceCreationCompletedDocument, { ownerId })]
             : []),
           ...(services ? [query(ServicesDocument, { ownerId })] : []),
+          ...(sandboxGroups ? [query(SandboxGroupsDocument, { ownerId })] : []),
           ...(git ? [query(GitConnectionsDocument, { ownerId }, true)] : []),
         ]),
   ]);

@@ -119,6 +119,7 @@ Read in the chunks named below, not seen signed in. On each form the button is o
 | New Sandbox Group (`index-Df17s-O2.js`) | `Required` | "There's an error above. Please fix it to continue." | under the buttons |
 
 - **Before the first press** a service's and a Blueprint's Name is marked when the field is left empty, and a Postgres's and a Sandbox Group's as soon as it is emptied. After it the marks follow the typing; on New Postgres they wait for the next press.
+- **New Sandbox Group opens with its Name filled in** (`NewSandboxGroup-DnnbK76M.js`, with the form in the chunk above; [w3-routine/387](../../.pm/w3-routine/done/387.md)): `My Sandboxes`, or the first of `My Sandboxes 2`, `My Sandboxes 3` and so on that no group of the workspace has, by whole names in their case. The page shows a spinner until it has the groups. bex's opens with the same name.
 - **Before there is a source** Render has no button to press: New service shows its form only after **Connect**, New Build Source makes its form inert, and New Blueprint shows **Deploy Blueprint** once the file is planned.
 
 **bex's seven forms do the same** (`dashboard/src/common/hooks/use-create-press.ts`, and `CreateForm` and `CreateActionBar` in `dashboard/src/common/components/create-form.tsx`), seen in Chromium on a built dashboard on 2027-01-01, by mouse and by keyboard, at 390 and 1280 px and in the eight languages. Enter in a field is the same press ([w3-routine/351](../../.pm/w3-routine/done/351.md)).

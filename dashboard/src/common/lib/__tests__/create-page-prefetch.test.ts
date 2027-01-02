@@ -5,6 +5,7 @@ import {
   FirstServiceCreationCompletedDocument,
   GitConnectionsDocument,
   ProjectsDocument,
+  SandboxGroupsDocument,
   ServicesDocument,
 } from "@/graphql/definitions";
 import type { RouterContext } from "@/common/types/router-context";
@@ -82,9 +83,9 @@ describe("prefetchCreatePage", () => {
     );
     const { context: other, query: otherQuery } = contextWith("tea-1");
     await prefetchCreatePage({ context: other, cause: "enter" }, {});
-    expect(otherQuery.mock.calls.map(([options]) => options.query)).not.toContain(
-      DefaultDataCenterDocument,
-    );
+    expect(
+      otherQuery.mock.calls.map(([options]) => options.query),
+    ).not.toContain(DefaultDataCenterDocument);
   });
 
   // w1/247: New Build Source's frame draws its Link Services rows from the
@@ -102,6 +103,23 @@ describe("prefetchCreatePage", () => {
         variables: { ownerId: "tea-1" },
       }),
       expect.objectContaining({ query: GitConnectionsDocument }),
+    ]);
+  });
+
+  // w3-routine/387: New Sandbox Group opens with a name no group has.
+  it("warms the workspace's sandbox groups for the form that names one", async () => {
+    const { context, query } = contextWith("tea-1");
+    await prefetchCreatePage(
+      { context, cause: "enter" },
+      { sandboxGroups: true },
+    );
+    expect(query.mock.calls.map(([options]) => options)).toEqual([
+      expect.objectContaining({ query: ProjectsDocument }),
+      expect.objectContaining({
+        query: SandboxGroupsDocument,
+        variables: { ownerId: "tea-1" },
+        fetchPolicy: "network-only",
+      }),
     ]);
   });
 
