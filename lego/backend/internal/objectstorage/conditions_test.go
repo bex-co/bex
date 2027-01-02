@@ -126,3 +126,24 @@ func TestSingleRange(t *testing.T) {
 		}
 	}
 }
+
+// TestRangeBounds holds the part a HEAD names for each range S3 answers with a part: the
+// range clamped to the object, a suffix counted back from its end, and no part for what
+// is no single satisfiable range or for an empty object.
+func TestRangeBounds(t *testing.T) {
+	for _, c := range []struct {
+		header      string
+		size        int64
+		first, last int64
+		ok          bool
+	}{
+		{"bytes=0-9", 100, 0, 9, true}, {"bytes=0-", 100, 0, 99, true}, {"bytes=99-500", 100, 99, 99, true},
+		{"bytes=-5", 100, 95, 99, true}, {"bytes=-500", 100, 0, 99, true}, {"bytes=-0", 100, 0, 0, false},
+		{"bytes=100-", 100, 0, 0, false}, {"bytes=0-9,20-29", 100, 0, 0, false}, {"bytes=abc", 100, 0, 0, false},
+		{"bytes=-5", 0, 0, 0, false}, {"bytes=0-9", 0, 0, 0, false}, {"", 100, 0, 0, false},
+	} {
+		if first, last, ok := objectstorage.RangeBounds(c.header, c.size); first != c.first || last != c.last || ok != c.ok {
+			t.Errorf("RangeBounds(%q, %d) = %d-%d %t, want %d-%d %t", c.header, c.size, first, last, ok, c.first, c.last, c.ok)
+		}
+	}
+}

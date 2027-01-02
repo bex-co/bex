@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
@@ -142,7 +143,10 @@ func (rq *request) getObject() *Error {
 		return e
 	}
 	opts := conditionsFrom(rq.r.Header, "")
-	opts.Range = rq.r.Header.Get("Range")
+	// Only a single range is sent to the store, as the public gateway sends it: S3
+	// ignores several ranges and what is no range (measured, #781), and the store must
+	// not get to answer those its own way.
+	opts.Range = objectstorage.SingleRange(rq.r.Header.Get("Range"))
 	rd, open, err := rq.g.cfg.Service.OpenObjectWith(rq.ctx, rq.workspaceID, b, rq.objectKey, opts)
 	// If-Range is not a condition the store takes, and Wasabi ignores it, so a
 	// ranged answer for an object that changed would corrupt a resumed download.
@@ -261,9 +265,33 @@ func (rq *request) headObject() *Error {
 		rq.w.WriteHeader(http.StatusNotModified)
 		return nil
 	}
+	// A HEAD answers a Range as its GET does (#771 measured GET and HEAD agreeing on
+	// S3, as the public gateway answers): a matching If-Range keeps it, a stale one
+	// drops it, a single range in the object is 206 with its clamped part named, one
+	// past its end is 416, and no single range is ignored. The conditions above are
+	// judged first, in their order, as on a GET.
+	if rng := objectstorage.SingleRange(rq.r.Header.Get("Range")); rng != "" &&
+		!staleIfRange(rq.r.Header.Get("If-Range"), info.ETag, info.LastModified) {
+		if !objectstorage.RangeSatisfiable(rng, info.Size) {
+			return newError(http.StatusRequestedRangeNotSatisfiable, "InvalidRange", "The requested range is not satisfiable")
+		}
+		if first, last, ok := objectstorage.RangeBounds(rng, info.Size); ok {
+			rq.w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, info.Size))
+			rq.w.Header().Set("Content-Length", strconv.FormatInt(last-first+1, 10))
+			rq.w.WriteHeader(http.StatusPartialContent)
+			return nil
+		}
+		// An empty object's suffix: the whole (empty) object, below.
+	}
 	rq.w.Header().Set("Content-Length", strconv.FormatInt(info.Size, 10))
 	rq.w.WriteHeader(http.StatusOK)
 	return nil
+}
+
+// staleIfRange reports whether an If-Range value names another object than the one
+// identified by etag and lastModified, so a range qualified by it is dropped.
+func staleIfRange(ifRange, etag string, lastModified time.Time) bool {
+	return ifRange != "" && !objectstorage.IfRangeMatches(ifRange, etag, lastModified)
 }
 
 // conditionsFrom reads the four conditional headers a read sends, or, with prefix
