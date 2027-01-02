@@ -69,7 +69,9 @@ Some of what the log says could not be counted, so it is not billed. Nothing is 
 | `files: failed` | A file cannot be read, its downloads cannot be written, or the log bucket cannot be listed. bex-api logs `object storage download meter: <file> in <region>: <error>` and tries again every five minutes. |
 | `files: expired` | A file was more than five days old when it was found and was deleted unread, after bex-api or the log was away that long. |
 
-For an `unverified` record on a URL bex signed, bex-api logs the workspace: `object storage download meter: <file> in <region>: <n> requests on URLs signed for workspace <id> are unverified, so they are not billed`. One workspace alone points at what its client sends; several at once point at the log's format.
+For an `unverified` record on a URL bex signed, bex-api logs the workspace: `object storage download meter: <file> in <region>: <n> requests on URLs signed for workspace <id> are unverified, so they are not billed; the log gives about <b> bytes for them, an estimate`. One workspace alone points at what its client sends; several at once point at the log's format.
+
+The bytes tell whether the amount is worth a look: outbound bandwidth beyond the plan's allowance costs $0.015 per GiB ([ADR030 §14](../ADR030-pricing.md#14-each-plan-includes-outbound-bandwidth-as-on-render-decided-2026-11-10-shipped-in-w6m319)), so 1 TiB is about $15. bex deletes the log file, so this line is the only record of them. They are read from lines that did not hold, and a request whose line gives no amount adds 0: bill nothing from them.
 
 If none of these rises, no replica can list the log bucket any more, though one could within the last day: its bucket or its line in the credential's policy is gone. Run `access-logs` again within five days, after which the oldest files are deleted unread.
 

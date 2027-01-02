@@ -66,12 +66,22 @@ type accessRecord struct {
 	// status is 0 when not said. sent is the bytes of the answer; size the
 	// object's, -1 when not said.
 	status, sent, size int64
+	// firstSent is the bytes of the first answer after target, on a whole line
+	// with more than one place where the request can end; 0 when that gives none.
+	// It may be a client's words, so it is for an estimate and never for a bill.
+	firstSent int64
 }
 
 // sentObject reports whether the answer can have been an object: bytes were sent,
 // and not with the status of another answer.
 func (r accessRecord) sentObject() bool {
 	return r.sent > 0 && (r.status == 0 || r.status == http.StatusOK || r.status == http.StatusPartialContent)
+}
+
+// estimate is about how many bytes the line says were sent. It is not a count to
+// bill from.
+func (r accessRecord) estimate() int64 {
+	return min(max(r.sent, r.firstSent), MaxObjectBytesPresigned)
 }
 
 // A request starts at a quote and a method, and ends at a quote and the status of
@@ -124,10 +134,15 @@ func parseAccessRecord(line string, cut bool) (accessRecord, bool) {
 	if i := strings.LastIndexByte(request, ' '); i >= 0 && strings.HasPrefix(request[i+1:], "HTTP/") {
 		rec.target = request[:i]
 	}
+	answer := strings.Fields(tail)
 	if !rec.oneEnd {
+		if !cut && len(answer) > 2 {
+			if sent, ok := logCount(answer[2], 0); ok {
+				rec.firstSent = sent
+			}
+		}
 		return rec, true
 	}
-	answer := strings.Fields(tail)
 	if len(answer) < 4 {
 		return accessRecord{}, false
 	}
@@ -287,39 +302,41 @@ var recordResults = []string{recordDownload, recordOther, recordMalformed, recor
 
 // download reads one line: the presigned download it records, or what else it
 // is. An unverified record is not billed, and carries the workspace of the URL
-// when this credential signed it. cut says that the line's end is missing.
+// when this credential signed it. What the line says it sent is returned beside
+// it, as the estimate of an unverified record: nothing bills from that. cut says
+// that the line's end is missing.
 //
 // Only a URL MintGet signed is a download here. The gateways' own reads of the
 // same bucket are in the same log, and what they send is counted where they send
 // it: bex-s3 signs in headers, and objectgw with another credential.
-func (s *downloadSigner) download(ctx context.Context, line string, cut bool) (store.ObjectStorageDownload, string) {
+func (s *downloadSigner) download(ctx context.Context, line string, cut bool) (d store.ObjectStorageDownload, result string, estimate int64) {
 	rec, ok := parseAccessRecord(line, cut)
 	switch {
 	case !ok:
-		return store.ObjectStorageDownload{}, recordMalformed
+		return d, recordMalformed, 0
 	case rec.oneEnd && !rec.sentObject():
 		// A presigned PUT names the credential too, and is answered with nothing.
-		return store.ObjectStorageDownload{}, recordOther
+		return d, recordOther, 0
 	case !rec.oneStart, !rec.oneEnd:
 		workspaceID, named := s.anySigned(ctx, line, rec.at)
 		// Without one end nothing says that the request was answered, and anyone can
 		// send one that names the credential.
 		if workspaceID == "" && !(named && rec.oneEnd) {
-			return store.ObjectStorageDownload{}, recordOther
+			return d, recordOther, 0
 		}
-		return store.ObjectStorageDownload{WorkspaceID: workspaceID}, recordUnverified
+		return store.ObjectStorageDownload{WorkspaceID: workspaceID}, recordUnverified, rec.estimate()
 	}
 	path, rawQuery, _ := strings.Cut(rec.target, "?")
 	query, err := url.ParseQuery(rawQuery)
 	if !s.names(query) {
-		return store.ObjectStorageDownload{}, recordOther
+		return d, recordOther, 0
 	}
 	// The query is read on its own, so a path that does not parse still says whose
 	// signature the request claims.
 	workspaceID, whole := s.signed(ctx, path, query, rec.at)
 	if !whole || err != nil || rec.operation != objectRead || rec.status == 0 ||
 		rec.sent > MaxObjectBytesPresigned || rec.size >= 0 && rec.sent > rec.size {
-		return store.ObjectStorageDownload{WorkspaceID: workspaceID}, recordUnverified
+		return store.ObjectStorageDownload{WorkspaceID: workspaceID}, recordUnverified, rec.estimate()
 	}
-	return store.ObjectStorageDownload{WorkspaceID: workspaceID, RequestID: rec.requestID, At: rec.at, Bytes: rec.sent}, recordDownload
+	return store.ObjectStorageDownload{WorkspaceID: workspaceID, RequestID: rec.requestID, At: rec.at, Bytes: rec.sent}, recordDownload, 0
 }

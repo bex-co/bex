@@ -319,7 +319,8 @@ func TestADownloadIsBilledWhateverItsClientSends(t *testing.T) {
 // TestALineThatDoesNotHoldIsNotBilled: a log repeats what clients sent, so a line
 // bills a workspace only when bex signed the URL in it, for that object, and the
 // line reads one way. A line that does not hold on a URL bex signed names the
-// workspace in the meter's log; one on any other URL raises nothing.
+// workspace in the meter's log, with an estimate of its bytes; one on any other
+// URL raises nothing.
 func TestALineThatDoesNotHoldIsNotBilled(t *testing.T) {
 	e := newDownloadEnv(t)
 	target := e.target()
@@ -346,6 +347,16 @@ func TestALineThatDoesNotHoldIsNotBilled(t *testing.T) {
 	otherEscape.target = strings.Replace(otherEscape.target, "/bex-", "/%62ex-", 1)
 	// As many requests as a name has room for, and an answer.
 	full := strings.Repeat(`"A /bex-objects-oregon/a`, 42) + `" 200 c`
+	// The bytes that the meter's log gives for some of the lines.
+	estimates := map[string]int64{
+		"more bytes than the object":        5000,
+		"bytes sent and no status":          1000,
+		"a second answer in the user agent": 1000,
+		"a second answer in the key":        1000,
+		"a second request in the key":       1000,
+		"a name that is full of requests":   0,
+		"a line without end":                0,
+	}
 	for name, line := range map[string]struct {
 		line   fmt.Stringer
 		result string
@@ -416,10 +427,36 @@ func TestALineThatDoesNotHoldIsNotBilled(t *testing.T) {
 			if strings.Contains(logged, "workspace "+e.WS) != line.named {
 				t.Errorf("the log names the workspace: %v, want %v\n%s", !line.named, line.named, logged)
 			}
+			if want, ok := estimates[name]; ok && !strings.Contains(logged, fmt.Sprintf(" about %d bytes ", want)) {
+				t.Errorf("the log does not estimate %d bytes:\n%s", want, logged)
+			}
 			if strings.Contains(logged, "X-Amz-") {
 				t.Errorf("the log repeats the URL:\n%s", logged)
 			}
 		})
+	}
+}
+
+// TestUnbilledBytesAreAddedUpByWorkspace: a log file's line for a workspace
+// estimates what all its unverified requests were sent, each at most the largest
+// object a URL is signed for, and leaves out what was billed.
+func TestUnbilledBytesAreAddedUpByWorkspace(t *testing.T) {
+	e := newDownloadEnv(t)
+	target := e.target()
+	e.writeLog(
+		logLine{target: target, sent: 7, size: 1000},
+		logLine{target: target, status: noStatus, sent: 300, size: 1000},
+		logLine{target: target, sent: 2000, size: 1000},
+		logLine{target: target, sent: 1 << 60, size: 1000},
+	)
+	e.pass()
+	if got := e.billed(); got != 7 {
+		t.Errorf("billed %d bytes, want the 7 of the one download that holds", got)
+	}
+	want := fmt.Sprintf(": 3 requests on URLs signed for workspace %s are unverified, so they are not billed; the log gives about %d bytes for them, an estimate",
+		e.WS, 300+2000+objectstorage.MaxObjectBytesPresigned)
+	if logged := strings.Join(e.logs, "\n"); !strings.Contains(logged, want) {
+		t.Errorf("the meter logged:\n%s\nwant a line with %q", logged, want)
 	}
 }
 

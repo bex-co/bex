@@ -220,18 +220,24 @@ func (m *DownloadMeter) readFile(ctx context.Context, l *accessLog, name string)
 	}
 	defer file.Body.Close()
 	var downloads []store.ObjectStorageDownload
-	results, unverified := map[string]int{}, map[string]int{} // the second by workspace
+	results := map[string]int{}
+	type unbilled struct {
+		requests int
+		bytes    int64 // an estimate
+	}
+	unverified := map[string]unbilled{} // by workspace
 	lines := bufio.NewReaderSize(file.Body, maxAccessLogLine)
 	for {
 		line, cut, err := readLine(lines)
 		if line != "" {
-			d, result := l.signer.download(ctx, line, cut)
+			d, result, estimate := l.signer.download(ctx, line, cut)
 			results[result]++
 			switch {
 			case result == recordDownload:
 				downloads = append(downloads, d)
 			case result == recordUnverified && d.WorkspaceID != "":
-				unverified[d.WorkspaceID]++
+				u := unverified[d.WorkspaceID]
+				unverified[d.WorkspaceID] = unbilled{u.requests + 1, u.bytes + estimate}
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -249,8 +255,8 @@ func (m *DownloadMeter) readFile(ctx context.Context, l *accessLog, name string)
 	}
 	m.Metrics.records(l.region, results, added)
 	// The metric names no workspace (ADR010's series budget).
-	for workspaceID, n := range unverified {
-		m.Logf("object storage download meter: %s in %s: %d requests on URLs signed for workspace %s are unverified, so they are not billed", name, l.region, n, workspaceID)
+	for workspaceID, u := range unverified {
+		m.Logf("object storage download meter: %s in %s: %d requests on URLs signed for workspace %s are unverified, so they are not billed; the log gives about %d bytes for them, an estimate", name, l.region, u.requests, workspaceID, u.bytes)
 	}
 	return nil
 }
