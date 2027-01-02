@@ -97,6 +97,12 @@ func main() {
 			fmt.Fprintf(os.Stderr, "bex: %v\n", err)
 			os.Exit(1)
 		}
+		if tailsLogs(cmd.RootCmd, os.Args[1:]) {
+			if err := bridge.CheckAddress(context.Background()); err != nil {
+				fmt.Fprintf(os.Stderr, "bex: %v\n", err)
+				os.Exit(1)
+			}
+		}
 		bridge.EnsureDashboardURL(opensDashboard(cmd.RootCmd, os.Args[1:]))
 		// Own the Postgres session paths: a bex external connection string pins
 		// sslmode=verify-full against a private CA, which upstream cannot
@@ -360,6 +366,13 @@ func opensDashboard(root *cobra.Command, args []string) bool {
 		return true
 	}
 	return false
+}
+
+// tailsLogs reports whether args stream logs, which upstream reads from a
+// WebSocket of its own rather than through http.DefaultTransport.
+func tailsLogs(root *cobra.Command, args []string) bool {
+	target, _, err := root.Find(args)
+	return err == nil && target.CommandPath() == root.Name()+" logs" && boolFlagTrue(target, "tail")
 }
 
 // workspaceUse classifies the invoked command for ResolveWorkspaceName (w8/064).

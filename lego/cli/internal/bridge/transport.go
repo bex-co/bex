@@ -29,8 +29,9 @@ const VersionHeader = "X-Bex-CLI-Version"
 const WorkspaceHeader = "X-Bex-Workspace"
 
 // InstallControlPlaneHeaders adds launcher identity and service workspace scope
-// to requests sent to the configured control plane, and checks the connection
-// values in its answers (connection.go).
+// to requests sent to the configured control plane, and checks its answers: a
+// web page is none (webpage.go), and a connection value has one shape
+// (connection.go).
 //
 // It wraps http.DefaultTransport rather than any specific client because the
 // upstream CLI builds its API client as &http.Client{} with a nil Transport
@@ -104,9 +105,13 @@ func originalRequest(req *http.Request) *http.Request {
 	return req
 }
 
-// checked returns resp unless the answer to asked holds a connection value of
-// the wrong shape.
+// checked returns resp unless the answer to asked is a web page or holds a
+// connection value of the wrong shape.
 func (t *controlPlaneTransport) checked(asked *http.Request, resp *http.Response) (*http.Response, error) {
+	if reason := webPageReason(asked.URL, resp); reason != "" {
+		_ = resp.Body.Close()
+		return t.refuse(asked, reason), nil
+	}
 	check := connectionCheck(asked.URL)
 	if check == nil || resp.StatusCode/100 != 2 {
 		return resp, nil
@@ -117,12 +122,16 @@ func (t *controlPlaneTransport) checked(asked *http.Request, resp *http.Response
 		return nil, err
 	}
 	if err := check(asked.URL.Host, body); err != nil {
-		reason := err.Error()
-		t.refused.Store(&reason)
-		return refusal(asked, reason), nil
+		return t.refuse(asked, err.Error()), nil
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	return resp, nil
+}
+
+// refuse answers asked with reason in place of the control plane's answer.
+func (t *controlPlaneTransport) refuse(asked *http.Request, reason string) *http.Response {
+	t.refused.Store(&reason)
+	return refusal(asked, reason)
 }
 
 // forward sends req on, with the launcher's headers when it goes to the control
