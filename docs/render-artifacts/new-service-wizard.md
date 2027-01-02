@@ -104,7 +104,7 @@ Read in Render's public bundle (`FieldWithLabel-BTXvdiZg.js`, `useNewServiceSave
 
 - **Render's Deploy can be pressed at any time** but while it sends. With a required field empty the press creates nothing: the field reads `Required`, the page scrolls to the first such field, and the line under the form reads "There are errors above. Please fix them to continue.". That line names no field and is the same for every kind of service and source.
 - **The commands it requires** are a native build's Build Command, and the Start Command of a web service, private service or background worker or a cron job's Command. A service on a native Build Source has the Start Command or Command, and no Build Command.
-- **bex holds Deploy** until the form is complete. The line beside it names the empty fields, by the labels they have on that form, and a click on it goes to the first. Whether to follow Render here is w3-routine/385.
+- **bex holds Deploy** until the form is complete. The line beside it names the empty fields, by the labels they have on that form, and a click on it goes to the first. Render's other create forms take the press too, and bex's follow with w3-routine/m836.
 
 ## The Advanced section (read 2026-11-25, w4/m651 t001)
 
