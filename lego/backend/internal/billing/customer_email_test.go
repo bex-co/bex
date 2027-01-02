@@ -28,6 +28,7 @@ import (
 	stripe "github.com/stripe/stripe-go/v86"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w6/m627: a workspace's billing email becomes its Stripe Customer's email.
@@ -350,5 +351,82 @@ func TestCompletedCheckoutConvergesAPreExistingCustomersEmail(t *testing.T) {
 				t.Fatalf("email writes = %v, want %q", emailed, tc.want)
 			}
 		})
+	}
+}
+
+// customerEmailsFake is the store and Stripe of a CustomerEmails pass.
+type customerEmailsFake struct {
+	atStripe map[string]string // by workspace, whose Customer is cus_<workspace>
+	broken   string            // the workspace whose write fails
+	set      []string
+	livemode []bool
+}
+
+func (f *customerEmailsFake) BillingCustomers(_ context.Context, livemode bool) ([]store.BillingProviderMapping, error) {
+	f.livemode = append(f.livemode, livemode)
+	var out []store.BillingProviderMapping
+	for _, ws := range []string{"broken", "case", "gone", "right", "unnamed", "wrong"} {
+		out = append(out, store.BillingProviderMapping{WorkspaceID: ws, CustomerID: "cus_" + ws})
+	}
+	return out, nil
+}
+
+func (f *customerEmailsFake) RunExclusive(ctx context.Context, _ string, fn func(context.Context) error) (bool, error) {
+	return true, fn(ctx)
+}
+
+func (f *customerEmailsFake) ExpectedLivemode() bool { return true }
+
+func (f *customerEmailsFake) CustomerEmail(_ context.Context, customerID string) (string, bool, error) {
+	email, found := f.atStripe[strings.TrimPrefix(customerID, "cus_")]
+	return email, found, nil
+}
+
+func (f *customerEmailsFake) SetCustomerEmail(_ context.Context, workspaceID, email string) error {
+	if workspaceID == f.broken {
+		return errors.New("stripe down")
+	}
+	f.atStripe[workspaceID] = email
+	f.set = append(f.set, workspaceID+" "+email)
+	return nil
+}
+
+// w3-routine/386: a pass writes only the Customers whose address is not their
+// workspace's billing email, and one that fails waits for the next pass without
+// holding up the others.
+func TestCustomerEmailsWritesOnlyTheWrongOnes(t *testing.T) {
+	f := &customerEmailsFake{broken: "broken", atStripe: map[string]string{
+		"broken": "left@example.com", "case": "Owner@Example.com", "right": "owner@example.com",
+		"unnamed": "left@example.com", "wrong": "left@example.com",
+	}}
+	pass := &CustomerEmails{Store: f, Stripe: f, BillingEmail: func(_ context.Context, workspaceID string) (string, error) {
+		if workspaceID == "unnamed" {
+			return "", nil
+		}
+		return "owner@example.com", nil
+	}}
+	if err := pass.RunOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "workspace broken: stripe down") {
+		t.Fatalf("the failed write = %v, want it named", err)
+	}
+	if !slices.Equal(f.set, []string{"wrong owner@example.com"}) {
+		t.Fatalf("written = %v, want only wrong's", f.set)
+	}
+	f.broken = ""
+	if err := pass.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.set, []string{"wrong owner@example.com", "broken owner@example.com"}) {
+		t.Fatalf("written = %v, want broken's on the next pass", f.set)
+	}
+	if !slices.Equal(f.livemode, []bool{true, true}) {
+		t.Fatalf("listed livemode %v, want the Stripe key's own", f.livemode)
+	}
+}
+
+// A Customer deleted in Stripe is gone, not one whose address is wrong.
+func TestCustomerEmailOfADeletedCustomerIsNotFound(t *testing.T) {
+	c, _ := newStripeTest(t, func(string, string) (int, string) { return 200, `{"id":"cus_1","object":"customer","deleted":true}` })
+	if email, found, err := c.CustomerEmail(context.Background(), "cus_1"); email != "" || found || err != nil {
+		t.Fatalf("a deleted Customer = %q, %v, %v; want not found", email, found, err)
 	}
 }

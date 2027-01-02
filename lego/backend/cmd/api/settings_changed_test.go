@@ -18,20 +18,16 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	stripe "github.com/stripe/stripe-go/v86"
 
-	"github.com/bex-co/bex/lego/backend/internal/billing"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/settingsguard"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -115,37 +111,9 @@ func TestAnAccountEmailChangeReachesTheStripeCustomers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Every workspace has a Customer; the stand-in records each email write.
-	var mu sync.Mutex
-	written := map[string][]string{}
-	searched := regexp.MustCompile(`metadata\['bex_workspace'\]:'([^']+)'`)
-	stripeAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		mu.Lock()
-		defer mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/customers/search":
-			m := searched.FindStringSubmatch(r.Form.Get("query"))
-			if m == nil {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			fmt.Fprintf(w, `{"object":"search_result","data":[{"id":"cus_%s","object":"customer"}],"has_more":false,"url":"/v1/customers/search"}`, m[1])
-		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/customers/cus_"):
-			ws := strings.TrimPrefix(r.URL.Path, "/v1/customers/cus_")
-			written[ws] = append(written[ws], r.PostForm.Get("email"))
-			fmt.Fprintf(w, `{"id":"cus_%s","object":"customer"}`, ws)
-		default:
-			w.WriteHeader(http.StatusInternalServerError)
-			fmt.Fprint(w, `{"error":{"type":"api_error","message":"unexpected `+r.Method+" "+r.URL.Path+`"}}`)
-		}
-	}))
-	defer stripeAPI.Close()
-	stripeClient := billing.NewStripe(billing.StripeConfig{
-		SecretKey: "sk_test_x", HTTPClient: stripeAPI.Client(), BaseURL: stripeAPI.URL, MaxNetworkRetries: stripe.Int64(0),
-		DashboardURL: "https://dashboard.bex.co",
-	})
+	// Every workspace has a Customer.
+	stripeAPI := newStripeCustomers(t)
+	stripeClient := stripeAPI.client(nil)
 
 	identities := &accountEmails{emails: map[string]string{owner: "old@example.com", other: "other@example.com"}}
 	h := settingsChangedHandler(&Config{KratosSettingsGuardToken: "hook-token"}, st, identities, stripeClient)
@@ -167,9 +135,7 @@ func TestAnAccountEmailChangeReachesTheStripeCustomers(t *testing.T) {
 	if code := hook("hook-token"); code != http.StatusOK {
 		t.Fatalf("the hook = %d, want 200", code)
 	}
-	mu.Lock()
-	got := maps.Clone(written)
-	mu.Unlock()
+	got := stripeAPI.takeWrites()
 	want := map[string][]string{hobby: {"new.owner@example.com"}, proNone: {"new.owner@example.com"}}
 	if !maps.EqualFunc(got, want, func(a, b []string) bool { return strings.Join(a, ",") == strings.Join(b, ",") }) {
 		t.Fatalf("Stripe Customer emails = %v, want %v (%s has its own, %s is %s's)", got, want, proOwn, theirs, other)

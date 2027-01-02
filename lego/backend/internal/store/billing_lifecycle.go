@@ -227,6 +227,17 @@ func (s *PGStore) ListBillingProviderMappings(ctx context.Context, livemode bool
 	return out, rows.Err()
 }
 
+// BillingCustomers lists every workspace's same-mode Customer, by workspace.
+func (s *PGStore) BillingCustomers(ctx context.Context, livemode bool) ([]BillingProviderMapping, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT workspace_id, customer_id, COALESCE(subscription_id, ''), livemode, updated_at
+		FROM billing_provider_mappings WHERE livemode = $1 ORDER BY workspace_id`, livemode)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[BillingProviderMapping])
+}
+
 // BillingCustomerID returns the persisted same-mode Customer for a workspace.
 // A mapping from the other Stripe mode is invisible: its Customer cannot be
 // retrieved with the current key.

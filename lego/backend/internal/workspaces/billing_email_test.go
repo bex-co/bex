@@ -440,6 +440,40 @@ func TestBillingEmailsInEffectAreTheAddressesBillingEmailReads(t *testing.T) {
 	})
 }
 
+// w3-routine/386: what an existing Stripe Customer is corrected to is the
+// billing email too, but nothing while the owner's account email cannot be
+// read, whatever address a Hobby workspace was created with.
+func TestCustomerBillingEmailsNameOnlyWhatBexCanRead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		plan, stored string
+		ownerKnown   bool
+		want         string
+	}{
+		"Hobby: the owner's account email":            {"hobby", "stale@example.com", true, "owner@example.com"},
+		"Pro with no address of its own: the owner's": {"pro", "", true, "owner@example.com"},
+		"Pro: its own address, owner unread":          {"pro", "finance@example.com", false, "finance@example.com"},
+		"Pro with a dotless stored address: none":     {"pro", "a@localhost", true, ""},
+		"Hobby, owner unreadable: none":               {"hobby", "created@example.com", false, ""},
+		"Pro, owner unreadable and none stored: none": {"pro", "", false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, st, _, ws := billingEmailFixture(t, tc.plan)
+			st.emails[ws] = tc.stored
+			identities := svc.Identities
+			if !tc.ownerKnown {
+				identities = fakeIdentities{}
+			}
+			read := CustomerBillingEmails(st, identities)
+			if got, err := read(context.Background(), ws); err != nil || got != tc.want {
+				t.Fatalf("the Customer's address = %q, %v; want %q", got, err, tc.want)
+			}
+			if got, err := read(context.Background(), "tea-gone"); err != nil || got != "" {
+				t.Fatalf("a workspace that is gone = %q, %v; want none", got, err)
+			}
+		})
+	}
+}
+
 // w7/105: once an owner's account email changes in Kratos, the Stripe
 // Customer of each workspace whose billing email is that account email
 // follows it: Hobby, and a higher plan with no address of its own. A workspace

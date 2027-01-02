@@ -1469,6 +1469,7 @@ func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *c
 			// does.
 			BillingEmail: workspaces.BillingEmailsInEffect(st, deps.Identities),
 		})
+		go customerEmails(st, deps.Identities, stripeClient).Run(ctx)
 		thresholds.Stripe = stripeClient
 		go thresholds.Run(ctx)
 		usageSvc.Billing = stripeClient
@@ -1953,6 +1954,12 @@ func settingsChangedHandler(cfg *Config, st *store.PGStore, identities workspace
 		return nil
 	}
 	return &settingsguard.Changed{Token: cfg.KratosSettingsGuardToken, AccountEmailChanged: workspaces.AccountEmailChanged(st, identities, customers)}
+}
+
+// customerEmails builds the pass that keeps each Stripe Customer on its
+// workspace's billing email (w3-routine/386).
+func customerEmails(st *store.PGStore, identities workspaces.IdentityReader, stripeClient *billing.StripeClient) *billing.CustomerEmails {
+	return &billing.CustomerEmails{Store: st, Stripe: stripeClient, BillingEmail: workspaces.CustomerBillingEmails(st, identities)}
 }
 
 // startSandboxPortsResolver serves the resolve verb the sandbox-ports edge

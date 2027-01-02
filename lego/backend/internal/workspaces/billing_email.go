@@ -108,6 +108,36 @@ func (s *Service) billingEmailInEffect(ctx context.Context, workspaceID string) 
 	return "", nil
 }
 
+// CustomerBillingEmails reads the address a workspace's Stripe Customer should
+// have, for the pass that corrects one with another (billing.CustomerEmails,
+// w3-routine/386). It is BillingEmailsInEffect, except that it is empty while
+// the owner's account email is the billing email and cannot be read: a Customer
+// keeps its address rather than take the one a Hobby workspace was created with.
+func CustomerBillingEmails(st WorkspaceStore, identities IdentityReader) func(ctx context.Context, workspaceID string) (string, error) {
+	return (&Service{Store: st, Identities: identities}).customerBillingEmail
+}
+
+func (s *Service) customerBillingEmail(ctx context.Context, workspaceID string) (string, error) {
+	st, err := s.billingEmailStore()
+	if err != nil {
+		return "", err
+	}
+	plan, email, err := st.WorkspaceBillingEmail(ctx, workspaceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if fallsBackToOwner(plan, email) {
+		email = s.ownerEmail(ctx, workspaceID)
+	}
+	if normalized, err := normalizeBillingEmail(email); err == nil {
+		return normalized, nil
+	}
+	return "", nil
+}
+
 func (s *Service) billingEmailView(ctx context.Context, id string) (BillingEmailView, error) {
 	st, err := s.billingEmailStore()
 	if err != nil {
@@ -189,7 +219,8 @@ func (s *Service) SetBillingEmail(ctx context.Context, workspaceID, email string
 // just moved to Hobby back to its owner's account email; the plan write
 // already cleared the stored address (store.updateTenantPlanTx). The plan has
 // changed by then, so a failure is logged rather than returned: every read
-// already answers the owner's account email.
+// already answers the owner's account email, and billing.CustomerEmails makes
+// the write again.
 func (s *Service) resetCustomerEmail(ctx context.Context, workspaceID string) {
 	s.setCustomerEmailToOwner(ctx, workspaceID, "moved to Hobby")
 }
