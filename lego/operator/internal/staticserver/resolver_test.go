@@ -322,3 +322,48 @@ func TestResolveFallsBackToAWildcard(t *testing.T) {
 		}
 	}
 }
+
+// A site leaves the snapshot when its deletion starts, while its App still
+// waits for its finalizer: its platform host is unknown, and a name under
+// another site's wildcard resolves to that site.
+func TestRefreshKeepsOnlySitesThatAreNotBeingDeleted(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	site := func(name, host string) *appv1alpha1.App {
+		return &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "apps", Finalizers: []string{"app.bex.co/finalizer"}},
+			Spec: appv1alpha1.AppSpec{
+				Type: appv1alpha1.TypeStaticSite, Hosts: []string{host}, Expose: true, Subdomain: name,
+			},
+			Status: appv1alpha1.AppStatus{ActiveRevision: rev},
+		}
+	}
+	shop := site("shop", "shop.example.net")
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(site("wild", "*.example.net"), shop).Build()
+	resolver := NewCachedResolver(asServed(cl), "apps", "onbex.co")
+	check := func(when string, want map[string]string) {
+		t.Helper()
+		if err := resolver.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for host, id := range want {
+			if got, ok := resolver.Resolve(host); ok != (id != "") || got.AppID != id {
+				t.Errorf("%s: Resolve(%q) = %q, %v; want %q", when, host, got.AppID, ok, id)
+			}
+		}
+	}
+	check("live", map[string]string{
+		"shop.example.net": "shop", "shop.onbex.co": "shop", "other.example.net": "wild", "wild.onbex.co": "wild",
+	})
+	if err := cl.Delete(t.Context(), shop); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(t.Context(), client.ObjectKeyFromObject(shop), shop); err != nil || shop.DeletionTimestamp.IsZero() {
+		t.Fatalf("the deleted App must still be listed under its finalizer: %v, deletionTimestamp %v", err, shop.DeletionTimestamp)
+	}
+	check("being deleted", map[string]string{
+		"shop.example.net": "wild", "shop.onbex.co": "", "other.example.net": "wild", "wild.onbex.co": "wild",
+	})
+}

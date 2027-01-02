@@ -33,10 +33,10 @@ import (
 // view in crd.go) and atomically swapping an immutable snapshot. It rebuilds on every App change
 // signalled by a watch-backed cache (internal/appwatch), with a periodic
 // backstop, so a first publish is servable before the operator hands it the
-// host (w4/m235). Only Apps that are static_site and already published
-// (Status.ActiveRevision set) are kept; a suspended one is kept Unavailable, so
-// its host answers a retryable 503 rather than 404 until a Refresh sees it
-// resumed (w4/307).
+// host (w4/m235). Only Apps that are static_site, already published
+// (Status.ActiveRevision set) and not being deleted are kept; a suspended one
+// is kept Unavailable, so its host answers a retryable 503 rather than 404
+// until a Refresh sees it resumed (w4/307).
 type CachedResolver struct {
 	reader     client.Reader
 	namespace  string // "" => all namespaces
@@ -90,6 +90,9 @@ func (c *CachedResolver) Refresh(ctx context.Context) error {
 		app := &list.Items[i]
 		if app.Spec.Type != TypeStaticSite {
 			continue
+		}
+		if !app.DeletionTimestamp.IsZero() {
+			continue // gone for the public while its finalizer purges the files
 		}
 		if app.Status.ActiveRevision == "" {
 			continue // not yet published — nothing to serve
