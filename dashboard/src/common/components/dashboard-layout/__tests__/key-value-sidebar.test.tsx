@@ -37,12 +37,6 @@ vi.mock("@/features/keyvalue/hooks/use-key-value", () => ({
     return keyValueState;
   },
 }));
-vi.mock(
-  "@/common/components/dashboard-layout/use-router-nav-available",
-  () => ({
-    useRouterNavAvailable: () => false,
-  }),
-);
 
 function renderAt(pathname: string) {
   const rootRoute = createRootRoute();

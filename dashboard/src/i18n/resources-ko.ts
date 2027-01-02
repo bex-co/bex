@@ -1,4 +1,3 @@
-import routerMessages from "@/features/router/locales/ko";
 import koCommon from "@/common/locales/ko";
 import koAuth from "@/features/auth/locales/ko";
 import koLogs from "@/features/logs/locales/ko";
@@ -50,7 +49,6 @@ import koOryCopy from "@/features/auth/ory-copy/ko";
  */
 const ko: Record<string, string> = {
   ...koCommon,
-  ...routerMessages,
   ...koAuth,
   ...koLogs,
   ...koMetrics,

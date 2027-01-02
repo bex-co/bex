@@ -1,5 +1,4 @@
 const ruCommon: Record<string, string> = {
-  "common.navRouter": "Маршрутизатор",
   "common.protectedConfirmationTitle":
     "Требуется подтверждение для защищённого окружения",
   "common.protectedConfirmationBody":

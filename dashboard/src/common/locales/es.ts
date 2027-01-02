@@ -1,5 +1,4 @@
 const esCommon: Record<string, string> = {
-  "common.navRouter": "Router",
   "common.protectedConfirmationTitle":
     "Se requiere confirmación del entorno protegido",
   "common.protectedConfirmationBody":

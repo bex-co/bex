@@ -1,5 +1,4 @@
 const deCommon: Record<string, string> = {
-  "common.navRouter": "Router",
   "common.protectedConfirmationTitle":
     "Bestätigung für geschützte Umgebung erforderlich",
   "common.protectedConfirmationBody":

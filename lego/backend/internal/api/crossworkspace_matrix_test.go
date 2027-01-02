@@ -124,8 +124,6 @@ func callVerbResult(cv reflect.Value, m reflect.Method, ctx context.Context, nam
 // empirically (a verb that succeeds here and is NOT justified fails the sweep),
 // so a newly-added leak cannot hide as a silent exclusion.
 var callerScopedVerbs = map[string]bool{
-	"router.Service.Available": true, // current workspace configuration capability; no resource argument
-
 	// Global compute/plan catalogs — the same ladder for every workspace, no
 	// resource and no workspace in the signature (Authorize(can_view/can_create)
 	// against the caller's own workspace, then a static tier list).

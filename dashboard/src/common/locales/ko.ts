@@ -1,5 +1,4 @@
 const koCommon: Record<string, string> = {
-  "common.navRouter": "라우터",
   "common.protectedConfirmationTitle": "보호된 환경 확인이 필요합니다",
   "common.protectedConfirmationBody":
     "{name} 항목은 보호된 환경에 속해 있습니다. 계속하려면 아래에 정확한 명령을 입력하세요.",

@@ -89,7 +89,6 @@ var classGateCensus = map[string]classGate{
 		"REST GET /v1/services/{id}/deploy-hook", "GQL Query.deployHook", "MCP get_deploy_hook"}},
 	"deploys.Service.RegenerateDeployHook": {gate: mintGate, ops: []string{
 		"REST POST /v1/services/{id}/deploy-hook/regenerate", "GQL Mutation.regenerateDeployHook", "MCP regenerate_deploy_hook"}},
-	"router.Service.Create": {gate: mintGate, ops: []string{"GQL Mutation.createRouterKey"}},
 	"postgres.Service.CreateUser": {gate: exportGate, ops: []string{
 		"REST POST /v1/postgres/{id}/users", "GQL Mutation.createDatabaseUser", "MCP create_postgres_user"}},
 	"postgres.Service.CreateCredential": {gate: exportGate, ops: []string{
@@ -605,10 +604,10 @@ func TestClassGateCensusReportsEachDrift(t *testing.T) {
 	if p := censusClassProblems(classGateCensus, actions); len(p) != 1 || !strings.Contains(p[0], "setOrganizationRequireTwoFactor") {
 		t.Errorf("a downgraded gated operation reports %v", p)
 	}
-	// A mint operation whose verb takes no gate (t008's router key, before).
+	// A mint operation whose verb takes no gate.
 	census := maps.Clone(classGateCensus)
-	delete(census, "router.Service.Create")
-	if p := censusClassProblems(census, actionsByOp); len(p) != 1 || !strings.Contains(p[0], "createRouterKey") {
+	delete(census, "workspaces.Service.Create")
+	if p := censusClassProblems(census, actionsByOp); len(p) != 1 || !strings.Contains(p[0], "createWorkspace") {
 		t.Errorf("an ungated mint operation reports %v", p)
 	}
 	// A gated read promoted, a billing read made mint, or a branch entry that

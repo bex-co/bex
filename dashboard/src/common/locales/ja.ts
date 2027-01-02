@@ -1,5 +1,4 @@
 const jaCommon: Record<string, string> = {
-  "common.navRouter": "ルーター",
   "common.protectedConfirmationTitle": "保護された環境の確認が必要です",
   "common.protectedConfirmationBody":
     "{name} は保護された環境に属しています。続行するには、以下のコマンドをそのまま入力してください。",

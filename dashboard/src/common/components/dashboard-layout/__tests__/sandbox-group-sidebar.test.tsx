@@ -28,12 +28,6 @@ vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
     return groupState;
   },
 }));
-vi.mock(
-  "@/common/components/dashboard-layout/use-router-nav-available",
-  () => ({
-    useRouterNavAvailable: () => false,
-  }),
-);
 
 function renderAt(pathname: string) {
   const rootRoute = createRootRoute();
@@ -153,7 +147,9 @@ describe("SandboxGroupSidebar (w1/m658, w3/139)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Sandboxes" })).toBeNull();
     expect(
-      container.querySelector('[data-skeleton-region="resource-sidebar-title"]'),
+      container.querySelector(
+        '[data-skeleton-region="resource-sidebar-title"]',
+      ),
     ).toBeNull();
     expect(screen.getByText("sbg-1")).toBeInTheDocument();
   });

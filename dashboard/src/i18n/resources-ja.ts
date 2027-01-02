@@ -1,4 +1,3 @@
-import routerMessages from "@/features/router/locales/ja";
 import jaCommon from "@/common/locales/ja";
 import jaAuth from "@/features/auth/locales/ja";
 import jaLogs from "@/features/logs/locales/ja";
@@ -50,7 +49,6 @@ import jaOryCopy from "@/features/auth/ory-copy/ja";
  */
 const ja: Record<string, string> = {
   ...jaCommon,
-  ...routerMessages,
   ...jaAuth,
   ...jaLogs,
   ...jaMetrics,

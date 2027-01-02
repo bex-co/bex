@@ -185,15 +185,10 @@ vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
   }),
 }));
 
-// The sidebar's feature gates, mutable per test (w21/031). `router` is what
-// useRouterNavAvailable answers: the flag AND the companion-service probe
-// (w21/042), which has its own test.
-const flags = vi.hoisted(() => ({ agents: true, router: true }));
+// The sidebar's feature gates, mutable per test (w21/031).
+const flags = vi.hoisted(() => ({ agents: true }));
 vi.mock("@/config/use-growthbook", () => ({
   useAgentsFeatureEnabled: () => flags.agents,
-}));
-vi.mock("../use-router-nav-available", () => ({
-  useRouterNavAvailable: () => flags.router,
 }));
 
 const SERVICES = [
@@ -209,7 +204,6 @@ beforeEach(() => {
   where.placement = NOWHERE;
   where.error = undefined;
   flags.agents = true;
-  flags.router = true;
   for (const list of Object.values(lists)) {
     list.rows = [];
     list.loading = false;
@@ -273,7 +267,6 @@ describe("GlobalSearchDialog", () => {
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
       const expected = visibleNavGroups(NAV_GROUPS, {
         agentsEnabled: true,
-        routerAvailable: true,
       })
         .flatMap((group) => group.items)
         .map((item) => i18n.t(item.labelKey))
@@ -291,7 +284,6 @@ describe("GlobalSearchDialog", () => {
       const billing = (flags: { billingDenied?: boolean }) =>
         visibleNavGroups(NAV_GROUPS, {
           agentsEnabled: true,
-          routerAvailable: true,
           ...flags,
         })
           .flatMap((group) => group.items)
@@ -340,35 +332,10 @@ describe("GlobalSearchDialog", () => {
       });
     });
 
-    it("hides Agents, Automations and Router when their flags are off", () => {
+    it("hides Agents and Automations when their flag is off", () => {
       flags.agents = false;
-      flags.router = false;
       render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
-      expect(["Agents", "Automations", "Router"].filter(offers)).toEqual([]);
-    });
-
-    // w21/042: Router is offered only where the sidebar offers it. With the
-    // gate closed (flag off, or the companion service absent) searching for it
-    // finds nothing; with it open the page is there.
-    it("finds Router only where the workspace is offered it", () => {
-      flags.router = false;
-      const { unmount } = render(
-        <GlobalSearchDialog open onOpenChange={vi.fn()} />,
-      );
-      fireEvent.change(screen.getByRole("combobox"), {
-        target: { value: "router" },
-      });
-      expect(screen.queryByRole("option", { name: /Router/ })).toBeNull();
-      unmount();
-
-      flags.router = true;
-      render(<GlobalSearchDialog open onOpenChange={vi.fn()} />);
-      fireEvent.change(screen.getByRole("combobox"), {
-        target: { value: "router" },
-      });
-      expect(
-        screen.getByRole("option", { name: /Router/ }),
-      ).toBeInTheDocument();
+      expect(["Agents", "Automations"].filter(offers)).toEqual([]);
     });
   });
 

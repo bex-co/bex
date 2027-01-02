@@ -16,7 +16,6 @@ import { memoryStorage } from "@/test/mocks/storage";
 
 vi.mock("@/config/use-growthbook", () => ({
   useAgentsFeatureEnabled: () => true,
-  useRouterFeatureEnabled: () => false,
 }));
 
 const sessionsState: { sessions: AgentSessionView[]; loading: boolean } = {

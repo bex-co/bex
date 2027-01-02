@@ -105,10 +105,6 @@ vi.mock("@/common/hooks/use-mobile", () => ({
   useIsMobile: () => viewport.mobile,
 }));
 
-vi.mock("../use-router-nav-available", () => ({
-  useRouterNavAvailable: () => false,
-}));
-
 beforeEach(() => {
   viewport.mobile = false;
   serverState.service = {

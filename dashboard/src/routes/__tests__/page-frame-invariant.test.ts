@@ -49,7 +49,6 @@ describe("page frame invariant", () => {
       "features/usage/components/usage-page.tsx",
       "features/auth/pages/settings-page/index.tsx",
       "features/agent-automations/pages/automations-page.tsx",
-      "features/router/page.tsx",
     ];
     const offenders = framed.filter((path) => {
       const source = readFileSync(join(SRC, path), "utf8");

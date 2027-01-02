@@ -114,8 +114,6 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 		return core.OpClassMint, true
 	case strings.Contains(op, "updateApiKeyPermissions") || strings.Contains(op, "update_api_key_permissions") || op == "REST PATCH /v1/api-keys/{id}":
 		return core.OpClassMint, true
-	case strings.Contains(op, "createRouterKey") || strings.Contains(op, "create_router_key"):
-		return core.OpClassMint, true
 	case strings.Contains(op, "provisionOrganizationAuditLogToken"): // an org's audit-log key (w1/m657)
 		return core.OpClassMint, true
 	case strings.Contains(op, "createSSHKey") || strings.Contains(op, "deleteSSHKey") ||
@@ -158,9 +156,6 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 		return core.OpClassMint, true
 	case strings.Contains(op, "connection-info") || strings.Contains(op, "connection_info") ||
 		strings.Contains(op, "ConnectionInfo"):
-		return core.OpClassSensitive, true
-	case strings.Contains(op, "routerOverview") || strings.Contains(op, "router_overview") ||
-		strings.Contains(op, "routerAccessKey"):
 		return core.OpClassSensitive, true
 	case (strings.Contains(op, "/env-vars") && strings.HasPrefix(op, "REST GET ")) ||
 		op == "GQL Query.envVars" || op == "MCP list_env_vars" || op == "MCP get_env_var" ||
@@ -333,7 +328,6 @@ var otherMints = map[string][]string{
 	"its credential reads no secret, or its answer leaves the secret out": {
 		"apikeys.Service.ProvisionOrganizationAuditLogToken", // reads audit logs, as bex.read does
 		"postgres.Service.CreateCredential",                  // connection info has the password
-		"router.Service.Create",                              // answers a boolean; routerAccessKey has the key
 		"webhooks.Service.Create", "webhooks.Service.authorizeWebhookCreate", "webhooks.Service.Update",
 	},
 	"it mints nothing: it says whether the credential or shell verbs would": {

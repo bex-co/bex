@@ -1,4 +1,3 @@
-import routerMessages from "@/features/router/locales/pt";
 import ptCommon from "@/common/locales/pt";
 import ptAuth from "@/features/auth/locales/pt";
 import ptLogs from "@/features/logs/locales/pt";
@@ -50,7 +49,6 @@ import ptOryCopy from "@/features/auth/ory-copy/pt";
  */
 const pt: Record<string, string> = {
   ...ptCommon,
-  ...routerMessages,
   ...ptAuth,
   ...ptLogs,
   ...ptMetrics,

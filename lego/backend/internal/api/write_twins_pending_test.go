@@ -71,7 +71,6 @@ GQL Mutation.createOtelIntegration | create: the fields exist but have no earlie
 GQL Mutation.createPlannedBlueprint | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createProject | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createRegistryCredential | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
-GQL Mutation.createRouterKey | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createSSHKey | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createSandbox | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.createSandboxGroup | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
@@ -108,7 +107,6 @@ GQL Mutation.deleteOtelIntegration | delete or revoke: removes a resource and ta
 GQL Mutation.deleteProject | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.deleteQueuedAgentSessionMessage | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.deleteRegistryCredential | delete or revoke: removes a resource and takes no field to compare
-GQL Mutation.deleteRouterKey | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.deleteSSHKey | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.deleteSandboxGroup | delete or revoke: removes a resource and takes no field to compare
 GQL Mutation.deleteSandboxGroupCredential | delete or revoke: removes a resource and takes no field to compare
@@ -253,15 +251,14 @@ GQL Mutation.updateCronJob | update with comparable fields, not yet aliased: oth
 GQL Mutation.updateDatabaseDatadogAPIKey | update with comparable fields, not yet aliased: datastore settings (PUT ip-allow-list, read replicas, high availability) with no row yet; the key is write-only, so no read shows what was sent
 GQL Mutation.updateDatabaseHighAvailability | update with comparable fields, not yet aliased: datastore settings (PUT ip-allow-list, read replicas, high availability) with no row yet
 GQL Mutation.updateIs2FARequiredForOrg | update with comparable fields, not yet aliased: workspace and organization settings
-GQL Mutation.updateLogStream | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
+GQL Mutation.updateLogStream | update with comparable fields, not yet aliased: log streams, metrics streams, saved searches and themes
 GQL Mutation.updateOrgAllowedLoginMethods | update with comparable fields, not yet aliased: workspace and organization settings
-GQL Mutation.updateOtelIntegration | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
+GQL Mutation.updateOtelIntegration | update with comparable fields, not yet aliased: log streams, metrics streams, saved searches and themes
 GQL Mutation.updatePushNotificationSettings | update with comparable fields, not yet aliased: user notification settings
 GQL Mutation.updateRegistryCredentialOnServices | update with comparable fields, not yet aliased: registry credential service rebinding
-GQL Mutation.updateRouterKey | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
-GQL Mutation.updateSavedSearch | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
-GQL Mutation.updateUserLogThemeSetting | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
-GQL Mutation.updateUserThemeSetting | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
+GQL Mutation.updateSavedSearch | update with comparable fields, not yet aliased: log streams, metrics streams, saved searches and themes
+GQL Mutation.updateUserLogThemeSetting | update with comparable fields, not yet aliased: log streams, metrics streams, saved searches and themes
+GQL Mutation.updateUserThemeSetting | update with comparable fields, not yet aliased: log streams, metrics streams, saved searches and themes
 GQL Mutation.verifyCustomDomain | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 MCP accept_organization_invite | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 MCP accept_workspace_invite | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
@@ -487,7 +484,7 @@ REST PATCH /v1/environments/{id}/acl | update with comparable fields, not yet al
 REST PATCH /v1/notification-settings/push | update with comparable fields, not yet aliased: user notification settings
 REST PATCH /v1/owners/{ownerId}/members/{userId} | update with comparable fields, not yet aliased: workspace and organization settings
 REST PATCH /v1/services/{id}/routes/{routeId} | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
-REST PATCH /v1/users/theme-settings | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
+REST PATCH /v1/users/theme-settings | update with comparable fields, not yet aliased: log streams, metrics streams, saved searches and themes
 REST PATCH /v1/workspaces/{workspaceId}/members/{userId} | update with comparable fields, not yet aliased: workspace and organization settings
 REST POST /v1/agent-attachments | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 REST POST /v1/agent-automations | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
@@ -611,9 +608,9 @@ REST PUT /v1/environments/{id}/database-links | update with comparable fields, n
 REST PUT /v1/environments/{id}/env-group-links | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 REST PUT /v1/environments/{id}/keyvalue-links | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 REST PUT /v1/environments/{id}/service-links | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
-REST PUT /v1/logs/streams/owner/{ownerId} | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
-REST PUT /v1/logs/streams/resource/{resourceId} | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
-REST PUT /v1/metrics-stream/{ownerId} | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
+REST PUT /v1/logs/streams/owner/{ownerId} | update with comparable fields, not yet aliased: log streams, metrics streams, saved searches and themes
+REST PUT /v1/logs/streams/resource/{resourceId} | update with comparable fields, not yet aliased: log streams, metrics streams, saved searches and themes
+REST PUT /v1/metrics-stream/{ownerId} | update with comparable fields, not yet aliased: log streams, metrics streams, saved searches and themes
 REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public | update with comparable fields, not yet aliased: sandbox and object storage settings
 REST PUT /v1/objects/{ownerId}/{region}/{key...} | update with comparable fields, not yet aliased: sandbox and object storage settings
 REST PUT /v1/projects/{id}/database-links | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources

@@ -6,7 +6,6 @@ import {
   Bot,
   Box,
   CalendarClock,
-  Network,
   Boxes,
   CreditCard,
   Database,
@@ -1312,11 +1311,6 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/webhook") || path === "/webhooks",
     labelKey: "common.navWebhooks",
     icon: Webhook,
-  },
-  {
-    match: (path) => path === "/router",
-    labelKey: "common.navRouter",
-    icon: Network,
   },
   {
     match: (path) => path.startsWith("/agents"),

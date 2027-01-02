@@ -1,4 +1,3 @@
-import routerMessages from "@/features/router/locales/ru";
 import ruCommon from "@/common/locales/ru";
 import ruAuth from "@/features/auth/locales/ru";
 import ruLogs from "@/features/logs/locales/ru";
@@ -50,7 +49,6 @@ import ruOryCopy from "@/features/auth/ory-copy/ru";
  */
 const ru: Record<string, string> = {
   ...ruCommon,
-  ...routerMessages,
   ...ruAuth,
   ...ruLogs,
   ...ruMetrics,

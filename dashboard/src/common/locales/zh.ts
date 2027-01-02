@@ -1,5 +1,4 @@
 const zhCommon: Record<string, string> = {
-  "common.navRouter": "Router",
   "common.protectedConfirmationTitle": "需要受保护环境确认",
   "common.protectedConfirmationBody":
     "{name} 属于受保护环境。请输入下方的完整命令以继续。",

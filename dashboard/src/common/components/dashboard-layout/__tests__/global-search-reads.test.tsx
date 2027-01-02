@@ -21,9 +21,6 @@ vi.mock("@/features/capabilities/hooks/use-workspace-admin", () => ({
 vi.mock("@/config/use-growthbook", () => ({
   useAgentsFeatureEnabled: () => true,
 }));
-vi.mock("../use-router-nav-available", () => ({
-  useRouterNavAvailable: () => true,
-}));
 
 const project = {
   __typename: "Project",

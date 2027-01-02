@@ -18,18 +18,7 @@ export interface GrowthBookFeatureDefinition {
 
 export type GrowthBookFeatures = Record<string, GrowthBookFeatureDefinition>;
 
-export const ROUTER_DASHBOARD_BETA_WORKSPACE_ID = "tea-d98210cbbpdc73dcrkvg";
-
 export const growthbookFeatures = {
-  "dashboard-router": {
-    defaultValue: false,
-    rules: [
-      {
-        condition: { workspaceId: ROUTER_DASHBOARD_BETA_WORKSPACE_ID },
-        force: true,
-      },
-    ],
-  },
   // Agent sessions and automations are open to every workspace; the flag is
   // kept as a kill switch (set defaultValue false to hide them everywhere).
   "dashboard-agents": {
@@ -40,7 +29,6 @@ export const growthbookFeatures = {
 
 export const GROWTHBOOK_FEATURE_KEYS = {
   agents: "dashboard-agents",
-  router: "dashboard-router",
 } as const;
 
 export type GrowthBookFeatureKey =
@@ -65,7 +53,8 @@ export function isGrowthBookFeatureEnabled(
   featureKey: GrowthBookFeatureKey,
   attributes: GrowthBookAttributes,
 ): boolean {
-  const feature = growthbookFeatures[featureKey];
+  const feature: GrowthBookFeatureDefinition | undefined =
+    growthbookFeatures[featureKey];
   if (!feature) return false;
 
   for (const rule of feature.rules) {
@@ -86,14 +75,6 @@ export function isAgentsDashboardEnabled(
 ): boolean {
   if (!workspaceId) return false;
   return isGrowthBookFeatureEnabled(GROWTHBOOK_FEATURE_KEYS.agents, {
-    workspaceId,
-  });
-}
-
-export function isRouterDashboardEnabled(
-  workspaceId: string | null | undefined,
-): boolean {
-  return isGrowthBookFeatureEnabled(GROWTHBOOK_FEATURE_KEYS.router, {
     workspaceId,
   });
 }

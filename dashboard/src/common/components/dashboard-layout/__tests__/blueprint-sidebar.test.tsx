@@ -43,12 +43,6 @@ const viewport = vi.hoisted(() => ({ mobile: false }));
 vi.mock("@/common/hooks/use-mobile", () => ({
   useIsMobile: () => viewport.mobile,
 }));
-vi.mock(
-  "@/common/components/dashboard-layout/use-router-nav-available",
-  () => ({
-    useRouterNavAvailable: () => false,
-  }),
-);
 
 function renderAt(pathname: string) {
   const rootRoute = createRootRoute();

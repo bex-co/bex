@@ -43,7 +43,6 @@ import {
 } from "./search-matching";
 import { ResourceResult, SearchResultItem } from "./search-result-item";
 import { useRecentSearches } from "./use-recent-searches";
-import { useRouterNavAvailable } from "./use-router-nav-available";
 import {
   useSearchResources,
   type PaletteResource,
@@ -247,11 +246,9 @@ function Matches({
   // feature gates (w21/031); the sidebar's one Settings entry becomes the
   // palette's two, Workspace and Account.
   const agentsEnabled = useAgentsFeatureEnabled();
-  const routerAvailable = useRouterNavAvailable();
   const billingDenied = useCapabilities().denied("can_view_billing");
   const pages = visibleNavGroups(NAV_GROUPS, {
     agentsEnabled,
-    routerAvailable,
     billingDenied,
   })
     .flatMap((group) => group.items)

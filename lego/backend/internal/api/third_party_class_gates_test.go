@@ -92,7 +92,6 @@ func TestAConnectedAgentIsRefusedTheGatedVerbsOnEverySurface(t *testing.T) {
 		`mutation { setOrganizationRequireGoogleLogin(organizationId: "org-aaaaaaaaaaaaaaaaaaaa", enabled: false) { id } }`,
 		`mutation { updateOrgAllowedLoginMethods(orgId: "org-aaaaaaaaaaaaaaaaaaaa", loginMethods: []) { id } }`,
 		`mutation { revokeOrganizationAPIToken(organizationId: "org-aaaaaaaaaaaaaaaaaaaa", tokenId: "x") }`,
-		`mutation { createRouterKey(ownerId: "tea-aaaaaaaaaaaaaaaaaaaa", name: "x") }`,
 	} {
 		if out := graphqlDo(t, srv, agent, doc); graphqlCode(out) != "FORBIDDEN" {
 			t.Errorf("GraphQL %s = %v, want FORBIDDEN", doc, out)

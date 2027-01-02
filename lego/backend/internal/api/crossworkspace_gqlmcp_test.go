@@ -136,8 +136,6 @@ func callGQLField(ctx context.Context, def *graphql.FieldDefinition) (result any
 // catalog), taking no tea-b-scoped target. A resolver that returns data here and
 // is NOT justified fails the sweep.
 var callerScopedGQLFields = map[string]bool{
-	"Query.routerAvailable": true, // current workspace configuration capability; no resource argument
-
 	"Query.accountDeletionPreview": true, // caller's own identity and memberships only
 	"Mutation.deleteAccount":       true, // self-delete derives the subject exclusively from auth context
 	// The caller's own theme settings (w3/m531): the subject comes from auth

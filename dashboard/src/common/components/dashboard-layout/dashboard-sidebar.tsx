@@ -11,7 +11,6 @@ import { SidebarBrand } from "./sidebar-brand";
 import { SidebarNavGroups } from "./sidebar-nav-groups";
 import { NAV_GROUPS, visibleNavGroups } from "./dashboard-nav";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { useRouterNavAvailable } from "./use-router-nav-available";
 import { ResourceSidebar } from "./resource-sidebar";
 import {
   AGENT_SESSIONS_RAIL,
@@ -149,16 +148,14 @@ function TopLevelNavGroups({
   agentsEnabled: boolean;
   isItemActive: (to: string) => boolean;
 }) {
-  const routerAvailable = useRouterNavAvailable();
   const billingDenied = useCapabilities().denied("can_view_billing");
   const groups = useMemo(
     () =>
       visibleNavGroups(NAV_GROUPS, {
         agentsEnabled,
-        routerAvailable,
         billingDenied,
       }),
-    [agentsEnabled, routerAvailable, billingDenied],
+    [agentsEnabled, billingDenied],
   );
   return <SidebarNavGroups groups={groups} isItemActive={isItemActive} />;
 }

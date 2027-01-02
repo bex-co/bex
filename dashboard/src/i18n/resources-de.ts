@@ -1,4 +1,3 @@
-import routerMessages from "@/features/router/locales/de";
 import deCommon from "@/common/locales/de";
 import deAuth from "@/features/auth/locales/de";
 import deLogs from "@/features/logs/locales/de";
@@ -50,7 +49,6 @@ import deOryCopy from "@/features/auth/ory-copy/de";
  */
 const de: Record<string, string> = {
   ...deCommon,
-  ...routerMessages,
   ...deAuth,
   ...deLogs,
   ...deMetrics,

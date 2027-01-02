@@ -1323,11 +1323,6 @@ var apiActions = []apiAction{
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST POST /v1/ssh-keys", "GQL Mutation.createSSHKey", "MCP add_ssh_key"}},
 	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"REST DELETE /v1/ssh-keys/{id}", "GQL Mutation.deleteSSHKey", "MCP delete_ssh_key"}},
 	{class: core.OpClassRead, writeScope: true, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.accountApiKeys"}},
-	{class: core.OpClassMint, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.createRouterKey"}},
-	{class: core.OpClassWrite, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Mutation.deleteRouterKey", "GQL Mutation.updateRouterKey"}},
-	{class: core.OpClassSensitive, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.routerAccessKey"}},
-	{class: core.OpClassRead, key: []core.KeyAction{core.KeyNoGrant}, keyWithAll: true, ops: []string{"GQL Query.routerAvailable"}},
-	{class: core.OpClassSensitive, key: []core.KeyAction{core.KeyNoGrant}, ops: []string{"GQL Query.routerOverview"}},
 
 	// --- The caller, and what names nobody ---
 

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   GROWTHBOOK_FEATURE_KEYS,
   isAgentsDashboardEnabled,
-  isRouterDashboardEnabled,
   isGrowthBookFeatureEnabled,
 } from "../growthbook";
 
@@ -21,20 +20,5 @@ describe("growthbook config", () => {
         { workspaceId: "tea-other" },
       ),
     ).toBe(false);
-  });
-});
-
-describe("Router rollout", () => {
-  it("enables only the requested tenant and denies missing or other tenants", () => {
-    expect(isRouterDashboardEnabled("tea-d98210cbbpdc73dcrkvg")).toBe(true);
-    for (const workspace of [
-      "tea-other",
-      "",
-      null,
-      undefined,
-      "tea-d98210cbbpdc73dcrkvg-other",
-    ]) {
-      expect(isRouterDashboardEnabled(workspace)).toBe(false);
-    }
   });
 });

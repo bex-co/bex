@@ -76,7 +76,6 @@
  "internal/rendertest": 0.39,
  "internal/resourcemeta": 0.018,
  "internal/rollout": 4.87,
- "internal/router": 0.213,
  "internal/s3gw": 17.785,
  "internal/sandbox": 70.359,
  "internal/sandboxdir": 0.053,

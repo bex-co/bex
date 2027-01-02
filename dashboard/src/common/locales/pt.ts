@@ -1,5 +1,4 @@
 const ptCommon: Record<string, string> = {
-  "common.navRouter": "Router",
   "common.protectedConfirmationTitle":
     "Confirmação de ambiente protegido necessária",
   "common.protectedConfirmationBody":

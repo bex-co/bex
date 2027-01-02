@@ -1,4 +1,3 @@
-import routerMessages from "@/features/router/locales/zh";
 import zhCommon from "@/common/locales/zh";
 import zhAuth from "@/features/auth/locales/zh";
 import zhLogs from "@/features/logs/locales/zh";
@@ -50,7 +49,6 @@ import zhOryCopy from "@/features/auth/ory-copy/zh";
  */
 const zh: Record<string, string> = {
   ...zhCommon,
-  ...routerMessages,
   ...zhAuth,
   ...zhLogs,
   ...zhMetrics,

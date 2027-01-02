@@ -37,12 +37,6 @@ vi.mock("@/features/databases/hooks/use-database", () => ({
     return databaseState;
   },
 }));
-vi.mock(
-  "@/common/components/dashboard-layout/use-router-nav-available",
-  () => ({
-    useRouterNavAvailable: () => false,
-  }),
-);
 
 function renderAt(pathname: string) {
   const rootRoute = createRootRoute();

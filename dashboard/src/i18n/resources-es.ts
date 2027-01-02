@@ -1,4 +1,3 @@
-import routerMessages from "@/features/router/locales/es";
 import esCommon from "@/common/locales/es";
 import esAuth from "@/features/auth/locales/es";
 import esLogs from "@/features/logs/locales/es";
@@ -50,7 +49,6 @@ import esOryCopy from "@/features/auth/ory-copy/es";
  */
 const es: Record<string, string> = {
   ...esCommon,
-  ...routerMessages,
   ...esAuth,
   ...esLogs,
   ...esMetrics,

@@ -121,8 +121,6 @@ type Config struct {
 	// external OCI registries so checks leave from the published outbound IPs.
 	// Unset keeps direct dialing through GuardedTransport.
 	ImageRegistryProxyURL string
-	RouterURL             string
-	RouterSecret          string
 	// BEX_REGION is the platform's placement, which sandboxes read back
 	// (api.Deps.Region). Empty is honestly omitted.
 	Region       string
@@ -631,17 +629,6 @@ func (p *parser) coreSurface(cfg *Config) {
 		p.errorf("invalid BEX_IMAGE_REGISTRY_PROXY_URL: %v", err)
 	} else if proxyURL != nil {
 		cfg.ImageRegistryProxyURL = proxyURL.String()
-	}
-	cfg.RouterURL = getenv("BEX_ROUTER_URL")
-	cfg.RouterSecret = getenv("BEX_ROUTER_ASSERTION_SECRET")
-	if cfg.RouterURL != "" {
-		u, err := url.Parse(cfg.RouterURL)
-		if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
-			p.errorf("invalid BEX_ROUTER_URL")
-		}
-		if len(cfg.RouterSecret) < 32 {
-			p.errorf("BEX_ROUTER_ASSERTION_SECRET must have at least 32 bytes when Router is configured")
-		}
 	}
 	cfg.Region = getenv("BEX_REGION")
 	cfg.APIPublicURL = getenv("BEX_API_PUBLIC_URL")

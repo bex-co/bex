@@ -148,7 +148,7 @@ func TestTheOpsWorkspaceMayClaimHostsOnlyAReservedZoneHolds(t *testing.T) {
 	}
 
 	svc.OpsWorkspace = "tea-ops"
-	for _, host := range []string{"forum.bex.co", "router.bex.co", "bex.co"} {
+	for _, host := range []string{"forum.bex.co", "bex.co"} {
 		if _, err := svc.AddDomain(ctx, "site", host); err != nil {
 			t.Errorf("ops workspace AddDomain(%q) = %v, want it added", host, err)
 		}

@@ -12,12 +12,7 @@ import { DashboardSidebar } from "../dashboard-sidebar";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 
-// Whether the workspace is offered Router (flag AND companion service). Its own
-// test covers the probe; here only the sidebar's reaction to it matters.
-const gates = vi.hoisted(() => ({ router: false, agents: false }));
-vi.mock("../use-router-nav-available", () => ({
-  useRouterNavAvailable: () => gates.router,
-}));
+const gates = vi.hoisted(() => ({ agents: false }));
 vi.mock("@/config/use-growthbook", () => ({
   useAgentsFeatureEnabled: () => gates.agents,
 }));
@@ -28,7 +23,6 @@ vi.mock("../agent-sessions-nav-section", () => ({
 }));
 
 beforeEach(() => {
-  gates.router = false;
   gates.agents = false;
 });
 
@@ -147,14 +141,6 @@ describe("DashboardSidebar (w1/m45, w3/155 — Render's nav grouping)", () => {
     }
   });
 
-  // w21/042: Router shows in the rail exactly when the shared gate says so, the
-  // same answer the ⌘K palette reads.
-  it("lists Router only where the workspace is offered it", async () => {
-    renderAt("/");
-    await screen.findByText("Integrations");
-    expect(screen.queryByRole("link", { name: "Router" })).toBeNull();
-  });
-
   // w9/m620: billing details are Admin, Developer and Billing, as on Render.
   it("drops Billing for a Contributor or a Viewer once the role is confirmed", async () => {
     vi.mocked(useCapabilities).mockReturnValue(
@@ -165,15 +151,6 @@ describe("DashboardSidebar (w1/m45, w3/155 — Render's nav grouping)", () => {
     expect(screen.queryByRole("link", { name: "Billing" })).toBeNull();
     expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
     vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
-  });
-
-  it("lists Router when the workspace is offered it", async () => {
-    gates.router = true;
-    renderAt("/");
-    expect(await screen.findByRole("link", { name: "Router" })).toHaveAttribute(
-      "href",
-      "/router",
-    );
   });
 });
 

@@ -1,10 +1,6 @@
 import type { TranslationEntry } from "@/i18n";
 
 const enCommon: Record<string, TranslationEntry> = {
-  "common.navRouter": {
-    message: "Router",
-    description: "Router navigation item",
-  },
   "common.protectedConfirmationTitle": {
     message: "Protected environment confirmation required",
     description:

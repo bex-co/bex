@@ -2506,7 +2506,6 @@ type Mutation {
   createPlannedBlueprint(autoSync: Boolean, branch: String, existingResources: String, name: String!, ownerId: String, path: String, repo: String!): BlueprintPlanResult
   createProject(environments: [ProjectEnvironmentInput!], name: String!, ownerId: String!): Project
   createRegistryCredential(authToken: String!, expiresAt: String, host: String, name: String, ownerId: String, registry: String, username: String!): RegistryCredential
-  createRouterKey(name: String!, ownerId: String!): Boolean
   createSSHKey(name: String!, publicKey: String!): SSHKey
   createSandbox(buildId: String, buildName: String, env: [EnvVarInput!], exposedPorts: [SandboxPortInput!], idleTimeoutSeconds: Int, name: String, networkPolicy: SandboxNetworkPolicyInput, ownerId: String, plan: String, region: String, sandboxGroupId: String, snapshotId: String, snapshotName: String, template: String, timeoutSeconds: Int): Sandbox
   createSandboxGroup(environmentId: String, name: String!, ownerId: String, region: String): SandboxGroup
@@ -2543,7 +2542,6 @@ type Mutation {
   deleteProject(id: String!): String
   deleteQueuedAgentSessionMessage(id: String!, messageId: String!): Boolean
   deleteRegistryCredential(id: String!, ownerId: String): Boolean
-  deleteRouterKey(id: String!, ownerId: String!): Boolean
   deleteSSHKey(id: String!): Boolean!
   deleteSandboxGroup(id: String!, ownerId: String): Boolean!
   deleteSandboxGroupCredential(id: String!, ownerId: String, sandboxGroupId: String!): Boolean!
@@ -2742,7 +2740,6 @@ type Mutation {
   updatePushNotificationSettings(ownerId: String, settings: PushNotificationSettingsInput!): PushNotificationSettings
   updateRegistryCredential(authToken: String, expiresAt: String, id: String!, name: String, ownerId: String, username: String): RegistryCredential
   updateRegistryCredentialOnServices(existingRegistryCredentialId: String!, newRegistryCredentialId: String!): Boolean
-  updateRouterKey(allowCredentials: Boolean!, allowHeaders: String!, allowMethods: String!, allowOrigin: String!, id: String!, name: String!, ownerId: String!): Boolean
   updateSandboxGroup(concurrencyLimit: Int, id: String!, ownerId: String, patch: SandboxGroupPatchInput): SandboxGroup
   updateSandboxGroupCredential(id: String!, input: UpdateSandboxGroupCredentialInput!, ownerId: String, sandboxGroupId: String!): SandboxGroupCredential
   updateSavedSearch(filters: JSONObject, id: String!, name: String, type: SavedSearchType): SavedSearch
@@ -3299,9 +3296,6 @@ type Query {
   repoRuntimeDetection(branch: String, ownerId: String, repo: String!, rootDir: String): RepoRuntimeDetection
   repos(ownerId: String): [Repo]
   rollbackComparison(deployId: String!, serviceId: String!): RollbackComparison
-  routerAccessKey(id: String!, ownerId: String!): String
-  routerAvailable(ownerId: String!): Boolean
-  routerOverview(ownerId: String!): RouterOverview
   sandbox(id: String!, ownerId: String): Sandbox
   sandboxBuildSources(input: SandboxBuildSourcesFilterInput!): SandboxBuildSourcePage!
   sandboxEvents(before: String, beforeId: String, limit: Int, ownerId: String, sandboxId: String!): SandboxEventPage!
@@ -3499,37 +3493,6 @@ type RollbackComparison {
 type RollbackComparisonDeploy {
   id: String!
   serviceConfigSnapshot: ServiceConfigSnapshot
-}
-
-type RouterKey {
-  createdAt: String!
-  id: String!
-  maskedAccessKey: String!
-  name: String!
-  options: RouterOptions
-}
-
-type RouterOptions {
-  allowCredentials: Boolean!
-  allowHeaders: String!
-  allowMethods: String!
-  allowOrigin: String!
-}
-
-type RouterOverview {
-  keys: [RouterKey!]!
-  quota: RouterQuota
-}
-
-type RouterQuota {
-  observedAt: String!
-  windows: [RouterWindow!]!
-}
-
-type RouterWindow {
-  kind: String!
-  resetsAt: String!
-  utilizationBps: Float!
 }
 
 type SSHKey {
