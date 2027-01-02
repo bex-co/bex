@@ -403,6 +403,66 @@ class PostgisQualifyTests(unittest.TestCase):
             "pg_catalog.lower(name)",
             self.qualify("CREATE INDEX i ON t (lower(name));\n"))
 
+    def test_it_sets_a_dynamic_search_path_as_a_value(self):
+        # A dynamic SET parses its right-hand side as SQL; set_config takes it as
+        # a value. Both the per-install form and the helpers' session form.
+        got = self.qualify(
+            "EXECUTE 'SET search_path = ' || pg_catalog.quote_ident(a_schema_name) || ', ' || var_cur_search_path;\n")
+        self.assertIn(
+            "PERFORM pg_catalog.set_config('search_path', "
+            "pg_catalog.quote_ident(a_schema_name) || ', ' || var_cur_search_path, false);", got)
+        self.assertNotIn("EXECUTE 'SET search_path", got)
+        self.assertIn(
+            "PERFORM pg_catalog.set_config('search_path', var_cur_search_path, false);",
+            self.qualify("EXECUTE 'SET search_path = ' || var_cur_search_path;\n"))
+
+    def test_it_persists_a_database_search_path_from_current(self):
+        got = self.qualify(
+            "\t\tEXECUTE 'ALTER DATABASE ' || quote_ident(current_database())\n"
+            "\t\t\t\t || ' SET search_path = ' || var_cur_search_path;\n")
+        self.assertIn("PERFORM pg_catalog.set_config('search_path', var_cur_search_path, false);", got)
+        self.assertIn("' SET search_path FROM CURRENT'", got)
+        self.assertNotIn("' SET search_path = ' || var_cur_search_path", got)
+
+    def test_it_reads_postgis_schema_from_the_extension_record(self):
+        got = self.qualify(
+            "  SELECT n.nspname\n"
+            "\tINTO nsp FROM pg_catalog.pg_proc p, pg_catalog.pg_namespace n\n"
+            "  WHERE p.proname = 'postgis_lib_version'\n"
+            "  AND p.pronamespace = n.oid;\n"
+            "\tIF nsp != pg_catalog.current_schema() THEN\n")
+        self.assertIn("FROM pg_catalog.pg_extension e, pg_catalog.pg_namespace n", got)
+        self.assertIn("WHERE e.extname OPERATOR(pg_catalog.=) 'postgis'", got)
+        self.assertIn("IF nsp OPERATOR(pg_catalog.<>) pg_catalog.current_schema() THEN", got)
+        self.assertNotIn("FROM pg_catalog.pg_proc p", got)
+
+    def test_it_names_fuzzystrmatch_for_the_soundex_indexes(self):
+        got = self.qualify("CREATE INDEX place_lookup_name_idx ON place_lookup (  soundex(name) );\n")
+        self.assertIn(
+            "EXECUTE pg_catalog.format('CREATE INDEX place_lookup_name_idx "
+            "ON place_lookup ( %I.soundex(name) )'", got)
+        self.assertIn("e.extname OPERATOR(pg_catalog.=) 'fuzzystrmatch'", got)
+        self.assertNotRegex(got, r"(?m)^CREATE INDEX place_lookup_name_idx")
+
+    def test_it_names_postgis_for_the_census_geometry_checks(self):
+        got = self.qualify(
+            "CREATE FUNCTION create_census_base_tables()\n"
+            "\tRETURNS text AS\n$$\nDECLARE var_temp text;\nBEGIN\n"
+            "var_temp := tiger.SetSearchPathForInstall('tiger');\n"
+            "\tCREATE TABLE tiger.tract\n\t(\n\t  the_geom geometry(MULTIPOLYGON),\n"
+            "\t  CONSTRAINT enforce_dims_geom CHECK (st_ndims(the_geom) = 2),\n"
+            "\t  CONSTRAINT enforce_geotype_geom CHECK (geometrytype(the_geom) = 'MULTIPOLYGON'::text OR the_geom IS NULL),\n"
+            "\t  CONSTRAINT enforce_srid_geom CHECK (st_srid(the_geom) = 4269)\n\t);\n"
+            "END\n$$ language 'plpgsql';\n")
+        self.assertIn("DECLARE var_temp text; var_pgis text;", got)
+        self.assertIn("var_pgis := (SELECT n.nspname FROM pg_catalog.pg_extension e", got)
+        self.assertIn("EXECUTE pg_catalog.format($bexddl$CREATE TABLE tiger.tract", got)
+        self.assertIn("CHECK (%1$I.st_ndims(the_geom) = 2)", got)
+        self.assertIn("%1$I.geometrytype(the_geom)", got)
+        self.assertIn("CHECK (%1$I.st_srid(the_geom) = 4269)", got)
+        self.assertIn("$bexddl$, var_pgis);", got)
+        self.assertNotIn("CHECK (st_ndims(the_geom)", got)
+
     def test_it_leaves_string_literals_and_comments_alone(self):
         # Shell text the loader emits, dynamic SQL a function runs later as the
         # caller, and comments are data: a rewrite there would corrupt them or

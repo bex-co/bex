@@ -84,6 +84,69 @@ sub qualify {
   }
   $n += qualify_in_list(\@toks);
   $$sref = join('', @toks);
+  $n += harden($sref);
+  return $n;
+}
+
+# ---- harden: the search_path and schema-resolution rewrites -----------------
+# A few of these scripts, run as the bootstrap superuser (ADR092 D3), take a
+# search_path from the reset value or the stored database setting and feed it
+# to a dynamic SET, or find PostGIS's schema by the name of one of its objects.
+# Both resolve against text the database owner controls, so the superuser can
+# end up running the owner's code. These rewrites make each step take its input
+# as a value rather than as SQL to parse (pg_catalog.set_config, and ALTER
+# DATABASE ... FROM CURRENT), and resolve every schema from the catalog's own
+# pg_extension record. They run after the qualification pass, so they match its
+# output, and a second pass changes nothing. An honest install is unchanged: the
+# search_path that results and the schema that is resolved are the same. PG16+
+# PostGIS already carries the equivalent upstream (@extschema:name@, typmods),
+# so the tiger rewrites here find nothing to do there. check.sh's owner_shadows
+# gate proves, on the built image, that none of these steps runs owner code.
+sub harden {
+  my $t = shift;
+  my $n = 0;
+
+  # tiger's per-install search_path, and the family's AddToSearchPath helpers'
+  # session search_path: set the value, do not parse it.
+  $n += ($$t =~ s{\bEXECUTE 'SET search_path = ' \|\| ([^;]+);}
+                 {PERFORM pg_catalog.set_config('search_path', $1, false);}g);
+
+  # the AddToSearchPath helpers' database-level search_path: set the session
+  # value, then persist it with ALTER DATABASE ... FROM CURRENT, which copies
+  # the current value without parsing it.
+  $n += ($$t =~ s{^(\s*)EXECUTE 'ALTER DATABASE '\s*\|\|\s*(.+?)\s*\|\|\s*' SET search_path = '\s*\|\|\s*var_cur_search_path\s*;}
+                 {${1}PERFORM pg_catalog.set_config('search_path', var_cur_search_path, false);\n${1}EXECUTE 'ALTER DATABASE ' || $2 || ' SET search_path FROM CURRENT';}gsm);
+
+  # PostGIS Raster must share PostGIS's schema; read that schema from the
+  # extension record, not from whichever object is named postgis_lib_version
+  # first, and name the comparison operator.
+  $n += ($$t =~ s{INTO nsp FROM pg_catalog\.pg_proc p, pg_catalog\.pg_namespace n\n(\s*)WHERE p\.proname OPERATOR\(pg_catalog\.=\) 'postgis_lib_version'\n(\s*)AND p\.pronamespace OPERATOR\(pg_catalog\.=\) n\.oid;}
+                 {INTO nsp FROM pg_catalog.pg_extension e, pg_catalog.pg_namespace n\n${1}WHERE e.extname OPERATOR(pg_catalog.=) 'postgis'\n${2}AND e.extnamespace OPERATOR(pg_catalog.=) n.oid;}g);
+  $n += ($$t =~ s{\bIF nsp != pg_catalog\.current_schema\(\) THEN}
+                 {IF nsp OPERATOR(pg_catalog.<>) pg_catalog.current_schema() THEN}g);
+
+  # tiger 3.6.4 (PG13-15) names soundex and the census geometry predicates
+  # unqualified; resolve fuzzystrmatch's and PostGIS's schemas from the
+  # extension record and name them, through format(%I).
+  for my $idx (['place_lookup_name_idx', 'place_lookup', ''],
+               ['county_lookup_name_idx', 'county_lookup', ''],
+               ['countysub_lookup_name_idx', 'countysub_lookup', ''],
+               ['idx_tiger_featnames_snd_name', 'featnames', ' USING btree']) {
+    my ($iname, $tbl, $using) = @$idx;
+    $n += ($$t =~ s{^CREATE INDEX \Q$iname\E ON \Q$tbl$using\E \(  soundex\(name\) \);$}
+      {DO \$bexidx\$ BEGIN\nEXECUTE pg_catalog.format('CREATE INDEX $iname ON $tbl$using ( %I.soundex(name) )', (SELECT n.nspname FROM pg_catalog.pg_extension e, pg_catalog.pg_namespace n WHERE e.extname OPERATOR(pg_catalog.=) 'fuzzystrmatch' AND e.extnamespace OPERATOR(pg_catalog.=) n.oid));\nEND \$bexidx\$;}mg);
+  }
+  if ($$t =~ /FUNCTION create_census_base_tables\(\)/) {
+    $n += ($$t =~ s{(FUNCTION create_census_base_tables\(\)\n\tRETURNS text AS\n\$\$\nDECLARE var_temp text;)\nBEGIN\nvar_temp := tiger\.SetSearchPathForInstall\('tiger'\);}
+      {$1 var_pgis text;\nBEGIN\nvar_temp := tiger.SetSearchPathForInstall('tiger');\nvar_pgis := (SELECT n.nspname FROM pg_catalog.pg_extension e, pg_catalog.pg_namespace n WHERE e.extname OPERATOR(pg_catalog.=) 'postgis' AND e.extnamespace OPERATOR(pg_catalog.=) n.oid);}g);
+    $n += ($$t =~ s{(CREATE TABLE (?:IF NOT EXISTS )?tiger\.\w+\b.*?CONSTRAINT enforce_srid_geom CHECK \(st_srid\(the_geom\) = 4269\)\s*\));}
+      { my $b = $1;
+        $b =~ s/\bst_ndims\(the_geom\)/%1\$I.st_ndims(the_geom)/g;
+        $b =~ s/\bgeometrytype\(the_geom\)/%1\$I.geometrytype(the_geom)/g;
+        $b =~ s/\bst_srid\(the_geom\)/%1\$I.st_srid(the_geom)/g;
+        "EXECUTE pg_catalog.format(\$bexddl\$$b\$bexddl\$, var_pgis);" }gse);
+  }
+
   return $n;
 }
 
@@ -190,6 +253,17 @@ for my $file (@order) {
   # pg_catalog.
   my $residual = qualify(\$s);
   $residual == 0 or fail("script $file still has $residual unqualified reference(s) after the rewrite");
+  # The search_path and schema-resolution forms are gone for good: none of the
+  # dynamic-SET or name-resolved-schema shapes this hardens may remain.
+  for my $bad (
+      [qr/EXECUTE '(?:SET|set) search_path = '/,                "a dynamic SET of search_path"],
+      [qr/' SET search_path = ' \|\| var_cur_search_path/,      "a dynamic database SET of search_path"],
+      [qr/INTO nsp FROM pg_catalog\.pg_proc\b/,                 "a schema resolved by object name"],
+      [qr/^CREATE INDEX \w+ ON \w+(?: USING btree)? \(\s*soundex\(name\) \);/m, "an unqualified soundex index"],
+      [qr/CHECK \(st_(?:ndims|srid)\(the_geom\)/,               "an unqualified geometry predicate"],
+      [qr/CHECK \(geometrytype\(the_geom\)/,                    "an unqualified geometry predicate"]) {
+    $s =~ $bad->[0] and fail("script $file still has $bad->[1] after the rewrite");
+  }
   open my $out, '>', $path or fail("$file: $!");
   print $out $s;
   close $out;

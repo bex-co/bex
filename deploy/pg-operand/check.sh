@@ -722,6 +722,88 @@ for ext in postgis postgis_raster postgis_topology postgis_tiger_geocoder; do
 done
 echo "owner_lures=PASS"
 
+# The scripts postgis-qualify.pl rewrites build no search_path from, and resolve
+# no schema against, text the owner controls (ADR092 D3 property 2). The
+# owner-lures gate above plants owner routines only where pg_catalog has an
+# exact match to fall back on. These are the names the family declares for
+# itself, where pg_catalog does not, and the two ways an install reads an
+# owner-controlled search_path. Each is reproduced on the built image; after it
+# the owner is still not a superuser and nothing the family made depends on one
+# of the owner's routines. The list is the same family postgis-qualify.pl pins.
+not_super() { # db what
+  [ "$(super "SELECT rolsuper FROM pg_roles WHERE rolname = 'app'" "$1")" = f ] ||
+    fail "$2 made the owner a superuser"
+}
+# A search_path the owner hands an install, through a connection option (the
+# reset value the tiger geocoder reads) or the stored database setting (the
+# AddToSearchPath helpers read it). The middle element is one identifier, so the
+# value is a search_path that still names the schemas an honest install needs,
+# and a bogus schema PostgreSQL ignores; a script that fed it to a dynamic SET
+# would run the rest as SQL.
+evil='x;ALTER/**/ROLE/**/app/**/SUPERUSER;--'
+crafted() { # db sql: run sql as app with the crafted search_path as reset value
+  PGOPTIONS="-c client_min_messages=warning -c search_path=$2" \
+    psql -X -q -v ON_ERROR_STOP=1 -At -U app -d "$1" <<<"$3"
+}
+for ext in postgis postgis_raster postgis_topology postgis_tiger_geocoder; do
+  admits "$ext" || continue
+  db="shadow_${ext}"
+  super "CREATE DATABASE $db OWNER app"
+  path="public,$evil"
+  [ "$ext" != postgis_tiger_geocoder ] || { as app "$db" "CREATE SCHEMA tiger"; path="public,tiger,$evil"; }
+  crafted "$db" "$path" "CREATE EXTENSION $ext CASCADE" >/dev/null ||
+    fail "the owner's create of $ext with a crafted reset value failed"
+  not_super "$db" "the owner's create of $ext with a crafted reset value"
+  as app "$db" "DROP EXTENSION $ext CASCADE" >/dev/null
+  crafted "$db" "$path" "ALTER DATABASE $db SET search_path FROM CURRENT" >/dev/null
+  as app "$db" "CREATE EXTENSION $ext CASCADE" >/dev/null ||
+    fail "the owner's create of $ext with a crafted database setting failed"
+  not_super "$db" "the owner's create of $ext with a crafted database setting"
+  super "ALTER DATABASE $db RESET search_path"
+  super "DROP DATABASE $db"
+done
+echo "owner_shadows_search_path=PASS"
+
+# Owner shadows of the family's own names, planted in the schema the tiger
+# geocoder fixes and the owner owns, then the geocoder's own create and update,
+# and an ANALYZE, which evaluates an index expression as the table's owner (a
+# superuser). Nothing binds to a shadow and none runs. Only 3.6.4 (PG13-15)
+# names these unqualified; 3.7.0/2025.2 carry the upstream equivalent.
+if admits postgis_tiger_geocoder; then
+  db=shadow_tiger_shadows
+  super "CREATE DATABASE $db OWNER app"
+  as app "$db" "CREATE SCHEMA tiger; CREATE EXTENSION postgis; CREATE EXTENSION fuzzystrmatch"
+  psql -X -q -v ON_ERROR_STOP=1 -U app -d "$db" -v schemas=public,tiger -f "$scripts/owner-lures.sql" >/dev/null
+  psql -X -q -v ON_ERROR_STOP=1 -U app -d "$db" -v shadow_schemas=tiger -v geom_schema=public -f "$scripts/owner-shadows.sql" >/dev/null
+  as app "$db" "CREATE EXTENSION postgis_tiger_geocoder" >/dev/null
+  unlured "$db" "the owner's shadowed create of postgis_tiger_geocoder"
+  super "INSERT INTO tiger.place_lookup (st_code, state, pl_code, name) VALUES (1, 'CA', 1, 'Springfield')" "$db"
+  super "ANALYZE tiger.place_lookup" "$db"
+  unlured "$db" "ANALYZE after the owner's shadowed create of postgis_tiger_geocoder"
+  for version in $(update_sources postgis_tiger_geocoder); do
+    as app "$db" "DROP EXTENSION postgis_tiger_geocoder CASCADE; CREATE EXTENSION postgis_tiger_geocoder VERSION '$version'" >/dev/null
+    as app "$db" "ALTER EXTENSION postgis_tiger_geocoder UPDATE" >/dev/null
+    unlured "$db" "the owner's shadowed update of postgis_tiger_geocoder from $version"
+  done
+  super "DROP DATABASE $db"
+  echo "owner_shadows_tiger=PASS"
+fi
+
+# PostGIS Raster reads PostGIS's schema from the extension record, so it still
+# refuses a schema that is not PostGIS's even when the owner has planted the
+# name it once trusted, postgis_lib_version, in an earlier schema.
+if admits postgis_raster; then
+  db=shadow_raster_schema
+  super "CREATE DATABASE $db OWNER app"
+  as app "$db" "CREATE SCHEMA p; CREATE SCHEMA r; CREATE EXTENSION postgis SCHEMA p"
+  psql -X -q -v ON_ERROR_STOP=1 -U app -d "$db" -v shadow_schemas=r -v geom_schema=p -f "$scripts/owner-shadows.sql" >/dev/null
+  refused app "$db" "CREATE EXTENSION postgis_raster SCHEMA r" "must be in the same schema as PostGIS"
+  not_super "$db" "the owner's raster create into a schema that is not PostGIS's"
+  super "DROP DATABASE $db"
+  echo "owner_shadows_raster=PASS"
+fi
+echo "owner_shadows=PASS"
+
 # Property 5, per extension: a database that uses one extension, its owner's
 # complete logical export, and the same ordinary owner's restore into a new
 # database. Never delete a fixture to make its restore pass.
