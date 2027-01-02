@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -409,18 +410,13 @@ func (r *AppReconciler) retireEdgeCacheTier(ctx context.Context, app *appv1alpha
 	if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, dep); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	for _, ingName := range append([]string{app.Name}, appv1alpha1.ChildIngressNames(app.Name)...) {
-		ing := &networkingv1.Ingress{}
-		if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: ingName}, ing); err != nil {
-			if apierrors.IsNotFound(err) {
-				continue
-			}
-			return err
-		}
-		if ingressRoutesTo(ing, name) {
-			// Until the route moves, the proxies pass every request through.
-			return r.annotateEdgeCacheTierPods(ctx, app, dep.Annotations[edgecache.RevisionAnnotation])
-		}
+	ingresses, err := r.appIngresses(ctx, app)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(ingresses, func(ing *networkingv1.Ingress) bool { return ingressRoutesTo(ing, name) }) {
+		// Until the route moves, the proxies pass every request through.
+		return r.annotateEdgeCacheTierPods(ctx, app, dep.Annotations[edgecache.RevisionAnnotation])
 	}
 	return r.deleteStaleChildren(ctx, app, dep, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}},
 		&policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}})

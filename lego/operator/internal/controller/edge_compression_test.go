@@ -251,8 +251,11 @@ func TestStaticSiteMarkerMiddlewareIsStaticSiteOnly(t *testing.T) {
 	if got := ing.Annotations[traefikRouterMiddlewaresAnnotation]; strings.Contains(got, "static-site") {
 		t.Fatalf("web service middlewares = %q, want no static-site instance", got)
 	}
-	if _, err := r.convergeStaticRouting(ctx, static, nil); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if _, err := r.convergeStaticRouting(ctx, static, nil); err != nil {
+			t.Fatal(err)
+		}
+		passReadGrace(r)
 	}
 	if err := cl.Get(ctx, marker, mw); !apierrors.IsNotFound(err) {
 		t.Fatalf("static-site middleware with no hosts: %v, want it removed", err)

@@ -232,22 +232,31 @@ func (r *AppReconciler) scanPrivatePorts(ctx context.Context, app *appv1alpha1.A
 }
 
 // wakeApp enqueues an App whose background work ended. A full channel drops the
-// wake, and the App's own requeue takes the result.
-func (r *AppReconciler) wakeApp(app client.ObjectKey) {
+// wake, which it reports, and the App's own requeue takes the result.
+func (r *AppReconciler) wakeApp(app client.ObjectKey) bool {
 	if r.appWoken == nil {
-		return
+		return true
 	}
 	select {
 	case r.appWoken <- event.GenericEvent{Object: &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}}}:
+		return true
 	default:
+		return false
 	}
 }
 
 // wakeAppAfter enqueues app once wait has passed, for a pass with no requeue of
-// its own to take the step that is due then.
+// its own to take the step that is due then. No other pass may come for hours,
+// so it tries a dropped wake again.
 func (r *AppReconciler) wakeAppAfter(app *appv1alpha1.App, wait time.Duration) {
 	key := client.ObjectKeyFromObject(app)
-	time.AfterFunc(wait, func() { r.wakeApp(key) })
+	var wake func()
+	wake = func() {
+		if !r.wakeApp(key) {
+			time.AfterFunc(time.Second, wake)
+		}
+	}
+	time.AfterFunc(wait, wake)
 }
 
 // sweepPrivatePorts reads the listeners of pod, a Ready instance of app's

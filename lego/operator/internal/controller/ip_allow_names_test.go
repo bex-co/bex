@@ -71,11 +71,7 @@ func chainsByIngress(t *testing.T, cl client.Client) map[string][]string {
 	}
 	out := map[string][]string{}
 	for i := range list.Items {
-		ing := &list.Items[i]
-		for ref := range strings.SplitSeq(ing.Annotations[traefikRouterMiddlewaresAnnotation], ",") {
-			name := strings.TrimSuffix(strings.TrimPrefix(ref, ing.Namespace+"-"), "@kubernetescrd")
-			out[ing.Name] = append(out[ing.Name], name)
-		}
+		out[list.Items[i].Name] = chainedMiddlewares(&list.Items[i])
 	}
 	return out
 }
@@ -209,6 +205,48 @@ type edgeView struct {
 	chains      map[string][]string
 }
 
+// watchEdge looks at the edge every half second for till, and after each pass
+// over app's routes: one at the start, one whenever a timer wakes app, one after
+// each of edits, which change app one every editEvery, and, when busy, one every
+// half second, as an App's events make.
+func watchEdge(t *testing.T, r *AppReconciler, cl client.Client, app *appv1alpha1.App, till, editEvery time.Duration, busy bool, edits []func(*appv1alpha1.App), afterPass func()) []edgeView {
+	t.Helper()
+	var seen []edgeView
+	look := func() {
+		seen = append(seen, edgeView{time.Now(), middlewaresByName(t, cl), chainsByIngress(t, cl)})
+	}
+	pass := func() {
+		if err := routeApp(t.Context(), r, app); err != nil {
+			t.Fatal(err)
+		}
+		afterPass()
+		look()
+	}
+	look()
+	start, edited := time.Now(), 0
+	pass()
+	ticks := time.NewTicker(500 * time.Millisecond)
+	defer ticks.Stop()
+	for time.Since(start) < till {
+		select {
+		case <-r.appWoken:
+			pass()
+		case <-ticks.C:
+			due := edited < len(edits) && time.Since(start) >= time.Duration(1+edited)*editEvery
+			if due {
+				edits[edited](app)
+				edited++
+			}
+			if busy || due {
+				pass()
+			} else {
+				look()
+			}
+		}
+	}
+	return seen
+}
+
 // An App whose projected layers have the names they had until 2027-01-02 moves
 // them by itself. No Ingress names a Middleware Traefik may not have read, or
 // has read the end of, though it reads the two kinds at different times, and the
@@ -259,14 +297,7 @@ func TestProjectedIPRulesMoveOffTheirPriorNames(t *testing.T) {
 					backToPriorIPRules(t, cl, app, map[string]string{env: priorEnv, ws: priorWs})
 					time.Sleep(time.Hour)
 
-					var seen []edgeView
-					look := func() {
-						seen = append(seen, edgeView{time.Now(), middlewaresByName(t, cl), chainsByIngress(t, cl)})
-					}
-					pass := func() {
-						if err := routeApp(ctx, r, app); err != nil {
-							t.Fatal(err)
-						}
+					seen := watchEdge(t, r, cl, app, observeTill, editEvery, tc.busy, tc.edits, func() {
 						rules := [][]string{app.Spec.EnvironmentIPAllowList, app.Spec.WorkspaceIPAllowList}
 						var want []string
 						for _, cidrs := range rules {
@@ -279,30 +310,7 @@ func TestProjectedIPRulesMoveOffTheirPriorNames(t *testing.T) {
 								t.Errorf("%s lets in %v, want %v", ingress, got, want)
 							}
 						}
-						look()
-					}
-					look()
-					start := time.Now()
-					pass()
-					ticks := time.NewTicker(500 * time.Millisecond)
-					defer ticks.Stop()
-					edits := tc.edits
-					for time.Since(start) < observeTill {
-						select {
-						case <-r.appWoken:
-							pass()
-						case <-ticks.C:
-							if len(edits) > 0 && time.Since(start) >= time.Duration(1+len(tc.edits)-len(edits))*editEvery {
-								edits[0](app)
-								edits = edits[1:]
-							}
-							if tc.busy {
-								pass()
-							} else {
-								look()
-							}
-						}
-					}
+					})
 
 					requireNoUnreadMiddleware(t, seen, readDelay)
 					last := seen[len(seen)-1]

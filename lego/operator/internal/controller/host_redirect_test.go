@@ -300,8 +300,11 @@ func TestHostRedirectChainsInboundIPAllowListsBeforeTheRedirect(t *testing.T) {
 			app.Spec.WorkspaceIPAllowList = nil
 			app.Spec.HostRedirects = map[string]string{"www.example.com": "example.com"}
 			hosts = []string{"svc.onbex.co", "example.com", "www.example.com"}
-			if err := tc.reconcile(ctx, r, app, hosts); err != nil {
-				t.Fatalf("reconcile phase 2: %v", err)
+			for range 2 {
+				if err := tc.reconcile(ctx, r, app, hosts); err != nil {
+					t.Fatalf("reconcile phase 2: %v", err)
+				}
+				passReadGrace(r)
 			}
 			if writes.orderErr != nil {
 				t.Fatal(writes.orderErr)
@@ -423,7 +426,10 @@ func TestSuspendedStaticSiteKeepsItsIPRules(t *testing.T) {
 			app.Spec.Suspended = true
 			converge("suspended", tc.suspendedBackend, []string{"svc-ip-allow", "svc-ip-allow-env", "svc-ip-allow-ws"})
 			app.Spec.EnvironmentIPAllowList = nil
-			converge("rule cleared while suspended", tc.suspendedBackend, []string{"svc-ip-allow", "svc-ip-allow-ws"})
+			for range 2 {
+				converge("rule cleared while suspended", tc.suspendedBackend, []string{"svc-ip-allow", "svc-ip-allow-ws"})
+				passReadGrace(r)
+			}
 			if want := []string{"svc-ip-allow-env"}; !slices.Equal(writes.deleted, want) {
 				t.Errorf("Middlewares deleted = %v, want %v", writes.deleted, want)
 			}

@@ -26,6 +26,7 @@ package controller
 import (
 	"context"
 	"testing"
+	"time"
 
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -149,6 +150,8 @@ func TestWebServiceIPAllowListMiddlewareProjection(t *testing.T) {
 		t.Fatalf("clear allowlist: %v", err)
 	}
 	reconcile1()
+	passReadGrace(r)
+	reconcile1()
 
 	if _, err := getMW(); !apierrors.IsNotFound(err) {
 		t.Fatalf("Middleware must be deleted when allowlist is empty, got %v", err)
@@ -207,12 +210,15 @@ func TestStaticSiteIPAllowListMiddlewareProjection(t *testing.T) {
 
 	// Phase 2: clear → middleware removed and no names remain.
 	app.Spec.SetIPAllowListEntries(nil)
-	mwNames, err = r.reconcileIPAllowListMiddleware(ctx, app)
-	if err != nil {
-		t.Fatalf("reconcileIPAllowListMiddleware(clear): %v", err)
-	}
-	if len(mwNames) != 0 {
-		t.Fatalf("cleared mwNames = %v, want empty", mwNames)
+	for range 2 {
+		mwNames, err = r.reconcileIPAllowListMiddleware(ctx, app)
+		if err != nil {
+			t.Fatalf("reconcileIPAllowListMiddleware(clear): %v", err)
+		}
+		if len(mwNames) != 0 {
+			t.Fatalf("cleared mwNames = %v, want empty", mwNames)
+		}
+		passReadGrace(r)
 	}
 	if _, err := getMW(); !apierrors.IsNotFound(err) {
 		t.Fatalf("Middleware must be deleted when allowlist is empty for static_site, got %v", err)
@@ -355,12 +361,15 @@ func TestIneligibleTypesOwnNoLayerMiddleware(t *testing.T) {
 					t.Fatalf("Reconcile: %v", err)
 				}
 			}
-			names, err := r.reconcileIPAllowListMiddleware(ctx, app)
-			if err != nil {
-				t.Fatalf("reconcileIPAllowListMiddleware: %v", err)
-			}
-			if len(names) != 0 {
-				t.Fatalf("%s chains middlewares %v; it has no Ingress to guard", typ, names)
+			for range 2 {
+				names, err := r.reconcileIPAllowListMiddleware(ctx, app)
+				if err != nil {
+					t.Fatalf("reconcileIPAllowListMiddleware: %v", err)
+				}
+				if len(names) != 0 {
+					t.Fatalf("%s chains middlewares %v; it has no Ingress to guard", typ, names)
+				}
+				passReadGrace(r)
 			}
 			for _, suffix := range []string{"-ip-allow", "-ip-allow-env", "-ip-allow-ws"} {
 				o := &unstructured.Unstructured{}
@@ -519,11 +528,20 @@ func TestIPAllowListMiddlewareMatchesTCPPeerOnly(t *testing.T) {
 	}
 }
 
+// passReadGrace lets the time go by in which Traefik may still read that no
+// Ingress names a Middleware.
+func passReadGrace(r *AppReconciler) {
+	r.unnamedMiddlewares.Range(func(key, _ any) bool {
+		r.unnamedMiddlewares.Store(key, time.Now().Add(-middlewareReadGrace))
+		return true
+	})
+}
+
 // reconcileIPAllowListMiddleware runs the two halves the reconcile runs around
 // its routes: it upserts the active inbound-IP Middlewares, then deletes the
 // stale ones.
 func (r *AppReconciler) reconcileIPAllowListMiddleware(ctx context.Context, app *appv1alpha1.App) ([]string, error) {
-	active, stale, err := r.ensureIPAllowListMiddlewares(ctx, app)
+	active, stale, err := r.ensureIPAllowListMiddlewares(ctx, app, app.Name)
 	if err != nil {
 		return nil, err
 	}

@@ -450,8 +450,8 @@ type AppReconciler struct {
 	// suspendRouteMoved is when each suspended App with no preStop drain had its
 	// public route moved, while its instance waits to stop (routeBeforeSuspend).
 	suspendRouteMoved sync.Map // App UID -> time.Time
-	// unnamedMiddlewares is when each Middleware that moved to another name was
-	// first found named by no Ingress of its App (deleteOwnedMiddlewares).
+	// unnamedMiddlewares is when each Middleware its App no longer needs was
+	// first found named by no Ingress of the App (deleteOwnedMiddlewares).
 	unnamedMiddlewares sync.Map // client.ObjectKey -> time.Time
 	// unreadyRuns remembers when a serving instance stopped being ready while
 	// its process still ran, for the exit that follows (recordInstanceExits).
@@ -723,10 +723,24 @@ const (
 	certManagerClusterIssuerAnnotation = "cert-manager.io/cluster-issuer"
 )
 
+// traefikCRDProvider ends a reference to an object Traefik's CRD provider reads.
+const traefikCRDProvider = "@kubernetescrd"
+
 // traefikMiddlewareRef is how a Traefik Ingress annotation addresses a
 // Middleware CR in a namespace.
 func traefikMiddlewareRef(namespace, name string) string {
-	return namespace + "-" + name + "@kubernetescrd"
+	return namespace + "-" + name + traefikCRDProvider
+}
+
+// chainedMiddlewares are the Middlewares ing names, in router order.
+func chainedMiddlewares(ing *networkingv1.Ingress) []string {
+	var out []string
+	for ref := range strings.SplitSeq(ing.Annotations[traefikRouterMiddlewaresAnnotation], ",") {
+		if name, ok := strings.CutSuffix(strings.TrimPrefix(ref, ing.Namespace+"-"), traefikCRDProvider); ok {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // applyIngressRouting stamps the shape every App-owned Ingress shares: the
@@ -4310,7 +4324,7 @@ func (r *AppReconciler) writeFirstRoute(ctx context.Context, app *appv1alpha1.Ap
 // fronting svc:port. On error it returns the failure reason for the caller's
 // r.fail.
 func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string, port int32) (string, error) {
-	mwNames, stale, err := r.ensureIPAllowListMiddlewares(ctx, app)
+	mwNames, stale, err := r.ensureIPAllowListMiddlewares(ctx, app, svc)
 	if err != nil {
 		return reasonMiddlewareFailed, err
 	}
@@ -5677,6 +5691,13 @@ const (
 // Middleware it does not have (w34-routine/657).
 const middlewareReadGrace = 10 * time.Second
 
+// firstRuleReadGrace is middlewareReadGrace for the Middleware of an inbound-IP
+// layer a live route does not have yet. The layer is not in force meanwhile, and
+// Render's rules "take effect within a few seconds"
+// (render.com/docs/inbound-ip-rules), so it is as short as Traefik's two seconds
+// and a creationTimestamp of whole seconds allow.
+const firstRuleReadGrace = 5 * time.Second
+
 // ipAllowLayer is one inbound-IP layer: its Middleware's suffix, the suffix it
 // had until 2027-01-02 ("" when it is the same), and the sources it lets in.
 type ipAllowLayer struct {
@@ -5691,10 +5712,6 @@ func ipAllowLayers(app *appv1alpha1.App) []ipAllowLayer {
 		{envIPAllowMiddlewareSuffix, priorEnvIPAllowMiddlewareSuffix, app.Spec.EnvironmentIPAllowList},
 		{wsIPAllowMiddlewareSuffix, priorWsIPAllowMiddlewareSuffix, app.Spec.WorkspaceIPAllowList},
 	}
-}
-
-func isPriorIPAllowMiddleware(appName, name string) bool {
-	return name == appName+priorEnvIPAllowMiddlewareSuffix || name == appName+priorWsIPAllowMiddlewareSuffix
 }
 
 func ipAllowListMiddlewareNames(appName string, middlewareNames []string) []string {
@@ -5719,16 +5736,25 @@ func ipAllowListMiddlewareNames(appName string, middlewareNames []string) []stri
 // guard: for any other type every layer's Middleware is stale, so a private
 // service, worker or cron job carrying a projected layer owns none.
 //
+// A layer that is new to a live route to svc, where this pass routes app, is
+// active only once Traefik has had time to read its Middleware (routesWithout).
+// Until then every source still gets the service's answer, as it did before: a
+// route that named the Middleware at once could answer 404.
+//
 // A layer whose Middleware has its prior name moves to the new one with its
 // rules in force and its routes up throughout: the routes keep the prior
 // Middleware until Traefik has had time to read the new one, and only then name
 // it. deleteOwnedMiddlewares deletes the prior one.
-func (r *AppReconciler) ensureIPAllowListMiddlewares(ctx context.Context, app *appv1alpha1.App) (active, stale []string, err error) {
+func (r *AppReconciler) ensureIPAllowListMiddlewares(ctx context.Context, app *appv1alpha1.App, svc string) (active, stale []string, err error) {
 	routable := app.Spec.PubliclyRoutable()
 	for _, layer := range ipAllowLayers(app) {
-		prior, err := r.priorIPAllowMiddleware(ctx, app, layer)
-		if err != nil {
-			return nil, nil, err
+		prior := ""
+		if layer.priorSuffix != "" {
+			if has, err := r.hasMiddleware(ctx, app, app.Name+layer.priorSuffix); err != nil {
+				return nil, nil, err
+			} else if has {
+				prior = app.Name + layer.priorSuffix
+			}
 		}
 		mw := &unstructured.Unstructured{}
 		mw.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
@@ -5745,11 +5771,21 @@ func (r *AppReconciler) ensureIPAllowListMiddlewares(ctx context.Context, app *a
 		if err := upsertOwnedObject(ctx, r.Client, r.Scheme, app, mw, spec); err != nil {
 			return nil, nil, err
 		}
+		r.unnamedMiddlewares.Delete(client.ObjectKeyFromObject(mw))
+		age := time.Since(mw.GetCreationTimestamp().Time)
 		if prior == "" {
+			if wait := firstRuleReadGrace - age; wait > 0 {
+				if open, err := r.routesWithout(ctx, app, svc, mw.GetName()); err != nil {
+					return nil, nil, err
+				} else if open {
+					r.wakeAppAfter(app, wait)
+					continue
+				}
+			}
 			active = append(active, mw.GetName())
 			continue
 		}
-		if wait := middlewareReadGrace - time.Since(mw.GetCreationTimestamp().Time); wait > 0 {
+		if wait := middlewareReadGrace - age; wait > 0 {
 			if err := upsertOwned(ctx, r.Client, r.Scheme, app, traefikHTTPMiddlewareGVK, prior, spec); err != nil {
 				return nil, nil, err
 			}
@@ -5764,42 +5800,88 @@ func (r *AppReconciler) ensureIPAllowListMiddlewares(ctx context.Context, app *a
 	return active, stale, nil
 }
 
-// priorIPAllowMiddleware is the name of the Middleware app still has for layer
-// under its prior suffix, or "".
-func (r *AppReconciler) priorIPAllowMiddleware(ctx context.Context, app *appv1alpha1.App, layer ipAllowLayer) (string, error) {
-	if layer.priorSuffix == "" {
-		return "", nil
-	}
+// hasMiddleware reports whether app has a Middleware called name of its own.
+func (r *AppReconciler) hasMiddleware(ctx context.Context, app *appv1alpha1.App, name string) (bool, error) {
 	mw := &unstructured.Unstructured{}
 	mw.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
-	name := app.Name + layer.priorSuffix
 	if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, mw); err != nil {
 		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
-			return "", nil
+			return false, nil
 		}
-		return "", err
+		return false, err
 	}
-	if anothersChild(mw, app) {
-		return "", nil
+	return !anothersChild(mw, app), nil
+}
+
+// appIngresses are the Ingresses app has.
+func (r *AppReconciler) appIngresses(ctx context.Context, app *appv1alpha1.App) ([]*networkingv1.Ingress, error) {
+	var out []*networkingv1.Ingress
+	for _, name := range append([]string{app.Name}, appv1alpha1.ChildIngressNames(app.Name)...) {
+		ing := &networkingv1.Ingress{}
+		if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, ing); apierrors.IsNotFound(err) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		out = append(out, ing)
 	}
-	return name, nil
+	return out, nil
+}
+
+// routesWithout reports whether app is live at svc on a route that does not
+// name middleware. No route yet, or one that leads elsewhere, is not that: what
+// answers there is not the service, or judges the rules itself (the activator's
+// admitsSource), so the service is never reached there without its rules.
+func (r *AppReconciler) routesWithout(ctx context.Context, app *appv1alpha1.App, svc, middleware string) (bool, error) {
+	ingresses, err := r.appIngresses(ctx, app)
+	if err != nil {
+		return false, err
+	}
+	live := false
+	for _, ing := range ingresses {
+		if slices.Contains(chainedMiddlewares(ing), middleware) {
+			return false, nil
+		}
+		live = live || ingressRoutesTo(ing, svc)
+	}
+	return live, nil
+}
+
+// namesIPRules brings app's inbound-IP Middlewares up to date and reports
+// whether each of its Ingresses names the ones a route to svc now has.
+func (r *AppReconciler) namesIPRules(ctx context.Context, app *appv1alpha1.App, svc string) (bool, error) {
+	active, _, err := r.ensureIPAllowListMiddlewares(ctx, app, svc)
+	if err != nil {
+		return false, err
+	}
+	ingresses, err := r.appIngresses(ctx, app)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(ingresses, func(ing *networkingv1.Ingress) bool {
+		return !slices.Equal(ipAllowListMiddlewareNames(app.Name, chainedMiddlewares(ing)), active)
+	}), nil
 }
 
 // deleteOwnedMiddlewares deletes app's Middlewares called names, which none of
-// its Ingresses names any more. One that moved to another name goes only once
-// Traefik has had time to read that: its routes have to answer throughout.
+// its Ingresses names any more, once Traefik has had time to read that: a route
+// it still has with one of them would answer 404 without it.
 func (r *AppReconciler) deleteOwnedMiddlewares(ctx context.Context, app *appv1alpha1.App, names []string) error {
 	for _, name := range names {
 		key := client.ObjectKey{Namespace: app.Namespace, Name: name}
-		if isPriorIPAllowMiddleware(app.Name, name) {
+		has, err := r.hasMiddleware(ctx, app, name)
+		if err != nil {
+			return err
+		}
+		if has {
 			since, _ := r.unnamedMiddlewares.LoadOrStore(key, time.Now())
 			if wait := middlewareReadGrace - time.Since(since.(time.Time)); wait > 0 {
 				r.wakeAppAfter(app, wait)
 				continue
 			}
-		}
-		if err := deleteOwned(ctx, r.Client, app, traefikHTTPMiddlewareGVK, name); err != nil {
-			return err
+			if err := deleteOwned(ctx, r.Client, app, traefikHTTPMiddlewareGVK, name); err != nil {
+				return err
+			}
 		}
 		r.unnamedMiddlewares.Delete(key)
 	}
@@ -6683,21 +6765,26 @@ func (r *AppReconciler) convergeStaticRouting(ctx context.Context, app *appv1alp
 		if _, err := r.reconcileWebsocketMeterMiddleware(ctx, app, false); err != nil {
 			return "MiddlewareCleanupFailed", err
 		}
+		var svc string
+		var port int32
+		var err error
+		if r.suspendedRoutable(app) {
+			if svc, port, err = r.activatorBackend(ctx, app); err != nil {
+				return "ActivatorAliasFailed", err
+			}
+		} else {
+			if svc, err = r.reconcileStaticServerAlias(ctx, app); err != nil {
+				return "StaticAliasFailed", err
+			}
+			port = int32(r.staticServerPort())
+		}
 		// The IP rules alone: the static-site marker is for a published file.
-		mwNames, stale, err := r.ensureIPAllowListMiddlewares(ctx, app)
+		mwNames, stale, err := r.ensureIPAllowListMiddlewares(ctx, app, svc)
 		if err != nil {
 			return reasonMiddlewareFailed, err
 		}
-		if r.suspendedRoutable(app) {
-			activatorSvc, err := r.reconcileActivatorAlias(ctx, app)
-			if err != nil {
-				return "ActivatorAliasFailed", err
-			}
-			if err := r.reconcileIngress(ctx, app, hosts, activatorSvc, int32(r.ActivatorPort), mwNames); err != nil {
-				return reasonIngressFailed, err
-			}
-		} else if reason, err := r.reconcileStaticIngress(ctx, app, hosts, mwNames); err != nil {
-			return reason, err
+		if err := r.reconcileIngress(ctx, app, hosts, svc, port, mwNames); err != nil {
+			return reasonIngressFailed, err
 		}
 		if err := r.deleteOwnedMiddlewares(ctx, app, stale); err != nil {
 			return reasonMiddlewareFailed, err
@@ -6713,8 +6800,8 @@ func (r *AppReconciler) convergeStaticRouting(ctx context.Context, app *appv1alp
 // ensureStaticSiteMiddlewares upserts a static site's active middlewares (IP
 // allow-list layers, then the edge plugin's static-site marker while it has
 // hosts) and returns any stale middleware names to delete after Ingress writes.
-func (r *AppReconciler) ensureStaticSiteMiddlewares(ctx context.Context, app *appv1alpha1.App, hosts []string) (active, stale []string, err error) {
-	active, stale, err = r.ensureIPAllowListMiddlewares(ctx, app)
+func (r *AppReconciler) ensureStaticSiteMiddlewares(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string) (active, stale []string, err error) {
+	active, stale, err = r.ensureIPAllowListMiddlewares(ctx, app, svc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -6729,7 +6816,7 @@ func (r *AppReconciler) ensureStaticSiteMiddlewares(ctx context.Context, app *ap
 }
 
 func (r *AppReconciler) reconcileStaticRouteWithMiddlewares(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string, port int32) (string, error) {
-	mwNames, stale, err := r.ensureStaticSiteMiddlewares(ctx, app, hosts)
+	mwNames, stale, err := r.ensureStaticSiteMiddlewares(ctx, app, hosts, svc)
 	if err != nil {
 		return reasonMiddlewareFailed, err
 	}
@@ -6772,23 +6859,6 @@ func (r *AppReconciler) staticServerNamespace() string {
 // Ingress backends must live in the Ingress namespace. Static sites normally
 // live in tenant namespaces while the shared origin runs in bex-system, so
 // route through an App-owned ExternalName alias there.
-// reconcileStaticIngress points the App's host Ingress at the shared static-
-// server (through an App-owned ExternalName alias in the Ingress namespace).
-// Shared by the running serve path and the suspended path: a suspended site keeps
-// the identical Ingress + TLS cert, and the resolver drops it from serving so the
-// static-server answers its ordinary 404 over the managed cert. On error it
-// returns the r.fail reason for the caller.
-func (r *AppReconciler) reconcileStaticIngress(ctx context.Context, app *appv1alpha1.App, hosts, mwNames []string) (string, error) {
-	staticService, err := r.reconcileStaticServerAlias(ctx, app)
-	if err != nil {
-		return "StaticAliasFailed", err
-	}
-	if err := r.reconcileIngress(ctx, app, hosts, staticService, int32(r.staticServerPort()), mwNames); err != nil {
-		return reasonIngressFailed, err
-	}
-	return "", nil
-}
-
 func (r *AppReconciler) reconcileStaticServerAlias(ctx context.Context, app *appv1alpha1.App) (string, error) {
 	if app.Namespace == r.staticServerNamespace() {
 		return r.StaticServerService, nil
@@ -10228,8 +10298,8 @@ func (r *AppReconciler) convergeServingRoute(ctx context.Context, app *appv1alph
 		hosts = nil
 	}
 	r.setPublicRoutingCondition(app, hosts)
-	// A poll skips the rewrite while the route already matches, since a poll
-	// comes back every few seconds. Domain, allow-list and middleware edits
+	// A poll skips the rewrite while the route and its inbound IP rules already
+	// match, since a poll comes back every few seconds. Other middleware edits
 	// converge on the next pass that is not a poll.
 	if _, err := r.convergePublicRoute(ctx, app, hosts, plan.prior.port, plan, serving, plan.poll && !scaled); err != nil {
 		return nil, false, err
@@ -10243,8 +10313,8 @@ func (r *AppReconciler) convergeServingRoute(ctx context.Context, app *appv1alph
 // convergePublicRoute points hosts at the backend this pass serves them from
 // (ingressBackend), and reports whether that is the App's own Service. It writes
 // nothing when the pass already moved the route (routeBeforeSuspend) or, with
-// skipMatching, while the route already matches. Errors carry their failure
-// reason (stepFailure).
+// skipMatching, while the route already matches and names the App's inbound IP
+// rules. Errors carry their failure reason (stepFailure).
 func (r *AppReconciler) convergePublicRoute(ctx context.Context, app *appv1alpha1.App, hosts []string, port int, plan replicaPlan, serving, skipMatching bool) (direct bool, err error) {
 	if plan.routed {
 		return false, nil
@@ -10255,8 +10325,14 @@ func (r *AppReconciler) convergePublicRoute(ctx context.Context, app *appv1alpha
 	}
 	direct = svc == app.Name
 	if skipMatching {
-		if routed, err := r.ingressRoutes(ctx, app, hosts, svc, svcPort); err != nil || routed {
+		routed, err := r.ingressRoutes(ctx, app, hosts, svc, svcPort)
+		if err != nil {
 			return direct, err
+		}
+		if routed {
+			if named, err := r.namesIPRules(ctx, app, svc); err != nil || named {
+				return direct, err
+			}
 		}
 	}
 	if reason, err := r.reconcileIngressWithMiddlewares(ctx, app, hosts, svc, svcPort); err != nil {
