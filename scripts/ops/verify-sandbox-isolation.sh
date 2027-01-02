@@ -445,18 +445,23 @@ create_sandbox_when_room() {
 }
 
 # probe_pod <namespace> <pod> <labels> [<ServiceAccount>]: a restricted pod that
-# holds still to be exec'd into, with the network probe, once it is Ready.
+# holds still to be exec'd into, with the network probe, once its container runs.
 python_image='python:3.12.13-slim-trixie@sha256:cab2dbf575e971934a81e4622f5aba17aa7929719bd7e31033a3a83b97fd0464'
 probe_pod() {
+  # The pod carries a live workload's labels, because the policies select them, and
+  # so do that workload's Service and disruption budget. Nothing ever sets this
+  # readiness gate, so the pod is never Ready: no Service sends it a request and no
+  # budget counts it.
   kubectl -n "$1" run "$2" --image "$python_image" --restart Never --labels "$3" --overrides="$(
     jq -cn --arg name "$2" --arg image "$python_image" --arg account "${4:-default}" '{spec: {
       serviceAccountName: $account, automountServiceAccountToken: false,
+      readinessGates: [{conditionType: "bex.co/probe-pod-takes-no-traffic"}],
       securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: "RuntimeDefault"}},
       containers: [{name: $name, image: $image, command: ["sleep", "3600"],
         securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}}]}}')" >/dev/null \
     || broken "the probe pod $1/$2 could not be created"
-  kubectl -n "$1" wait --for=condition=Ready "pod/$2" --timeout=180s >/dev/null \
-    || broken "the probe pod $1/$2 never reached Ready"
+  kubectl -n "$1" wait --for=condition=ContainersReady "pod/$2" --timeout=180s >/dev/null \
+    || broken "the probe pod $1/$2 never reached ContainersReady"
   install_netprobe "$1" "$2" "$2"
 }
 

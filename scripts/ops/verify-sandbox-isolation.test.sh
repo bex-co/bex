@@ -321,6 +321,35 @@ if grep -nE 'expect_allowed .*(cannot|refuse|den(y|ied)|not )' "$SCRIPT"; then
   problem "a refusal is written as something allowed (above), so its breach would read as broken"
 fi
 
+# --- 3. The probe pods, which carry a live workload's labels.
+
+# A pod is Ready, and then an endpoint of every Service that selects its labels,
+# once its containers run and each of its readiness gates is set, which is never.
+mkdir "$tmp/pods"
+cat >"$tmp/pods/kubectl" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *" run "*) for arg; do case "$arg" in --overrides=*) printf '%s' "${arg#*=}" >"$STATE/pod.json" ;; esac; done ;;
+  *" wait --for=condition=ContainersReady "*) ;;
+  *" wait --for=condition=Ready "*) jq -e '(.spec.readinessGates // []) == []' "$STATE/pod.json" >/dev/null ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$tmp/pods/kubectl"
+rc=0
+said="$(PATH="$tmp/pods:$tmp/bin:$PATH" STATE="$tmp" HERE="$here" FUNCTIONS="$tmp/functions" bash -euo pipefail -c '
+  . "$HERE/lib/verify-outcome.sh"
+  eval "$(cat "$FUNCTIONS")"
+  python_image=python
+  install_netprobe() { :; }
+  probe_pod bex-system probe app.kubernetes.io/name=bex-sandbox-ports bex-sandbox-ports' 2>&1)" || rc=$?
+[ "$rc" = 0 ] || problem "probe_pod cannot use a pod that is never Ready: exit $rc: $said"
+jq -e '[.spec.readinessGates[]?.conditionType | select(startswith("bex.co/"))] | length > 0' "$tmp/pod.json" >/dev/null \
+  || problem "a probe pod can become a ready endpoint of the Service whose labels it carries: $(cat "$tmp/pod.json")"
+if grep -nE 'kubectl (-n|--namespace)[ =]"?(bex-system|traefik|opensandbox-system)"? (run|create|apply) ' "$SCRIPT"; then
+  problem "a pod in a platform namespace is made without probe_pod (above), so a live Service may pick it"
+fi
+
 # The one probe that reads an HTTP answer, as the script writes it: the route is
 # closed only behind a 404.
 raw_acp_probe=""
