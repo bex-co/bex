@@ -103,7 +103,7 @@
 
 ## Inbox
 
-- [ ] **050** — [An exact Python, Node or Ruby version bex does not pin builds from the slim image](blocked/050.md) (~1h, minor) — **BLOCKED (pin must carry `9535e1fd81`; then a worker times the first builds of three Free services in `bex-canary`, $0, as the note writes out, and closes it)** The code is on `main`. ← from `/recap-fix-by-the-way` 2027-01-01, measured and corrected by two independent verifiers; such a build downloads about 380 MB to use 25
+- [ ] **050** — [An exact Python, Node or Ruby version bex does not pin builds from the slim image](blocked/050.md) (~1h, minor) — **BLOCKED (the user's choice: accept the measured times and close the note, or first have such builds take FFmpeg's and Node's files from the ready copy and time them again)** The code is on `main` and runs in production, which already carries `9535e1fd81`. Timed 2027-01-02: Ruby 3.3.6 met its bar (19.3 s of 20), Node 22.14.0 missed it (20.1 and 21.0 s of 20) and so did Python 3.12.10 (38.9 and 39.8 s of 37). ← from `/recap-fix-by-the-way` 2027-01-01, measured and corrected by two independent verifiers; such a build downloads about 380 MB to use 25
 
 - [x] **047** — [A cached native build downloads about 1 GB of platform layers that its node's ready copy already holds](done/047.md) — **promoted to w33/m1200 2026-12-29** ← from w33/m984/t008's production walk, 2026-12-29; 7 to 8 s of every cached native build
 
