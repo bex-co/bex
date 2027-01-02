@@ -12,6 +12,11 @@ set -euo pipefail
 #   BEX_WS_A_ADMIN_TOKEN   explicit admin in BEX_WORKSPACE_A
 #   BEX_WS_B_OWNER_TOKEN   ordinary member in BEX_WORKSPACE_B
 #
+# and, unless BEX_PREFLIGHT_ONLY=1, in BEX_SESSION_POLICIES the egress policies
+# bex-api renders for an agent session, which scripts/session-egress-policies.sh
+# prints. They are text, so the run that holds the cluster's access builds nothing
+# from lego/.
+#
 # Set BEX_VERIFY_AGENT_DRIVER=1 to add the agent leg: a chat-only agent session
 # in workspace A (on a placeholder workspace model key) whose sandbox runs the
 # real agent image, as a user's session does (w7/m393). That leg proves the
@@ -497,12 +502,35 @@ install_netprobe() {
   broken "could not install the network probe in $namespace/$pod"
 }
 
+# render_session_policy <setup|agent>: that phase's policy in BEX_SESSION_POLICIES,
+# for this run's namespace and session. It must be what bex-api writes for one
+# session, its egress rules and nothing else.
+render_session_policy() {
+  jq -e --arg phase "$1" --arg namespace "$namespace_a" --arg session "$session_label" '
+    .[$phase]
+    | select(keys == ["apiVersion", "kind", "metadata", "spec"]
+        and .apiVersion == "cilium.io/v2" and .kind == "CiliumNetworkPolicy"
+        and (.metadata | keys) == ["annotations", "labels", "name", "namespace"]
+        and (.metadata.name | test("\\Aagent-session-egress-[a-f0-9]{16}\\z"))
+        and (.metadata.labels | keys) == ["app.kubernetes.io/managed-by", "bex.co/agent-session"]
+        and .metadata.annotations["bex.co/egress-phase"] == $phase
+        and (.spec | keys) == ["egress", "endpointSelector"]
+        and .spec.endpointSelector == {matchLabels: {"bex.co/agent-session": .metadata.labels["bex.co/agent-session"]}})
+    | .metadata.namespace = $namespace
+    | .metadata.labels["bex.co/agent-session"] = $session
+    | .spec.endpointSelector.matchLabels["bex.co/agent-session"] = $session' <<<"${BEX_SESSION_POLICIES:-}"
+}
+
 verify_tried=true
 preflight_cluster
 if [ "${BEX_PREFLIGHT_ONLY:-0}" = 1 ]; then
   verify_finish "preflight-only mode made no fixture or API mutation"
   exit 0
 fi
+for phase in setup agent; do
+  render_session_policy "$phase" >/dev/null \
+    || broken "BEX_SESSION_POLICIES holds no $phase policy in the shape bex-api renders"
+done
 fixtures_started=true
 
 # Render's sandbox groups (w22/m311). This runs before any sandbox exists, so the
@@ -829,10 +857,6 @@ if [ "$verify_agent_driver" = 1 ]; then
   container_agent="$(workload_container "$namespace_a" "$pod_agent")"
 fi
 sandbox_node="$(kubectl -n "$namespace_a" get pod "$pod_a" -o jsonpath='{.spec.nodeName}')"
-# The session egress fixture is bex-api's own policy renderer (w6/m162): a
-# hand-written copy drifted from it for 2.5 months unseen (d2b00c61e).
-(cd lego/backend && GOWORK=off go build -o "$fixture_dir/render-policy" ./internal/sessionegress/cmd/render-policy) \
-  || broken "could not build the session egress policy renderer"
 install_netprobe "$namespace_a" "$pod_a" "$container_a"
 install_netprobe "$namespace_a" "$pod_b" "$container_b"
 install_netprobe "$namespace_b" "$pod_c" "$container_c"
@@ -1169,11 +1193,6 @@ grep -Eq 'Forbidden|one DNS rule and one exact FQDN rule' "$fixture_dir/sandbox-
 pass "bex-api-sandbox-egress refuses to widen an allow-list"
 
 echo "==> verify agent-session setup/agent egress phases (registries open in both)"
-render_session_policy() { # <setup|agent>: the policy bex-api applies for this session
-  "$fixture_dir/render-policy" -namespace "$namespace_a" -session "$session_label" \
-    -phase "$1" -allow example.com
-}
-
 # The exact writer shape must pass the bex-api admission boundary, while a CIDR
 # escape hatch must fail even in dry-run. Apply the real fixture as cluster
 # admin before creating the session Pod, the way production stamps

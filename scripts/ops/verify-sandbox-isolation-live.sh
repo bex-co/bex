@@ -14,6 +14,8 @@ set -euo pipefail
 #   BEX_LIVE_VERIFY=1
 #   BEX_API_URL=https://api.example.com
 #   KUBECONFIG=/path/to/app-cluster-admin.kubeconfig
+#   BEX_SESSION_POLICIES="$(bash scripts/session-egress-policies.sh)"
+#                                  (not with BEX_VERIFY_PROBE)
 #
 # Optional after deploying w3/m37:
 #   BEX_VERIFY_AGENT_DRIVER=1
@@ -67,6 +69,10 @@ require_bash 4
 }
 [ -n "${BEX_API_URL:-}" ] || broken "set BEX_API_URL to the bex-api origin"
 [ -n "${KUBECONFIG:-}" ] || broken "set KUBECONFIG to the target app-cluster kubeconfig"
+[ -n "${BEX_VERIFY_PROBE:-}${BEX_SESSION_POLICIES:-}" ] || {
+  echo "error: set BEX_SESSION_POLICIES to what scripts/session-egress-policies.sh prints" >&2
+  exit 2
+}
 
 for command in bash base64 curl jq kubectl openssl python3; do
   command -v "$command" >/dev/null || {

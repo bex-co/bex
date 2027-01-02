@@ -109,8 +109,10 @@ printf '%s' "${HTTP:-000}"
 STUB
 for tool in yq go; do printf '#!/usr/bin/env bash\ncat\n' >"$tmp/bin/$tool"; done
 printf '#!/usr/bin/env bash\n' >"$tmp/bin/sleep"
-printf '#!/usr/bin/env bash\necho "{}"\n' >"$tmp/fixtures/render-policy"
-chmod +x "$tmp"/bin/* "$tmp/fixtures/render-policy"
+chmod +x "$tmp"/bin/*
+# What the isolation job is handed: bex-api's own renderer's policies.
+BEX_SESSION_POLICIES="$(bash "$here/../session-egress-policies.sh")"
+export BEX_SESSION_POLICIES
 echo '{}' >"$tmp/fixtures/any.json"
 
 # --- 1. The preflight, whole.
@@ -221,7 +223,7 @@ fixture_dir="$FIXTURES" verify_outcome_file="$FIXTURES/outcome" verify_tried=tru
 find "$FIXTURES" -name 'outcome*' -delete
 trap 'verify_settle $?; verify_leave' EXIT
 api_url=https://api.test BEX_WORKSPACE_A=tea-a BEX_WORKSPACE_B=tea-b
-namespace_a=tea-a-sandbox namespace_b=tea-b-sandbox pss=. tuple="create pods -n bex-system"
+namespace_a=tea-a-sandbox namespace_b=tea-b-sandbox session_label=run-session pss=. tuple="create pods -n bex-system"
 eval "$(cat "$1")"
 verify_finish "$1"
 RUN
@@ -321,7 +323,44 @@ if grep -nE 'expect_allowed .*(cannot|refuse|den(y|ied)|not )' "$SCRIPT"; then
   problem "a refusal is written as something allowed (above), so its breach would read as broken"
 fi
 
-# --- 3. The probe pods, which carry a live workload's labels.
+# --- 3. The session policies, which another job renders.
+
+# rendered <setup|agent> <policies>: what the script would apply.
+rendered() {
+  namespace_a=tea-a-sandbox session_label=run-session BEX_SESSION_POLICIES="$2" \
+    bash -euo pipefail -c 'eval "$(cat "$1")"; render_session_policy "$2"' sh "$tmp/functions" "$1" 2>/dev/null
+}
+for phase in setup agent; do
+  want="$(jq -S --arg phase "$phase" '.[$phase] | .metadata.namespace = "tea-a-sandbox"
+    | .metadata.labels["bex.co/agent-session"] = "run-session"
+    | .spec.endpointSelector.matchLabels["bex.co/agent-session"] = "run-session"' <<<"$BEX_SESSION_POLICIES")"
+  [ "$(rendered "$phase" "$BEX_SESSION_POLICIES" | jq -S .)" = "$want" ] \
+    || problem "the $phase policy bex-api renders is not applied as it is, for this run's namespace and session"
+done
+# Anything but one session's egress policy is not applied.
+while IFS= read -r edit; do
+  if said="$(rendered setup "$(jq -c "$edit" <<<"$BEX_SESSION_POLICIES")")"; then
+    problem "a policy edited with '$edit' would be applied: $said"
+  fi
+done <<'EDITS'
+del(.setup)
+.setup = .agent
+.setup.kind = "ClusterRoleBinding"
+.setup.apiVersion = "v1"
+.setup.roleRef = {name: "cluster-admin"}
+.setup.metadata.finalizers = ["bex.co/keep"]
+.setup.metadata.name = "default-deny"
+.setup.metadata.labels["app.bex.co/regime"] = "sandbox"
+.setup.spec.ingress = [{}]
+.setup.spec.endpointSelector = {}
+.setup.spec.endpointSelector.matchLabels["bex.co/agent-session"] = "other"
+.setup.spec.endpointSelector.matchExpressions = []
+EDITS
+for text in "" "{}" "[]" "not json"; do
+  if rendered setup "$text" >/dev/null; then problem "'$text' gives a session policy"; fi
+done
+
+# --- 4. The probe pods, which carry a live workload's labels.
 
 # A pod is Ready, and then an endpoint of every Service that selects its labels,
 # once its containers run and each of its readiness gates is set, which is never.

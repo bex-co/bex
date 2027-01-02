@@ -108,9 +108,40 @@ jobs:
           # A history that cannot answer runs the matrix (exit 2 writes no verdict).
           python3 -B scripts/ops/isolation_matrix_due.py "$DEPLOYED" || echo "due=true" >> "$GITHUB_OUTPUT"
 
-  isolation-matrix:
+  # The session egress policies bex-api renders, as text. Rendering them builds
+  # code from lego/, so this job holds no credential. Without its answer only the
+  # sandbox leg fails.
+  policies:
     needs: due
     if: needs.due.outputs.due == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      session: ${{ steps.render.outputs.session }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/backend/go.mod
+          cache: false
+      - id: render
+        run: |
+          session="$(bash scripts/session-egress-policies.sh)"
+          echo "session=$session" >> "$GITHUB_OUTPUT"
+
+  isolation-matrix:
+    needs: [due, policies]
+    if: ${{ !cancelled() && needs.due.outputs.due == 'true' }}
     # Two overlapping runs would race each other's probe pods and workspaces. A
     # pending run is replaced only by a newer one that is also due, and that one
     # tests the newer production.
@@ -205,8 +236,9 @@ jobs:
       # removes every credential, tuple, workspace, and local file. BEX_LIVE_VERIFY=1
       # is its explicit authorization to create those fixtures.
       #
-      # verify-sandbox-isolation.sh builds its probe with go; without it the
-      # leg exited 2 ("missing required command: go") and never ran.
+      # verify-sandbox-isolation.sh builds its network probe
+      # (scripts/ops/m35-netprobe.go) with go; without it the leg exited 2
+      # ("missing required command: go") and never ran.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lego/operator/go.mod
@@ -218,6 +250,7 @@ jobs:
           BEX_LIVE_VERIFY: "1"
           BEX_VERIFY_AGENT_DRIVER: ${{ (inputs.verify_agent_driver || inputs.verify_agent_retention) && '1' || '0' }}
           BEX_VERIFY_AGENT_RETENTION: ${{ inputs.verify_agent_retention && '1' || '0' }}
+          BEX_SESSION_POLICIES: ${{ needs.policies.outputs.session }}
         run: |
           code=0
           bash scripts/ops/verify-sandbox-isolation-live.sh > "$RUNNER_TEMP/sandbox-isolation.txt" 2>&1 || code=$?

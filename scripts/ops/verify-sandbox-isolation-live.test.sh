@@ -477,6 +477,15 @@ for case in "token-exchange ^BROKEN: Hydra token exchange for owner-a returned H
   check "$name fails: every Hydra client the run minted is deleted" [ "$(jq -s length "$s/clients.jsonl")" = 0 ]
 done
 
+# --- 8. The matrix itself, unlike another probe, needs the session policies, and
+# the wrapper says so before it makes anything.
+s="$(new_state "no-policies")"
+rc="$(run_wrapper "$s" BEX_VERIFY_PROBE= BEX_SESSION_POLICIES=)"
+check "no session policies for the matrix: the wrapper is broken (2)" [ "$rc" = 2 ]
+check "no session policies for the matrix: it says what prints them" \
+  grep -q '^error: set BEX_SESSION_POLICIES to what scripts/session-egress-policies.sh prints$' "$s/out.txt"
+check "no session policies for the matrix: nothing was called" [ ! -e "$s/calls.log" ]
+
 if [ "$fails" -gt 0 ]; then
   for s in "$tmp"/state-*; do
     echo "---- $(basename "$s") output ----"
