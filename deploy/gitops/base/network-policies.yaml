@@ -500,10 +500,9 @@ spec:
 # allow-ssh-gateway-to-cp-api (ADR047 D2, w3/m43): the isolated gateway's
 # git-credential broker HMAC-proxies a scoped GitHub-token mint to bex-api's
 # internal control-plane API (:8091, InternalMintPath). deny-tenant-ingress
-# default-denies bex-api ingress, so without this the gateway's mint call is
-# refused and every agent-session clone dies with a 502 broker error. Scoped
-# tightly: only the bex-ssh-gateway pod, only the CP port — it does NOT open the
-# public :8090.
+# already admits all of bex-system, the gateway included, to bex-api on every
+# port, so this opens nothing more: it names the gateway's pod and port, which
+# it would need if that rule were ever narrowed.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

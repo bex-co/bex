@@ -511,10 +511,35 @@ bex-build-kpack/allow-required-egress~prod-apps~.egress[1].ports = []
 deny-build-node-and-metadata-egress~prod-apps~.egressDeny[0].toPorts = [{"ports": [{"port": "443", "protocol": "TCP"}]}]
 allow-required-egress~prod-apps~.egress[2].to += [{"ipBlock": {"cidr": "0.0.0.0/0"}}]
 allow-cnpg-bex-db-management~prod-apps~.ingress[0].from += [{"namespaceSelector": {}}]
+default-deny-auth-ingress~prod-apps~.ingress[0].from += [{"namespaceSelector": {}}]
+allow-bex-auth-clients~prod-apps~del(.ingress[3].ports)
+allow-auth-public-edge~prod-apps~.ingress[0].ports += [{"port": 4434, "protocol": "TCP"}]
+allow-acme-solver-auth~prod-apps~.podSelector = {}
+allow-acme-solver-monitoring~prod-apps~del(.ingress[0].ports)
+allow-cnpg-auth-db-management~prod-apps~.ingress[0].ports[0].endPort = 65535
+allow-monitoring-auth-db-metrics~prod-apps~.ingress[0].ports += [{"port": 5432, "protocol": "TCP"}]
+allow-apiserver-to-operator-webhooks~prod-apps~del(.ingress[0].ports)
+allow-dashboard-ssr-to-bex-api~prod-apps~.ingress[0].from[0].namespaceSelector = {}
+allow-dashboard-consent-to-cp-api~prod-apps~.ingress[0].from[0].namespaceSelector = {}
+allow-kratos-settings-guard-to-cp-api~prod-apps~del(.ingress[0].from[0].podSelector)
+allow-opensandbox-to-cp-api~prod-apps~del(.ingress[0].from[0].podSelector)
+allow-ssh-gateway-to-cp-api~prod-apps~.ingress[0].from[0].namespaceSelector = {}
+allow-obs-public-edge~prod-apps~.podSelector = {}
+allow-node-image-pulls~prod-apps~.ingress[0].fromEntities += ["cluster"]
+cx-return-egress~argo-sources~.egress += [{"toEntities": ["world"]}]
 CASES
 refuses $network "NetworkPolicy bex-build/allow-required-egress must have exactly the spec" 'select(.metadata.name != "allow-required-egress")' prod-apps
-refuses $network "log-forwarder-egress must have exactly the spec" \
-  '(select(.metadata.name == "log-forwarder-egress") | .specs) = [{"endpointSelector": {}, "egress": [{"toEntities": ["world"]}]}]' prod-apps
+# A policy the check does not list, one it does that is gone, and a second rule
+# set on a policy it compares and on one it leaves to another check.
+new_policy='{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"name": "new", "namespace": "auth"}, "spec": {"podSelector": {}}}'
+refuses $network "extra:   NetworkPolicy auth/new" "(select(.kind == \"Namespace\" and .metadata.name == \"monitoring\")) = $new_policy" prod-apps
+refuses $network "extra:   NetworkPolicy auth/new" "(select(.kind == \"ServiceAccount\" and .metadata.name == \"cx-return\")) = $new_policy" argo-sources
+refuses $network "extra:   CiliumClusterwideNetworkPolicy -/new" "(select(.metadata.name == \"bex-db-ingress\") | .metadata.name) = \"new\"" prod-apps
+refuses $network "missing: NetworkPolicy traefik/edge-ingress" 'select(.metadata.name != "edge-ingress")' prod-apps
+for name in log-forwarder-egress bex-db-ingress; do
+  refuses $network "with no specs beside it" \
+    "(select(.metadata.name == \"$name\") | .specs) = [{\"endpointSelector\": {}, \"egress\": [{\"toEntities\": [\"world\"]}]}]" prod-apps
+done
 databases=gitops-cnpg-cluster-has-unique-barman-cloud
 # kratos_db EDIT: the yq edit that changes the Cluster so.
 kratos_db() {

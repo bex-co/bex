@@ -7,20 +7,21 @@ cd "$(dirname "$0")/../.."
 # what one reaches, and what every tenant pod is refused.
 # Each is compared whole with the spec reviewed here, as production renders it:
 # one more peer, port, entity or rule changes what it admits. A change to one of
-# them changes its text below too.
+# them changes its text below too, and a new one is listed here with its spec:
+# production renders no policy this check does not list.
 echo "==> platform network policies are as reviewed"
 policies="$check_tmp/policies.json"
 production_objects '.*NetworkPolicy' >"$policies"
 
+listed=""
 # reviewed KIND NAMESPACE NAME: the policy's spec is the JSON on stdin. A
-# CiliumClusterwideNetworkPolicy's NAMESPACE is "-". Cilium reads a policy's
-# "specs" beside its spec, so none of them may have one.
+# CiliumClusterwideNetworkPolicy's NAMESPACE is "-".
 reviewed() {
   local want got
+  listed+="$1 $2/$3"$'\n'
   want="$(jq -S .)"
   got="$(jq -S --arg kind "$1" --arg namespace "$2" --arg name "$3" \
-    'select(.kind == $kind and (.metadata.namespace // "-") == $namespace and .metadata.name == $name)
-      | if has("specs") then {spec, specs} else .spec end' "$policies")"
+    'select(.kind == $kind and (.metadata.namespace // "-") == $namespace and .metadata.name == $name) | .spec' "$policies")"
   same "$want" "$got" "$1 $2/$3 must have exactly the spec this check lists"
 }
 
@@ -451,11 +452,13 @@ reviewed CiliumNetworkPolicy bex-system static-server-egress <<'SPEC'
    "toPorts": [{"ports": [{"port": "1", "endPort": 65535, "protocol": "TCP"}]}]}]}
 SPEC
 
-# The node fence reaches DNS for Hetzner's API and its search expansions, that
-# API and the API server (ADR127 F8). node-fence-runs-production-behind-allow.sh
-# ties the host to the fence's own endpoint.
-reviewed CiliumNetworkPolicy bex-capi node-fence-egress <<'SPEC'
-{"endpointSelector": {"matchLabels": {"app.bex.co/component": "node-fence"}},
+# The node fence and cx-return, which hold the Hetzner token, reach DNS for
+# Hetzner's API and its search expansions, that API and the API server (ADR127
+# F8). node-fence-runs-production-behind-allow.sh ties the host to the fence's
+# own endpoint.
+for hetzner_client in node-fence cx-return; do
+  reviewed CiliumNetworkPolicy bex-capi "$hetzner_client-egress" <<SPEC
+{"endpointSelector": {"matchLabels": {"app.bex.co/component": "$hetzner_client"}},
  "enableDefaultDeny": {"egress": true},
  "egress": [
   {"toEndpoints": [{"matchLabels": {"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s:k8s-app": "kube-dns"}}],
@@ -466,6 +469,7 @@ reviewed CiliumNetworkPolicy bex-capi node-fence-egress <<'SPEC'
   {"toEntities": ["kube-apiserver"],
    "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}, {"port": "6443", "protocol": "TCP"}]}]}]}
 SPEC
+done
 
 # The shared-filesystems store: NFS only from the nodes, the agent only from
 # bex-api and Prometheus.
@@ -589,3 +593,158 @@ reviewed NetworkPolicy bex-system allow-cnpg-bex-db-management <<'SPEC'
   {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "cnpg-system"}}}],
    "ports": [{"port": 8000, "protocol": "TCP"}]}]}
 SPEC
+
+# auth holds Kratos (public 4433, admin 4434), Hydra (public 4444, admin 4445),
+# OpenFGA (8080) and their databases. The admin APIs authenticate nobody, so
+# the namespace answers itself and, each on the ports it calls, bex-api, the SSH
+# gateway, bex-s3 and the dashboard; the edge gets the two public ports, and
+# 8089 on cert-manager's HTTP-01 solvers.
+reviewed NetworkPolicy auth default-deny-auth-ingress <<'SPEC'
+{"podSelector": {},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "auth"}}}]}]}
+SPEC
+reviewed NetworkPolicy auth allow-bex-auth-clients <<'SPEC'
+{"podSelector": {},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bex-system"}},
+             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "bex-api"}}}],
+   "ports": [{"port": 4433, "protocol": "TCP"}, {"port": 4434, "protocol": "TCP"}, {"port": 4445, "protocol": "TCP"},
+             {"port": 8080, "protocol": "TCP"}]},
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bex-system"}},
+             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "bex-ssh-gateway"}}}],
+   "ports": [{"port": 8080, "protocol": "TCP"}]},
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "bex-system"}},
+             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "bex-s3"}}}],
+   "ports": [{"port": 4434, "protocol": "TCP"}, {"port": 8080, "protocol": "TCP"}]},
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "dashboard"}},
+             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "bex-dashboard"}}}],
+   "ports": [{"port": 4433, "protocol": "TCP"}, {"port": 4445, "protocol": "TCP"}]}]}
+SPEC
+reviewed NetworkPolicy auth allow-auth-public-edge <<'SPEC'
+{"podSelector": {},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "traefik"}}}],
+   "ports": [{"port": 4433, "protocol": "TCP"}, {"port": 4444, "protocol": "TCP"}]}]}
+SPEC
+for solver_namespace in auth monitoring; do
+  reviewed NetworkPolicy "$solver_namespace" "allow-acme-solver-$solver_namespace" <<'SPEC'
+{"podSelector": {"matchLabels": {"acme.cert-manager.io/http01-solver": "true"}},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "traefik"}}}],
+   "ports": [{"port": 8089, "protocol": "TCP"}]}]}
+SPEC
+done
+
+# Of auth's databases, CNPG's operator reaches the instance managers and
+# monitoring the metrics; neither reaches Postgres (5432).
+reviewed NetworkPolicy auth allow-cnpg-auth-db-management <<'SPEC'
+{"podSelector": {"matchExpressions": [{"key": "cnpg.io/cluster", "operator": "In", "values": ["hydra-db", "kratos-db", "openfga-db"]}]},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "cnpg-system"}}}],
+   "ports": [{"port": 8000, "protocol": "TCP"}]}]}
+SPEC
+reviewed NetworkPolicy auth allow-monitoring-auth-db-metrics <<'SPEC'
+{"podSelector": {"matchExpressions": [{"key": "cnpg.io/cluster", "operator": "In", "values": ["hydra-db", "kratos-db", "openfga-db"]}]},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "monitoring"}}}],
+   "ports": [{"port": 9187, "protocol": "TCP"}]}]}
+SPEC
+
+# The operator's webhook port names no peer, because an API server calls from a
+# host and matches no selector; operator-webhook-ingress refuses it to every pod.
+reviewed NetworkPolicy bex-system allow-apiserver-to-operator-webhooks <<'SPEC'
+{"podSelector": {"matchLabels": {"control-plane": "controller-manager"}},
+ "policyTypes": ["Ingress"],
+ "ingress": [{"ports": [{"port": 9443, "protocol": "TCP"}]}]}
+SPEC
+
+# bex-api answers the dashboard on its public port, and on its control-plane
+# port (8091) the dashboard, Kratos, the OpenSandbox lifecycle server and the
+# SSH gateway.
+reviewed NetworkPolicy bex-system allow-dashboard-ssr-to-bex-api <<'SPEC'
+{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "bex-api"}},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "dashboard"}}}],
+   "ports": [{"port": 8090, "protocol": "TCP"}]}]}
+SPEC
+reviewed NetworkPolicy bex-system allow-dashboard-consent-to-cp-api <<'SPEC'
+{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "bex-api"}},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "dashboard"}}}],
+   "ports": [{"port": 8091, "protocol": "TCP"}]}]}
+SPEC
+reviewed NetworkPolicy bex-system allow-kratos-settings-guard-to-cp-api <<'SPEC'
+{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "bex-api"}},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "auth"}},
+             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "kratos"}}}],
+   "ports": [{"port": 8091, "protocol": "TCP"}]}]}
+SPEC
+reviewed NetworkPolicy bex-system allow-opensandbox-to-cp-api <<'SPEC'
+{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "bex-api"}},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "opensandbox-system"}},
+             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "opensandbox-server"}}}],
+   "ports": [{"port": 8091, "protocol": "TCP"}]}]}
+SPEC
+reviewed NetworkPolicy bex-system allow-ssh-gateway-to-cp-api <<'SPEC'
+{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "bex-api"}},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "bex-ssh-gateway"}}}],
+   "ports": [{"port": 8091, "protocol": "TCP"}]}]}
+SPEC
+
+# Of monitoring, the edge reaches Grafana alone.
+reviewed NetworkPolicy monitoring allow-obs-public-edge <<'SPEC'
+{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "grafana", "app.kubernetes.io/instance": "grafana"}},
+ "policyTypes": ["Ingress"],
+ "ingress": [
+  {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "traefik"}}}],
+   "ports": [{"port": 3000, "protocol": "TCP"}]}]}
+SPEC
+
+# A kubelet pulls from the registry as its node, which no NetworkPolicy matches.
+reviewed CiliumNetworkPolicy bex-registry allow-node-image-pulls <<'SPEC'
+{"endpointSelector": {}, "ingress": [{"fromEntities": ["host", "remote-node"]}]}
+SPEC
+
+# These have a check of their own, scripts/<name>.sh, which compares the spec.
+while read -r kind policy check; do
+  listed+="$kind $policy"$'\n'
+  grep -qF -- "${policy#*/}" "scripts/$check.sh" \
+    || { echo "FAIL: scripts/$check.sh no longer names $kind $policy, whose spec this check leaves to it" >&2; fail=1; }
+done <<'ELSEWHERE'
+CiliumClusterwideNetworkPolicy -/bex-api-internal-ingress gitops-checks/control-plane-ports-refuse-edge-monitoring
+CiliumClusterwideNetworkPolicy -/bex-db-ingress gitops-checks/control-plane-ports-refuse-edge-monitoring
+CiliumClusterwideNetworkPolicy -/operator-webhook-ingress gitops-checks/control-plane-ports-refuse-edge-monitoring
+CiliumClusterwideNetworkPolicy -/deny-send-only-private-ingress private-ingress-deny-check
+CiliumClusterwideNetworkPolicy -/deny-tenant-node-and-metadata-egress gitops-checks/workspace-pods-reach-no-node-or-metadata
+CiliumClusterwideNetworkPolicy -/edge-cache-tier-boundary gitops-checks/edge-cache-tier-boundary
+CiliumNetworkPolicy bex-system/deny-activator-node-egress gitops-checks/activator-bex-api-reach-nodes-on-api-ports
+CiliumNetworkPolicy bex-system/deny-bex-api-node-egress gitops-checks/activator-bex-api-reach-nodes-on-api-ports
+CiliumNetworkPolicy cert-manager/cert-manager-egress gitops-checks/cert-manager-controller-egress-is-allow-only
+NetworkPolicy secrets/allow-monitoring-openbao-metrics gitops-checks/openbao-admits-its-callers
+NetworkPolicy secrets/deny-tenant-ingress gitops-checks/openbao-admits-its-callers
+NetworkPolicy traefik/edge-ingress gitops-checks/edge-admits-its-callers
+ELSEWHERE
+
+# rendered FILTER: the policies jq's FILTER keeps, named as in $listed.
+rendered() {
+  jq -r "$1"' | "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name)"' "$policies" | sort
+}
+same "$(sort <<<"${listed%$'\n'}")" "$(rendered .)" \
+  "production's network policies are not the ones this check lists; list a new policy here in a reviewed block with its spec, and remove the entry of one that is gone"
+# Cilium reads a policy's "specs" beside its spec, and no comparison above does.
+same "" "$(rendered 'select(has("specs"))')" "a network policy must hold all its rules in spec, with no specs beside it"
