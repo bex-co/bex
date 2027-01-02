@@ -240,7 +240,8 @@ type WorkspaceCreationAttemptView struct {
 func creationAttemptView(a store.WorkspaceCreationAttempt) WorkspaceCreationAttemptView {
 	return WorkspaceCreationAttemptView{
 		ID: a.ID, Name: a.Name, Plan: a.Plan,
-		BillingEmail: a.BillingEmail, PaymentRequired: a.PaymentRequired,
+		// "" once the account it belonged to was deleted.
+		BillingEmail: store.LiveEmail(a.BillingEmail), PaymentRequired: a.PaymentRequired,
 		State: a.State,
 	}
 }

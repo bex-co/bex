@@ -239,12 +239,17 @@ func TestAccountDeletionAnonymizesWorkspaceBillingEmailPG(t *testing.T) {
 		if err := st.Pool.QueryRow(ctx, `SELECT billing_email FROM tenants WHERE id=$1`, workspace.ID).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
-		want := alternate
+		want, read := alternate, alternate
 		if i == 0 {
-			want = strings.ReplaceAll(deletion.DeletedMarker, ":", "-") + "@invalid"
+			want, read = strings.ReplaceAll(deletion.DeletedMarker, ":", "-")+"@invalid", ""
 		}
 		if got != want {
 			t.Errorf("surviving workspace billing email=%q, want %q", got, want)
+		}
+		// Every reader, the billing notices' mailer included, is told it has
+		// none of its own, which stands for its owner's account email.
+		if _, email, err := st.WorkspaceBillingEmail(ctx, workspace.ID); err != nil || email != read {
+			t.Errorf("surviving workspace billing email reads %q, %v; want %q", email, err, read)
 		}
 	}
 }

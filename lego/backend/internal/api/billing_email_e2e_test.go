@@ -66,7 +66,8 @@ func (c *customerEmails) of(workspaceID string) []string {
 // workspace the Billing member and the Admin set its billing email on each
 // surface, the Stripe Customer gets each address, and Admin, Developer and
 // Billing read it back on each; the Developer cannot set it, and a
-// Contributor and a Viewer cannot read it. A Hobby workspace's billing email
+// Contributor and a Viewer cannot read it. Once the address's account is
+// deleted it is the owner's again. A Hobby workspace's billing email
 // is its owner's account email: every surface refuses the write with
 // PLAN_FEATURE_REQUIRED (feature billingEmail, requiredPlan pro) and changes
 // nothing. Upgraded, it sets its own; moved back to Hobby, the address is
@@ -252,6 +253,20 @@ func TestBillingEmailOnEverySurfaceE2E(t *testing.T) {
 	}
 	if email, _, _ := read("admin", session(admin), scale); email != "mcp@example.com" || len(stripe.of(scale.ID)) != 3 {
 		t.Fatalf("dotless writes changed email %q or Stripe %v", email, stripe.of(scale.ID))
+	}
+
+	// Once the account the address belongs to is deleted, the billing email is
+	// the owner's again on every surface, not the placeholder stored over it
+	// (w3-routine/384).
+	leaver := members["billing"]
+	if failed := writes[1].write(session(admin), leaver+"@example.com"); failed != "" {
+		t.Fatalf("the admin sets the Billing member's own address: %s", failed)
+	}
+	if _, err := st.BeginAccountDeletion(ctx, leaver, leaver+"@example.com", nil); err != nil {
+		t.Fatal(err)
+	}
+	if email, configurable, _ := read("admin", session(admin), scale); email != admin+"@example.com" || !configurable {
+		t.Errorf("after its account was deleted = %q (configurable %v), want the owner's, configurable", email, configurable)
 	}
 
 	// Hobby: the owner's account email, and every surface refuses the write

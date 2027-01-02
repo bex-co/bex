@@ -31,6 +31,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/billing"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -242,6 +243,23 @@ func TestWorkspaceCreationAllModeOwnsBillingBeforeTenantExists(t *testing.T) {
 	}
 	if _, err := svc.ResumeWorkspaceCreation(ctxAs("user-b"), attempt.ID); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("foreign resume = %v, want not found", err)
+	}
+}
+
+// w3-routine/384: an attempt can bill somebody else, whose account may be
+// deleted before it is finished. It then names no address, never the
+// placeholder stored over theirs.
+func TestACreationAttemptNamesNoDeletedAccount(t *testing.T) {
+	creationStore := newCreationStoreFake(newFakeStore())
+	svc := allowSvc(creationStore.base, &fakeGranter{}, &fakeRevoker{}, nil)
+	svc.CreationStore = creationStore
+	attempt, err := creationStore.CreateWorkspaceCreationAttempt(context.Background(), "user-a", "acme", "pro", "deleted-"+ids.New(ids.Owner)+"@invalid", false, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.ResumeWorkspaceCreation(ctxAs("user-a"), attempt.ID)
+	if err != nil || got.ID != attempt.ID || got.BillingEmail != "" {
+		t.Fatalf("resumed attempt = %+v, %v; want it with no billing email", got, err)
 	}
 }
 

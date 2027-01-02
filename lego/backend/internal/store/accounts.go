@@ -570,7 +570,9 @@ func (s *PGStore) CleanupAccountSubject(ctx context.Context, subject, marker str
 			`UPDATE cron_run_actors SET canceled_by = $2 WHERE canceled_by = $1`,
 			`UPDATE audit_events SET caller = $2 WHERE caller = $1`,
 			`UPDATE audit_events SET service_event_actor = NULL WHERE service_event_actor = $1 AND $2 <> ''`,
-			`UPDATE sandbox_lifecycle_events SET actor_subject = NULL, api_key_id = NULL WHERE actor_subject = $1 AND $2 <> ''`,
+			// user_email too: one recorded before the account's last email change
+			// is not the address cleanupAccountEmail looks for.
+			`UPDATE sandbox_lifecycle_events SET actor_subject = NULL, api_key_id = NULL, user_email = '' WHERE actor_subject = $1 AND $2 <> ''`,
 			`UPDATE owner_ids SET subject = $2 WHERE subject = $1`,
 		}
 		for _, statement := range updates {
@@ -625,6 +627,22 @@ func cleanupAccountEmail(ctx context.Context, tx pgx.Tx, email, marker string) e
 	return err
 }
 
+// anonymousEmailDomain ends the placeholder for a deleted account's address. No
+// mailbox has it: RFC 2606 reserves .invalid.
+const anonymousEmailDomain = "@invalid"
+
+// anonymousAccountEmail is the placeholder cleanupAccountEmail writes over a
+// deleted account's address.
 func anonymousAccountEmail(marker string) string {
-	return strings.ReplaceAll(marker, ":", "-") + "@invalid"
+	return strings.ReplaceAll(marker, ":", "-") + anonymousEmailDomain
+}
+
+// LiveEmail is a stored address, "" once the placeholder took its place: it is
+// nobody's to write to, and it carries the person's own- id, which no read
+// answers (w3-routine/384).
+func LiveEmail(email string) string {
+	if strings.HasSuffix(email, anonymousEmailDomain) {
+		return ""
+	}
+	return email
 }

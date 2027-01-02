@@ -389,14 +389,14 @@ func (s *PGStore) updateTenantPlanTx(ctx context.Context, tx pgx.Tx, id, plan st
 
 // WorkspaceBillingEmail is a workspace's plan and the billing email it stored
 // (w6/m627), in one read: the address given at creation, or set since by a
-// Pro or higher workspace's Admin or Billing member; "" when none was, which
-// stands for the owner's account email. ErrNotFound when the workspace
-// doesn't exist.
+// Pro or higher workspace's Admin or Billing member; "" when none was, or when
+// the account it belonged to was deleted (LiveEmail), which stands for the
+// owner's account email. ErrNotFound when the workspace doesn't exist.
 func (s *PGStore) WorkspaceBillingEmail(ctx context.Context, workspaceID string) (plan, email string, err error) {
 	if err := s.Pool.QueryRow(ctx, `SELECT plan, billing_email FROM tenants WHERE id = $1`, workspaceID).Scan(&plan, &email); err != nil {
 		return "", "", classify("workspace", err)
 	}
-	return plan, email, nil
+	return plan, LiveEmail(email), nil
 }
 
 // SetWorkspaceBillingEmail stores a workspace's billing email, already

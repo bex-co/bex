@@ -150,7 +150,9 @@ func TestAFreeHoursNoticeAlsoReachesTheWorkspaceBillingEmail(t *testing.T) {
 
 // Store-backed: on Postgres, a Pro workspace's own billing email gets a
 // lifecycle notice once beside its admin, recorded in the notice's mailed_to,
-// and a Hobby workspace's notice goes to its admin alone.
+// and a Hobby workspace's notice goes to its admin alone. So does a Pro one's
+// whose billing email was a since deleted account's: nothing is mailed to the
+// placeholder stored over it (w3-routine/384).
 func TestABillingNoticeReachesTheStoredBillingEmailOnce(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -170,21 +172,30 @@ func TestABillingNoticeReachesTheStoredBillingEmailOnce(t *testing.T) {
 	// the only ones due when the shared database is asked for work.
 	base := time.Date(2001, 11, 14, 0, 0, 0, 0, time.UTC)
 
+	run := time.Now().UnixNano()
+	leaver := fmt.Sprintf("m627-leaver-%d@example.com", run)
+
 	for i, tc := range []struct {
-		plan string
-		want []string
+		plan, address string
+		want          []string
 	}{
-		{store.PlanPro, []string{"owner@example.com", "finance@example.com"}},
-		{store.PlanHobby, []string{"owner@example.com"}},
+		{store.PlanPro, "finance@example.com", []string{"owner@example.com", "finance@example.com"}},
+		{store.PlanHobby, "finance@example.com", []string{"owner@example.com"}},
+		{store.PlanPro, leaver, []string{"owner@example.com"}},
 	} {
-		subject := fmt.Sprintf("m627-owner-%d-%d", i, time.Now().UnixNano())
+		subject := fmt.Sprintf("m627-owner-%d-%d", i, run)
 		tenant, err := pg.CreateTenantWithMember(ctx, subject, tc.plan)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = pg.DeleteTenant(context.Background(), tenant.ID) })
-		if err := pg.SetWorkspaceBillingEmail(ctx, tenant.ID, "finance@example.com"); err != nil {
+		if err := pg.SetWorkspaceBillingEmail(ctx, tenant.ID, tc.address); err != nil {
 			t.Fatal(err)
+		}
+		if tc.address == leaver {
+			if _, err := pg.BeginAccountDeletion(ctx, fmt.Sprintf("m627-leaver-%d", run), leaver, nil); err != nil {
+				t.Fatal(err)
+			}
 		}
 		at := base.Add(time.Duration(i) * 24 * time.Hour)
 		if _, _, _, err := pg.RecordStripeBillingEvent(ctx, store.StripeBillingEvent{

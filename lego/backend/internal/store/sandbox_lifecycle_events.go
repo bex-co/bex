@@ -110,6 +110,7 @@ func (s *PGStore) sandboxLifecycleEvents(ctx context.Context, query string, args
 			&e.ActorSubject, &e.APIKeyID, &e.TransitionStartedAt, &e.Resumed, &e.Source); err != nil {
 			return nil, err
 		}
+		e.UserEmail = LiveEmail(e.UserEmail)
 		out = append(out, e)
 	}
 	return out, rows.Err()
