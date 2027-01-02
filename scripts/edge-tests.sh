@@ -11,7 +11,7 @@
 #   bash scripts/edge-tests.sh   # needs Docker, Go, Python 3 and yq v4
 #
 # BEX_EDGE_TESTS_JOBS Go tests run at once (default 4), each in a process of
-# its own and the slowest first, beside the Python tests: about 110 s. A run
+# its own and the slowest first, beside the Python tests: about 170 s. A run
 # still going after BEX_EDGE_TESTS_TIMEOUT seconds (default 900) is stopped.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -63,7 +63,7 @@ BEX_TRAEFIK_IMAGE=$(yq -r '.image.registry + "/" + .image.repository + ":" + .im
 export BEX_TRAEFIK_IMAGE BEX_TRAEFIK_INTEGRATION=1 GOWORK=off
 ensure_image "$BEX_TRAEFIK_IMAGE"
 python3 -B -m unittest -c scripts/test_edge_websocket.py scripts/test_edge_upload.py scripts/test_edge_web_service.py \
-  scripts/test_edge_sign_in_submits.py \
+  scripts/test_edge_sign_in_submits.py scripts/test_edge_drain.py \
   >"$work/python.log" 2>&1 &
 python_pid=$!
 (cd lego/operator && exec go test -c -o "$work/edge.test" ./internal/controller) &

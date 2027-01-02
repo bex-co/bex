@@ -329,6 +329,9 @@ class EdgeContainer:
     ARGS = ()
     ENV = {}
     PORTS = ("8000", "8443", "9101")
+    # Further `docker run` flags, and how long the edge gives a request's read.
+    DOCKER_ARGS = ()
+    READ_TIMEOUT = READ_TIMEOUT
     # How many Apps the meter keeps counters for, when not its own limit.
     MAX_APPS = None
 
@@ -368,7 +371,7 @@ class EdgeContainer:
             source.write_text(f"{before}{limit}{cls.MAX_APPS} //{after}")
         dynamic = cls.tmp / "dynamic.yml"
         dynamic.write_text(dynamic_config(cls.backend.server_address[1]))
-        timeout = f"{READ_TIMEOUT}s"
+        timeout = f"{cls.READ_TIMEOUT}s"
         subprocess.check_call([
             "docker", "run", "-d", "--rm", "--name", cls.container,
             "--add-host", "host.docker.internal:host-gateway",
@@ -376,6 +379,7 @@ class EdgeContainer:
             *(flag for name, value in cls.ENV.items() for flag in ("-e", f"{name}={value}")),
             "-v", f"{plugin}:/plugins-local/src/github.com/bex-co/bex-websocket-egress:ro",
             "-v", f"{dynamic}:/etc/traefik/dynamic.yml:ro",
+            *cls.DOCKER_ARGS,
             image,
             # The tenant entrypoints' shape (base/values/traefik.values.yaml),
             # with a deadline short enough to outlive in seconds.

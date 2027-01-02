@@ -3966,6 +3966,32 @@ groups:
         annotations:
           summary: "An edge pod's memory is over 80% of its limit"
           description: "Edge pod {{ $labels.pod }} has held more than 80% of its memory limit for 5m. At the limit it restarts, and its connections end. Debug: kubectl -n traefik get pods -o wide; bex_edge_codec_bytes and bex_edge_hold_bytes{store=\"memory\"} by pod; the limit and what it holds are in deploy/gitops/overlays/prod/values/traefik.values.yaml."
+      # An old edge pod drains for hours when it carries a long request, and up
+      # to BEX_EDGE_MAX_DRAINING of them (4, overlays/prod/values/
+      # traefik.values.yaml) share a platform node with the one that serves and
+      # the one a roll starts, so each node keeps room for six (w37/m1149). What
+      # the edge pods on the node hold counts as room. Without it a roll's new pod
+      # waits Pending, and the node stays on the old release until a drain ends.
+      # scripts/edge-drain-validate.sh holds the six to the cap.
+      - alert: EdgeRollRoomLow
+        expr: |
+          (
+            sum by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory"})
+            - bex:node_resource_requests
+            + (
+              sum by (node, resource) (kube_pod_container_resource_requests{namespace="traefik", container="traefik", node!=""})
+              or bex:node_resource_requests * 0
+            )
+            < on (resource) group_left ()
+            6 * max by (resource) (kube_pod_container_resource_requests{namespace="traefik", container="traefik"})
+          )
+          and on (node) kube_node_labels{label_bex_co_pool="platform"}
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Platform node {{ $labels.node }} lacks {{ $labels.resource }} for an edge roll beside draining edge pods"
+          description: "For 30m the requests on {{ $labels.node }} have left less {{ $labels.resource }} than six edge pods ask for: the four that may drain there, the one that serves and the one a roll starts. A roll's new pod could then wait Pending there, and the node would keep the old release until a drain ends. Move or shrink a platform workload, add a platform node, or lower BEX_EDGE_MAX_DRAINING, which ends older drains sooner, with this rule's six. Debug: kubectl describe node {{ $labels.node }}; kubectl -n traefik get pods -o wide. Context: docs/ADR022-tenant-isolation.md, An edge roll's drain."
       # The edge holds a request body until it is whole, as Render's edge does,
       # in memory and on each edge pod's 3Gi scratch volume (w37/m1148, the
       # edge plugin's hold.go). The plugin keeps under 2 GiB on the volume, so

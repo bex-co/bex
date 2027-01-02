@@ -40,7 +40,7 @@ To let the node go sooner, release the hook by hand ([below](#if-drain-guard-is-
 
 **A Machine deleted by hand** gets no replacement while it is held, because its MachineSet counts it until it is gone. Its node keeps taking sandboxes, so the hold may never find it empty. Give it a replacement: scale `bex-sandbox` to 2, and back to 1 once the new node is Ready. Cluster API then counts the Machine already being deleted as the one to remove.
 
-`scripts/ops/wait-capi-rollout.sh`, and `app-cluster.yml` with it, counts the held Machine as an unfinished roll and fails after an hour. Run it again once the hold has ended.
+`scripts/ops/wait-capi-rollout.sh`, and `app-cluster.yml` with it, counts the held Machine as an unfinished roll and fails after an hour, or after 5 in `app-cluster.yml`. Run it again once the hold has ended.
 
 ## Cluster Autoscaler scale-downs
 

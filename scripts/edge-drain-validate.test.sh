@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Self-test for scripts/edge-ssh-drain-validate.sh (w6/164). Each failure it
-# guards is silent until an edge roll: a missing or short ssh graceTimeOut cuts
-# every native SSH session 10 s into the roll, a pod grace below it lets the
-# kubelet do the same at the grace, required anti-affinity holds a new pod for
-# the hour, a node left without an edge pod drops new connections (w38/002), an hour's drain on the Recreate edge is an hour with
-# no edge, and a draining pod Prometheus does not scrape, or whose WebSocket
-# meter learns of no drain, bills nothing it served (w37/m1149, w37/064).
+# Self-test for scripts/edge-drain-validate.sh. Each failure it guards is silent
+# until an edge roll: a missing or short graceTimeOut cuts every upload and
+# answer in flight, or every native SSH session, 10 s into the roll (w6/164,
+# w37/m1149), a pod grace below the longest drain lets the kubelet do the same at
+# the grace, a WebSocket with no bound of its own holds its old pod for the whole
+# drain, old pods with no cap leave a new one no room, required anti-affinity
+# holds a new pod for the drain, a node left without an edge pod drops new
+# connections (w38/002), a drain on the Recreate edge is as long with no edge,
+# and a draining pod Prometheus does not scrape, or whose WebSocket meter learns
+# of no drain, bills nothing it served (w37/m1149, w37/064).
 #
 # Method: synthetic rendered Traefik Deployments (the shape helm template
-# gives) and a copy of the real Prometheus Application, one mutated fact per
-# case, asserting the exit code and the message.
+# gives) and copies of the real Prometheus Application and alert rules, one
+# mutated fact per case, asserting the exit code and the message.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
-SCRIPT="$here/edge-ssh-drain-validate.sh"
+SCRIPT="$here/edge-drain-validate.sh"
 
 fails=0
 tmp="$(mktemp -d)"
@@ -52,11 +55,17 @@ YAML
   } >"$file"
 }
 
-# spread <file> [<yq update>] — add the production topology spread, replica count
-# and preStop pause, then an optional mutation.
+# Both releases' bound for an upgraded connection, and production's drains.
+UPGRADED=("--entryPoints.web.transport.lifeCycle.upgradedGraceTimeOut=10s" "--entryPoints.websecure.transport.lifeCycle.upgradedGraceTimeOut=10s")
+HTTP=("--entryPoints.web.transport.lifeCycle.graceTimeOut=16800s" "--entryPoints.websecure.transport.lifeCycle.graceTimeOut=16800s")
+SSH="--entryPoints.ssh.transport.lifeCycle.graceTimeOut=3600s"
+
+# spread <file> [<yq update>] — add the production topology spread, replica
+# count, preStop pause and cap on draining pods, then an optional mutation.
 spread() {
   yq -i '.spec.template.spec.topologySpreadConstraints = [{"labelSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik", "app.kubernetes.io/instance": "traefik-traefik"}}, "topologyKey": "kubernetes.io/hostname", "whenUnsatisfiable": "DoNotSchedule", "matchLabelKeys": ["pod-template-hash"], "maxSkew": 1}]' "$1"
   yq -i '.spec.replicas = 3 | .spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds = 60' "$1"
+  yq -i '.spec.template.spec.containers[0].env += [{"name": "BEX_EDGE_MAX_DRAINING", "value": "4"}]' "$1"
   if [ -n "${2:-}" ]; then yq -i "$2" "$1"; fi
 }
 
@@ -64,10 +73,11 @@ spread() {
 fixture() {
   local dir="$tmp/$1"
   mkdir -p "$dir"
-  render "$dir/base.yaml" Recreate 60
-  render "$dir/prod.yaml" RollingUpdate 3720 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=3600s"
+  render "$dir/base.yaml" Recreate 60 "${UPGRADED[@]}"
+  render "$dir/prod.yaml" RollingUpdate 16920 "$SSH" "${HTTP[@]}" "${UPGRADED[@]}"
   spread "$dir/prod.yaml"
   cp "$root/deploy/gitops/base/prometheus.yaml" "$dir/prometheus.yaml"
+  cp "$root/deploy/gitops/base/rules/alerting_rules.yml" "$dir/alerting_rules.yml"
   echo "$dir"
 }
 
@@ -84,7 +94,7 @@ scrape_keep() {
 expect() {
   local name="$1" dir="$2" want="$3" fragment="${4:-}" out rc=0
   out="$(TRAEFIK_BASE_RENDER="$dir/base.yaml" TRAEFIK_PROD_RENDER="$dir/prod.yaml" \
-    PROMETHEUS_APP="$dir/prometheus.yaml" bash "$SCRIPT" 2>&1)" || rc=$?
+    PROMETHEUS_APP="$dir/prometheus.yaml" ALERT_RULES="$dir/alerting_rules.yml" bash "$SCRIPT" 2>&1)" || rc=$?
   if [ "$rc" != "$want" ]; then
     echo "FAIL [$name]: exit $rc, want $want; output: $out" >&2
     fails=$((fails + 1))
@@ -98,27 +108,53 @@ expect() {
 
 # The real Prometheus Application with the production layout passes.
 dir="$(fixture pass)"
-expect "the hour, its grace, the spread and the scrapes pass" "$dir" 0
+expect "the drains, their grace and cap, the spread and the scrapes pass" "$dir" 0
 
 dir="$(fixture hour-in-minutes)"
-render "$dir/prod.yaml" RollingUpdate 3720 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=60m"
+render "$dir/prod.yaml" RollingUpdate 16920 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=60m" "${HTTP[@]}" "${UPGRADED[@]}"
 spread "$dir/prod.yaml"
 expect "the hour spelled 60m passes" "$dir" 0
 
 dir="$(fixture no-hour)"
-render "$dir/prod.yaml" RollingUpdate 60
+render "$dir/prod.yaml" RollingUpdate 16920 "${HTTP[@]}" "${UPGRADED[@]}"
 spread "$dir/prod.yaml"
-expect "no ssh graceTimeOut (Traefik's 10 s) fails" "$dir" 1 "graceTimeOut is ''"
+expect "no ssh graceTimeOut (Traefik's 10 s) fails" "$dir" 1 "ssh entrypoint graceTimeOut is ''"
 
 dir="$(fixture short-hour)"
-render "$dir/prod.yaml" RollingUpdate 3720 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=600s"
+render "$dir/prod.yaml" RollingUpdate 16920 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=600s" "${HTTP[@]}" "${UPGRADED[@]}"
 spread "$dir/prod.yaml"
 expect "a 10-minute ssh graceTimeOut fails" "$dir" 1 "graceTimeOut is '600s'"
 
-dir="$(fixture short-pod-grace)"
-render "$dir/prod.yaml" RollingUpdate 3600 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=1h"
+dir="$(fixture no-http-drain)"
+render "$dir/prod.yaml" RollingUpdate 16920 "$SSH" "${HTTP[0]}" "${UPGRADED[@]}"
 spread "$dir/prod.yaml"
-expect "a pod grace equal to the hour fails" "$dir" 1 "terminationGracePeriodSeconds is '3600'"
+expect "no websecure graceTimeOut (Traefik's 10 s) fails" "$dir" 1 "websecure entrypoint graceTimeOut is ''"
+
+dir="$(fixture short-http-drain)"
+render "$dir/prod.yaml" RollingUpdate 16920 "$SSH" "--entryPoints.web.transport.lifeCycle.graceTimeOut=100m" "${HTTP[1]}" "${UPGRADED[@]}"
+spread "$dir/prod.yaml"
+expect "a 100-minute web graceTimeOut fails" "$dir" 1 "web entrypoint graceTimeOut is '100m'"
+
+dir="$(fixture short-pod-grace)"
+spread "$dir/prod.yaml" '.spec.template.spec.terminationGracePeriodSeconds = 16800'
+expect "a pod grace equal to the HTTP drain fails" "$dir" 1 "terminationGracePeriodSeconds is '16800'"
+
+dir="$(fixture no-upgraded-bound)"
+render "$dir/prod.yaml" RollingUpdate 16920 "$SSH" "${HTTP[@]}" "${UPGRADED[0]}"
+spread "$dir/prod.yaml"
+expect "a production websecure with no upgraded bound fails" "$dir" 1 "the prod Traefik release gives the websecure entrypoint upgradedGraceTimeOut ''"
+
+dir="$(fixture long-upgraded-bound)"
+render "$dir/base.yaml" Recreate 60 "${UPGRADED[1]}" "--entryPoints.web.transport.lifeCycle.upgradedGraceTimeOut=1m"
+expect "a minute's upgraded bound on the base web fails" "$dir" 1 "the base Traefik release gives the web entrypoint upgradedGraceTimeOut '1m'"
+
+dir="$(fixture no-cap)"
+yq -i 'del(.spec.template.spec.containers[0].env[] | select(.name == "BEX_EDGE_MAX_DRAINING"))' "$dir/prod.yaml"
+expect "no cap on the pods that drain on a node fails" "$dir" 1 "names BEX_EDGE_MAX_DRAINING ''"
+
+dir="$(fixture cap-past-the-alert)"
+yq -i '(.spec.template.spec.containers[0].env[] | select(.name == "BEX_EDGE_MAX_DRAINING") | .value) = "5"' "$dir/prod.yaml"
+expect "a cap the room alert does not watch for fails" "$dir" 1 "EdgeRollRoomLow does not watch for '7 * max"
 
 dir="$(fixture anti-affinity)"
 yq -i '.spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [{"labelSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}, "topologyKey": "kubernetes.io/hostname"}]' "$dir/prod.yaml"
@@ -145,26 +181,25 @@ spread "$dir/prod.yaml" 'del(.spec.template.spec.containers[0].lifecycle)'
 expect "no preStop pause fails" "$dir" 1 "preStop sleep is 'null' s"
 
 dir="$(fixture grace-without-prestop)"
-spread "$dir/prod.yaml" '.spec.template.spec.terminationGracePeriodSeconds = 3660'
-expect "a pod grace that leaves out the preStop pause fails" "$dir" 1 "terminationGracePeriodSeconds is '3660'"
+spread "$dir/prod.yaml" '.spec.template.spec.terminationGracePeriodSeconds = 16860'
+expect "a pod grace that leaves out the preStop pause fails" "$dir" 1 "terminationGracePeriodSeconds is '16860'"
 
 dir="$(fixture recreate-drain)"
-render "$dir/base.yaml" Recreate 3660 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=3600s"
+render "$dir/base.yaml" Recreate 3660 "$SSH" "${UPGRADED[@]}"
 expect "an hour's drain on the Recreate edge fails" "$dir" 1 "rolls with Recreate but sets an ssh graceTimeOut (3600s)"
 
 dir="$(fixture recreate-http-drain)"
-render "$dir/base.yaml" Recreate 3660 "--entryPoints.websecure.transport.lifeCycle.graceTimeOut=600s"
+render "$dir/base.yaml" Recreate 3660 "--entryPoints.websecure.transport.lifeCycle.graceTimeOut=600s" "${UPGRADED[@]}"
 expect "an HTTP drain on the Recreate edge fails" "$dir" 1 "rolls with Recreate but sets an websecure graceTimeOut (600s)"
 
 dir="$(fixture http-drain-past-grace)"
-render "$dir/prod.yaml" RollingUpdate 3720 "--entryPoints.ssh.transport.lifeCycle.graceTimeOut=3600s" \
-  "--entryPoints.web.transport.lifeCycle.graceTimeOut=7200s"
+render "$dir/prod.yaml" RollingUpdate 16920 "$SSH" "${HTTP[0]}" "--entryPoints.websecure.transport.lifeCycle.graceTimeOut=5h" "${UPGRADED[@]}"
 spread "$dir/prod.yaml"
-expect "a pod grace short of the longest HTTP drain fails" "$dir" 1 "the longest graceTimeOut (7200 s)"
+expect "a pod grace short of the longest HTTP drain fails" "$dir" 1 "the longest graceTimeOut (18000 s)"
 
 dir="$(fixture grace-without-scrape-wait)"
-spread "$dir/prod.yaml" '.spec.template.spec.terminationGracePeriodSeconds = 3690'
-expect "a pod grace that leaves out the metrics entrypoint's last scrape fails" "$dir" 1 "terminationGracePeriodSeconds is '3690'"
+spread "$dir/prod.yaml" '.spec.template.spec.terminationGracePeriodSeconds = 16890'
+expect "a pod grace that leaves out the metrics entrypoint's last scrape fails" "$dir" 1 "terminationGracePeriodSeconds is '16890'"
 
 ready='["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_ready"]'
 for job in traefik traefik-websocket-meter traefik-request-hold; do
@@ -186,4 +221,4 @@ if [ "$fails" -ne 0 ]; then
   echo "$fails case(s) failed" >&2
   exit 1
 fi
-echo "edge-ssh-drain-validate self-test: all cases passed"
+echo "edge-drain-validate self-test: all cases passed"

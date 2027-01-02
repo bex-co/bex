@@ -28,10 +28,23 @@ deployment:
     preStop:
       sleep:
         seconds: 60
-  # The preStop minute, the ssh entrypoint's hour (ports.ssh below), and Traefik's
-  # own close with a margin, or the kubelet kills a draining edge pod mid-session
-  # (w6/164).
-  terminationGracePeriodSeconds: 3720
+  # The preStop minute, the HTTP entrypoints' drain (ports.web below), the wait
+  # for a last scrape and Traefik's own close with a margin, or the kubelet kills
+  # a draining edge pod mid-request (w6/164, w37/m1149). Replacing a platform node
+  # waits for its edge pod that long at most (the user's decision of 2027-01-02).
+  terminationGracePeriodSeconds: 16920
+# How many old edge pods may drain on one node (deploy/traefik/traefik-patches/
+# 0033, w37/m1149). An old pod leaves as soon as its last request ends, and one
+# that still has a request when this many newer pods drain beside it ends its
+# drain then. So a node needs room for these, the pod that serves and the one a
+# roll starts, six in all, whatever the releases' pace: 1,536 MiB at the request
+# below, which EdgeRollRoomLow watches. Ten releases fell within one drain on
+# 2026-12-29. A list replaces base's, so the drained file is repeated here.
+env:
+  - name: BEX_EDGE_DRAINED_FILE
+    value: /tmp/bex-edge-drained
+  - name: BEX_EDGE_MAX_DRAINING
+    value: "4"
 # What an edge pod may take of its platform node, which OpenBao, the control
 # plane's databases and bex-api share. At the memory limit Traefik alone
 # restarts, in place, and its neighbours keep theirs. The limit holds the 370 MiB
@@ -41,8 +54,8 @@ deployment:
 # traefik-patches/0013), the 32 MiB of its early hints (traefik-patches/0030)
 # and room for connections and garbage; the chart sets
 # GOMEMLIMIT to 90% of it. EdgeMemoryNearLimit fires at 80%. The request stays
-# small, since a roll puts a second pod on every node and an old one drains for
-# up to an hour. No CPU limit: it would throttle every tenant's requests.
+# small, since every node holds room for six edge pods (BEX_EDGE_MAX_DRAINING
+# above). No CPU limit: it would throttle every tenant's requests.
 resources:
   requests:
     cpu: 100m
@@ -59,9 +72,9 @@ updateStrategy:
     maxUnavailable: 0
     maxSurge: 100%
 # One edge pod of each release per node. A topology spread, not required pod
-# anti-affinity (w6/164): an old pod drains open SSH sessions for up to an hour,
-# and the scheduler counts a terminating pod for anti-affinity, so a new pod
-# would wait Pending behind it for that hour. matchLabelKeys counts only the pod's
+# anti-affinity (w6/164): an old pod drains what it carries for hours, and the
+# scheduler counts a terminating pod for anti-affinity, so a new pod would wait
+# Pending behind it for that long. matchLabelKeys counts only the pod's
 # own release (w38/002): without it the old pods count too, and two new pods could
 # land on one node and leave another with none.
 topologySpreadConstraints:
@@ -93,6 +106,13 @@ ports:
   web:
     port: 8000 # exposedPort defaults to 80 -> LB listens :80, forwards to :8000
     nodePort: 31218
+    # An HTTP request in flight at an edge roll finishes, as on Render's edge
+    # (w37/m1149, docs/ADR022 § An edge roll's drain): base's 3 h to read it and
+    # Render's 100 minutes for its answer. A WebSocket ends 10 s into the drain
+    # (base's upgradedGraceTimeOut). Production only, as the ssh hour below.
+    transport:
+      lifeCycle:
+        graceTimeOut: 16800s
     # w1/m150: the Hetzner :80/:443 listeners send PROXY protocol
     # (infra/terraform/main.tf), so the allow-list middleware and the request log
     # see the real client, not 10.10.0.7. Trust ONLY the load balancer's private
@@ -105,6 +125,10 @@ ports:
   websecure:
     port: 8443 # exposedPort defaults to 443 -> LB listens :443
     nodePort: 31976
+    # Same drain as web (w37/m1149).
+    transport:
+      lifeCycle:
+        graceTimeOut: 16800s
     # Same contract as web (w1/m150).
     proxyProtocol:
       trustedIPs:
@@ -119,9 +143,9 @@ ports:
     # Render's SSH maintenance hour (w6/164, docs/ADR035-ssh.md § Sessions
     # across an edge roll): a terminating edge pod keeps the SSH streams it
     # carries for up to an hour instead of Traefik's default 10 s, and exits
-    # as soon as the last one ends. It takes no new connection meanwhile; the
-    # HTTP entrypoints keep their 10 s. Production only: base's Recreate edge
-    # would have no pod at all while one drained.
+    # as soon as the last one ends. It takes no new connection meanwhile.
+    # Production only: base's Recreate edge would have no pod at all while one
+    # drained.
     transport:
       lifeCycle:
         graceTimeOut: 3600s

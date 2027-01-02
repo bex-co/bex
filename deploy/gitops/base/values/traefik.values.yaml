@@ -146,12 +146,20 @@ securityContext:
 # limits the edge announces over HTTP/2), where Traefik's default is 250. The
 # chart has no key for http2.maxConcurrentStreams, so a flag names it here too.
 # Port 80 speaks no HTTP/2 on either edge.
+#
+# An edge roll ends an upgraded connection, a WebSocket, 10 s into its old pod's
+# drain, as Cloudflare's code releases end WebSockets and as Render tells
+# WebSocket clients to reconnect, while an HTTP request in flight keeps its
+# entrypoint's graceTimeOut (w37/m1149, deploy/traefik traefik-patches/0009).
+# The chart has no key for it either.
 additionalArguments:
   - --entryPoints.websecure.http2.maxConcurrentStreams=256
   - --entryPoints.web.transport.respondingTimeouts.readHeaderTimeout=15s
   - --entryPoints.web.transport.respondingTimeouts.readGapTimeout=15s
   - --entryPoints.websecure.transport.respondingTimeouts.readHeaderTimeout=15s
   - --entryPoints.websecure.transport.respondingTimeouts.readGapTimeout=15s
+  - --entryPoints.web.transport.lifeCycle.upgradedGraceTimeOut=10s
+  - --entryPoints.websecure.transport.lifeCycle.upgradedGraceTimeOut=10s
   - --serversTransport.forwardingTimeouts.responseHeaderTimeout=6000s
   - --serversTransport.forwardingTimeouts.responseGapTimeout=6000s
 ports:
@@ -333,14 +341,15 @@ image:
   # one visitor alone left out (w8-routine/m1006), and what the edge decodes is
   # paced, by workspace and for the pod (traefik-patches/0031), and HTTP/2
   # without TLS refused as its client preface's line ends (0058 and
-  # traefik-patches/0032)
+  # traefik-patches/0032), and a drain ends once as many newer pods drain on
+  # its node as BEX_EDGE_MAX_DRAINING says (w37/m1149, traefik-patches/0033)
   # (docs/ADR022-tenant-isolation.md § The tenant edge's own Traefik build).
   # traefik-image.yml published this index as
-  # traefik-3.7.17-bex.75-d3eb1f28f7b0. The chart uses the version before
+  # traefik-3.7.17-bex.76-cbd3d7b6f0f1. The chart uses the version before
   # `@` for its version checks and the digest for the pull.
   registry: ghcr.io
   repository: bex-co/bex-operator
-  tag: v3.7.17@sha256:8cf685ade78aa596e69a73f778f608a60b1d1a2ca9a830b1c8a99c2d480bc13f
+  tag: v3.7.17@sha256:0844fcb4d899973cefa3a4e1240454ba01f673a2a63445e172abcbf87d72b903
 # Access logs — the backend for bex-api's REQUEST logs (GET /v1/logs?type=request,
 # docs/ADR010-observability.md). JSON format so the log-shipper (log-shipper.yaml)
 # can parse each line into labels: ServiceName gives App attribution

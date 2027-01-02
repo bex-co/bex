@@ -212,7 +212,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep "$POLL_SECONDS"
 done
 
-echo "timed out after ${TIMEOUT_SECONDS}s waiting for the CAPI fleet" >&2
+echo "timed out after ${TIMEOUT_SECONDS}s waiting for the CAPI fleet; a roll goes on without this wait, and a platform node may take 16,920 s to let its edge pod finish (w37/m1149): run it again" >&2
 kubectl get kubeadmcontrolplane,machinedeployment,machines,hcloudmachines,nodes -A -o wide >&2 \
   || echo "warning: final diagnostic fleet read failed" >&2
 exit 1

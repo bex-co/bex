@@ -198,3 +198,49 @@ tests:
             exp_annotations:
               summary: "An edge pod's memory is over 80% of its limit"
               description: "Edge pod traefik-a has held more than 80% of its memory limit for 5m. At the limit it restarts, and its connections end. Debug: kubectl -n traefik get pods -o wide; bex_edge_codec_bytes and bex_edge_hold_bytes{store=\"memory\"} by pod; the limit and what it holds are in deploy/gitops/overlays/prod/values/traefik.values.yaml."
+
+  # EdgeRollRoomLow: a platform node needs room for six edge pods, those on it
+  # counted as room (w37/m1149). p-1 has 1,436 MiB beside its other pods, under
+  # the 1,536 that six ask for, and p-2 exactly six with two of them running. A
+  # tenant node as full is no edge node.
+  - name: a platform node with no room for an edge roll beside draining pods
+    interval: 1m
+    input_series:
+      - series: 'kube_node_labels{node="p-1", label_bex_co_pool="platform"}'
+        values: "1x60"
+      - series: 'kube_node_labels{node="p-2", label_bex_co_pool="platform"}'
+        values: "1x60"
+      - series: 'kube_node_labels{node="t-1", label_bex_co_pool="tenant"}'
+        values: "1x60"
+      - series: 'kube_node_status_allocatable{node="p-1", resource="memory", unit="byte"}'
+        values: "8020557824x60" # 7,649 MiB
+      - series: 'kube_node_status_allocatable{node="p-2", resource="memory", unit="byte"}'
+        values: "8020557824x60"
+      - series: 'kube_node_status_allocatable{node="t-1", resource="memory", unit="byte"}'
+        values: "8020557824x60"
+      - series: 'kube_pod_container_resource_requests{namespace="auth", pod="db-1", container="postgres", node="p-1", resource="memory", unit="byte"}'
+        values: "6514802688x60" # 6,213 MiB
+      - series: 'kube_pod_container_resource_requests{namespace="traefik", pod="traefik-a", container="traefik", node="p-1", resource="memory", unit="byte"}'
+        values: "268435456x60" # 256 MiB
+      - series: 'kube_pod_container_resource_requests{namespace="auth", pod="db-2", container="postgres", node="p-2", resource="memory", unit="byte"}'
+        values: "6409945088x60" # 6,113 MiB
+      - series: 'kube_pod_container_resource_requests{namespace="traefik", pod="traefik-b", container="traefik", node="p-2", resource="memory", unit="byte"}'
+        values: "268435456x60"
+      - series: 'kube_pod_container_resource_requests{namespace="traefik", pod="traefik-c", container="traefik", node="p-2", resource="memory", unit="byte"}'
+        values: "268435456x60"
+      - series: 'kube_pod_container_resource_requests{namespace="tea-a", pod="web-1", container="app", node="t-1", resource="memory", unit="byte"}'
+        values: "8020557824x60"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: EdgeRollRoomLow
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: EdgeRollRoomLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              node: p-1
+              resource: memory
+            exp_annotations:
+              summary: "Platform node p-1 lacks memory for an edge roll beside draining edge pods"
+              description: "For 30m the requests on p-1 have left less memory than six edge pods ask for: the four that may drain there, the one that serves and the one a roll starts. A roll's new pod could then wait Pending there, and the node would keep the old release until a drain ends. Move or shrink a platform workload, add a platform node, or lower BEX_EDGE_MAX_DRAINING, which ends older drains sooner, with this rule's six. Debug: kubectl describe node p-1; kubectl -n traefik get pods -o wide. Context: docs/ADR022-tenant-isolation.md, An edge roll's drain."

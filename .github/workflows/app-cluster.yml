@@ -244,7 +244,14 @@ jobs:
       # rollout and for every replacement Node's kubelet to report that version.
       # Its fleet diagnostics list every Machine, node and address; this log
       # is public (w5/m501, ADR019 §Decision 5).
+      # A platform node goes once its edge pod has finished the requests it
+      # carries, 16,920 s at most (w37/m1149, ADR035 § Sessions across an edge
+      # roll), so the wait covers one such node. GitHub ends a hosted job after
+      # 6 hours, so no wait here covers three in a row: that run fails while the
+      # roll goes on, and running the workflow again resumes the wait.
       - name: wait for app cluster fleet rollout
+        env:
+          TIMEOUT_SECONDS: "18000"
         run: |
           set -o pipefail
           bash scripts/ops/wait-capi-rollout.sh 2>&1 | python3 scripts/ops/lib/public_log.py
