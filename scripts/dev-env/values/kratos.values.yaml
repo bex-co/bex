@@ -13,18 +13,17 @@
 #   dashboard  -> http://localhost:__DASHBOARD_PORT__
 #   kratos-public port-forward -> http://localhost:__KRATOS_PUBLIC_PORT__
 #   hydra-public port-forward -> http://localhost:__HYDRA_PUBLIC_PORT__
+#
+# As in production, the browser reaches Kratos on the dashboard's own origin
+# under /kratos/: the dashboard's dev proxy (dashboard/server/dev-proxy.ts)
+# forwards it to the port-forward, so Kratos needs no CORS.
 kratos:
   config:
     oauth2_provider:
       url: http://hydra-admin.__DEV_AUTH_NS__.svc.cluster.local:4445
     serve:
       public:
-        base_url: http://localhost:__KRATOS_PUBLIC_PORT__/
-        cors:
-          enabled: true
-          allowed_origins:
-            - http://localhost:__DASHBOARD_PORT__
-          allow_credentials: true
+        base_url: http://localhost:__DASHBOARD_PORT__/kratos/
     selfservice:
       default_browser_return_url: http://localhost:__DASHBOARD_PORT__/
       allowed_return_urls:
@@ -84,7 +83,7 @@ kratos:
           ui_url: http://localhost:__DASHBOARD_PORT__/auth/error
     session:
       cookie:
-        # Kratos's default name on its own plain-http port (base's __Host- one
-        # needs HTTPS and the dashboard's origin).
+        # Kratos's default name over plain HTTP (base's __Host- one needs
+        # HTTPS).
         name: ory_kratos_session
         same_site: Lax

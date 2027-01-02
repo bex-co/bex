@@ -91,8 +91,8 @@ for n in 10 36 53; do
       grep -vxF -e "${dash#http://}" -e "${issuer#http://}" -e "localhost:$(value_of "$n" KRATOS_PUBLIC_PORT)" || true)"
     assert "dev-$n's $f values name only its own ports" "[ -z \"\$foreign\" ]"
   done
-  assert "dev-$n's Kratos accepts the dashboard's origin" \
-    "[ \"\$(yq -r '.kratos.config.serve.public.cors.allowed_origins[]' '$tmp/kratos.yaml')\" = '$dash' ]"
+  assert "dev-$n's Kratos is under the dashboard's origin, with no CORS" \
+    "[ \"\$(yq -r '.kratos.config.serve.public | .base_url + \" \" + (.cors.enabled // false | tostring)' '$tmp/kratos.yaml')\" = '$dash/kratos/ false' ]"
   assert "dev-$n's Kratos returns to the dashboard and to Hydra" \
     "[ \"\$(yq -r '.kratos.config.selfservice.allowed_return_urls | join(\" \")' '$tmp/kratos.yaml')\" = '$dash $issuer' ]"
   assert "dev-$n's Hydra issues as itself and logs in on the dashboard" \
