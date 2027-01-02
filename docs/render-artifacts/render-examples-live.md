@@ -780,7 +780,7 @@ Run on 2026-11-29 between 13:54 and 14:29 UTC in `bex-canary` as the signed-in Q
 
 ### Results of the dashboard runs
 
-Every one of the five main templates redirected `307` from `/deploy?repo=…` to `/blueprint/new?repo=…`, prefilled Name, Branch (`main`) and Blueprint Path (`render.yaml`), kept prompt values out of the URL and `history.state`, ran the initial sync to `success` on clicking **Deploy Blueprint** with no extra Approve gate, brought every resource to `live` / `available`, read back every entered env var with `200` and exact value match (`GET /v1/services/{id}/env-vars/{key}`), and asked for **zero** prompts on a subsequent dashboard **Manual sync** (`Resources already up to date`).
+Every one of the five main templates redirected `307` from `/deploy?repo=…` to `/blueprint/new?repo=…`, prefilled Name (empty since [w3-routine/394](../../.pm/w3-routine/done/394.md), as on Render), Branch (`main`) and Blueprint Path (`render.yaml`), kept prompt values out of the URL and `history.state`, ran the initial sync to `success` on clicking **Deploy Blueprint** with no extra Approve gate, brought every resource to `live` / `available`, read back every entered env var with `200` and exact value match (`GET /v1/services/{id}/env-vars/{key}`), and asked for **zero** prompts on a subsequent dashboard **Manual sync** (`Resources already up to date`).
 
 | # | Template | Pin | Outcome | Env read-back & non-prompt checks | Live check & Manual sync |
 | --- | --- | --- | --- | --- | --- |

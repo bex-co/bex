@@ -17,7 +17,6 @@ const deBlueprints: Record<string, string> = {
   "blueprints.createBranchHint":
     "Der Repository-Branch mit der render.yaml-Datei.",
   "blueprints.createPathLabel": "Blueprint-Pfad",
-  "blueprints.createNamePlaceholder": "my-stack",
   "blueprints.createPathPlaceholder": "render.yaml",
   "blueprints.createPathHint":
     "Der Pfad zur Blueprint-Datei in deinem Repository — jede .yaml-/.yml-Datei funktioniert (z. B. infra/bex/stack.yaml). Standard ist render.yaml im Stammverzeichnis deines Repositorys.",

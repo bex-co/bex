@@ -17,7 +17,6 @@ const jaBlueprints: Record<string, string> = {
   "blueprints.createBranchHint":
     "render.yaml ファイルがあるリポジトリのブランチです。",
   "blueprints.createPathLabel": "Blueprint のパス",
-  "blueprints.createNamePlaceholder": "my-stack",
   "blueprints.createPathPlaceholder": "render.yaml",
   "blueprints.createPathHint":
     "リポジトリ内の Blueprint ファイルへのパスです。.yaml / .yml ファイルであれば使用できます（例: infra/bex/stack.yaml）。デフォルトは、リポジトリのルートにある render.yaml です。",

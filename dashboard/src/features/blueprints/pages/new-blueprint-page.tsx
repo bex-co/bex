@@ -38,9 +38,9 @@ import {
 } from "@/common/components/create-form";
 import { CreateTextField } from "@/common/components/create-text-field";
 import { useCreatePress } from "@/common/hooks/use-create-press";
+import { useFocusOnceHydrated } from "@/common/hooks/use-focus-once-hydrated";
 import { afterPress } from "@/common/lib/after-press";
 import type { CreateHeld } from "@/common/lib/create-held";
-import { repoNameSlug, gitUrlSlug } from "@/common/lib/utils/slug";
 import { isValidGitUrl } from "@/common/lib/utils/git-url";
 import {
   parseDeployRepo,
@@ -53,7 +53,7 @@ import {
 } from "@/features/blueprints/lib/manual-env-var";
 import { blueprintRepoHost } from "@/features/blueprints/lib/repo-host";
 import type { RepoView } from "@/features/services/hooks/use-repos";
-import { useNameField } from "@/features/services/hooks/use-name-field";
+import { useRepoField } from "@/features/services/hooks/use-repo-field";
 import { useRepoBranches } from "@/features/services/hooks/use-repo-branches";
 import { useSourceBranch } from "@/features/services/hooks/use-source-branch";
 import { useBranchLookup } from "@/features/git/hooks/use-branch-lookup";
@@ -111,31 +111,15 @@ function useLinkedRefBranch(
   }, [linkedRepo, linkedBranch, refBranch, fillBranch]);
 }
 
-/**
- * The picked source: the repository the review reads (empty until a
- * repository is selected or a valid Public Git URL typed), and the name the
- * form proposes for it.
- */
-function blueprintSource(
+/** The repository the review reads; empty until one is selected or a valid
+ *  Public Git URL typed. */
+function sourceRepoOf(
   tab: SourceTab,
   selectedRepo: RepoView | null,
   gitUrl: string,
-): { sourceRepo: string; defaultName: string } {
-  const sourceRepo =
-    tab === "github"
-      ? (selectedRepo?.cloneUrl ?? "")
-      : isValidGitUrl(gitUrl)
-        ? gitUrl.trim()
-        : "";
-
-  // The name the form proposes for the selected source.
-  const defaultName =
-    tab === "github"
-      ? selectedRepo
-        ? repoNameSlug(selectedRepo.fullName)
-        : ""
-      : gitUrlSlug(gitUrl) || "";
-  return { sourceRepo, defaultName };
+): string {
+  if (tab === "github") return selectedRepo?.cloneUrl ?? "";
+  return isValidGitUrl(gitUrl) ? gitUrl.trim() : "";
 }
 
 /** What the review says about Deploy. */
@@ -355,8 +339,8 @@ function previewFailureCopy(
 /**
  * Blueprint Name, with the label rule's message (w21/036) and the refusal of
  * a name an approved Blueprint has (w8/250). An empty one is marked once the
- * form was pressed or, with a source to name it, once the field was left, as on
- * Render.
+ * form was pressed or the field was left on this source, as on Render, where
+ * another source is another page.
  */
 function BlueprintNameField({
   name,
@@ -364,7 +348,7 @@ function BlueprintNameField({
   inputRef,
   nameTaken,
   taken,
-  sourceValid,
+  sourceRepo,
   pressed,
   descriptionId,
 }: {
@@ -373,13 +357,14 @@ function BlueprintNameField({
   inputRef: Ref<HTMLInputElement>;
   nameTaken: boolean;
   taken: { name: string } | null;
-  sourceValid: boolean;
+  sourceRepo: string;
   pressed: boolean;
   descriptionId: string;
 }) {
   const { t } = useTranslations();
-  const [left, setLeft] = useState(false);
-  const missing = name.trim() === "" && (pressed || (left && sourceValid));
+  const [leftOn, setLeftOn] = useState("");
+  const left = sourceRepo !== "" && leftOn === sourceRepo;
+  const missing = name.trim() === "" && (pressed || left);
   return (
     <CreateField
       label={t("blueprints.createNameLabel")}
@@ -400,8 +385,7 @@ function BlueprintNameField({
         }
         value={name}
         onChange={(e) => onChange(e.target.value)}
-        onBlur={() => afterPress(() => setLeft(true))}
-        placeholder={t("blueprints.createNamePlaceholder")}
+        onBlur={() => afterPress(() => setLeftOn(sourceRepo))}
         autoComplete="off"
         className={CREATE_INPUT_CLASS}
       />
@@ -799,11 +783,19 @@ export function NewBlueprintPage() {
   const [envVarValues, setEnvVarValues] = useState<Record<string, string>>({});
   const secretIdPrefix = useId();
 
-  const { sourceRepo, defaultName } = blueprintSource(
-    tab,
-    selectedRepo,
-    gitUrl,
+  const sourceRepo = sourceRepoOf(tab, selectedRepo, gitUrl);
+
+  // Empty until the customer names the Blueprint, as on Render, which proposes
+  // no name (w3-routine/394). Another repository starts it afresh.
+  const { value: name, update: updateName } = useRepoField(
+    { tab, selectedRepo, gitUrl },
+    { start: "" },
   );
+  // Render's form, where the source is known, opens in Name. Here the focus
+  // goes there as a source is chosen: by the deploy link that opens the page, a
+  // pick from the list, or Enter on a URL, which keeps it while it is typed.
+  useFocusOnceHydrated(nameInput, linked !== null);
+  const goToName = () => nameInput.current?.focus();
 
   const { branches } = useRepoBranches(sourceRepo || null);
   const {
@@ -812,22 +804,7 @@ export function NewBlueprintPage() {
     error: previewError,
     refetch: refetchPreview,
     matchesExisting,
-  } = useBlueprintPreview(
-    sourceRepo,
-    branch.trim(),
-    path.trim(),
-    undefined,
-    defaultName,
-  );
-
-  // The name the field proposes: the source's default, or the free name the
-  // review proposes when an approved Blueprint already has that default, as
-  // every further copy of one file finds (w8/250). A review still loading is
-  // the previous source's, so it proposes nothing.
-  const { name, edit: editName } = useNameField(
-    { tab, selectedRepo, gitUrl },
-    previewLoading ? defaultName : (preview?.suggestedName ?? defaultName),
-  );
+  } = useBlueprintPreview(sourceRepo, branch.trim(), path.trim());
 
   // A Public Git URL with no branch typed previews the repository's default
   // branch; show it in the field once the preview names it (w4/532). A field
@@ -974,23 +951,32 @@ export function NewBlueprintPage() {
                 idPrefix="bp"
                 tab={tab}
                 onTabChange={(next) => {
+                  press.reset();
                   setTab(next);
                   setSelectedRepo(null);
                 }}
                 selectedRepo={selectedRepo}
-                onSelectRepo={setSelectedRepo}
+                onSelectRepo={(repo) => {
+                  press.reset();
+                  setSelectedRepo(repo);
+                  goToName();
+                }}
                 gitUrl={gitUrl}
-                onGitUrlChange={setGitUrl}
+                onGitUrlChange={(url) => {
+                  press.reset();
+                  setGitUrl(url);
+                }}
+                onGitUrlEnter={goToName}
               />
             </CreateField>
 
             <BlueprintNameField
               name={name}
-              onChange={editName}
+              onChange={(value) => updateName(() => value)}
               inputRef={nameInput}
               nameTaken={nameTaken}
               taken={taken}
-              sourceValid={sourceValid}
+              sourceRepo={sourceRepo}
               pressed={press.pressed}
               descriptionId={nameDescriptionId}
             />

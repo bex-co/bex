@@ -48,28 +48,17 @@ export function useBlueprintPreview(
    * resources that already exist in the workspace (w8/m153).
    */
   forBlueprintId?: string,
-  /**
-   * The name the form would create the Blueprint under while the user has not
-   * typed one. The review answers `suggestedName` when an approved Blueprint
-   * already has it (w8/250). Omitted: the repository's name.
-   */
-  defaultName = "",
 ): UseBlueprintPreviewResult {
   const { currentWorkspaceId } = useWorkspace();
 
-  const [debounced, setDebounced] = useState({
-    repo,
-    branch,
-    path,
-    defaultName,
-  });
+  const [debounced, setDebounced] = useState({ repo, branch, path });
   useEffect(() => {
     const handle = setTimeout(
-      () => setDebounced({ repo, branch, path, defaultName }),
+      () => setDebounced({ repo, branch, path }),
       DEBOUNCE_MS,
     );
     return () => clearTimeout(handle);
-  }, [repo, branch, path, defaultName]);
+  }, [repo, branch, path]);
 
   // An empty branch previews the repository's default branch, which the
   // result reports back (w4/532); only the repo is required.
@@ -80,8 +69,6 @@ export function useBlueprintPreview(
     path: debounced.path || null,
     ownerId: currentWorkspaceId,
     blueprintId: forBlueprintId ?? null,
-    // Only a form that proposes a name asks about it.
-    ...(debounced.defaultName ? { name: debounced.defaultName } : {}),
   };
   const first = useQuery(BlueprintPreviewDocument, {
     variables,
@@ -106,8 +93,7 @@ export function useBlueprintPreview(
   const settled =
     debounced.repo === repo &&
     debounced.branch === branch &&
-    debounced.path === path &&
-    debounced.defaultName === defaultName;
+    debounced.path === path;
 
   const { data, error, refetch } = reviewAsNew ? second : first;
   const preview = useMemo(

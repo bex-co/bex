@@ -251,11 +251,6 @@ export interface BlueprintPreviewResult {
   /** The suffix a create_new review planned under ("ab12"); null otherwise. */
   resourceSuffix: string | null;
   /**
-   * A free name to propose when an approved Blueprint already has the name
-   * the create would use (w8/250); null otherwise.
-   */
-  suggestedName: string | null;
-  /**
    * Whether a Blueprint created from this review auto-syncs: false for a repo
    * whose pushes can't reach bex, which bex creates paused; null for an
    * existing Blueprint's preview.

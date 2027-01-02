@@ -18,7 +18,6 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.createBranchPlaceholder": "main",
   "blueprints.createBranchHint": "包含 render.yaml 文件的仓库分支。",
   "blueprints.createPathLabel": "蓝图路径",
-  "blueprints.createNamePlaceholder": "my-stack",
   "blueprints.createPathPlaceholder": "render.yaml",
   "blueprints.createPathHint":
     "蓝图文件在仓库中的路径——任何 .yaml/.yml 文件均可（例如 infra/bex/stack.yaml）。默认为仓库根目录下的 render.yaml。",

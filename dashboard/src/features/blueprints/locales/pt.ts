@@ -17,7 +17,6 @@ const ptBlueprints: Record<string, string> = {
   "blueprints.createBranchHint":
     "A branch do repositório com o arquivo render.yaml.",
   "blueprints.createPathLabel": "Caminho do Blueprint",
-  "blueprints.createNamePlaceholder": "my-stack",
   "blueprints.createPathPlaceholder": "render.yaml",
   "blueprints.createPathHint":
     "O caminho do arquivo de Blueprint no seu repositório — qualquer arquivo .yaml/.yml funciona (ex.: infra/bex/stack.yaml). O padrão é render.yaml na raiz do repositório.",

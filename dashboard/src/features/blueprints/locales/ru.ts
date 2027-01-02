@@ -16,7 +16,6 @@ const ruBlueprints: Record<string, string> = {
   "blueprints.createBranchPlaceholder": "main",
   "blueprints.createBranchHint": "Ветка репозитория с файлом render.yaml.",
   "blueprints.createPathLabel": "Путь к Blueprint",
-  "blueprints.createNamePlaceholder": "my-stack",
   "blueprints.createPathPlaceholder": "render.yaml",
   "blueprints.createPathHint":
     "Путь к файлу Blueprint в вашем репозитории — подойдёт любой файл .yaml/.yml (напр. infra/bex/stack.yaml). По умолчанию — render.yaml в корне репозитория.",

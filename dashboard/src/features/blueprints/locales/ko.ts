@@ -16,7 +16,6 @@ const koBlueprints: Record<string, string> = {
   "blueprints.createBranchPlaceholder": "main",
   "blueprints.createBranchHint": "render.yaml 파일이 있는 저장소 브랜치입니다.",
   "blueprints.createPathLabel": "Blueprint 경로",
-  "blueprints.createNamePlaceholder": "my-stack",
   "blueprints.createPathPlaceholder": "render.yaml",
   "blueprints.createPathHint":
     "저장소 내 Blueprint 파일의 경로입니다. .yaml/.yml 파일이면 모두 사용할 수 있습니다(예: infra/bex/stack.yaml). 기본값은 저장소 루트의 render.yaml입니다.",

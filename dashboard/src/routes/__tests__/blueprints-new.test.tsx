@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import {
   RouterProvider,
   createRouter,
@@ -16,6 +16,7 @@ import type {
 } from "@/features/blueprints/types";
 import i18n from "@/i18n/init";
 import { expectEnterCreatesOnce, held } from "@/test/enter-creates-once";
+import { serverRendered } from "@/test/hydration";
 import { expectPressMarksFields } from "@/test/press-marks-fields";
 
 // --- git connection mock ---
@@ -172,7 +173,6 @@ function validPreview(): BlueprintPreviewResult {
     error: null,
     existingResources: "adopt",
     resourceSuffix: null,
-    suggestedName: null,
     autoSync: true,
     matchedResources: [],
     validation: {
@@ -198,7 +198,6 @@ function validPreview(): BlueprintPreviewResult {
 const notReviewed = {
   existingResources: null,
   resourceSuffix: null,
-  suggestedName: null,
   autoSync: true,
   matchedResources: [],
 };
@@ -234,7 +233,7 @@ function matchedPreview(): BlueprintPreviewResult {
 /** Holds the new Blueprint's page while it loads. */
 let opening: Promise<void> | undefined;
 
-function renderPage(entry = "/blueprints/new") {
+function pageRouter(entry: string) {
   const rootRoute = createRootRoute();
   const newRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -247,13 +246,25 @@ function renderPage(entry = "/blueprints/new") {
     loader: () => opening,
     component: () => <div>blueprint detail</div>,
   });
-  const router = createRouter({
+  return createRouter({
     routeTree: rootRoute.addChildren([newRoute, detailRoute]),
     history: createMemoryHistory({ initialEntries: [entry] }),
     context: { client: {} as never, session: null },
   });
+}
+
+function renderPage(entry = "/blueprints/new") {
+  const router = pageRouter(entry);
   render(<RouterProvider router={router} />);
   return router;
+}
+
+const nameField = () => screen.getByLabelText("Blueprint Name");
+
+/** Picks the repository, which takes the focus to Name, and types the name. */
+async function pickAndName(user: UserEvent) {
+  await user.click(await screen.findByText("acme/hello-go"));
+  await user.keyboard("hello-go");
 }
 
 beforeEach(() => {
@@ -298,7 +309,7 @@ describe("NewBlueprintPage", () => {
     expect(cta).toBeInTheDocument();
   });
 
-  it("lists connected repos, filters by search, and auto-fills name + branch on select", async () => {
+  it("lists connected repos, filters by search, and fills in the branch on select", async () => {
     reposState.repos = [
       repo(),
       repo({ id: 2, fullName: "acme/other", private: true }),
@@ -317,7 +328,6 @@ describe("NewBlueprintPage", () => {
     expect(screen.queryByText("acme/other")).not.toBeInTheDocument();
 
     await user.click(screen.getByText("acme/hello-go"));
-    expect(screen.getByLabelText("Blueprint Name")).toHaveValue("hello-go");
     expect(screen.getByRole("combobox", { name: /branch/i })).toHaveValue(
       "main",
     );
@@ -325,7 +335,7 @@ describe("NewBlueprintPage", () => {
 
   // w3-routine/323: Branch filled only while empty, so the first repository's
   // stayed for the second and the review said its file did not exist.
-  it("takes the default branch and the name of each repository picked, over a typed name", async () => {
+  it("starts another repository afresh: its default branch, and a Name that is empty and not marked", async () => {
     reposState.repos = [
       repo({ defaultBranch: "master" }),
       repo({
@@ -342,11 +352,26 @@ describe("NewBlueprintPage", () => {
 
     await user.click(await screen.findByText("acme/hello-go"));
     expect(branch()).toHaveValue("master");
-    await user.type(screen.getByLabelText("Blueprint Name"), "-2");
+    await user.keyboard("api");
 
     await user.click(screen.getByText("acme/other"));
     expect(branch()).toHaveValue("main");
-    await user.click(screen.getByRole("button", { name: /deploy blueprint/i }));
+    expect(nameField()).toHaveValue("");
+    expect(nameField()).toHaveFocus();
+
+    // Marked by a press, and by leaving the field, for this repository alone.
+    await user.keyboard("{Enter}");
+    expect(nameField()).toHaveAccessibleDescription(/Required/);
+    await user.click(screen.getByText("acme/hello-go"));
+    expect(nameField()).toHaveAttribute("aria-invalid", "false");
+    await user.tab();
+    expect(nameField()).toHaveAttribute("aria-invalid", "true");
+    await user.click(screen.getByText("acme/other"));
+    expect(nameField()).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByText(/^There are some errors above/)).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+
+    await user.keyboard("other{Enter}");
     expect(create).toHaveBeenCalledWith(
       "https://github.com/acme/other.git",
       "main",
@@ -605,7 +630,7 @@ describe("NewBlueprintPage", () => {
     const user = userEvent.setup();
     const router = renderPage();
 
-    await user.click(await screen.findByText("acme/hello-go"));
+    await pickAndName(user);
 
     expect(await screen.findByText(/parsed successfully/i)).toBeInTheDocument();
     expect(screen.getByText("api")).toBeInTheDocument();
@@ -684,9 +709,7 @@ describe("NewBlueprintPage", () => {
     const deploy = screen.getByRole("button", { name: /deploy blueprint/i });
     expect(deploy).toBeEnabled();
 
-    const name = document.getElementById("bp-name") as HTMLInputElement;
-    await user.clear(name);
-    await user.click(name);
+    await user.click(nameField());
     await user.paste("a".repeat(101));
     expect(screen.getByRole("alert")).toHaveTextContent("up to 100 characters");
     // w3-routine/m836: as on Render, the press is taken, and sends nothing.
@@ -701,24 +724,29 @@ describe("NewBlueprintPage", () => {
     });
   });
 
-  // It fell back to the repository's name before, which the field did not say.
-  it("asks for a name that was emptied, and deploys under the one typed", async () => {
+  // w3-routine/394: as on Render, which proposes no name. It held the
+  // repository's before, and a Blueprint could be made under a name the
+  // customer never looked at.
+  it("opens an empty Name with the focus in it as a repository is picked, and asks for one on Deploy", async () => {
     reposState.repos = [repo()];
     previewState.preview = validPreview();
     const user = userEvent.setup();
     renderPage();
 
-    // With no source yet, the field is still to be filled from one.
-    const name = await screen.findByLabelText("Blueprint Name");
-    await user.click(name);
+    // Left before there was a source: nothing to mark yet, nor once there is.
+    await user.click(await screen.findByLabelText("Blueprint Name"));
     await user.tab();
-    expect(name).toHaveAttribute("aria-invalid", "false");
+    expect(nameField()).toHaveAttribute("aria-invalid", "false");
 
     await user.click(await screen.findByText("acme/hello-go"));
-    await user.clear(name);
+    expect(nameField()).toHaveValue("");
+    expect(nameField()).not.toHaveAttribute("placeholder");
+    expect(nameField()).toHaveFocus();
+    expect(nameField()).toHaveAttribute("aria-invalid", "false");
+
     // Marked as the field is left, as on Render, with no line before a press.
     await user.tab();
-    expect(name).toHaveAccessibleDescription(/Required/);
+    expect(nameField()).toHaveAccessibleDescription(/Required/);
     expect(screen.queryByText(/^There are some errors above/)).toBeNull();
     await expectPressMarksFields({
       user,
@@ -739,48 +767,15 @@ describe("NewBlueprintPage", () => {
     );
   });
 
-  // w3-routine/389: at the last letter the whole proposed name came back, and
-  // Enter on the emptied field deployed under it.
-  it("leaves the name empty once it is erased, and fills in another repository's", async () => {
-    reposState.repos = [
-      repo(),
-      repo({
-        id: 2,
-        fullName: "other/hello-go",
-        htmlUrl: "https://github.com/other/hello-go",
-        cloneUrl: "https://github.com/other/hello-go.git",
-      }),
-    ];
-    previewState.preview = validPreview();
-    const user = userEvent.setup();
-    renderPage();
-    await user.click(await screen.findByText("acme/hello-go"));
-    const name = screen.getByLabelText("Blueprint Name");
-    await user.type(name, "{Backspace}".repeat("hello-go".length));
-    expect(name).toHaveValue("");
-    await user.keyboard("api");
-    expect(name).toHaveValue("api");
-
-    // Typed and then cleared in one go.
-    await user.clear(name);
-    expect(name).toHaveValue("");
-    await user.keyboard("{Enter}");
-    expect(name).toHaveAccessibleDescription(/Required/);
-    expect(create).not.toHaveBeenCalled();
-
-    await user.click(screen.getByText("other/hello-go"));
-    expect(name).toHaveValue("hello-go");
-  });
-
-  it("fills a name emptied before there was a source from the first one", async () => {
+  it("goes to Name from the keyboard, and keeps a name typed before there was a source", async () => {
     reposState.repos = [repo()];
     const user = userEvent.setup();
     renderPage();
-    const name = await screen.findByLabelText("Blueprint Name");
-    await user.type(name, "x{Backspace}");
-    expect(name).toHaveValue("");
-    await user.click(screen.getByText("acme/hello-go"));
-    expect(name).toHaveValue("hello-go");
+    await user.type(await screen.findByLabelText("Blueprint Name"), "api");
+    act(() => screen.getByText("acme/hello-go").closest("button")!.focus());
+    await user.keyboard("{Enter}");
+    expect(nameField()).toHaveFocus();
+    expect(nameField()).toHaveValue("api");
   });
 
   // w4/m125 + w5/m125: a preview whose only problems are resources another
@@ -835,7 +830,7 @@ describe("NewBlueprintPage", () => {
       const user = userEvent.setup();
       const router = renderPage();
 
-      await user.click(await screen.findByText("acme/hello-go"));
+      await pickAndName(user);
 
       const notice = await screen.findByRole("status");
       expect(notice).toHaveTextContent("Matches existing resources");
@@ -985,86 +980,6 @@ describe("NewBlueprintPage", () => {
 
   // w8/250: Render keeps Blueprint names unique among approved Blueprints.
   describe("a Blueprint name another Blueprint has (w8/250)", () => {
-    it("proposes the free name the review suggests and deploys under it", async () => {
-      reposState.repos = [repo()];
-      previewState.preview = {
-        ...matchedPreview(),
-        suggestedName: "hello-go-ab12",
-      };
-      const user = userEvent.setup();
-      renderPage();
-
-      await user.click(await screen.findByText("acme/hello-go"));
-
-      const nameField = screen.getByLabelText("Blueprint Name");
-      await waitFor(() => expect(nameField).toHaveValue("hello-go-ab12"));
-      await user.click(
-        screen.getByRole("button", { name: /deploy blueprint/i }),
-      );
-      expect(create).toHaveBeenCalledWith(
-        "https://github.com/acme/hello-go.git",
-        "main",
-        "render.yaml",
-        "hello-go-ab12",
-        undefined,
-        [],
-        { existingResources: "create_new", resourceSuffix: "ab12" },
-      );
-    });
-
-    it("keeps a name the user typed over the proposal", async () => {
-      reposState.repos = [repo()];
-      previewState.preview = {
-        ...matchedPreview(),
-        suggestedName: "hello-go-ab12",
-      };
-      const user = userEvent.setup();
-      renderPage();
-
-      await user.click(await screen.findByText("acme/hello-go"));
-      const nameField = screen.getByLabelText("Blueprint Name");
-      await waitFor(() => expect(nameField).toHaveValue("hello-go-ab12"));
-      await user.tripleClick(nameField);
-      await user.keyboard("mine");
-      expect(nameField).toHaveValue("mine");
-
-      await user.click(
-        screen.getByRole("button", { name: /deploy blueprint/i }),
-      );
-      expect(create).toHaveBeenCalledWith(
-        "https://github.com/acme/hello-go.git",
-        "main",
-        "render.yaml",
-        "mine",
-        undefined,
-        [],
-        { existingResources: "create_new", resourceSuffix: "ab12" },
-      );
-    });
-
-    it("leaves a name empty that was erased before the review proposed one", async () => {
-      reposState.repos = [repo()];
-      previewState.loading = true;
-      const user = userEvent.setup();
-      renderPage();
-      await user.click(await screen.findByText("acme/hello-go"));
-      const nameField = screen.getByLabelText("Blueprint Name");
-      await user.type(nameField, "{Backspace}".repeat("hello-go".length));
-
-      previewState.preview = {
-        ...validPreview(),
-        suggestedName: "hello-go-ab12",
-      };
-      previewState.loading = false;
-      // Any re-render of the page picks the answer up.
-      await user.type(document.getElementById("bp-path")!, "2");
-      expect(
-        await screen.findByText(/parsed successfully/i),
-      ).toBeInTheDocument();
-      expect(nameField).toHaveValue("");
-      expect(nameField).toHaveAccessibleDescription(/Required/);
-    });
-
     it("says so at the name field, and Deploy waits for another name", async () => {
       reposState.repos = [repo()];
       previewState.preview = validPreview();
@@ -1075,27 +990,26 @@ describe("NewBlueprintPage", () => {
       const user = userEvent.setup();
       const router = renderPage();
 
-      await user.click(await screen.findByText("acme/hello-go"));
+      await pickAndName(user);
       const deploy = screen.getByRole("button", { name: /deploy blueprint/i });
       await user.click(deploy);
 
-      const nameField = screen.getByLabelText("Blueprint Name");
       await waitFor(() =>
-        expect(nameField).toHaveAttribute("aria-invalid", "true"),
+        expect(nameField()).toHaveAttribute("aria-invalid", "true"),
       );
       // The row's description, then the refusal.
-      expect(nameField).toHaveAccessibleDescription(
+      expect(nameField()).toHaveAccessibleDescription(
         "A unique name for this Blueprint instance. A Blueprint named hello-go already exists in this workspace. Choose another name.",
       );
       // The field is far above Deploy, so the refusal takes the focus there.
-      expect(nameField).toHaveFocus();
+      expect(nameField()).toHaveFocus();
       // The same name is not sent again.
       await user.click(deploy);
       expect(create).toHaveBeenCalledTimes(1);
-      expect(nameField).toHaveFocus();
+      expect(nameField()).toHaveFocus();
       expect(router.state.location.pathname).not.toBe("/blueprints/blp-new1");
 
-      await user.type(nameField, "-2");
+      await user.type(nameField(), "-2");
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(deploy).toBeEnabled();
     });
@@ -1113,7 +1027,7 @@ describe("NewBlueprintPage", () => {
     const user = userEvent.setup();
     const router = renderPage();
 
-    await user.click(await screen.findByText("acme/hello-go"));
+    await pickAndName(user);
     await user.click(screen.getByRole("button", { name: /deploy blueprint/i }));
 
     await waitFor(() =>
@@ -1131,7 +1045,7 @@ describe("NewBlueprintPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByText("acme/hello-go"));
+    await pickAndName(user);
 
     expect(await screen.findByText(/secret values/i)).toBeInTheDocument();
     const smtp = screen.getByLabelText("SMTP_PASSWORD");
@@ -1243,7 +1157,7 @@ describe("NewBlueprintPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByText("acme/hello-go"));
+    await pickAndName(user);
 
     // All 4 services appear as plan rows, with each service's prompts nested
     // inside its own Create row rather than collapsed into a separate flat list.
@@ -1354,7 +1268,7 @@ describe("NewBlueprintPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByText("acme/hello-go"));
+    await pickAndName(user);
 
     const rows = await screen.findAllByRole("listitem");
     const pgRow = rows.find((r) => r.textContent?.includes("pgAdmin"));
@@ -1407,7 +1321,7 @@ describe("NewBlueprintPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByText("acme/hello-go"));
+    await pickAndName(user);
 
     const groupA = await screen.findByRole("group", {
       name: "svc-a secret values",
@@ -1464,7 +1378,7 @@ describe("NewBlueprintPage", () => {
       previewState.preview = preview;
       const user = userEvent.setup();
       renderPage();
-      await user.click(await screen.findByText("acme/hello-go"));
+      await pickAndName(user);
       return {
         user,
         blankWarning: () => screen.queryByText(/blank values deploy as unset/i),
@@ -1613,7 +1527,7 @@ describe("NewBlueprintPage", () => {
     const user = userEvent.setup();
     const router = renderPage();
 
-    await user.click(await screen.findByText("acme/hello-go"));
+    await pickAndName(user);
 
     const hostInput = (await screen.findByLabelText(
       "FRONTEND_HOST",
@@ -1760,16 +1674,23 @@ describe("NewBlueprintPage", () => {
     expect(screen.queryByText("Estimated pricing")).not.toBeInTheDocument();
   });
 
-  it("accepts a public Git URL on the Public Git tab", async () => {
+  // Render's New Blueprint opens on Name once Enter or Continue takes the URL.
+  it("accepts a public Git URL on the Public Git tab, and goes to Name on Enter", async () => {
     previewState.preview = validPreview();
     const user = userEvent.setup();
     renderPage();
 
     await user.click(await screen.findByRole("tab", { name: /public git/i }));
-    await user.type(
-      screen.getByLabelText("Repository URL"),
-      "https://github.com/acme/public-app",
-    );
+    const url = screen.getByLabelText("Repository URL");
+    await user.type(url, "https://{Enter}");
+    expect(url).toHaveFocus();
+    await user.type(url, "github.com/acme/public-app");
+    expect(url).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(nameField()).toHaveFocus();
+    expect(nameField()).toHaveValue("");
+    expect(nameField()).toHaveAttribute("aria-invalid", "false");
+    await user.keyboard("public-app");
     await user.type(screen.getByRole("combobox", { name: /branch/i }), "main");
 
     const deploy = screen.getByRole("button", { name: /deploy blueprint/i });
@@ -1797,8 +1718,9 @@ describe("NewBlueprintPage", () => {
     await user.click(await screen.findByRole("tab", { name: /public git/i }));
     await user.type(
       screen.getByLabelText("Repository URL"),
-      "https://github.com/acme/public-app",
+      "https://github.com/acme/public-app{Enter}",
     );
+    await user.keyboard("public-app");
     expect(
       await screen.findByRole("combobox", { name: /branch/i }),
     ).toHaveValue("master");
@@ -1882,8 +1804,9 @@ describe("NewBlueprintPage", () => {
     await user.click(await screen.findByRole("tab", { name: /public git/i }));
     await user.type(
       screen.getByLabelText("Repository URL"),
-      "https://github.com/acme/public-app",
+      "https://github.com/acme/public-app{Enter}",
     );
+    await user.keyboard("public-app");
     await user.type(screen.getByRole("combobox", { name: /branch/i }), "main");
     await user.click(screen.getByRole("tab", { name: /github/i }));
     await user.click(screen.getByRole("tab", { name: /public git/i }));
@@ -2031,7 +1954,7 @@ describe("NewBlueprintPage second review (w8/m153)", () => {
     const deploy = () =>
       screen.getByRole("button", { name: /deploy blueprint/i });
 
-    await user.click(await screen.findByText("acme/hello-go"));
+    await pickAndName(user);
     await waitFor(() =>
       expect(secondReviewCalls().at(-1)).toMatchObject({
         skip: false,
@@ -2103,7 +2026,7 @@ describe("NewBlueprintPage second review (w8/m153)", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByText("acme/hello-go"));
+    await pickAndName(user);
     await waitFor(() => expect(secondReviewCalls().length).toBeGreaterThan(0));
     const deploy = screen.getByRole("button", { name: /deploy blueprint/i });
     await waitFor(() => expect(deploy).toBeEnabled());
@@ -2148,6 +2071,39 @@ describe("deploy link prefill", () => {
       "infra/render.yaml",
     );
   });
+
+  // w3-routine/394: as on Render, where such a link is the same page.
+  it("opens on an empty Name with the focus in it", async () => {
+    previewState.preview = validPreview();
+    const user = userEvent.setup();
+    renderPage(
+      "/blueprints/new?repo=https://github.com/acme/hello-go&branch=main",
+    );
+    await waitFor(() => expect(nameField()).toHaveFocus());
+    expect(nameField()).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: /deploy blueprint/i }));
+    expect(nameField()).toHaveAccessibleDescription(/Required/);
+    expect(nameField()).toHaveFocus();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  // A link is followed from another site, so the server draws the page.
+  it.each([
+    ["?repo=https://github.com/acme/hello-go", true],
+    ["", false],
+  ])(
+    "once hydrated, the page at /blueprints/new%s has the focus in Name: %s",
+    async (search, focused) => {
+      const router = pageRouter(`/blueprints/new${search}`);
+      await router.load();
+      const page = serverRendered(<RouterProvider router={router} />);
+      const name = () => page.getByLabelText("Blueprint Name");
+      expect(name()).toBeDisabled();
+      await page.hydrate();
+      expect(name()).toBeEnabled();
+      expect(document.activeElement === name()).toBe(focused);
+    },
+  );
 
   // w4/560: as on Render, a link naming no branch deploys the repository's
   // default, which the review resolves — never a guess. A public repository
@@ -2343,7 +2299,7 @@ describe("NewBlueprintPage's Enter", () => {
     previewState.preview = preview;
     const user = userEvent.setup();
     renderPage();
-    await user.click(await screen.findByText("acme/hello-go"));
+    await pickAndName(user);
     return user;
   }
 

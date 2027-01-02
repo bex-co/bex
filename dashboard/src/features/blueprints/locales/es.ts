@@ -17,7 +17,6 @@ const esBlueprints: Record<string, string> = {
   "blueprints.createBranchHint":
     "La rama del repositorio que contiene el archivo render.yaml.",
   "blueprints.createPathLabel": "Ruta del Blueprint",
-  "blueprints.createNamePlaceholder": "my-stack",
   "blueprints.createPathPlaceholder": "render.yaml",
   "blueprints.createPathHint":
     "La ruta del archivo Blueprint en tu repositorio; sirve cualquier archivo .yaml/.yml (p. ej. infra/bex/stack.yaml). Por defecto es render.yaml en la raíz de tu repositorio.",

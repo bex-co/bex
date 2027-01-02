@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { suggestWorkspaceSlug } from "@/features/workspaces/lib/workspace-slug";
 import {
@@ -20,6 +20,7 @@ import {
   AlertDescription,
 } from "@/common/components/ui/alert";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useFocusOnceHydrated } from "@/common/hooks/use-focus-once-hydrated";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useAccountId } from "@/common/hooks/use-account-id";
 import { useRootContext } from "@/common/hooks/use-root-context";
@@ -50,14 +51,7 @@ export function NewWorkspacePage({
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
   const nameRef = useRef<HTMLInputElement>(null);
-  // The server HTML's native autofocus cannot land on the name while it is
-  // disabled for hydration, so hand focus over once it enables — unless the
-  // visitor has already focused something else.
-  useEffect(() => {
-    if (hydrated && document.activeElement === document.body) {
-      nameRef.current?.focus({ preventScroll: true });
-    }
-  }, [hydrated]);
+  useFocusOnceHydrated(nameRef);
   const navigate = useNavigate();
   const { setCurrentWorkspaceId } = useWorkspace();
   const { session } = useRootContext();

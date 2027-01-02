@@ -89,7 +89,15 @@ Render's public bundle gives both create forms a React key made of the source, s
 | New service | service type, then the Build Source, repository or image, then the pasted link's branch and folder | `NewServiceSourceCode-yGIp3FAK.js`; the fields' defaults are in `FieldWithLabel-BTXvdiZg.js` |
 | New Build Source | the repository and the pasted link's branch and folder, or the image | `NewArtifactSource-jAKLV6KW.js` |
 
-New Blueprint has no key: its page's address names the repository, so another one is another page, with an empty Name that has the focus (`NewFromIAC-wve6g96I.js`, read 2027-01-02). bex proposes a name there ([w3-routine/394](../../.pm/w3-routine/394.md)), and another repository brings its own, over a typed one too.
+New Blueprint has no key: its page's address names the repository, so another one is another page. It proposes no name: Name opens empty, with the focus in it and no placeholder (`NewFromIAC-wve6g96I.js`; the field is in `index-Df17s-O2.js`, read 2027-01-02, not seen signed in). A Deploy to Render link opens the same page, since `render.com/deploy?repo=…` answers `308` to `/blueprint/new?repo=…`, and a link cannot name the Blueprint.
+
+bex's New Blueprint does the same ([w3-routine/394](../../.pm/w3-routine/done/394.md)). The repository is chosen on the page itself, so Name takes the focus as it is:
+
+- **A Deploy to bex link:** as the page opens.
+- **A repository picked from the list:** at the pick. Another one starts Name afresh, empty and not marked.
+- **A Public Git URL:** on Enter, for Render's **Continue**. While it is typed or pasted the focus stays in it.
+
+A name typed before there is a source goes with the first one.
 
 bex's forms follow the repository the same way (`dashboard/src/features/services/hooks/use-repo-field.ts`), and the Build Source and the image since w3-routine/334. A URL or an image is typed into the page rather than confirmed with Render's **Connect**, so some changes that mount a new form on Render keep what was set on bex:
 

@@ -261,6 +261,7 @@ export function ServiceSourcePicker({
   currentRepo = null,
   gitUrl,
   onGitUrlChange,
+  onGitUrlEnter,
   onGitHubPage,
   image,
   buildSource,
@@ -284,6 +285,9 @@ export function ServiceSourcePicker({
    * being read. It ends as `onGitHubPage` gets them, or with another URL.
    */
   onGitUrlChange: (url: string, linkReading: boolean) => void;
+  /** Enter on a URL that names a repository: the customer is done with it, as
+   *  with Render's Continue. */
+  onGitUrlEnter?: () => void;
   /**
    * A pasted GitHub folder page leaves its repository in the field and hands
    * its branch and folder here when the field loses focus or on Enter, and a
@@ -733,10 +737,19 @@ export function ServiceSourcePicker({
               }}
               onBlur={readGitHubPage}
               onKeyDown={(event) => {
+                if (!isEnterPress(event)) return;
                 // As Render's Connect does. A form around the picker would
                 // send the link before its branch and folder are known.
-                if (isEnterPress(event) && readGitHubPage()) {
+                if (readGitHubPage()) {
                   event.preventDefault();
+                } else if (
+                  onGitUrlEnter &&
+                  !gitUrlInvalid &&
+                  sameRepo(gitUrl, gitUrl)
+                ) {
+                  // The key's own action would land where the focus goes.
+                  event.preventDefault();
+                  onGitUrlEnter();
                 }
               }}
               placeholder={t("services.createPublicUrlPlaceholder")}

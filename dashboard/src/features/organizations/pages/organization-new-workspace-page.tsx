@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
@@ -12,6 +12,7 @@ import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useCardRadioGroup } from "@/common/hooks/use-card-radio-group";
+import { useFocusOnceHydrated } from "@/common/hooks/use-focus-once-hydrated";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -101,14 +102,7 @@ function OrganizationNewWorkspaceForm({
   const privacyLabelId = useId();
   const messageId = useId();
 
-  // The server HTML's native autofocus cannot land on the name while it is
-  // disabled for hydration, so hand focus over once it enables — unless the
-  // visitor has already focused something else.
-  useEffect(() => {
-    if (hydrated && document.activeElement === document.body) {
-      nameRef.current?.focus({ preventScroll: true });
-    }
-  }, [hydrated]);
+  useFocusOnceHydrated(nameRef);
 
   const { create, busy, refusal, clearRefusal } =
     useCreateOrganizationWorkspace(organization.id);
