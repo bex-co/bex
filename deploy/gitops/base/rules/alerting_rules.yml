@@ -4289,7 +4289,8 @@ groups:
       # its window has come in. A minute that cannot be read adds nothing, and
       # a sum goes on after up to a day without Prometheus. It begins at a
       # quarter of the seconds the instance had used, by the 0.4 CPU every
-      # start runs under.
+      # start runs under, and only where its usage can be read now: that is
+      # where a sum that exists goes on instead.
       - record: bex:free_cpu_seconds_total
         expr: |
           last_over_time(bex:free_cpu_seconds_total[1d])
@@ -4309,4 +4310,5 @@ groups:
           0.25 * (
             max by (namespace, pod) (container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"} offset 1m)
               and on (namespace, pod) bex:free_cpu_limit
+              and on (namespace, pod) container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"}
           )

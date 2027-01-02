@@ -129,8 +129,12 @@ func TestFreeCPUSecondsFollowTheLimitOnPrometheus(t *testing.T) {
 	add(usage, "restarts", `,id="1"`, "0+6x40 stale")
 	add(usage, "restarts", `,id="2"`, "_x41 0+6x119")
 	limits("restarts", "0.4x160")
-	add(usage, "unseen", "", "0+6x40 _x40 486+6x79")
-	limits("unseen", "0.4x40 _x40 0.4x80")
+	// Held from its fifth minute, so a sum that began again would fall. Then
+	// nothing is scraped for ten minutes, or its usage alone is not.
+	for pod, limit := range map[string]string{"unseen": "0.4x20 0.101x19 _x40 0.101x79", "unread": "0.4x20 0.101x139"} {
+		add(usage, pod, "", "0+6x20 121.65+1.65x19 _x40 220.65+1.65x79")
+		limits(pod, limit)
+	}
 	add(usage, "half", "", "0+3x160") // half of what it may use
 	limits("half", "0.4x160")
 	add(usage, "running", "", "6000+6x160")
@@ -140,8 +144,8 @@ func TestFreeCPUSecondsFollowTheLimitOnPrometheus(t *testing.T) {
 	// The 15 seconds between the two containers have no CPU.
 	expect(tenMinutes, "20m", map[string]float64{"moves": 60, "restarts": 59, "half": 30, "running": 60})
 	expect(tenMinutes, "30m", map[string]float64{"moves": 60, "restarts": 60, "half": 30, "running": 60})
-	expect(tenMinutes, "40m", map[string]float64{"moves": 60, "restarts": 60, "unseen": 60, "half": 30, "running": 60})
-	never := map[string]float64{"moves": 0, "restarts": 0, "unseen": 0, "half": 0, "running": 0}
+	expect(tenMinutes, "40m", map[string]float64{"moves": 60, "restarts": 60, "unseen": 60, "unread": 60, "half": 30, "running": 60})
+	never := map[string]float64{"moves": 0, "restarts": 0, "unseen": 0, "unread": 0, "half": 0, "running": 0}
 	expect(`resets(bex:free_cpu_seconds_total[40m])`, "40m", never)
 	// No minute adds more than the plan's 6 seconds.
 	expect(`max_over_time((bex:free_cpu_seconds_total - bex:free_cpu_seconds_total offset 1m)[39m:1m]) > bool 6.001`, "40m", never)
