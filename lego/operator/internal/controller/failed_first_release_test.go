@@ -481,30 +481,24 @@ func TestNewerReleaseRollsACrashStoppedFirstRelease(t *testing.T) {
 // served, so the canceled release is all that would run — and a newer deploy
 // rolls again.
 func TestCanceledFirstReleaseStopsItsRollout(t *testing.T) {
-	r, cl, nn := lifecycleFixture(t, firstReleaseApp(appv1alpha1.TypePrivateService, ""))
-	reconcileTwice(t, r, nn)
-	if got := deploymentReplicas(t, cl, nn); got != 1 {
-		t.Fatalf("setup: first rollout replicas = %d, want 1", got)
-	}
-	updateApp(t, cl, nn, func(a *appv1alpha1.App) {
-		a.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "1"
-	})
-	reconcileOnce(t, r, nn)
-	if got := appPhase(t, cl, nn); got != appv1alpha1.PhaseCanceled {
-		t.Fatalf("phase = %q, want Canceled", got)
-	}
-	if got := deploymentReplicas(t, cl, nn); got != 0 {
-		t.Fatalf("replicas = %d after the cancel, want 0: the canceled first release must not keep running", got)
-	}
+	for _, service := range releaseServices {
+		t.Run(service.name, func(t *testing.T) {
+			r, cl, nn := replacedFirstRelease(t, service.serviceType, service.tier)
+			cancelReleaseAt(t, cl, nn, 1)
+			reconcileOnce(t, r, nn)
+			if got := appPhase(t, cl, nn); got != appv1alpha1.PhaseCanceled {
+				t.Fatalf("phase = %q, want Canceled", got)
+			}
+			if got := deploymentReplicas(t, cl, nn); got != 0 {
+				t.Fatalf("replicas = %d after the cancel, want 0: the canceled first release must not keep running", got)
+			}
 
-	deployImageAt(t, cl, nn, "nginx:2", 2)
-	dep := liveDeployment(t, cl, nn)
-	dep.Generation = dep.Status.ObservedGeneration + 1
-	if err := cl.Update(context.Background(), &dep); err != nil {
-		t.Fatal(err)
-	}
-	reconcileOnce(t, r, nn)
-	if got := deploymentReplicas(t, cl, nn); got != 1 {
-		t.Fatalf("replicas = %d after a new deploy, want 1", got)
+			setDeploymentStatus(t, cl, nn, statusDrained)
+			deployImageAt(t, cl, nn, "nginx:2", 2)
+			reconcileOnce(t, r, nn)
+			if got := deploymentReplicas(t, cl, nn); got != 1 {
+				t.Fatalf("replicas = %d after a new deploy, want 1", got)
+			}
+		})
 	}
 }

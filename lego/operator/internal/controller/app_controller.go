@@ -5093,17 +5093,24 @@ func stopsFirstRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
 		(dep.Status.ReadyReplicas == 0 || releaseWindowPassed(app, dep, time.Now()) != nil)
 }
 
-// stopReplacedFirstRelease stops the first release that settled failed, which
-// revision names ("" for none, failedFirstRevision), before the newer release
-// that waited for it takes its place. The newer one's template alone does not
-// end it: it is written only once that release has built, and a rolling update
-// then keeps the old instance until a new one is ready, so the failed command
-// kept starting all that time (w3-routine/365). The pass halts until the
-// deployment controller has acted on the scale, since it would read a template
-// written before that as an ordinary rolling update from one instance. Nothing
-// of the halted pass's release decision is stored: a later one takes it again.
-func (r *AppReconciler) stopReplacedFirstRelease(ctx context.Context, app *appv1alpha1.App, revision string) (res ctrl.Result, halted bool, err error) {
-	if revision == "" || !app.RollsDeployment() {
+// stopReplacedFirstRelease stops a first release that ended before it served,
+// which the Deployment still runs, before the newer one app has just adopted
+// takes its place (firstReleaseEnded; failed is failedFirstRevision's). The
+// newer one's template alone does not stop it: it is written only once that
+// release has built, and a rolling update then keeps the old instance until a
+// new one is ready. All that time a failed command kept starting
+// (w3-routine/365), and a canceled instance ran on its old settings beside the
+// new one and took the service's traffic if it turned healthy (w8-routine/635).
+//
+// A release that did not fail and has every instance ready serves in all but
+// the record, and nothing else does: it stays until the newer one is ready.
+//
+// The pass halts until the deployment controller has acted on the scale, since
+// it would read a template written before that as an ordinary rolling update from
+// one instance. Nothing of the halted pass's release decision is stored: a later
+// one takes it again.
+func (r *AppReconciler) stopReplacedFirstRelease(ctx context.Context, app *appv1alpha1.App, failed string) (res ctrl.Result, halted bool, err error) {
+	if releaseHasServed(app) || !app.RollsDeployment() {
 		return ctrl.Result{}, false, nil
 	}
 	dep := &appsv1.Deployment{}
@@ -5111,16 +5118,32 @@ func (r *AppReconciler) stopReplacedFirstRelease(ctx context.Context, app *appv1
 		err = client.IgnoreNotFound(err)
 		return ctrl.Result{}, err != nil, err
 	}
-	if dep.Spec.Template.Labels[labelRevision] != revision {
+	revision := dep.Spec.Template.Labels[labelRevision]
+	if !firstReleaseEnded(app, revision, failed) {
 		return ctrl.Result{}, false, nil
 	}
-	if ptr.Deref(dep.Spec.Replicas, 1) == 0 && dep.Status.ObservedGeneration >= dep.Generation {
+	if specReplicas(dep) == 0 && dep.Status.ObservedGeneration >= dep.Generation {
+		return ctrl.Result{}, false, nil
+	}
+	if revision != failed && r.currentRevisionFullyReady(ctx, dep, specReplicas(dep)) {
 		return ctrl.Result{}, false, nil
 	}
 	if err := r.scaleDeploymentToZero(ctx, app); err != nil {
 		return ctrl.Result{}, true, err
 	}
 	return ctrl.Result{RequeueAfter: settledReleaseRequeue}, true, nil
+}
+
+// firstReleaseEnded reports that revision, a release of a service nothing has
+// served, is not the one app has adopted and ended before it: it settled failed
+// (failed names it), a cancel covers it, or the Override policy replaced it.
+func firstReleaseEnded(app *appv1alpha1.App, revision, failed string) bool {
+	generation, ok := appv1alpha1.RevisionGeneration(revision)
+	if !ok || revision == releaseRevision(app) {
+		return false
+	}
+	canceled, _ := canceledReleaseGeneration(app)
+	return revision == failed || generation <= canceled || overridesInFlight(app)
 }
 
 // lastStallDiagnosis keeps the previous reconcile's stall diagnosis until the
@@ -9697,7 +9720,8 @@ func (r *AppReconciler) holdRegistryWait(ctx context.Context, app *appv1alpha1.A
 // dispatch (w32/m419) or waits on the registry (w32/031), or a suspended App
 // reuses its serving image instead of building, the prior release's replicas
 // and public routing keep following the App and its pod template stays
-// untouched.
+// untouched, or goes back if a release that ended unserved still holds the
+// Deployment (restoreServedBehindHeld).
 //
 // buildHalt is the result buildFromSource halted with, zero for any other
 // pass; its requeue is this pass's cadence. open marks a pass that leaves its
@@ -9756,6 +9780,9 @@ func (r *AppReconciler) holdServingRelease(ctx context.Context, app *appv1alpha1
 	if halted {
 		res.RequeueAfter = soonerRequeue(res.RequeueAfter, buildHalt.RequeueAfter)
 		return held(res, err)
+	}
+	if wait, err := r.restoreServedBehindHeld(ctx, app, plan); err != nil || wait > 0 {
+		return true, ctrl.Result{RequeueAfter: soonerRequeue(wait, buildHalt.RequeueAfter)}, err
 	}
 	if open && plan.parked {
 		if _, _, err := r.convergeServingRoute(ctx, app, plan); err != nil {

@@ -91,9 +91,7 @@ type appReleaseDecision struct {
 // judged on a spec that no longer carries its selection: only its adopted view
 // (heldReleaseView) can render it.
 func releaseInFlight(app *appv1alpha1.App) bool {
-	// Render's Override policy (w4/653): the newest release replaces the one
-	// in flight at once, so nothing is held.
-	if app.Labels[appv1alpha1.LabelOverlappingDeployPolicy] == appv1alpha1.OverlappingDeployPolicyOverride {
+	if overridesInFlight(app) {
 		return false
 	}
 	if selected := app.Status.SelectedReleaseGeneration; !pinnableRelease(app) || (selected != 0 && selected == app.Status.ReleaseGeneration && !selectedRelease(app)) {
@@ -109,6 +107,12 @@ func releaseInFlight(app *appv1alpha1.App) bool {
 		return app.Status.ReleaseGeneration > successfulReleaseGeneration(app)
 	}
 	return false
+}
+
+// overridesInFlight reports Render's Override policy (w4/653): the newest
+// release replaces the one in flight at once, so nothing is held.
+func overridesInFlight(app *appv1alpha1.App) bool {
+	return app.Labels[appv1alpha1.LabelOverlappingDeployPolicy] == appv1alpha1.OverlappingDeployPolicyOverride
 }
 
 // heldRelease reports a release the latest-pending slot (releaseInFlight) or a

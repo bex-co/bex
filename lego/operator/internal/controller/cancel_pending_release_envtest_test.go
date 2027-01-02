@@ -43,12 +43,19 @@ import (
 // rewound the App below both releases: the older deploy's build was abandoned
 // and its row stranded until the gate timeout.
 var _ = Describe("Canceling the pending release behind one in flight (w8/m117)", func() {
-	const name = "cancel-pending"
 	ctx := context.Background()
-	nn := types.NamespacedName{Name: name, Namespace: "default"}
-
-	var r *AppReconciler
+	// Each spec has an App of its own: envtest collects no garbage, and a
+	// release record one spec leaves would be the next one's.
+	var (
+		specs int
+		name  string
+		nn    types.NamespacedName
+		r     *AppReconciler
+	)
 	BeforeEach(func() {
+		specs++
+		name = fmt.Sprintf("cancel-pending-%d", specs)
+		nn = types.NamespacedName{Name: name, Namespace: "default"}
 		r = &AppReconciler{
 			Client: k8sClient, Scheme: k8sClient.Scheme(),
 			Mode: ModeKubernetes, Registry: "zot.test:5000", BuildNamespace: "default",
@@ -187,6 +194,71 @@ var _ = Describe("Canceling the pending release behind one in flight (w8/m117)",
 		pass(3)
 		Expect(getApp().Status.ActiveRevision).To(Equal("rev-2"))
 		Expect(jobExists("gen-3")).To(BeFalse(), "the canceled release never builds")
+	})
+
+	// cancelAhead is bex-api's stamp for a cancel of the release in flight while
+	// a newer one waits behind it.
+	cancelAhead := func(generation int64) {
+		GinkgoHelper()
+		update(func(a *appv1alpha1.App) {
+			a.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = strconv.FormatInt(generation, 10)
+		})
+	}
+
+	It("a first release canceled while it rolls out is stopped before the waiting one builds (w8-routine/635)", func() {
+		createApp()
+		completeBuildJob(name, "gen-1")
+		pass(2)
+		Expect(envtestDeployment(nn).Spec.Template.Labels[labelRevision]).To(Equal("rev-1"), "precondition: the first release rolls out")
+		trigger(1)
+		pass(1)
+		cancelAhead(1)
+		pass(1)
+		Expect(*envtestDeployment(nn).Spec.Replicas).To(BeZero(), "the canceled release is stopped")
+		Expect(jobExists("gen-2")).To(BeFalse(), "the waiting one starts once it has been")
+
+		dep := envtestDeployment(nn)
+		dep.Status.ObservedGeneration = dep.Generation
+		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+		pass(2)
+		Expect(getApp().Status.Phase).To(Equal(appv1alpha1.PhaseBuilding))
+		Expect(jobExists("gen-2")).To(BeTrue())
+		Expect(*envtestDeployment(nn).Spec.Replicas).To(BeZero(), "and stays stopped through the build")
+	})
+
+	It("a release canceled while it rolls out over a served one gives way to it while the waiting one builds (w8-routine/635)", func() {
+		createApp()
+		completeBuildJob(name, "gen-1")
+		pass(2)
+		serveEnvtestRelease(nn, func() { pass(1) })
+		served := envtestDeployment(nn).Spec.Template
+		trigger(1)
+		pass(1)
+		completeBuildJob(name, "gen-2")
+		pass(2)
+		Expect(envtestDeployment(nn).Spec.Template.Labels[labelRevision]).To(Equal("rev-2"), "precondition: generation 2 rolls out")
+		trigger(2)
+		pass(1)
+		cancelAhead(2)
+		servesOn := func(when string) {
+			GinkgoHelper()
+			dep := envtestDeployment(nn)
+			Expect(dep.Spec.Template).To(Equal(served), "%s: the served release's own template", when)
+			Expect(*dep.Spec.Replicas).To(Equal(int32(1)), when)
+			Expect(getApp().Status.ActiveRevision).To(Equal("rev-1"), when)
+		}
+		pass(2)
+		Expect(jobExists("gen-3")).To(BeTrue())
+		Expect(getApp().Status.Phase).To(Equal(appv1alpha1.PhaseBuilding))
+		servesOn("while generation 3 builds")
+
+		By("the waiting release's build fails")
+		markEnvtestDeploymentReady(nn)
+		failBuildJob(name, "gen-3")
+		_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+		pass(2)
+		Expect(getApp().Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
+		servesOn("after the build failed")
 	})
 
 	It("an in-flight build that fails stays failed, not canceled", func() {

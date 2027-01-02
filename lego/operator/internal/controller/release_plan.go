@@ -442,6 +442,11 @@ func (r *AppReconciler) holdNewerRelease(ctx context.Context, app *appv1alpha1.A
 		}
 		return true, res, err
 	}
+	if plan.act == actGate || plan.act == actHoldStep {
+		if wait, err := r.restoreServedBehindHeld(ctx, app, *plan); err != nil || wait > 0 {
+			return true, ctrl.Result{RequeueAfter: wait}, err
+		}
+	}
 	// Each learned fact removes the act that learned it, so the loop plans at most
 	// three times.
 	for {
@@ -508,4 +513,45 @@ func (r *AppReconciler) holdNewerRelease(ctx context.Context, app *appv1alpha1.A
 			return false, ctrl.Result{}, nil
 		}
 	}
+}
+
+// restoreServedBehindHeld puts the served release's template back on a pass that
+// holds a newer release off the Deployment, when the Deployment still runs a
+// third one: a rollout that was canceled, or replaced under the Override policy,
+// before it served. Left there, that release went on rolling for as long as the
+// newer one built or ran its step, and once its instance was healthy Kubernetes
+// stopped the served one for it (w8-routine/635). A rolling update back keeps
+// whatever is ready until the served release's own instances are.
+//
+// wait > 0 leaves the template for a later pass, as restoreServedTemplate says,
+// with the status stored. An error comes back unrecorded: it says nothing about
+// the held release. With no template to restore from, the Deployment is left as
+// it is. A disk's holder ends on a later pass that finds the template back, so a
+// service with a disk always asks.
+func (r *AppReconciler) restoreServedBehindHeld(ctx context.Context, app *appv1alpha1.App, plan replicaPlan) (wait time.Duration, err error) {
+	dep := plan.prior.dep
+	switch dep.Spec.Template.Labels[labelRevision] {
+	case "", releaseRevision(app):
+		return 0, nil
+	case app.Status.ActiveRevision:
+		if app.Spec.Disk == nil {
+			return 0, nil
+		}
+	}
+	restored, wait, err := r.restoreServedTemplate(ctx, app, dep, plan.replicas)
+	if err != nil || !restored {
+		return 0, err
+	}
+	if wait > 0 {
+		return wait, updateStatusIfChanged(ctx, r.Client, app)
+	}
+	if err := r.restoreServedRouting(ctx, app); err != nil {
+		return 0, err
+	}
+	// The Services may have moved back with it, and the pass routes the public
+	// host by their port.
+	if serving := app.Status.ServingNetwork; app.Spec.HasImagePorts() && serving != nil {
+		plan.prior.port = int(serving.PrimaryPort)
+	}
+	return 0, nil
 }
