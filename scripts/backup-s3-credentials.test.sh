@@ -494,8 +494,9 @@ else
 fi
 run provision tenant-policy STUB_POLICY="$STUBS/earlier.json" STUB_VERSIONS="v2 v3 v5 v7"
 if [ "$rc" = 0 ] && [ "$(published)" = "$reviewed" ] && grep -q 'create-policy-version .* --set-as-default' <<<"$calls" &&
-   ! grep -q delete-policy-version <<<"$calls" && grep -q '^+.*bex-disk-snapshots' <<<"$out" && ! grep -qx minted <<<"$calls"; then
-  pass "a changed workspace policy becomes the default version, with the difference shown and no key minted"
+   ! grep -q delete-policy-version <<<"$calls" && grep -q '^+.*bex-disk-snapshots' <<<"$out" && ! grep -qx minted <<<"$calls" &&
+   grep -q 'already in use follows it after about 12 minutes' <<<"$out"; then
+  pass "a changed workspace policy becomes the default version, with the difference and the delay shown and no key minted"
 else
   fail "provision tenant-policy over an earlier one (exit $rc): $out"
 fi

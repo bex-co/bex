@@ -435,10 +435,11 @@ require_minting_context() {
 
 # ensure_tenant_backup_policy makes the managed policy of every workspace's key
 # the reviewed one and prints its ARN. A changed policy is published as a new
-# default version, which every key already minted follows at once; the difference
-# goes to stderr, and require_minting_context and require_archives_tested have to
-# pass first. IAM keeps five versions, so the oldest one makes room. Every step
-# checks itself: errexit is off in the command substitution it runs in.
+# default version, which every key already minted follows, one in use after about
+# 12 minutes (ADR050 §3); the difference goes to stderr, and
+# require_minting_context and require_archives_tested have to pass first. IAM
+# keeps five versions, so the oldest one makes room. Every step checks itself:
+# errexit is off in the command substitution it runs in.
 ensure_tenant_backup_policy() (
   local tmp policy arn version versions oldest
   tmp="$(mktemp -d)" || return
@@ -486,6 +487,7 @@ ensure_tenant_backup_policy() (
       return 1
     }
     echo "$version is the default version of $TENANT_POLICY" >&2
+    echo "a key already in use follows it after about 12 minutes, so what one can reach before then proves nothing" >&2
   fi
   printf '%s\n' "$arn"
 )

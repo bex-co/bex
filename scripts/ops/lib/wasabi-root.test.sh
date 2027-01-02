@@ -38,6 +38,9 @@ grep -q 'state-' <<<"$out" && fail "the refusal printed a credential" || pass "t
 form() { bash -c '. scripts/ops/lib/wasabi-root.sh; bex_policy_form' <<<"$1"; }
 [ "$(form '{"Statement":[{"Resource":["a"],"Action":["x","y"]}]}')" = "$(form '{"Statement":{"Action":["x","y"],"Resource":"a"}}')" ] \
   && pass "a policy has one form, with its lists of one item or as Wasabi returns it" || fail "bex_policy_form tells a list of one item from the item"
+[ "$(form '{"Action":["x","y"],"Resource":["a","b"],"Condition":{"StringLike":{"s3:prefix":["p","q"]}}}')" = \
+  "$(form '{"Action":["y","x"],"Resource":["b","a"],"Condition":{"StringLike":{"s3:prefix":["q","p"]}}}')" ] \
+  && pass "a policy has one form, whatever the order of its actions, resources and condition values" || fail "bex_policy_form tells two orders of a list apart"
 [ "$(form '{"Action":["x","y"]}')" != "$(form '{"Action":["x"]}')" ] \
   && pass "policies that differ have different forms" || fail "bex_policy_form hides a difference"
 

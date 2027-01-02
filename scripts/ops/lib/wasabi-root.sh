@@ -37,10 +37,13 @@ bex_require_wasabi_root() {
 }
 
 # Wasabi stores a list of one item in a policy as the item itself, and IAM reads
-# the two alike. So a policy it returns is compared with a reviewed file only
-# once both are in this form: keys sorted, and a list of one item its item.
+# the two alike, and the strings of a list (actions, resources, a condition's
+# values) in any order. So a policy it returns is compared with a reviewed file
+# only once both are in this form: keys and lists of strings sorted, and a list
+# of one item its item.
 bex_policy_form() {
-  jq -S 'walk(if type == "array" and length == 1 then .[0] else . end)'
+  jq -S 'walk(if type != "array" then . elif length == 1 then .[0]
+    elif all(.[]; type == "string") then sort else . end)'
 }
 
 # A pair that is not the root key also gets a 403 for a bucket it may not see,
