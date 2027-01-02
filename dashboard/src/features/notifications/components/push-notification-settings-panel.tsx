@@ -671,7 +671,9 @@ function ScheduleEditor({
                 </label>
               ))}
             </div>
-            <div className="flex items-center gap-2">
+            {/* A phone has no room for both times in one line: there each takes
+                its own, the end's with Remove (w3-routine/400). */}
+            <div className="grid grid-cols-[1fr_auto] items-center gap-2 sm:grid-cols-[1fr_auto_1fr_auto]">
               <Input
                 type="time"
                 aria-label={t("notifications.pushRangeStart")}

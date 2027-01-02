@@ -344,6 +344,36 @@ describe("PushNotificationSettingsPanel", () => {
     expect(blocker.options?.shouldBlockFn()).toBe(false);
   });
 
+  // jsdom lays nothing out, so this holds the classes that were measured at 320
+  // and 390 px: in one line the row was wider than the card (w3-routine/400).
+  it("gives each time of a range its own line on a phone, and one line from sm up", () => {
+    state.settings = {
+      ...state.settings,
+      workingHours: [
+        {
+          weekdays: [PushNotificationWeekday.Monday],
+          start: "09:00",
+          end: "17:00",
+        },
+      ],
+    };
+    render(<PushNotificationSettingsPanel />);
+    const start = screen.getByLabelText("Range start");
+    const row = start.parentElement!;
+    expect(row).toHaveClass(
+      "grid",
+      "grid-cols-[1fr_auto]",
+      "sm:grid-cols-[1fr_auto_1fr_auto]",
+    );
+    // Two cells a line: start and dash, then end and Remove.
+    expect([...row.children]).toEqual([
+      start,
+      screen.getByText("–"),
+      screen.getByLabelText("Range end"),
+      screen.getByRole("button", { name: "Remove time range" }),
+    ]);
+  });
+
   it("preserves returned closed events while editing another filter", async () => {
     const user = userEvent.setup();
     render(<PushNotificationSettingsPanel />);
