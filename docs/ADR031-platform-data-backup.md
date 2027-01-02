@@ -11,11 +11,11 @@
 | **paid KeyValue** | Tenant Valkey data for every non-Free managed Key Value | Operator-owned `kvbak-<id>` CronJob → `keyvalue/<id>/<RFC3339-UTC>.rdb.gz` in `bex-tfstate` | One stable per-id slot from 03:20–03:39 UTC daily | 7 snapshots (rolling) | `scripts/ops/restore-keyvalue.sh` → fresh PVC, AOF-safe seed/rewrite/restart | 2026-12-31 (production scheduled encrypted-snapshot scripted restore; [drill](#paid-keyvalue-restore-with-the-stores-own-reader--2026-12-31-production)) |
 | **tenant Postgres** | Tenant-managed relational data | Barman Cloud plugin → ObjectStore `default/bex-tenant-postgres`, one `serverName` per Database/major + continuous WAL | Daily base backup per backed-up Database; WAL continuous | 30 days of base backups + WAL | `scripts/ops/restore-postgres.sh` → cloned ObjectStore contract and new recovery Cluster | 2026-07-31 (production scripted restore, PostgreSQL 16, w7/m69) |
 | **tenant disks** | Persistent service disks ([ADR082](ADR082-persistent-disks.md), paid plans) | Operator-owned `dskbak-<app>` CronJob (one per disk): file-level, encrypted snapshot to the disk-snapshot object store (`scripts/disk-snapshot-secret.sh`) | One stable per-App slot 02:00–02:59 UTC daily | 7 snapshots (`diskBackupRetention`) | `POST /v1/disks/{id}/snapshots/restore` → restore Job wipes and extracts into the volume | never drilled as a store (ADR082 D5 verified the mechanism) |
-| **bex-db** | Workspaces, members, audit log, usage, API keys, deploy history | Barman Cloud plugin → ObjectStore `bex-system/bex-db` → `bex-db/` in `bex-tfstate` + continuous WAL | 04:00 UTC daily (full base backup via plugin `ScheduledBackup`); WAL archiving is continuous | 7 days of base backups + WAL (ObjectStore retention) | `scripts/ops/restore-postgres.sh` → new recovery Cluster | 2026-08-25 (production scripted restore, verification drill) |
-| **kratos-db** | User identities, credentials, verification/recovery state | Barman Cloud plugin → ObjectStore `auth/auth-dbs`, server `kratos-db-pg18` → `auth-dbs/kratos-db-pg18/` + continuous WAL | 04:15 UTC daily base backup; WAL continuous | 7 days of base backups + WAL | `scripts/ops/restore-postgres.sh` → new recovery Cluster | 2026-08-25 (production scripted aggregate restore, verification drill) |
-| **hydra-db** | OAuth clients, grants, consent, access/refresh-token state | Barman Cloud plugin → ObjectStore `auth/auth-dbs`, server `hydra-db-pg18` → `auth-dbs/hydra-db-pg18/` + continuous WAL | 04:30 UTC daily base backup; WAL continuous | 7 days of base backups + WAL | `scripts/ops/restore-postgres.sh`, same parameter shape as Kratos | 2026-07-31 (production backup + WAL verification, w7/m67) |
+| **bex-db** | Workspaces, members, audit log, usage, API keys, deploy history | Barman Cloud plugin → ObjectStore `bex-system/bex-db` → `bex-db/` in `bex-tfstate` + continuous WAL | 04:00 UTC daily (full base backup via plugin `ScheduledBackup`); WAL archiving is continuous | 7 days of base backups + WAL (ObjectStore retention) | `scripts/ops/restore-postgres.sh` → new recovery Cluster | 2027-01-02 (production scripted PITR restore, every table's row count equal; [drill](drills/2027-01-02-bex-db-restore.md)) |
+| **kratos-db** | User identities, credentials, verification/recovery state | Barman Cloud plugin → ObjectStore `auth/auth-dbs`, server `kratos-db-pg18-r20261218` → `auth-dbs/kratos-db-pg18-r20261218/` + continuous WAL | 04:15 UTC daily base backup; WAL continuous | 7 days of base backups + WAL | `scripts/ops/restore-postgres.sh` → new recovery Cluster | 2026-08-25 (production scripted aggregate restore, verification drill) |
+| **hydra-db** | OAuth clients, grants, consent, access/refresh-token state | Barman Cloud plugin → ObjectStore `auth/auth-dbs`, server `hydra-db-pg18-r20261218` → `auth-dbs/hydra-db-pg18-r20261218/` + continuous WAL | 04:30 UTC daily base backup; WAL continuous | 7 days of base backups + WAL | `scripts/ops/restore-postgres.sh`, same parameter shape as Kratos | 2026-07-31 (production backup + WAL verification, w7/m67) |
 | **log store** (Loki) | Every workspace's application, request, build and datastore log lines, for the 30 days Scale reads ([ADR010](ADR010-observability.md#durability--retention)) | CronJob `monitoring/loki-backup` → `loki-logs/` in `bex-tfstate`: the files Loki wrote since the last run. Its writer is minted by hand ([setup](#log-store)) | every 2 hours, at 20 past | 30 days, by the age of the lines | `scripts/ops/restore-loki.sh` → a new cluster's running Loki, or a local directory | 2026-12-31 (production's bucket, 76,821 files; [drill](#log-store-restore-from-productions-bucket--2026-12-31)) |
-| **openfga-db** | Authorization stores, models, and tuples | Barman Cloud plugin → ObjectStore `auth/auth-dbs`, server `openfga-db-pg18` → `auth-dbs/openfga-db-pg18/` + continuous WAL | 04:45 UTC daily base backup; WAL continuous | 7 days of base backups + WAL | `scripts/ops/restore-postgres.sh`, same parameter shape as Kratos | 2026-07-31 (production backup + WAL verification, w7/m67) |
+| **openfga-db** | Authorization stores, models, and tuples | Barman Cloud plugin → ObjectStore `auth/auth-dbs`, server `openfga-db-pg18-r20261218` → `auth-dbs/openfga-db-pg18-r20261218/` + continuous WAL | 04:45 UTC daily base backup; WAL continuous | 7 days of base backups + WAL | `scripts/ops/restore-postgres.sh`, same parameter shape as Kratos | 2026-07-31 (production backup + WAL verification, w7/m67) |
 
 The platform stores and paid KeyValue backups use the same Wasabi/Hetzner Object Storage bucket (`bex-tfstate`) under separate store/server prefixes. Credentials come from out-of-band Secrets (never in git), following the same pattern as `etcd-backup-s3` / `openbao-backup-s3`. Free KeyValue instances are deliberately PVC-only and have no off-cluster recovery point.
 
@@ -47,6 +47,8 @@ Three GitOps-managed `ObjectStore` resources preserve the transport contracts wi
 All three references require only `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`; those Secrets remain provisioned out of band, and a workspace's by the operator ([ADR050 §3](ADR050-encrypted-platform-backups.md#3-write-only-per-store-credentials-replace-the-shared-tf-state-credential)). Tenant and auth clusters share transport definitions but pass immutable per-database/per-major archive identities as the plugin's `serverName` parameter. This keeps one credential/config surface per retention/custody policy while preserving archive isolation.
 
 New platform database archives use `serverName: <cluster>-pg<major>` (for example, `kratos-db-pg18`). A PostgreSQL major upgrade creates a new system identifier and WAL history, so the upgrade must atomically advance this suffix rather than append incompatible WAL to the old archive identity. `bex-db` retains the older plain `serverName: bex-db` because that production archive predates the convention; changing it without a major upgrade would strand its current PITR history.
+
+**Since the 2026-12-18 rebuild, all four production archives carry the suffix `-r20261218`** (`bex-db-r20261218`, `kratos-db-pg18-r20261218` and so on), because a rebuilt cluster is a new WAL history too. The archives under the names without it end at the rebuild and are kept as evidence, so a restore that names one brings back the data of before it. Read the name from the running Cluster, as the [restore runbook](#bex-db-restore) does, or from its chart in `deploy/gitops/charts/`.
 
 The migration was deliberately staged: the plugin and ObjectStores landed first, then tenant Clusters and `bex-db` switched atomically to `barman-cloud.cloudnative-pg.io`. Fresh backup/PITR/restore drills passed for both paths on 2026-07-28, after which the native implementation and compatibility checks were removed. The three auth Clusters joined the same plugin path on 2026-07-31; all three completed fresh backups and a representative Kratos restore passed. Current manifests, validation, alerts, and runbook examples use only the plugin contract; the 2026-07-14 drill record below retains the former field names solely as historical evidence of what that drill exercised.
 
@@ -133,7 +135,7 @@ kubectl -n auth get scheduledbackup kratos-db-nightly hydra-db-nightly openfga-d
 kubectl -n auth get backup
 ```
 
-Artifacts live under `s3://bex-tfstate/auth-dbs/<cluster>-pg<major>/{base,wals}/`. The production clusters were PostgreSQL 18 when this policy shipped, so the active server names are `kratos-db-pg18`, `hydra-db-pg18`, and `openfga-db-pg18`.
+Artifacts live under `s3://bex-tfstate/auth-dbs/<cluster>-pg<major>/{base,wals}/`. The production clusters were PostgreSQL 18 when this policy shipped, so the server names were `kratos-db-pg18`, `hydra-db-pg18`, and `openfga-db-pg18`; since the 2026-12-18 rebuild each ends in `-r20261218`.
 
 ### Paid KeyValue
 
@@ -224,15 +226,19 @@ The script creates a new one-member Raft target, initializes only that target, u
 CNPG recovery for `bex-db`, tenant Databases, and auth databases is one parameterized script. It clones the source ObjectStore into a new namespace, with the store's reader when that is exported and otherwise a copy of the source's own key (the plan's `archive key:` line says which), creates a one-instance recovery Cluster without a backup/WAL-writer plugin, waits for Ready, runs a suppressed verification query, and optionally tears down:
 
 ```sh
+# The archive the running Cluster writes to. An older name is an older archive.
+server_name="$(kubectl -n bex-system get clusters.postgresql.cnpg.io bex-db \
+  -o jsonpath='{.spec.plugins[0].parameters.serverName}')"
+
 DRY_RUN=1 scripts/ops/restore-postgres.sh \
   --source-namespace bex-system --source-cluster bex-db \
-  --object-store bex-db --server-name bex-db \
+  --object-store bex-db --server-name "$server_name" \
   --target-namespace restore-pg-bex-db \
   --database bex --query 'SELECT count(*) FROM schema_migrations' --expect 1
 
 scripts/ops/restore-postgres.sh \
   --source-namespace bex-system --source-cluster bex-db \
-  --object-store bex-db --server-name bex-db \
+  --object-store bex-db --server-name "$server_name" \
   --target-namespace restore-pg-bex-db \
   --database bex --query '<known-row count query>' --expect 1 \
   --confirm restore-pg-bex-db --teardown-on-success
@@ -242,12 +248,15 @@ Add `--target-time <RFC3339>` for PITR; the script renders CNPG's `bootstrap.rec
 
 ### Auth database restore
 
-Use the same script with `--source-namespace auth`, `--object-store auth-dbs`, and the exact per-major server name:
+Use the same script with `--source-namespace auth`, `--object-store auth-dbs`, and the server name the running Cluster archives under:
 
 ```sh
+server_name="$(kubectl -n auth get clusters.postgresql.cnpg.io kratos-db \
+  -o jsonpath='{.spec.plugins[0].parameters.serverName}')"
+
 scripts/ops/restore-postgres.sh \
   --source-namespace auth --source-cluster kratos-db \
-  --object-store auth-dbs --server-name kratos-db-pg18 \
+  --object-store auth-dbs --server-name "$server_name" \
   --target-namespace restore-pg-kratos \
   --database kratos --query 'SELECT count(*) FROM identities' --expect <captured-count> \
   --confirm restore-pg-kratos --teardown-on-success
@@ -286,6 +295,10 @@ It needs the reader's lines in `.env` and `AGE_BACKUP_PRIVATE_KEY`. It replaces 
 > **CNPG 1.31+ readiness:** PASS. The active Clusters, ScheduledBackups, on-demand Backup example, and recovery examples use the Barman Cloud plugin. The 2026-07-28 production drill restored tenant and control-plane data at explicit PITR targets, and the 2026-07-31 production drill restored Kratos from its new auth archive. The historical 2026-07-14 drill below used CNPG's former fields; do not copy that record as a current manifest.
 
 ## Drill records
+
+### bex-db restore — 2027-01-02 (production)
+
+`restore-postgres.sh` recovered `bex-db` to a chosen second in a throwaway namespace, after the script's 2026-12-31 change. All 178 tables held as many rows as the source did at that second, 2,431,645 together. The recovery Cluster was Ready in 3 minutes 37 seconds, and the teardown took 19 seconds. The drill also found that this document still named the archives of before the 2026-12-18 rebuild. See [2027-01-02-bex-db-restore.md](drills/2027-01-02-bex-db-restore.md).
 
 ### Paid KeyValue restore with the store's own reader — 2026-12-31 (production)
 
@@ -488,7 +501,7 @@ What bex actually promises per store — internal engineering objectives, not cu
 | **paid KeyValue** | ≤ 24 h — nightly snapshot only, **no PITR** | per-id RDB slot 03:20–03:39 UTC, keep 7 | ≤ 1 h to a verified fresh-PVC instance | 65 s from an operator's machine (2026-12-31); 32 s restore/AOF transition, 2m44s workflow job including setup and teardown (2026-09-01) |
 | **Free KeyValue** | **unbounded — PVC-only, data loss on volume loss is accepted** | no off-cluster copy by design | none | — |
 | **tenant Postgres** | ≤ ~5 min of unarchived WAL (CNPG `archive_timeout`); **PITR within 30 d** | continuous WAL + daily base backup | ≤ 1 h to a verified recovery Cluster | minutes — explicit-PITR marker restore (2026-07-28), scripted PostgreSQL 16 restore (2026-07-31) |
-| **bex-db** | ≤ ~5 min of unarchived WAL; **PITR within 7 d** | continuous WAL + 04:00 UTC base backup | ≤ 1 h to a verified recovery Cluster | minutes — PITR restore with schema/row verification (2026-07-28), scripted marker restore (2026-07-31) |
+| **bex-db** | ≤ ~5 min of unarchived WAL; **PITR within 7 d** | continuous WAL + 04:00 UTC base backup | ≤ 1 h to a verified recovery Cluster | minutes — PITR restore with schema/row verification (2026-07-28), scripted marker restore (2026-07-31); 217 s to a Ready recovery Cluster from a 2.2 GB database (2027-01-02) |
 | **auth DBs** (kratos/hydra/openfga) | ≤ ~5 min of unarchived WAL; **PITR within 7 d** | continuous WAL + 04:15/04:30/04:45 UTC base backups | ≤ 1 h to a verified recovery Cluster | 62 s to a Ready recovery Cluster (Kratos, 2026-07-31) |
 | **log store** (Loki) | ≤ ~4.5 h | every 2 hours, plus the 2 h Loki may keep a chunk in memory and 15 min for its index | ≤ 1 h into a running Loki | 3m20s for 76,821 files into a directory (2026-12-31); seconds for 430 files into a running Loki (2026-12-28, local) |
 
@@ -519,12 +532,12 @@ Repeat this verifier on the tenant-Postgres cadence below and after changing Dat
 
 | store | last drilled | next drill trigger | reason |
 | --- | --- | --- | --- |
-| etcd | 2026-08-04 | Annually or after any control-plane topology/script change | Encrypted production snapshot decrypted and extracted through scripted Path A; shared CI key custody re-proven 2026-08-26 |
+| etcd | 2026-08-04 | Annually or after any control-plane topology/script change | Encrypted production snapshot decrypted and extracted through scripted Path A; shared CI key custody re-proven 2026-08-26. **Due:** the script changed on 2026-12-31 |
 | OpenBao | 2026-08-26 | Annually or after an OpenBao/image/script change | Encrypted fresh snapshot restored into isolated Raft, unsealed with original keys, verified, and torn down |
 | paid KeyValue | 2026-12-31 | Annually or after Valkey major/image, snapshot-job, or restore-script changes | Scheduled encrypted snapshot restored with AOF off, rewritten/restarted with AOF on, verified, and torn down |
 | tenant Postgres | 2026-09-05 | Annually or after CNPG/plugin, recovery projection, backup RBAC, or restore-script changes | [Managed Database exact-marker recovery passed twice](drills/2026-09-05-managed-postgres-recovery.md), including provisioning and cleanup |
 | log store | 2026-12-31 | Annually or after a Loki major, schema, backup-job, or restore-script change | Production's backup restored into a throwaway Loki, which answered the same lines as production |
 | metrics store | 2026-12-31 | Annually or after a Prometheus major, backup-job, or restore-script change | Production's blocks restored into a throwaway server, which answered the same samples as production |
-| bex-db/auth DBs | 2026-08-25 | Annually or after a CNPG/plugin major, backup-transport, or restore-script change | Fresh production archives recovered through the generic driver |
+| bex-db/auth DBs | 2027-01-02 | Annually or after a CNPG/plugin major, backup-transport, or restore-script change | [`bex-db`'s production archive recovered to a chosen second](drills/2027-01-02-bex-db-restore.md) through the generic driver; an auth database was last restored on 2026-08-25 |
 
 Once [ADR050](ADR050-encrypted-platform-backups.md) encryption/credential-scoping is enabled, every Tier A (etcd/OpenBao/KeyValue) re-drill must prove **decrypt-then-restore** (not just restore), and every store's re-drill must run against its **write-only writer credential** for the backup and its **read-only reader credential** for the restore — enabling either is itself a re-drill trigger.
