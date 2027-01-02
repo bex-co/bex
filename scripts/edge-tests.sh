@@ -22,6 +22,16 @@ cd "$(dirname "$0")/.."
 isolate_docker
 pkg=lego/operator/internal/controller
 started=$SECONDS
+# The tests mount files from their temporary directories into Traefik's
+# container. On a Mac, Docker runs in a VM that shares the home directory,
+# Colima's default, and not the system's temporary one (/var/folders), where
+# every test then found its mounted file missing. So there they go under the
+# cache, beside the gate's own work tree.
+if [ "$(uname -s)" = Darwin ]; then
+  mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/bex-edge-tests"
+  TMPDIR=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/bex-edge-tests/run.XXXXXX")
+  export TMPDIR
+fi
 work=$(mktemp -d)
 go_pid="" python_pid=""
 # However it ends, no test or Traefik container is left: a Go test names its
@@ -43,6 +53,7 @@ finish() {
     docker ps -a --format '{{.Names}}' | grep -E "^bex-.*-it-($(paste -sd'|' "$work/pids"))\$" | xargs -r docker rm -f >/dev/null || true
   fi
   rm -rf "$work"
+  case "${TMPDIR:-}" in */bex-edge-tests/run.*) rm -rf "$TMPDIR" ;; esac
 }
 trap finish EXIT
 trap 'exit 143' TERM
