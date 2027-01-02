@@ -1,6 +1,6 @@
 # w37 · m1142 — Dependabot's critical and high alerts close, and the three red group updates land
 
-**Worker:** worker37 **Goal:** no shipped critical or high advisory stays open, Dependabot's three group updates are on `main`, and every tree with an alert gets its next security PR. **Status:** blocked (t001–t008 done; the 20 approved dismissals are made. t009 waits for the user's OK to dismiss tar #689–#692 in `tools/eas`, which GitHub opened on 2026-12-24, after `## Triage`)
+**Worker:** worker37 **Goal:** no shipped critical or high advisory stays open, Dependabot's three group updates are on `main`, and every tree with an alert gets its next security PR. **Status:** todo (t001–t008 done; t010 lifts `tools/eas` to tar 8, which clears #689–#692, and t009 closes the milestone)
 
 ## Tasks (in order)
 
@@ -14,9 +14,10 @@
 | [t006](done/t006.md) | Name a live owner in `.github/dependabot.yml` — **DONE** | 15m | t002, t003, t004, t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t010](t010.md) | `tools/eas` resolves tar 8, so the four tar highs close by a fix | 30m | t008 |
+| [t009](t009.md) | Closeout | 10m | t007, t008, t010 |
 
-Total: **9 tasks, about 6h40m**.
+Total: **10 tasks, about 7h10m**.
 
 ## Definition of done
 
@@ -52,7 +53,7 @@ Read 2026-12-23 with `gh api repos/bex-co/bex/dependabot/alerts?state=open`: 117
 | `tools/eas` | glob, minimatch 9/10, uuid 7/8, ts-deepmerge, diff | #578 m, #580 m, #567 m, #611 m, #542 m, #544 m, #536 l | dev: each fix is a major its eas-cli parent does not accept | — | open (moderate and low) |
 | `scripts/seccomp-render-v1` | containerd | #535 h | n/a: the generator calls only `contrib/seccomp.DefaultProfile`; the advisory is the containerd daemon's image handling, which it never runs. v2.3.7 also rewrites the generated profile's `socket(2)` rules, so containerd moves only with a reviewed regeneration (go.mod comment, and a Dependabot `ignore`) | — | dismissed 2026-12-25 as not used |
 
-After this milestone's commits: 79 of the 117 close and 38 stay open, none critical: 22 high (tar 17, plist 2, domutils 2, containerd 1), 15 moderate and 1 low. By the end of the day GitHub had withdrawn the plist advisory (#680, #681) and #550, and opened #688 (joi, low, which the joi override clears): 20 open highs are left, each a dismissal for the user to approve ([`.github/dependabot.yml`](../../../../.github/dependabot.yml): dismissing is the maintainer's call).
+After this milestone's commits: 79 of the 117 close and 38 stay open, none critical: 22 high (tar 17, plist 2, domutils 2, containerd 1), 15 moderate and 1 low. By the end of the day GitHub had withdrawn the plist advisory (#680, #681) and #550, and opened #688 (joi, low, which the joi override clears): 20 open highs are left, each a dismissal for the user to approve ([`.github/dependabot.yml`](../../../.github/dependabot.yml): dismissing is the maintainer's call).
 
 ## Action review (t004)
 
@@ -79,8 +80,8 @@ Each of #572's five bumps, diffed upstream between the pinned SHAs (`gh api repo
 - **Evidence** (2026-12-23, `gh api repos/bex-co/bex/dependabot/alerts`, `gh pr checks`):
   - 117 open alerts: 6 critical, 58 high, 42 medium, 11 low. The oldest critical (`cross-spawn`) opened 2026-12-01, Vite's dev-server one (#670) 2026-12-17.
   - All three group PRs opened 2026-12-22 are red: #575 (dashboard, 58 updates, jsdom 30 breaks `dashboard/src/test/setup.ts:374`), #588 (Go, 17 updates, 7 checks fail), #572 (Actions, 5 updates, `scripts/github-actions-validate.sh`).
-  - Five trees with alerts are not in `.github/dependabot.yml`, and its triage owner, [w1/006](../../../w1/done/006.md), is closed.
-- **Goal linkage:** the supply chain of code bex ships: the native-base image every native build runs, the plugins users install, the mobile app and the dashboard bundle ([w7/m65](../../../w7/done/m65/README.md) set up the lanes; [w1/m39](../../../w1/done/m39/README.md) last cleared a spike).
+  - Five trees with alerts are not in `.github/dependabot.yml`, and its triage owner, [w1/006](../../w1/done/006.md), is closed.
+- **Goal linkage:** the supply chain of code bex ships: the native-base image every native build runs, the plugins users install, the mobile app and the dashboard bundle ([w7/m65](../../w7/done/m65/README.md) set up the lanes; [w1/m39](../../w1/done/m39/README.md) last cleared a spike).
 - **Expected outcome:** the alert list holds only what has just been published, and each tree gets a PR when an advisory lands.
 - **Why now:** Dependabot's quarterly batch opens on 2027-01-01 on top of three red PRs, and nobody owns them.
 - **Render parity omitted:** dependency versions and tests only, with no REST, GraphQL, MCP or dashboard behavior change.
@@ -100,3 +101,15 @@ Each of #572's five bumps, diffed upstream between the pinned SHAs (`gh api repo
 - **Definition of done 2–5 hold:** the three group PRs are closed as superseded and `main` is green; every manifest with an alert has a Dependabot entry; `native-common-image.yml` run 51481224088 qualified the image built from the new native-base lock; the Owner comment names the maintainer, and no triage routine is added (D7).
 - **Definition of done 1 does not:** GitHub opened four more tar highs in `tools/eas` on 2026-12-24 (#689–#692, `## Triage`'s last tar row), after the triage the user approved. They share the 17's reason, but the user's OK covered only the 20, so they wait for theirs (`/unblock w37`). Open after this: those 4 highs, 15 moderate and 1 low, none critical.
 - **Next:** with the user's OK, dismiss #689–#692 as the 17 were, re-read the open critical and high alerts, then w37/m1142/t009 closes the milestone.
+
+## 解阻记录 2027-01-02（复核证据，`/unblock w37` D3）
+
+- **涉及：** w37/m1142/t009，新增 w37/m1142/t010。**来源：** 用户被问到是否忽略 #689–#692 时，反问「为啥不fix 这些高危呢」；复核证据表明可以修，所以改为修复，不再请用户同意忽略。用户没有同意忽略这 4 条。**核查版本：** `origin/main` `c20b55818c`。
+- **§ Triage 里 tar 两行的理由已过时。** 它说 tar 8 是「a rewritten API (promises and web streams, no `onWriteEntry`)」。tar 8.2.5 有 `onWriteEntry`，也保留了 CommonJS 入口和 `create`、`list`、`extract`。
+- **证据（2027-01-02，临时目录，未改仓库）：** 用 `tools/eas` 的 `package.json` 和锁文件装了两份 eas-cli 24.14.0，一份原样（tar 7.5.24），一份只把 override 换成 `^8.2.5`，都用 `--ignore-scripts`。
+  - `npm ls tar` 显示唯一的 tar 是 `8.2.5 overridden`；`eas --version` 能启动。
+  - 两份都跑了 eas-cli 自己的 `makeProjectTarballAsync` 和生成元数据的函数（`build/build/utils/repository.js`）：归档大小、11 个条目、权限、解包后的内容哈希和元数据文件数全部一致。
+  - 另用同样的参数单独调用 tar 8.2.5：`onWriteEntry` 被调用，并给只读目录加上了写位；`extract` 也通过。
+- **仍未验证：** 一次真正的 `eas build` 上传（要 `EXPO_TOKEN`，只在 `production-release` 环境里有）；`eas upload` 和模拟器构建的路径，发布流程不用它们。
+- **现状：** 2026-12-28 到 12-31 间新开的其他 critical 和 high 已由别的会话修复；此刻打开的 high 只有这 4 条，没有 critical。
+- **剩余条件：** 无。**worker 下一步：** w37/m1142/t010，然后 w37/m1142/t009。
