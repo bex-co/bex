@@ -290,6 +290,29 @@ assert "the model stub holds a turn on stub-hold:<seconds> and answers anything 
 assert "the live verifier supports the local gateway stream origin" \
   "grep -q 'BEX_VERIFY_STREAM_URL' scripts/agent-session-verify.sh"
 
+echo "==> the shared log shipper and Loki hold production's rights"
+while read -r app key; do
+  prod="$(yq -o=json -I=0 ".spec.source.helm.values | from_yaml | .$key" "deploy/gitops/base/$app.yaml")"
+  dev="$(yq -o=json -I=0 ".$key" "scripts/dev-env/values/$app.values.yaml")"
+  assert "$app's $key values are production's" "[ '$prod' != null ] && [ '$prod' = '$dev' ]"
+done <<'SETTINGS'
+log-shipper rbac
+loki sidecar
+loki serviceAccount
+SETTINGS
+# shellcheck disable=SC2329,SC2034 # called, and read, by ensure_observability
+(
+  eval "$(sed -n '/^ensure_observability()/,/^}/p' scripts/dev-env.sh)"
+  TEMPLATES=scripts/dev-env ENVDIR="$tmp" N=10
+  render() { :; }
+  helm() { echo "helm $*"; } >>"$tmp/observability-calls"
+  kubectl() { [ "$3" = get ] || echo "kubectl $*"; } >>"$tmp/observability-calls"
+  ensure_observability >/dev/null
+)
+# A shipper without the role tails nothing and says so only in its own log.
+assert "up applies production's role for the shipper before it installs its chart" \
+  "grep -E '^kubectl apply|^helm upgrade --install log-shipper' '$tmp/observability-calls' | cut -d' ' -f1-4 | paste -sd'|' | grep -qx 'kubectl apply -f deploy/gitops/base/log-shipper-rbac.yaml|helm upgrade --install log-shipper'"
+
 echo "==> Prometheus feeds the disk-usage sweeper (w2/m255 t009)"
 prom_tmpl="scripts/dev-env/prometheus/prometheus.yaml"
 assert "up installs Prometheus after Loki" \

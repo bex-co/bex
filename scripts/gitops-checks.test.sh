@@ -483,6 +483,12 @@ refuses $accounts "DaemonSet monitoring/log-shipper may run on a tenant, build o
 refuses $accounts "Deployment traefik/traefik may run on a tenant, build or sandbox node" \
   'del(select(.kind == "Deployment" and .metadata.name == "traefik") | .spec.template.spec.nodeSelector)' registry-charts
 refuses $accounts "extra:   cluster-wide /configmaps: list" "$(grant bex-log-shipper "" configmaps list)" prod-apps
+# Another binding gives the same account more, by its name or through a group it is in.
+for subject in '{"kind": "ServiceAccount", "name": "log-shipper", "namespace": "monitoring"}' \
+  '{"kind": "Group", "name": "system:serviceaccounts:monitoring"}'; do
+  refuses $accounts "ServiceAccount monitoring/log-shipper must hold exactly the rights this check lists" \
+    "(select(.kind == \"ClusterRoleBinding\" and .metadata.name == \"bex-log-forwarder-read\") | .subjects) += [$subject]" prod-apps
+done
 refuses $accounts "extra:   cluster-wide /services: list" "$(grant bex-prometheus "" services list)" prod-apps
 refuses $accounts "extra:   cluster-wide /configmaps: get" "$(grant loki-clusterrole "" configmaps get)" registry-charts
 # etcd's metrics answer 403 without it.

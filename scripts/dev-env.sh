@@ -634,6 +634,9 @@ ensure_observability() {
   render "$TEMPLATES/values/log-shipper.values.yaml" >"$ENVDIR/.rendered-log-shipper.values.yaml"
   helm upgrade --install loki grafana/loki --version '6.*' -n monitoring --create-namespace \
     -f "$ENVDIR/.rendered-loki.values.yaml" >/dev/null
+  # The shipper's rights are production's, from the same file: its chart makes
+  # none. Applied first, so a shipper that had the chart's role never lacks both.
+  kubectl apply -f deploy/gitops/base/log-shipper-rbac.yaml >/dev/null
   helm upgrade --install log-shipper grafana/alloy --version '1.*' -n monitoring \
     -f "$ENVDIR/.rendered-log-shipper.values.yaml" >/dev/null
   # 900s, not 180s: on a fresh cluster the PVC provisioning and first image

@@ -54,6 +54,11 @@ singleBinary:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: "3", memory: 1536Mi }
 # No platform nodeSelector/tolerations — dev-__N__'s kind node is unlabeled.
+# The prod API rights (loki.yaml): none, and no token.
+sidecar:
+  rules: { enabled: false }
+serviceAccount:
+  automountServiceAccountToken: false
 gateway: { enabled: false }
 chunksCache: { enabled: false }
 resultsCache: { enabled: false }

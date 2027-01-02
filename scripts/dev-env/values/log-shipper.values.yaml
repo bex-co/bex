@@ -50,6 +50,9 @@ image:
   registry: ghcr.io
   repository: bex-co/bex-alloy
   digest: sha256:5be8deab522f76eec6571b6f4efcc5d3fe688d410b3a0abdabd858fcf13820b2
+# No role from the chart, as in production: dev-env.sh applies log-shipper-rbac.yaml.
+rbac:
+  create: false
 controller:
   type: daemonset
   tolerations:
