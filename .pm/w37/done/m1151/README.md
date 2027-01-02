@@ -90,7 +90,7 @@ Both parts of the gate held. Production's pin `c711b4595f5b` contains `718e51003
 ## Closed — 2027-01-02
 
 1. **Met.** On pin `c711b4595f5b` the four native services built on 24.24.0, 24.24.0, 3.14.11 and 4.1.0 and answered 200 ([t007](done/t007.md)).
-2. **Met** on 2026-12-28 (above). Read again on 2027-01-02: no line, patch or pnpm pin is behind, and no line is missing. The inventory has since gained the Key Value images, whose pins are behind: [w37/107](../../107.md).
+2. **Met** on 2026-12-28 (above). Read again on 2027-01-02: no line, patch or pnpm pin is behind, and no line is missing. The inventory has since gained the Key Value images, whose pins are behind: [w37/107](../../blocked/107.md).
 3. **Met, and the parked check read it too strictly.** The workflow closed issue 256 on 2026-12-28. Its scheduled run of 2026-12-31 ([52915836912](https://github.com/bex-co/bex/actions/runs/52915836912)) did open an issue, [741](https://github.com/bex-co/bex/issues/741), where "Check that releases it" asked for none. It lists two pins, both moved by pnpm 10.34.11, which was published 8 hours earlier: a release, which rule 1 reports at once, and no rebuild. `9c81ebbaed` moved the pnpm pins the next day, and production runs them. The next scheduled run, 2027-01-07, rewrites the issue for the Key Value images.
 4. **Met.** `ClusterBuilderImageStale` has no series on 2027-01-02, nor in the four days before it.
 

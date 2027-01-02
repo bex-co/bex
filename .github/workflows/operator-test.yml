@@ -196,9 +196,9 @@ jobs:
       # (run 39524511518). Pull the exact pins the operator ships, read from its
       # source so they cannot drift, with retries, so the test starts from cache.
       # The publish test's base images, pinned in the test, likewise.
-      - name: pull pinned Valkey and publish test images (with retries)
+      - name: pull pinned Key Value and publish test images (with retries)
         run: |
-          for image in $(grep -ohE '(ghcr[.]io/bex-co/bex-cnb-run:valkey-[a-z0-9-]+|debian:12-slim|busybox:[0-9.]+)@sha256:[0-9a-f]{64}' lego/operator/internal/controller/keyvalue_controller.go lego/operator/internal/publish/extract_image_test.go | sort -u); do
+          for image in $(grep -ohE '(ghcr[.]io/bex-co/bex-cnb-run:(valkey|oliver006)-[a-z0-9_-]+|debian:12-slim|busybox:[0-9.]+)@sha256:[0-9a-f]{64}' lego/operator/internal/controller/keyvalue_controller.go lego/operator/internal/publish/extract_image_test.go | sort -u); do
             for i in 1 2 3 4 5; do
               docker pull "$image" && break
               [ "$i" -lt 5 ] || exit 1

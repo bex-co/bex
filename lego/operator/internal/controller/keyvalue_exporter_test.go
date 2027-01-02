@@ -17,10 +17,15 @@ limitations under the License.
 package controller
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -82,7 +87,7 @@ func TestKVExporterBudgetIsGuaranteedAndNotStarved(t *testing.T) {
 
 // TestKVExporterRunsOnlyConsumedCollectors pins the collector trim (w4/181):
 // the sidecar keeps INFO (memory + connected clients) and turns off the
-// per-scrape work no consumer reads. Values are the pinned v1.89.0 env names.
+// per-scrape work no consumer reads. Values are the pinned exporter's env names.
 func TestKVExporterRunsOnlyConsumedCollectors(t *testing.T) {
 	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-x", Namespace: "ws"}}
 	plan, _ := resolveKVPlan(kv.Spec)
@@ -154,5 +159,51 @@ func TestKVExporterTrimKeepsEveryConsumedSeries(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Fatal("found no redis_* consumers — the scan paths are stale")
+	}
+}
+
+// TestKVExporterServesEveryConsumedSeries scrapes the pinned exporter beside
+// both pinned Valkey images, with the sidecar's own env and budget
+// (BEX_TEST_VALKEY=1), so a new exporter or Valkey release that drops or renames
+// a series the Key Value metrics panel reads fails here (w37/107).
+func TestKVExporterServesEveryConsumedSeries(t *testing.T) {
+	if os.Getenv("BEX_TEST_VALKEY") != "1" {
+		t.Skip("set BEX_TEST_VALKEY=1 to scrape the pinned exporter in Docker")
+	}
+	for _, major := range []string{"7", "8"} {
+		t.Run(major, func(t *testing.T) {
+			e := newPersistenceEngine(t, major)
+			c := e.start(keyValueOffMode)
+			e.set(c, "marker", "present")
+
+			vars := kvExporterEnv(corev1.EnvVar{})
+			env := make([]string, 0, 2*len(vars))
+			for _, v := range vars {
+				if v.Name == "REDIS_PASSWORD" {
+					v.Value = fixturePlatformPassword
+				}
+				env = append(env, "-e", v.Name+"="+v.Value)
+			}
+			// A pod's containers share one network namespace, and so do these.
+			budget := kvExporterResources().Limits
+			run := []string{"run", "-d", "--network", "container:" + e.container,
+				"--cpus", budget.Cpu().AsDec().String(), "--memory", budget.Memory().AsDec().String()}
+			output := strings.Fields(e.docker(slices.Concat(run, env, []string{kvExporterImage})...))
+			exporter := output[len(output)-1] // after what docker prints of a pull
+			t.Cleanup(func() { e.docker("rm", "-f", exporter) })
+
+			var page string
+			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+				out, err := exec.Command("docker", "exec", e.container, "wget", "-qO-", "-T", "10", fmt.Sprintf("http://127.0.0.1:%d/metrics", kvExporterPort)).CombinedOutput()
+				if page = string(out); err == nil {
+					break
+				}
+			}
+			for series := range infoDerivedRedisMetrics {
+				if !regexp.MustCompile(`(?m)^` + series + `(\{[^}]*\})? [1-9]`).MatchString(page) {
+					t.Errorf("the exporter serves no positive %s:\n%s\n%s", series, page, e.docker("logs", exporter))
+				}
+			}
+		})
 	}
 }
