@@ -431,21 +431,22 @@ describe("AutomationForm after a refusal", () => {
   afterEach(() => i18n.changeLanguage("en"));
 
   const filled = { name: "nightly-deps", task: "Update the dependencies" };
-  const refusing = (...refusal: Parameters<typeof codedGraphQLError>) =>
+  type Refusal = Parameters<typeof codedGraphQLError>;
+  const refusing = (refusal: Refusal) =>
     vi.fn(async () => {
       throw codedGraphQLError(...refusal);
     });
 
-  const SPEND = [
+  const SPEND: Refusal = [
     "AGENT_AUTOMATION_SPEND_LIMIT_REQUIRED",
     { field: "template.maxSpendUSD" },
     "a template on the platform model needs maxSpendUSD: a recurring run with no spend ceiling is refused",
-  ] as const;
-  const TAKEN = [
+  ];
+  const TAKEN: Refusal = [
     "AGENT_AUTOMATION_CONFLICT",
     {},
     "the workspace already has an automation with this name",
-  ] as const;
+  ];
   const PRESS = { en: "Create automation", de: "Automatisierung erstellen" };
 
   it.each([
@@ -477,7 +478,7 @@ describe("AutomationForm after a refusal", () => {
     "says in $lang what is wrong with $label, in that field",
     async ({ lang, refusal, label, says }) => {
       await i18n.changeLanguage(lang);
-      const { user } = setup(refusing(...refusal), filled);
+      const { user } = setup(refusing(refusal), filled);
       const field = screen.getByLabelText(label);
       const button = screen.getByRole("button", { name: PRESS[lang] });
 
@@ -500,7 +501,7 @@ describe("AutomationForm after a refusal", () => {
     },
   );
 
-  it.each([
+  it.each<{ what: string; refusal: Refusal; focused: () => HTMLElement }>([
     {
       what: "a repository",
       refusal: ["AGENT_SESSION_REPO_NOT_CONNECTED", { field: "repo" }, "no"],
@@ -516,10 +517,10 @@ describe("AutomationForm after a refusal", () => {
       refusal: ["AGENT_AUTOMATION_LIMIT", {}, "no"],
       focused: () => screen.getByRole("alert"),
     },
-  ] as const)(
+  ])(
     "puts the focus where a refusal of $what is corrected",
     async ({ refusal, focused }) => {
-      const { user } = setup(refusing(...refusal), filled);
+      const { user } = setup(refusing(refusal), filled);
       await user.click(screen.getByRole("button", { name: PRESS.en }));
       await screen.findByRole("alert");
       expect(focused()).toHaveFocus();
