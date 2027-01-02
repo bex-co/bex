@@ -713,6 +713,7 @@ export const ru = {
     title: "Аналитика Key Value",
     refreshing: "Обновление аналитики Key Value",
     window: "Последний час · обновляется каждые 30 секунд",
+    suspended: "Возобновите инстанс Key Value, чтобы увидеть его аналитику.",
     connectionHealth: "Доступность (не ping по протоколу)",
     storage: "Хранилище: занято / ёмкость",
     noDisk: "Бесплатные инстансы Key Value не сохраняют данные на диск",

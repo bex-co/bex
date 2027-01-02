@@ -85,6 +85,25 @@ export function buildKeyValueInsightSnapshot(
 }
 
 /**
+ * The store is suspended and the window holds no sample of it, so none comes
+ * before it is resumed. Each metric must have been answered: one that could not
+ * be read may have samples. The capacity does not count, because it is a
+ * setting, which the server dates at the time of the read.
+ */
+export function keyValueAwaitsResume(
+  suspended: boolean | string | null | undefined,
+  raw: KeyValueInsightsWire | null | undefined,
+  snapshot: KeyValueInsightSnapshot,
+): boolean {
+  return (
+    isLifecycleSuspended(suspended) &&
+    (["disk", "memory", "connections"] as const).every(
+      (metric) => raw?.[metric] && snapshot[metric].points.length === 0,
+    )
+  );
+}
+
+/**
  * Classifies an Apollo partial-response failure for one aliased metric.
  * Path-specific sibling failures leave this alias alone. A failure for this
  * alias or the whole transport still degrades cached samples rather than

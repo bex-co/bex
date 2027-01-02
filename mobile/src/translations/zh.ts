@@ -672,6 +672,7 @@ export const zh = {
     title: "键值存储洞察",
     refreshing: "正在刷新键值存储洞察",
     window: "最近一小时 · 每 30 秒刷新",
+    suspended: "恢复键值存储后即可查看洞察。",
     connectionHealth: "可用性（非协议连通测试）",
     storage: "已用存储 / 容量",
     noDisk: "免费 Key Value 实例不会将数据持久化到磁盘",

@@ -729,6 +729,7 @@ export const es = {
     title: "Información de Key Value",
     refreshing: "Actualizando la información de Key Value",
     window: "Última hora · se actualiza cada 30 segundos",
+    suspended: "Reanuda la instancia de Key Value para ver su información.",
     connectionHealth: "Disponibilidad (no es un ping de protocolo)",
     storage: "Almacenamiento usado / capacidad",
     noDisk: "Las instancias gratuitas de Key Value no persisten datos en disco",

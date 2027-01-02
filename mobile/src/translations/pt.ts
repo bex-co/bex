@@ -720,6 +720,7 @@ export const pt = {
     title: "Insights do Key Value",
     refreshing: "Atualizando os insights do Key Value",
     window: "Última hora · atualiza a cada 30 segundos",
+    suspended: "Retome a instância de Key Value para ver seus insights.",
     connectionHealth: "Disponibilidade (não é um ping de protocolo)",
     storage: "Armazenamento usado / capacidade",
     noDisk: "Instâncias gratuitas de Key Value não persistem dados em disco",

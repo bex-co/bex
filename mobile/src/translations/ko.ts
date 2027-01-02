@@ -705,6 +705,7 @@ export const ko = {
     title: "Key Value 인사이트",
     refreshing: "Key Value 인사이트 새로 고치는 중",
     window: "최근 1시간 · 30초마다 새로 고침",
+    suspended: "인사이트를 보려면 Key Value 인스턴스를 재개하세요.",
     connectionHealth: "가용성(프로토콜 핑 아님)",
     storage: "사용 중인 스토리지 / 용량",
     noDisk:

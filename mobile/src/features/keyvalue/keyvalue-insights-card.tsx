@@ -25,6 +25,7 @@ import { degradedSourcesNote } from "@/features/usage/usage-glance";
 import { MobileKeyValueInsightsDocument } from "@/generated-graphql";
 import {
   buildKeyValueInsightSnapshot,
+  keyValueAwaitsResume,
   keyValueConnectionHealth,
   keyValueRowFailure,
   type KeyValueInsightMetric,
@@ -95,6 +96,7 @@ export const KeyValueInsightsCard = forwardRef<
     { staleAfterMs: STALE_AFTER_MS },
   );
   const health = keyValueConnectionHealth({ status, suspended });
+  const awaitsResume = keyValueAwaitsResume(suspended, data, snapshot);
   const healthColor =
     health === "available"
       ? theme.success
@@ -123,8 +125,9 @@ export const KeyValueInsightsCard = forwardRef<
     >
       {showMetrics ? (
         <Text style={[styles.window, { color: theme.mutedForeground }]}>
-          {t("keyValueInsights.window")} ·{" "}
-          {t(stale ? "freshness.stale" : freshness.label)}
+          {awaitsResume
+            ? t("keyValueInsights.suspended")
+            : `${t("keyValueInsights.window")} · ${t(stale ? "freshness.stale" : freshness.label)}`}
         </Text>
       ) : null}
       <View style={[styles.health, { borderTopColor: theme.border }]}>
@@ -164,6 +167,7 @@ export const KeyValueInsightsCard = forwardRef<
               ])}
               partial={snapshot.disk.partial || snapshot.diskCapacity.partial}
               loading={initialLoading}
+              awaitsResume={awaitsResume}
             />
           )}
           <InsightRow
@@ -173,6 +177,7 @@ export const KeyValueInsightsCard = forwardRef<
             value={metricValue(snapshot.memory, t, language)}
             freshnessAt={newestMetricTimestamp([snapshot.memory])}
             loading={initialLoading}
+            awaitsResume={awaitsResume}
           />
           <InsightRow
             title={t("keyValueInsights.connections")}
@@ -181,6 +186,7 @@ export const KeyValueInsightsCard = forwardRef<
             value={metricValue(snapshot.connections, t, language)}
             freshnessAt={newestMetricTimestamp([snapshot.connections])}
             loading={initialLoading}
+            awaitsResume={awaitsResume}
           />
         </>
       ) : null}
@@ -196,6 +202,7 @@ function InsightRow({
   freshnessAt,
   partial = snapshot.partial,
   loading,
+  awaitsResume,
 }: {
   title: string;
   snapshot: ReturnType<typeof buildKeyValueInsightSnapshot>["disk"];
@@ -204,6 +211,8 @@ function InsightRow({
   freshnessAt: string | null;
   partial?: boolean;
   loading: boolean;
+  /** The card says above the rows why they are empty. */
+  awaitsResume: boolean;
 }) {
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
@@ -221,7 +230,7 @@ function InsightRow({
           ? degradedSourcesNote(t, snapshot.degradedSources, "metrics.degraded")
           : freshness.status === "stale" && snapshot.current != null
             ? t("freshness.stale")
-            : snapshot.current == null
+            : snapshot.current == null && !awaitsResume
               ? t("metrics.noData")
               : null;
   return (
@@ -231,7 +240,8 @@ function InsightRow({
         metric: title,
         value,
         points: snapshot.points.length,
-        note,
+        // A screen reader can stop here without passing the card's own line.
+        note: note ?? (awaitsResume ? t("keyValueInsights.suspended") : null),
         loading,
       })}
       style={[

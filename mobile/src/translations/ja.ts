@@ -715,6 +715,8 @@ export const ja = {
     title: "Key Value のインサイト",
     refreshing: "Key Value のインサイトを更新中",
     window: "過去 1 時間 · 30 秒ごとに更新",
+    suspended:
+      "インサイトを表示するには、Key Value インスタンスを再開してください。",
     connectionHealth: "可用性（プロトコルの ping ではありません）",
     storage: "ストレージの使用量 / 容量",
     noDisk: "無料の Key Value インスタンスはデータをディスクに永続化しません",

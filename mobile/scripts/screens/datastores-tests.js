@@ -695,3 +695,136 @@ test("the Key Value card is not current on values that could not be read again",
     await app.close();
   }
 });
+test("a suspended Key Value store asks to be resumed once its last hour holds no sample, and only then", async (t) => {
+  const store = datastoreAnswers().MobileKeyValueLifecycle().keyValue;
+  for (const inMemory of [true, false]) {
+    let measured = [];
+    const answers = {
+      MobileKeyValueLifecycle: () => ({ keyValue: { ...store, inMemory } }),
+      // The capacity is the plan's: the server dates it at each read.
+      MobileKeyValueInsights: () => ({
+        disk: inMemory ? [] : measured,
+        diskCapacity: inMemory ? [] : oneSample(5432),
+        memory: measured,
+        connections: measured,
+      }),
+    };
+    const turns = (status, suspended) => () => ({
+      keyValue: { ...store, inMemory, status, suspended },
+    });
+    const app = await openApp(t, {
+      changes: { ...datastoreAnswers(), ...answers },
+    });
+    /** Which of these the card says, and how often it asks to be resumed. */
+    const says = () => {
+      const text = pageText(app);
+      const has = (key) => text.includes(translate(key));
+      return {
+        window: has("keyValueInsights.window"),
+        waiting: has("freshness.notLoaded"),
+        noData: has("metrics.noData"),
+        failed: has("metrics.error"),
+        resume: text.split(translate("keyValueInsights.suspended")).length - 1,
+      };
+    };
+    const rows = () =>
+      app.f.root.container
+        .queryAll((node) => node.props.accessibilityLabel)
+        .map((node) => node.props.accessibilityLabel)
+        .filter((label) =>
+          ["memory", "connections"].some((row) =>
+            label.startsWith(translate(`keyValueInsights.${row}`)),
+          ),
+        );
+    const nothing = {
+      window: true,
+      waiting: false,
+      noData: false,
+      failed: false,
+      resume: 0,
+    };
+    const unmeasured = { ...nothing, waiting: inMemory, noData: true };
+    const resume = { ...nothing, window: false, resume: 1 };
+    const about = (state) => `${state}, inMemory ${inMemory}`;
+    try {
+      await app.push("keyValue");
+      await app.run(1);
+      assert.deepEqual(says(), unmeasured, about("new"));
+
+      measured = oneSample(4321);
+      await app.run(31);
+      assert.deepEqual(says(), nothing, about("running"));
+
+      app.answers.MobileKeyValueLifecycle = turns("suspended", "suspended");
+      await app.run(300);
+      assert.match(pageText(app), /4,321/);
+      assert.equal(says().resume, 0, about("suspended for five minutes"));
+      assert.equal(says().noData, false, about("suspended for five minutes"));
+
+      measured = [];
+      for (world.locale of inMemory ? Object.keys(translations) : ["en"]) {
+        await app.run(31);
+        assert.deepEqual(says(), resume, about(world.locale));
+        // Each row is a stop of its own, which says why it has no value.
+        assert.deepEqual(
+          rows().map((row) =>
+            row.endsWith(`, ${translate("keyValueInsights.suspended")}`),
+          ),
+          [true, true],
+          about(world.locale),
+        );
+      }
+      world.locale = "en";
+
+      app.answers.MobileKeyValueInsights = lost;
+      await app.run(31);
+      assert.deepEqual(says(), { ...resume, failed: true }, about("lost"));
+
+      app.answers.MobileKeyValueInsights = answers.MobileKeyValueInsights;
+      app.answers.MobileKeyValueLifecycle = turns(
+        "config_restart",
+        "not_suspended",
+      );
+      await app.run(31);
+      assert.deepEqual(says(), unmeasured, about("resumed"));
+    } finally {
+      await app.close();
+    }
+  }
+});
+test("a suspended Key Value store whose samples could not be read is not said to have none", async (t) => {
+  const page = datastoreAnswers().MobileKeyValueLifecycle().keyValue;
+  const none = { disk: [], diskCapacity: [], memory: [], connections: [] };
+  for (const [about, unreadable] of [
+    ["no answer", lost],
+    [
+      "one metric failed",
+      () => ({
+        data: { ...none, memory: null },
+        errors: [refusal("memory", "INTERNAL")],
+      }),
+    ],
+  ]) {
+    const app = await openApp(t, {
+      changes: {
+        ...datastoreAnswers(),
+        MobileKeyValueLifecycle: () => ({
+          keyValue: { ...page, status: "suspended", suspended: "suspended" },
+        }),
+        MobileKeyValueInsights: unreadable,
+      },
+    });
+    const has = (key) => pageText(app).includes(translate(key));
+    try {
+      await app.push("keyValue");
+      await app.run(1);
+      assert.ok(has("metrics.error"), about);
+      assert.ok(!has("keyValueInsights.suspended"), about);
+      app.answers.MobileKeyValueInsights = () => none;
+      await app.run(31);
+      assert.ok(has("keyValueInsights.suspended"), about);
+    } finally {
+      await app.close();
+    }
+  }
+});

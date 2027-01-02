@@ -730,6 +730,7 @@ export const de = {
     title: "Key-Value-Einblicke",
     refreshing: "Key-Value-Einblicke werden aktualisiert",
     window: "Letzte Stunde · Aktualisierung alle 30 Sekunden",
+    suspended: "Setze die Key-Value-Instanz fort, um ihre Einblicke zu sehen.",
     connectionHealth: "Verfügbarkeit (kein Protokoll-Ping)",
     storage: "Speicher belegt / Kapazität",
     noDisk:

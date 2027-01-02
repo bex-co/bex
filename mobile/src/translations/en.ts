@@ -709,6 +709,7 @@ export const en = {
     title: "Key Value insights",
     refreshing: "Refreshing Key Value insights",
     window: "Last hour · refreshes every 30 seconds",
+    suspended: "Resume the Key Value instance to see its insights.",
     connectionHealth: "Availability (not a protocol ping)",
     storage: "Storage used / capacity",
     noDisk: "Free Key Value instances do not persist data to disk",
