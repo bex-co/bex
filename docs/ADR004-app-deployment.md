@@ -996,7 +996,7 @@ The helper runs inside the customer's container, on the customer's CPU. Starting
 - **The budget stays 15 minutes.** A failure now takes ten seconds, so the threshold is 90.
 - **Who has it.** Every service whose startup check is the helper's: one with a Health Check Path, and a web image release that checks any open port or the port discovery would choose. The kubelet's own TCP check starts no process and is unchanged, and so are readiness and liveness.
 - **Adoption.** With the service's next deploy, restart or settings change (`keepStoredTemplate`).
-- **What is left.** Readiness every 5 s and liveness every 10 s still start a process each: 26m of CPU on Rome and 43m on Skylake for an idle service ([w8-routine/639](../.pm/w8-routine/639.md)).
+- **What is left.** Readiness every 5 s and liveness every 10 s still start a process each: 26m of CPU on Rome and 43m on Skylake for an idle service ([w8-routine/m1010](../.pm/w8-routine/m1010/README.md)).
 
 ## A private service has only the TCP check (w8-routine/406, 2026-11-22)
 
