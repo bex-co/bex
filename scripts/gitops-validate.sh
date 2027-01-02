@@ -201,6 +201,7 @@ independent bash scripts/gitops-checks/edge-pods-memory-is-bounded.sh
 independent bash scripts/gitops-checks/client-side-applied-objects-fit-annotation.sh
 independent bash scripts/gitops-checks/control-plane-ports-refuse-edge-monitoring.sh
 independent bash scripts/gitops-checks/monitoring-admits-its-callers.sh
+independent bash scripts/gitops-checks/hosting-namespaces-admit-platform-callers.sh
 independent bash scripts/gitops-checks/openbao-admits-its-callers.sh
 independent bash scripts/gitops-checks/openbao-serves-no-web-ui.sh
 independent bash scripts/gitops-checks/edge-admits-its-callers.sh

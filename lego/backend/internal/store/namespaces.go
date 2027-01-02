@@ -1354,11 +1354,6 @@ func postgresReplicationNetworkPolicy(meta metav1.ObjectMeta, members metav1.Lab
 			PodSelector: metav1.AddLabelToSelector(members.DeepCopy(), core.PodLabelCNPGInstanceRole, role),
 		}}
 	}
-	tcp := corev1.ProtocolTCP
-	port := func(p int32) []networkingv1.NetworkPolicyPort {
-		n := intstr.FromInt32(p)
-		return []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &n}}
-	}
 	const postgresPort, cnpgStatusPort = 5432, 8000
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: meta,
@@ -1366,12 +1361,12 @@ func postgresReplicationNetworkPolicy(meta metav1.ObjectMeta, members metav1.Lab
 			PodSelector: *instances,
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
 			Ingress: []networkingv1.NetworkPolicyIngressRule{
-				{From: peers(core.CNPGReplicaRole), Ports: port(postgresPort)},
-				{From: peers(core.CNPGPrimaryRole), Ports: port(cnpgStatusPort)},
+				{From: peers(core.CNPGReplicaRole), Ports: tcpPorts(postgresPort)},
+				{From: peers(core.CNPGPrimaryRole), Ports: tcpPorts(cnpgStatusPort)},
 			},
 			Egress: []networkingv1.NetworkPolicyEgressRule{
-				{To: peers(core.CNPGPrimaryRole), Ports: port(postgresPort)},
-				{To: peers(core.CNPGReplicaRole), Ports: port(cnpgStatusPort)},
+				{To: peers(core.CNPGPrimaryRole), Ports: tcpPorts(postgresPort)},
+				{To: peers(core.CNPGReplicaRole), Ports: tcpPorts(cnpgStatusPort)},
 			},
 		},
 	}
@@ -1486,29 +1481,58 @@ func traefikIngressNetworkPolicy(namespace string) *networkingv1.NetworkPolicy {
 	}
 }
 
+// platformIngress admits the pods of callerNamespace that carry podLabels
+// to the given TCP ports, or to every port when none is given. The namespace
+// and the labels are one peer, so no other pod of that namespace is admitted,
+// and neither is a tenant pod with the same labels. Each label is one the
+// caller's workload selects on, which cannot change while the workload exists.
+func platformIngress(callerNamespace string, podLabels map[string]string, ports ...int32) networkingv1.NetworkPolicyIngressRule {
+	return networkingv1.NetworkPolicyIngressRule{
+		From: []networkingv1.NetworkPolicyPeer{{
+			NamespaceSelector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{"kubernetes.io/metadata.name": callerNamespace},
+			},
+			PodSelector: &metav1.LabelSelector{MatchLabels: podLabels},
+		}},
+		Ports: tcpPorts(ports...),
+	}
+}
+
+// tcpPorts is a rule's ports; none leaves the rule open on every port.
+func tcpPorts(ports ...int32) []networkingv1.NetworkPolicyPort {
+	tcp := corev1.ProtocolTCP
+	var out []networkingv1.NetworkPolicyPort
+	for _, port := range ports {
+		n := intstr.FromInt32(port)
+		out = append(out, networkingv1.NetworkPolicyPort{Protocol: &tcp, Port: &n})
+	}
+	return out
+}
+
+// workloadPods selects a hosting namespace's pods by what they run: an App's
+// with Exists, a datastore's with DoesNotExist. Every pod bex runs for an App
+// carries the label, and no pod of a Postgres, its pooler or a Key Value does.
+func workloadPods(app metav1.LabelSelectorOperator) metav1.LabelSelector {
+	return metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+		Key: core.PodLabelApp, Operator: app,
+	}}}
+}
+
 // activatorIngressNetworkPolicy lets the bex activator pods reach a hosting
-// namespace's pods. The activator holds a non-browser request through a free
-// service's cold start and then proxies it to the woken Service (w8/178), so
-// like Traefik it must be able to open connections to tenant pods. The peer is
-// the activator pods of bex-system only (namespace AND pod selector in one
-// peer), not the namespace: bex-api, the ssh gateway and the rest of the
-// control plane gain no new path into tenant pods.
+// namespace's App pods. The activator holds a non-browser request through a
+// free service's cold start and then proxies it to the woken service's pod
+// (w8/178), so like Traefik it must be able to open connections to tenant
+// pods, on whatever port the service listens on. It never serves a datastore,
+// so those pods are left out.
 func activatorIngressNetworkPolicy(namespace string) *networkingv1.NetworkPolicy {
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: npMeta(namespace, "allow-activator-ingress"),
 		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{},
+			PodSelector: workloadPods(metav1.LabelSelectorOpExists),
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
-			Ingress: []networkingv1.NetworkPolicyIngressRule{{
-				From: []networkingv1.NetworkPolicyPeer{{
-					NamespaceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"kubernetes.io/metadata.name": "bex-system"},
-					},
-					PodSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{core.PodLabelComponent: "activator"},
-					},
-				}},
-			}},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{
+				platformIngress(platformNamespace, map[string]string{core.PodLabelComponent: "activator"}),
+			},
 		},
 	}
 }
@@ -1516,24 +1540,17 @@ func activatorIngressNetworkPolicy(namespace string) *networkingv1.NetworkPolicy
 // operatorProbeIngressNetworkPolicy lets the operator manager pods reach a
 // hosting namespace's pods, so the operator can find the port a web service's
 // process listens on when its health check fails on the default port (w8/177):
-// it connects to the pod IP, as Render's own port scan does. Peer-scoped like
-// the activator's: the manager pods of bex-system only.
+// it connects to the pod IP, as Render's own port scan does. It also reads a
+// Key Value's state and a Postgres instance's status from their pods.
 func operatorProbeIngressNetworkPolicy(namespace string) *networkingv1.NetworkPolicy {
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: npMeta(namespace, "allow-operator-probe-ingress"),
 		Spec: networkingv1.NetworkPolicySpec{
 			PodSelector: metav1.LabelSelector{},
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
-			Ingress: []networkingv1.NetworkPolicyIngressRule{{
-				From: []networkingv1.NetworkPolicyPeer{{
-					NamespaceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"kubernetes.io/metadata.name": "bex-system"},
-					},
-					PodSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"control-plane": "controller-manager"},
-					},
-				}},
-			}},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{
+				platformIngress(platformNamespace, map[string]string{"control-plane": "controller-manager"}),
+			},
 		},
 	}
 }
@@ -1542,24 +1559,27 @@ func operatorProbeIngressNetworkPolicy(namespace string) *networkingv1.NetworkPo
 // managed Postgres/Key Value needs once it lives in the tenant namespace
 // (ADR043 D8.3). The other four allows were written for application pods, which
 // only ever receive traffic from Traefik; a datastore is also driven and
-// observed by the platform:
+// observed by the platform. Each rule is one caller, by pod label, and the
+// ports it dials on the pod:
 //
-//   - cnpg-system — the CloudNativePG operator reconciling its Cluster and
-//     talking to each instance manager. Omitting this is w7/m33's failure mode
-//     (CNPG stalling in bootstrap because a policy blocked its control traffic),
-//     relocated into every tenant namespace.
-//   - bex-system — the pg-/kv-sni-proxy pods that serve public
-//     `<name>.<BEX_DB_DOMAIN>` / `<BEX_KV_DOMAIN>` access, and bex-api's direct
-//     query path (postgres.Service.databaseSecret → psql).
-//   - monitoring — Prometheus scraping datastore metrics, which the disk
-//     autoscaler and the metrics API both read.
+//   - pg-sni-proxy, which serves public `<name>.<BEX_DB_DOMAIN>` access: a
+//     Postgres instance and its PgBouncer, both on 5432.
+//   - bex-api: the query path (postgres/query.go) and the standby's slot sweep
+//     (postgres/standby_slots.go), on 5432.
+//   - kv-sni-proxy, which serves `<BEX_KV_DOMAIN>`: a store's TLS port, 6380,
+//     and 6381, which answers a client the allow list refuses.
+//   - the CloudNativePG operator: each instance manager's status port, 8000.
+//     Omitting it is w7/m33's failure mode (CNPG stalling in bootstrap because
+//     a policy blocked its control traffic), in every tenant namespace.
+//   - the Prometheus server: the exporters of Postgres (9187), PgBouncer (9127)
+//     and Valkey (9121), which the disk autoscaler and the metrics API read.
 //
-// Scoped by PEER rather than by port. These are three platform namespaces that
-// already carry their own default-deny ingress (deploy/gitops/base/network-policies.yaml),
-// so enumerating ports here would buy little — a compromised platform namespace
-// is not a threat this rule could contain — while getting the list wrong fails
-// silently as a stalled bootstrap or an empty metrics series. Narrowing to exact
-// ports is a reasonable follow-up once live traffic confirms the full set.
+// A port is the pod's own: a Service's port is translated before the policy
+// applies. App pods are left out. A missing caller fails silently, as a stalled
+// bootstrap or an empty metrics series, so a new one is added here, in
+// testdata/hosting_platform_ingress.golden.jsonl and in
+// scripts/gitops-checks/hosting-namespaces-admit-platform-callers.sh, which
+// compares the rules with the rendered workloads and scrape jobs.
 //
 // Egress to the kube-apiserver, which CNPG's instance manager also needs, is
 // NOT here: it cannot be expressed portably as a k8s NetworkPolicy peer, and
@@ -1568,29 +1588,23 @@ func operatorProbeIngressNetworkPolicy(namespace string) *networkingv1.NetworkPo
 // deploy/gitops/base/datastore-control-egress.yaml instead — the same split the
 // sandbox regime already uses for paths bex-api must not be able to grant.
 func datastoreControlIngressNetworkPolicy(namespace string) *networkingv1.NetworkPolicy {
-	platformPeers := make([]networkingv1.NetworkPolicyPeer, 0, len(datastoreControlNamespaces))
-	for _, ns := range datastoreControlNamespaces {
-		platformPeers = append(platformPeers, networkingv1.NetworkPolicyPeer{
-			NamespaceSelector: &metav1.LabelSelector{
-				MatchLabels: map[string]string{"kubernetes.io/metadata.name": ns},
-			},
-		})
-	}
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: npMeta(namespace, "allow-datastore-control-ingress"),
 		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{},
+			PodSelector: workloadPods(metav1.LabelSelectorOpDoesNotExist),
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
-			Ingress:     []networkingv1.NetworkPolicyIngressRule{{From: platformPeers}},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{
+				platformIngress(platformNamespace, map[string]string{core.PodLabelComponent: "pg-sni-proxy"}, 5432),
+				platformIngress(platformNamespace, map[string]string{"app.kubernetes.io/name": "bex-api"}, 5432),
+				platformIngress(platformNamespace, map[string]string{core.PodLabelComponent: "kv-sni-proxy"}, 6380, 6381),
+				platformIngress("cnpg-system", map[string]string{"app.kubernetes.io/name": "cloudnative-pg"}, 8000),
+				platformIngress("monitoring", map[string]string{
+					"app.kubernetes.io/name": "prometheus", "app.kubernetes.io/component": "server",
+				}, 9187, 9127, 9121),
+			},
 		},
 	}
 }
-
-// datastoreControlNamespaces are the platform namespaces that must reach a
-// tenant namespace's managed datastores. Ordered so the generated policy is
-// stable across reconciles (an unstable peer order would rewrite the object on
-// every pass).
-var datastoreControlNamespaces = []string{"bex-system", "cnpg-system", "monitoring"}
 
 // internetEgressNetworkPolicy allows a hosting namespace's pods to reach the
 // public internet, minus in-cluster private ranges (RFC1918 / CGNAT) and the

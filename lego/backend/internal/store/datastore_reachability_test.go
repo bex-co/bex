@@ -17,10 +17,18 @@ limitations under the License.
 package store
 
 import (
+	"encoding/json"
+	"maps"
 	"net"
+	"os"
+	"slices"
+	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // datastore_reachability_test.go guards leg 2 of the w7/m77 defect (ADR043 D8):
@@ -179,71 +187,151 @@ func TestHostingAllowSetDeniesDatastoresInAnotherNamespace(t *testing.T) {
 	}
 }
 
-// ingressAllowed is egressAllowed's inbound twin: it evaluates whether the
-// generated policy set admits a connection FROM the given peer. Same additive
-// semantics, same deliberate modeling of the generated output.
-func ingressAllowed(policies []*networkingv1.NetworkPolicy, src destination) bool {
+// platformPod is a pod outside the hosting namespace, as a NetworkPolicy sees
+// it.
+type platformPod struct {
+	namespace string
+	labels    map[string]string
+}
+
+// ingressAllowed is egressAllowed's inbound twin: whether the generated policy
+// set admits from to a TCP port of the hosting pod that carries to. Same
+// additive semantics, same deliberate modeling of the generated output. Only a
+// namespace peer can take a pod of another namespace.
+func ingressAllowed(t *testing.T, policies []*networkingv1.NetworkPolicy, from platformPod, to map[string]string, port int) bool {
+	t.Helper()
 	for _, p := range policies {
-		if !hasIngressType(p) {
+		if !selects(t, p.Spec.PodSelector, to) {
 			continue
 		}
 		for _, rule := range p.Spec.Ingress {
-			for _, peer := range rule.From {
-				if peerMatches(peer, src) {
-					return true
-				}
+			if onPort(rule.Ports, port) && slices.ContainsFunc(rule.From, func(peer networkingv1.NetworkPolicyPeer) bool {
+				return peer.NamespaceSelector != nil &&
+					selects(t, *peer.NamespaceSelector, map[string]string{corev1.LabelMetadataName: from.namespace}) &&
+					(peer.PodSelector == nil || selects(t, *peer.PodSelector, from.labels))
+			}) {
+				return true
 			}
 		}
 	}
 	return false
 }
 
-func hasIngressType(p *networkingv1.NetworkPolicy) bool {
-	for _, t := range p.Spec.PolicyTypes {
-		if t == networkingv1.PolicyTypeIngress {
-			return true
-		}
+// hostingPods are the kinds of pod a hosting namespace runs, labeled as the
+// operator and CNPG label them, and datastorePods those of a datastore.
+var (
+	hostingPods = map[string]map[string]string{
+		"app":             {core.PodLabelApp: "srv-web"},
+		"postgres":        {core.PodLabelCNPGCluster: "dpg-a", core.PodLabelCNPGInstanceRole: core.CNPGPrimaryRole},
+		"standby":         {core.PodLabelCNPGCluster: "dpg-a", core.PodLabelCNPGInstanceRole: core.CNPGReplicaRole},
+		"pooler":          {"cnpg.io/poolerName": "dpg-a-pooler"},
+		"key value":       {core.PodLabelKeyValue: "red-a"},
+		"key value front": {"app.bex.co/keyvalue-internal-proxy": "red-a"},
 	}
-	return false
+	datastorePods = []string{"postgres", "standby", "pooler", "key value", "key value front"}
+)
+
+// platformPods are the platform's pods, labeled as production renders them.
+var platformPods = map[string]platformPod{
+	"activator":     {"bex-system", map[string]string{"app.bex.co/component": "activator"}},
+	"bex-api":       {"bex-system", map[string]string{"app.kubernetes.io/name": "bex-api"}},
+	"kv-sni-proxy":  {"bex-system", map[string]string{"app.bex.co/component": "kv-sni-proxy"}},
+	"log-forwarder": {"bex-system", map[string]string{"app.bex.co/component": "log-forwarder"}},
+	"objectgw":      {"bex-system", map[string]string{"app.bex.co/component": "objectgw"}},
+	"operator":      {"bex-system", map[string]string{"control-plane": "controller-manager"}},
+	"pg-sni-proxy":  {"bex-system", map[string]string{"app.bex.co/component": "pg-sni-proxy"}},
+	"s3gw":          {"bex-system", map[string]string{"app.bex.co/component": "s3gw"}},
+	"sandbox-ports": {"bex-system", map[string]string{"app.kubernetes.io/name": "bex-sandbox-ports"}},
+	"ssh-gateway":   {"bex-system", map[string]string{"app.kubernetes.io/component": "ssh-gateway", "app.kubernetes.io/name": "bex-ssh-gateway"}},
+	"barman-cloud":  {"cnpg-system", map[string]string{"app": "barman-cloud"}},
+	"cnpg":          {"cnpg-system", map[string]string{"app.kubernetes.io/name": "cloudnative-pg"}},
+	"alertmanager":  {"monitoring", map[string]string{"app.kubernetes.io/name": "alertmanager", "app.kubernetes.io/instance": "prometheus"}},
+	"grafana":       {"monitoring", map[string]string{"app.kubernetes.io/name": "grafana"}},
+	"loki":          {"monitoring", map[string]string{"app.kubernetes.io/name": "loki"}},
+	"prometheus":    {"monitoring", map[string]string{"app.kubernetes.io/component": "server", "app.kubernetes.io/name": "prometheus"}},
+	"traefik":       {"traefik", map[string]string{"app.kubernetes.io/name": "traefik"}},
 }
 
-// TestHostingAdmitsDatastoreControlPlanes pins ADR043 D8.3. A datastore is not
-// just another application pod: it is driven by the CNPG operator, fronted by
-// the SNI proxies, queried directly by bex-api, and scraped by Prometheus.
-// Before D8 those peers reached it in the shared namespace, which has no
-// default-deny at all; in a tenant namespace each one has to be admitted.
+// hostingPorts are the ports the platform dials on a hosting pod, Valkey's own
+// (6379) and an App's.
+var hostingPorts = []int{5432, 6379, 6380, 6381, 8000, 9121, 9127, 9187, 10000}
+
+// TestPlatformReachIntoHosting pins ADR043 D8.3: which platform pods reach
+// which pods of a hosting namespace, and on which ports. Every pair not listed
+// is refused.
 //
-// Omitting cnpg-system in particular reproduces w7/m33 — Postgres stuck in
-// bootstrap because a policy blocked its control traffic — once per tenant
-// namespace rather than once, so it gets its own named case.
-func TestHostingAdmitsDatastoreControlPlanes(t *testing.T) {
-	policies := allowNetworkPolicies(WorkspaceNamespace("tea-control"), RegimeHosting, nil)
-
-	for _, tc := range []struct {
-		peer string
-		why  string
+// A missing entry cuts a path a customer depends on. Without the CNPG operator
+// every new Postgres stalls in bootstrap (w7/m33); the SNI proxies are the
+// public database access; Prometheus feeds the metrics API and the disk
+// autoscaler.
+func TestPlatformReachIntoHosting(t *testing.T) {
+	everyPod := slices.Collect(maps.Keys(hostingPods))
+	want := map[string]struct {
+		pods  []string
+		ports []int
 	}{
-		{"cnpg-system", "the CNPG operator reconciling its Cluster — blocking it is w7/m33's stalled bootstrap"},
-		{"bex-system", "the pg-/kv-sni-proxies serving public access, and bex-api's direct query path"},
-		{"monitoring", "Prometheus scraping datastore metrics for the API and the disk autoscaler"},
-	} {
-		if !ingressAllowed(policies, destination{namespace: tc.peer}) {
-			t.Errorf("a hosting namespace does not admit %s: %s", tc.peer, tc.why)
+		"activator":    {[]string{"app"}, hostingPorts},
+		"bex-api":      {datastorePods, []int{5432}},
+		"kv-sni-proxy": {datastorePods, []int{6380, 6381}},
+		"operator":     {everyPod, hostingPorts},
+		"pg-sni-proxy": {datastorePods, []int{5432}},
+		"cnpg":         {datastorePods, []int{8000}},
+		"prometheus":   {datastorePods, []int{9187, 9127, 9121}},
+		"traefik":      {everyPod, hostingPorts},
+	}
+	policies := allowNetworkPolicies(WorkspaceNamespace("tea-control"), RegimeHosting, nil)
+	for caller, from := range platformPods {
+		for pod, to := range hostingPods {
+			for _, port := range hostingPorts {
+				wanted := slices.Contains(want[caller].pods, pod) && slices.Contains(want[caller].ports, port)
+				if got := ingressAllowed(t, policies, from, to, port); got != wanted {
+					t.Errorf("%s -> %s :%d admitted = %v, want %v", caller, pod, port, got, wanted)
+				}
+			}
 		}
 	}
 }
 
-// TestHostingDoesNotAdmitArbitraryNamespaces is the counterweight: D8.3 widens
-// ingress to three named platform namespaces, and must not have widened it to
-// everything. Another tenant's namespace is the case that matters — that is the
-// boundary ADR043 D3 exists to hold.
+// TestHostingDoesNotAdmitArbitraryNamespaces is the counterweight: D8.3 admits
+// named platform pods, by namespace and label together. Another tenant's pod is
+// the case that matters, whatever labels it carries: that is the boundary
+// ADR043 D3 exists to hold.
 func TestHostingDoesNotAdmitArbitraryNamespaces(t *testing.T) {
 	policies := allowNetworkPolicies(WorkspaceNamespace("tea-control"), RegimeHosting, nil)
-
-	for _, peer := range []string{WorkspaceNamespace("tea-other"), "tea-other-sandbox", "default", "bex-build", "kube-system"} {
-		if ingressAllowed(policies, destination{namespace: peer}) {
-			t.Errorf("a hosting namespace admits ingress from %q; D8.3 must admit only the named platform control planes", peer)
+	for _, namespace := range []string{WorkspaceNamespace("tea-other"), "tea-other-sandbox", "default", "bex-build", "kube-system"} {
+		for caller, platform := range platformPods {
+			for pod, to := range hostingPods {
+				for _, port := range hostingPorts {
+					if ingressAllowed(t, policies, platformPod{namespace, platform.labels}, to, port) {
+						t.Errorf("a pod in %q labeled as %s reaches %s :%d", namespace, caller, pod, port)
+					}
+				}
+			}
 		}
+	}
+}
+
+// TestHostingPlatformIngressGolden keeps the file that
+// scripts/gitops-checks/hosting-namespaces-admit-platform-callers.sh compares
+// with production's rendered workloads and scrape jobs: each policy of a
+// hosting namespace that admits a pod of another namespace, one a line.
+func TestHostingPlatformIngressGolden(t *testing.T) {
+	var got strings.Builder
+	for _, p := range allowNetworkPolicies(WorkspaceNamespace("tea-golden"), RegimeHosting, nil) {
+		if !slices.ContainsFunc(p.Spec.Ingress, func(rule networkingv1.NetworkPolicyIngressRule) bool {
+			return slices.ContainsFunc(rule.From, func(peer networkingv1.NetworkPolicyPeer) bool { return peer.NamespaceSelector != nil })
+		}) {
+			continue
+		}
+		line, err := json.Marshal(map[string]any{"name": p.Name, "podSelector": p.Spec.PodSelector, "ingress": p.Spec.Ingress})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.Write(append(line, '\n'))
+	}
+	const path = "testdata/hosting_platform_ingress.golden.jsonl"
+	if want, err := os.ReadFile(path); err != nil || string(want) != got.String() {
+		t.Errorf("%s does not hold the policies bex-api writes (%v). If the change is meant, write this to it and run the check above:\n%s", path, err, got.String())
 	}
 }
 

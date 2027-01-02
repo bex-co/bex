@@ -311,6 +311,23 @@ refuses $callers "$workloads" \
 refuses $callers "extra:   bex-kv-sni-proxy ->" "($kv | .spec.template.metadata.labels.\"app.bex.co/component\") = \"log-forwarder\""
 refuses $callers "missing: bex-kv-sni-proxy -> prometheus-alertmanager" \
   "($kv | .spec.template.spec.containers[0].env) += [{\"name\": \"ALERTS\", \"value\": \"http://prometheus-alertmanager.monitoring.svc:9093\"}]"
+hosting=hosting-namespaces-admit-platform-callers
+pg='select(.kind == "DaemonSet" and .metadata.name == "bex-pg-sni-proxy")'
+# prometheus_job NAME EDIT: the yq edit that changes scrape job NAME so.
+prometheus_job() {
+  printf '(select(.kind == "ArgoChartValues" and .metadata.name == "prometheus") | .spec.values.serverFiles."prometheus.yml".scrape_configs[] | select(.job_name == "%s")) |= (%s)' "$1" "$2"
+}
+refuses $hosting "missing: allow-datastore-control-ingress: bex-system/bex-pg-sni-proxy -> TCP/5432" "($pg | .spec.template.metadata.labels.\"app.bex.co/component\") = \"pg-proxy\""
+refuses $hosting "extra:   allow-datastore-control-ingress: bex-system/bex-objectgw -> TCP/5432" \
+  '(select(.kind == "Deployment" and .metadata.name == "bex-objectgw") | .spec.template.metadata.labels."app.bex.co/component") = "pg-sni-proxy"'
+refuses $hosting "extra:   allow-datastore-control-ingress: monitoring/prometheus-alertmanager -> TCP/9121" \
+  '(select(.kind == "StatefulSet" and .metadata.name == "prometheus-alertmanager") | .spec.template.metadata.labels) += {"app.kubernetes.io/name": "prometheus", "app.kubernetes.io/component": "server"}' registry-charts
+refuses $hosting "missing: allow-datastore-control-ingress: cnpg-system/cnpg-operator-cloudnative-pg -> TCP/8000" \
+  'del(select(.kind == "Deployment" and .metadata.name == "cnpg-operator-cloudnative-pg") | .spec.template.metadata.labels."app.kubernetes.io/name")' registry-charts
+refuses $hosting "missing: allow-datastore-control-ingress: monitoring/prometheus-server -> TCP/9092,TCP/9121,TCP/9127,TCP/9187" \
+  "$(prometheus_job bex-pg-proxy 'del(.kubernetes_sd_configs[].namespaces)')" argo-sources
+refuses $hosting "TCP/the port cnpg-tenant-pooler finds" \
+  "$(prometheus_job cnpg-tenant-pooler 'del(.relabel_configs[] | select(.target_label == "__address__"))')" argo-sources
 store=openbao-admits-its-callers
 rules="the network policies in secrets are not the two this check names"
 workloads="the bex-system workloads OpenBao admits are not the ones whose manifests name a host in secrets"
