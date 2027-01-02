@@ -43,6 +43,7 @@ function parseNodes(xml) {
       return [
         {
           labels: [attributes.text, attributes["content-desc"]].filter(Boolean),
+          focused: attributes.focused === "true",
           x: Math.round((left + right) / 2),
           y: Math.round((top + bottom) / 2),
         },
@@ -152,6 +153,14 @@ async function reach(wanted) {
 async function back() {
   await shell("input", "keyevent", "KEYCODE_BACK");
 }
+
+/** What Enter would press, or "nothing" when the screen does not show it. */
+async function focused() {
+  const nodes = await until("screen", (seen) => seen, 30);
+  return nodes.find((node) => node.focused)?.labels[0] ?? "nothing";
+}
+
+const pressTab = () => shell("input", "keyevent", "KEYCODE_TAB");
 
 /** Until the home screen is in front, or no longer is. */
 async function homeInFront(wanted) {
@@ -316,12 +325,14 @@ module.exports = {
   adb,
   back,
   endApp,
+  focused,
   home,
   homeInFront,
   keepEvidence,
   keepWith,
   openLink,
   prepare,
+  pressTab,
   reach,
   rebuildWith,
   reopen,

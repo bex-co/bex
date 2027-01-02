@@ -279,7 +279,12 @@ const adapters = {
     Platform,
     requireNativeModule,
   },
-  expo: { isRunningInExpoGo: () => false, requireNativeModule },
+  expo: {
+    isRunningInExpoGo: () => false,
+    requireNativeModule,
+    // The one it asks for is a `View` (modules/bex-covered).
+    requireNativeView: () => "View",
+  },
   "expo-constants": { __esModule: true, default: {} },
   "expo-application": {
     applicationId: "co.bex.mobile",

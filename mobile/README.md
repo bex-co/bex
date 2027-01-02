@@ -103,6 +103,10 @@ so a change there reaches customers only with a new build.
 (cd android && ./gradlew :bex-http:testDebugUnitTest)
 ```
 
+- `modules/bex-covered`: the view around a page on Android that keeps the focus
+  of a hardware keyboard out while "Access not confirmed" or a closed session
+  covers the page (`src/components/covered`). The nightly workflow presses Tab
+  there.
 - `modules/bex-launcher`: what the app's icon opens on Android, so that the
   browser's sign-in page is still there after a look at another app, and a
   tapped alert opens once, as does a link that started the app

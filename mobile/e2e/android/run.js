@@ -141,6 +141,31 @@ const journeys = {
       await back();
     }
   },
+  // Tab went on through the buttons of the page below the notice, and Enter pressed
+  // one that nobody saw (modules/bex-covered).
+  "keys on a covered page": async () => {
+    await tapAt(await reach(SERVICE_ROW));
+    await see("Current state");
+    // Past the actions, which are off for a moment when the page is back.
+    for (let press = 0; press < 4; press++) await device.pressTab();
+    const before = await device.focused();
+    server.breakOff("MobileViewerCapabilities", Infinity, { unanswered: true });
+    await see("Access not confirmed", 90);
+    const reached = [await device.focused()];
+    for (let press = 0; press < 8; press++) {
+      await device.pressTab();
+      reached.push(await device.focused());
+    }
+    const buttons = ["Back to Status", "Go back", "Try again"];
+    if (String([...new Set(reached)].sort()) !== String(buttons))
+      throw new Error(`Tab went to ${reached.join(" | ")}`);
+    server.breakOff("MobileViewerCapabilities", 0);
+    await see("Current state", 60);
+    const after = await device.focused();
+    if (!/^CPU/.test(before) || after !== before)
+      throw new Error(`the focus went from ${before} to ${after}`);
+    await back();
+  },
   rotation: async () => {
     await tapAt(await reach(SERVICE_ROW));
     for (const quarter of [1, 0]) {

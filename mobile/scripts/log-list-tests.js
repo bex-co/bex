@@ -191,6 +191,7 @@ const reactNative = {
 };
 loadAppWith({
   "react-native": reactNative,
+  expo: {},
   "expo-router": { useIsFocused: () => true },
   "@/common/hooks/use-translations": {
     useTranslations: () => ({ t: (key) => key, formatLogTime: String }),
