@@ -246,7 +246,7 @@ const { MAX_STYLED_SPANS } = require("../src/features/logs/ansi");
 const { LogSession } = require("../src/features/logs/log-session");
 const { LogViewer } = require("../src/features/logs/log-viewer");
 const { ThemeProvider, themes } = require("../src/common/theme");
-const { FontScaleProvider } = require("../src/components/text");
+const { TextSizeProvider } = require("../src/components/text");
 
 const plainMessage = (number) => `\u001b[32mINFO\u001b[0m request ${number}`;
 /** What a line says. Set before the viewer opens. */
@@ -290,7 +290,7 @@ async function openViewer(capacity, find = () => range(0, 100)) {
   const render = (theme) =>
     root.render(
       h(
-        FontScaleProvider,
+        TextSizeProvider,
         null,
         h(
           ThemeProvider,

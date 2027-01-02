@@ -737,8 +737,9 @@ async function launch() {
       await settle();
     },
     /**
-     * As Android does after a new font size: the activity ends and another one
-     * starts in the same process, which keeps its modules and its timers.
+     * As Android does after a change that the app does not handle itself: the
+     * activity ends and another one starts in the same process, which keeps its
+     * modules and its timers.
      */
     rebuild: async () => {
       await React.act(async () => root.unmount());

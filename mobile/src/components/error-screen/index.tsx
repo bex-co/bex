@@ -4,7 +4,7 @@ import { useContextKey } from "expo-router/build/Route";
 import { reportCrash, routeTemplate } from "@/common/client-errors";
 import { LanguageProvider } from "@/common/providers/language-provider";
 import { ThemeProvider } from "@/common/providers/theme-provider";
-import { FontScaleProvider } from "@/components/text";
+import { TextSizeProvider } from "@/components/text";
 import { AuthStateScreen } from "@/features/auth/auth-screen";
 import { backToStatus } from "@/features/navigation/open-page";
 
@@ -42,12 +42,12 @@ export function AppError({ error, retry }: ErrorBoundaryProps) {
   useEffect(() => void reportCrash("route", error), [error]);
   return (
     // The app's own providers are gone with it.
-    <FontScaleProvider>
+    <TextSizeProvider>
       <LanguageProvider>
         <ThemeProvider>
           <CrashMessage retry={retry} />
         </ThemeProvider>
       </LanguageProvider>
-    </FontScaleProvider>
+    </TextSizeProvider>
   );
 }

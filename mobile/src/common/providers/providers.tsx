@@ -4,7 +4,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ThemeProvider } from "./theme-provider";
 import { LanguageProvider } from "./language-provider";
-import { FontScaleProvider } from "@/components/text";
+import { TextSizeProvider } from "@/components/text";
 import { AuthProvider } from "@/features/auth/auth-provider";
 import { SessionCover } from "@/features/auth/session-cover";
 import { BexApolloProvider } from "@/common/apollo/apollo-provider";
@@ -15,7 +15,7 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <GestureHandlerRootView style={styles.fill}>
       <SafeAreaProvider>
-        <FontScaleProvider>
+        <TextSizeProvider>
           <LanguageProvider>
             <ThemeProvider>
               <NetworkStateProvider>
@@ -29,7 +29,7 @@ export function Providers({ children }: { children: ReactNode }) {
               </NetworkStateProvider>
             </ThemeProvider>
           </LanguageProvider>
-        </FontScaleProvider>
+        </TextSizeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

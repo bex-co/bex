@@ -103,6 +103,19 @@ async function until(what, find, seconds) {
 const see = (wanted, seconds = 30) =>
   until(wanted, (nodes) => nodes.find(matches(wanted)), seconds);
 
+/** Until `lower` is below `upper`, or is beside it in one row. */
+const stacked = (upper, lower, wanted) =>
+  until(
+    `${lower} ${wanted ? "below" : "beside"} ${upper}`,
+    (nodes) => {
+      const [above, below] = [upper, lower].map((text) =>
+        nodes.find(matches(text)),
+      );
+      return above && below && below.y - above.y > 20 === wanted;
+    },
+    30,
+  );
+
 async function tap(wanted, seconds) {
   await tapAt(await see(wanted, seconds));
 }
@@ -325,9 +338,10 @@ const built = async () =>
   /Running "main"/.test(await adb("logcat", "-d", "-s", "ReactNativeJS:*"));
 
 /** Android builds the app again in its process, and React mounts once more. */
-async function rebuildWith(change) {
+async function rebuild() {
   await adb("logcat", "-c");
-  await change();
+  // FLAG_ACTIVITY_NEW_TASK and FLAG_ACTIVITY_CLEAR_TASK.
+  await shell(`am start -f 0x10008000 -n ${PACKAGE}/.MainActivity`);
   for (let second = 0; second < 30; second++) {
     if (await built()) return;
     await sleep(1000);
@@ -343,6 +357,17 @@ async function keepWith(change) {
 
 const setFontScale = (scale) =>
   shell("settings", "put", "system", "font_scale", String(scale));
+/** What the phone calls display size. Without a value, its own. */
+const setDensity = (density = "reset") =>
+  shell("wm", "density", String(density));
+const setBoldText = (on) =>
+  shell(
+    "settings",
+    "put",
+    "secure",
+    "font_weight_adjustment",
+    on ? "300" : "0",
+  );
 const setRotation = (quarter) =>
   shell("settings", "put", "system", "user_rotation", String(quarter));
 
@@ -362,11 +387,14 @@ module.exports = {
   pressDone,
   pressKey,
   reach,
-  rebuildWith,
+  rebuild,
   reopen,
   restartApp,
   see,
+  stacked,
   sessionId,
+  setBoldText,
+  setDensity,
   setFontScale,
   setRotation,
   stopApp,

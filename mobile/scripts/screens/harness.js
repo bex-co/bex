@@ -129,8 +129,8 @@ const adapters = {
     KeyboardAvoidingView: "KeyboardAvoidingView",
     Linking: { openURL: async () => undefined },
     useWindowDimensions: () => {
-      const { width, height } = usePhone();
-      return { width, height, fontScale: world.fontScale };
+      const { width, height, scale = 1 } = usePhone();
+      return { width, height, scale, fontScale: world.fontScale };
     },
     // An iPad's window can be smaller than its `screen`.
     Dimensions: { get: () => world.phone.screen ?? world.phone },
@@ -348,6 +348,7 @@ const {
   CapabilitiesProvider,
   useCapabilities,
 } = require("../../src/features/capabilities/capabilities-provider");
+const { TextSizeProvider } = require("../../src/components/text");
 const { createBoundaryLink } = require("../../src/common/apollo/boundary-link");
 const { dataBoundary } = require("../../src/common/apollo/data-boundary");
 const { LostConnectionError } = require("../../src/common/request");
@@ -463,13 +464,17 @@ async function fixture(
           React.createElement(
             CapabilitiesProvider,
             null,
-            notifications
-              ? React.createElement(
-                  NotificationsProvider,
-                  null,
-                  React.createElement(Probe),
-                )
-              : React.createElement(Probe),
+            React.createElement(
+              TextSizeProvider,
+              null,
+              notifications
+                ? React.createElement(
+                    NotificationsProvider,
+                    null,
+                    React.createElement(Probe),
+                  )
+                : React.createElement(Probe),
+            ),
           ),
         ),
       ),

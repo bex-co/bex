@@ -59,7 +59,8 @@ export function CompactSparkline({
 
   return (
     <View style={styles.container}>
-      <Svg width={chartWidth} height={height}>
+      {/* It draws in the pixels of the display size that it was made in. */}
+      <Svg key={window.scale} width={chartWidth} height={height}>
         {path ? (
           <Path d={path} fill="none" stroke={theme.primary} strokeWidth={2.5} />
         ) : null}

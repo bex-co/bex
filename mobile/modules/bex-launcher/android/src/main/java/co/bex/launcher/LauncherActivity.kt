@@ -20,8 +20,8 @@ import expo.modules.notifications.service.NotificationsService
  * A tap on an alert starts the app the same way, with the alert as extras.
  * `MainActivity` never gets them: Android keeps the intent that an activity was
  * first started with, and uses it again each time it builds the activity anew,
- * after it ended the app or for a new font size. The alert would open again then,
- * also in place of one that was tapped later.
+ * such as after it ended the app. The alert would open again then, also in place
+ * of one that was tapped later.
  */
 class LauncherActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {

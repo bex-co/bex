@@ -1,5 +1,6 @@
 // Puts LauncherActivity.kt behind the app's icon and OldAddress.kt at the start
-// of MainActivity, in the project that `expo prebuild` generates.
+// of MainActivity, which also keeps its page through a new text size, in the
+// project that `expo prebuild` generates.
 const {
   AndroidConfig,
   withAndroidManifest,
@@ -30,6 +31,22 @@ function moveIcon(manifest) {
     },
     "intent-filter": icon,
   });
+}
+
+// Android's names for a new font size, display size and bold text.
+const KEEPS_PAGE = ["fontScale", "density", "fontWeightAdjustment"];
+
+/**
+ * Android ends an activity and builds it anew for each change of the phone that
+ * the activity does not name. The app would open on Status again, without the
+ * text that was being typed. Expo's template names a turn and dark mode.
+ */
+function keepPage(manifest) {
+  const { $ } = AndroidConfig.Manifest.getMainActivityOrThrow(manifest);
+  const named = $["android:configChanges"]?.split("|") ?? [];
+  $["android:configChanges"] = [...new Set([...named, ...KEEPS_PAGE])].join(
+    "|",
+  );
 }
 
 const START = "super.onCreate(null)";
@@ -68,6 +85,7 @@ module.exports = (config) =>
   withMainActivity(
     withAndroidManifest(config, (mod) => {
       moveIcon(mod.modResults);
+      keepPage(mod.modResults);
       return mod;
     }),
     (mod) => {

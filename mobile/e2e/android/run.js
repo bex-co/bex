@@ -142,13 +142,55 @@ const journeys = {
     await see("owner@example.com");
     await reach("Log out");
     await tap("Close settings");
+    await see("Close menu");
     await back();
   },
-  // Android builds the app again for a new font size. A session restored a
-  // second time once left "Workspace unavailable", in most tries but not all.
-  "font size": async () => {
-    for (const scale of [1.3, 1, 1.3, 1]) {
-      await device.rebuildWith(() => device.setFontScale(scale));
+  // For each of these Android ended the page and opened the app on Status again,
+  // without the text that was being typed. React Native then told the JavaScript
+  // a font size only when the app came to the front (modules/bex-launcher).
+  "text size": async () => {
+    const stacked = (wanted) =>
+      device.stacked("Data center", "Falkenstein, Germany", wanted);
+    await tapAt(await reach(SERVICE_ROW));
+    await stacked(false);
+    await device.keepWith(async () => {
+      await device.setFontScale(2);
+      await stacked(true);
+      await device.setDensity(500);
+      await stacked(true);
+      await device.home();
+      await device.setFontScale(1);
+      await device.setDensity();
+      await device.reopen();
+      await stacked(false);
+      await device.setBoldText(true);
+      await stacked(false);
+      await device.setBoldText(false);
+    });
+    await back();
+
+    await tapTab("Sessions");
+    await tap("New session");
+    await tap("Ask anything");
+    await device.type("unsaved");
+    await device.keepWith(async () => {
+      for (const [fontScale, density] of [[2, 500], [1]]) {
+        await device.setFontScale(fontScale);
+        await device.setDensity(density);
+        await see("unsaved");
+        // It is at the right edge, which a page of the old size went past.
+        await see("Assign task");
+      }
+    });
+    await tap("Close");
+    await tapTab("Status");
+  },
+  // Android still builds the app again in its process for what bex does not handle
+  // itself. A session restored a second time once left "Workspace unavailable",
+  // in most tries but not all.
+  "built again": async () => {
+    for (let time = 0; time < 4; time++) {
+      await device.rebuild();
       await tapAt(await reach(SERVICE_ROW));
       await see("Current state");
       await back();
@@ -316,8 +358,8 @@ const journeys = {
     await device.endApp();
     await device.openLink("bex:///services/srv-fixture");
     await see("Current state", 90);
-    for (const scale of [1.3, 1]) {
-      await device.rebuildWith(() => device.setFontScale(scale));
+    for (let time = 0; time < 2; time++) {
+      await device.rebuild();
       await seeStatus();
     }
 
@@ -361,6 +403,8 @@ let server;
 async function recover() {
   await device.setRotation(0);
   await device.setFontScale(1);
+  await device.setDensity();
+  await device.setBoldText(false);
   await device.restartApp();
   await see(SERVICE_ROW, 90);
 }

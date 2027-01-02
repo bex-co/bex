@@ -886,6 +886,40 @@ test("a text-size change that turns a column into a row leaves no view with an o
       `${text} turns`,
     );
 });
+// Android keeps the page for a new display size, and what is drawn in its pixels
+// stays as large as it was: a chart is cut, or a text stands out of its box.
+test("a new display size makes each text, icon and chart of an open page anew, and keeps the page", async (t) => {
+  const app = await openApp(t);
+  try {
+    Object.assign(app.answers, datastoreAnswers(series));
+    await app.push("keyValue");
+    await app.run(1);
+    const shown = () => treeText(app.f.root);
+    const drawnNodes = () =>
+      app.f.root.container.queryAll((node) =>
+        ["Text", "Ionicons", "Svg"].includes(node.type),
+      );
+    const views = () =>
+      app.f.root.container.queryAll((node) => node.type === "View");
+    const [before, pages, text] = [drawnNodes(), views(), shown()];
+    assert.deepEqual([...new Set(before.map(({ type }) => type))].sort(), [
+      "Ionicons",
+      "Svg",
+      "Text",
+    ]);
+    await turn({ ...UPRIGHT, scale: 2.6 });
+    const after = new Set(drawnNodes());
+    assert.deepEqual(
+      before.filter((node) => after.has(node)).map(({ type }) => type),
+      [],
+    );
+    assert.equal(after.size, before.length);
+    assert.deepEqual(views(), pages);
+    assert.equal(shown(), text);
+  } finally {
+    await app.close();
+  }
+});
 test("a label and its value share a row at the normal text size", async (t) => {
   const app = await openApp(t);
   try {
@@ -933,7 +967,7 @@ test("a long name keeps its end in the lists and above its page", async (t) => {
   }
 });
 test("on iOS a text of several lines gets a line height that leaves its box room", async (t) => {
-  const { FontScaleProvider, Text } = require("../../src/components/text");
+  const { TextSizeProvider, Text } = require("../../src/components/text");
   const { Platform } = adapters["react-native"];
   t.after(() => {
     world.fontScale = 1;
@@ -944,7 +978,7 @@ test("on iOS a text of several lines gets a line height that leaves its box room
   const lineHeight = async (numberOfLines, style) => {
     await React.act(async () =>
       root.render(
-        h(FontScaleProvider, null, h(Text, { numberOfLines, style }, "a name")),
+        h(TextSizeProvider, null, h(Text, { numberOfLines, style }, "a name")),
       ),
     );
     const [text] = root.container.queryAll((node) => node.type === "Text");

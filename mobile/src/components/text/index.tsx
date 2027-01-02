@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import {
   Platform,
   StyleSheet,
@@ -9,11 +9,19 @@ import {
   type TextProps,
 } from "react-native";
 
-const FontScale = createContext(1);
+/** The phone's text size, and the pixels in a point: Android's display size. */
+const TextSize = createContext({ fontScale: 1, scale: 1 });
 
-export function FontScaleProvider({ children }: { children: ReactNode }) {
-  const { fontScale } = useWindowDimensions();
-  return <FontScale value={fontScale}>{children}</FontScale>;
+export function TextSizeProvider({ children }: { children: ReactNode }) {
+  const { fontScale, scale } = useWindowDimensions();
+  const size = useMemo(() => ({ fontScale, scale }), [fontScale, scale]);
+  return <TextSize value={size}>{children}</TextSize>;
+}
+
+/** The `key` of what draws letters: another one for each size they can have. */
+export function useTextSizeKey(): string {
+  const { fontScale, scale } = useContext(TextSize);
+  return `${fontScale} ${scale}`;
 }
 
 // What a line of each font needs, in font sizes.
@@ -43,19 +51,28 @@ function wholeLines(style: TextProps["style"], fontScale: number) {
 }
 
 /**
- * React Native's `Text`, made anew when the phone's text size changes.
+ * React Native's `Text`, made anew when the phone's text size changes, or on
+ * Android its display size.
  *
- * React Native 0.86 measures every text again on that change, but React keeps
+ * React Native 0.86 measures every text again on a new text size, but React keeps
  * the nodes from before it. Its next update puts those back, with large letters
- * in boxes of the old size. A new node has no old box.
+ * in boxes of the old size. A new node has no old box. For a new display size it
+ * leaves some letters as large as they were.
+ *
+ * It also remembers how wide each text is in points, but not in which display
+ * size. Rounded to the pixels of another one, a text can miss a fraction of a
+ * point and end in "…". `minimumFontScale` parts the two: React Native compares
+ * it, and on Android draws nothing by it.
  */
 export function Text(props: TextProps) {
-  const fontScale = useContext(FontScale);
+  const { fontScale, scale } = useContext(TextSize);
+  const key = useTextSizeKey();
   const inText = useContext(TextAncestor);
   const { numberOfLines, style } = props;
   return (
     <NativeText
-      key={fontScale}
+      key={key}
+      minimumFontScale={Platform.OS === "android" ? scale : undefined}
       {...props}
       style={
         Platform.OS === "ios" && numberOfLines !== 1 && !inText

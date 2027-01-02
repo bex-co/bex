@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 // Its own path: the package root ships the font of every icon set.
 // eslint-disable-next-line no-restricted-imports -- the one place that wraps it
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useTextSizeKey } from "@/components/text";
 
 // An icon takes no room until its font is there, and then moves what is beside
 // it. Asked for as the app starts, the font is there before the first page.
@@ -18,5 +19,5 @@ export type IconName = IoniconsProps["name"];
 export function Icon(
   props: Pick<IoniconsProps, "name" | "size" | "color">,
 ): React.ReactElement {
-  return <Ionicons {...props} aria-hidden />;
+  return <Ionicons key={useTextSizeKey()} {...props} aria-hidden />;
 }

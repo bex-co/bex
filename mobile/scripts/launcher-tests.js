@@ -13,6 +13,7 @@ const {
 const { expo: app } = require("../app.json");
 
 const PLUGIN = "./modules/bex-launcher/app.plugin.js";
+const MANIFEST = "android/app/src/main/AndroidManifest.xml";
 const MAIN_ACTIVITY =
   "android/app/src/main/java/com/helloworld/MainActivity.kt";
 
@@ -34,7 +35,7 @@ async function prebuild(projectRoot) {
     { projectRoot, platforms: ["android"] },
   );
   const manifest = await Manifest.readAndroidManifestAsync(
-    path.join(projectRoot, "android/app/src/main/AndroidManifest.xml"),
+    path.join(projectRoot, MANIFEST),
   );
   return {
     activities: Manifest.getMainApplicationOrThrow(manifest).activity,
@@ -79,6 +80,25 @@ test("the icon opens the activity of modules/bex-launcher, and MainActivity drop
     /co\.bex\.launcher\.dropOldAddress\(this, savedInstanceState\)\s+$/,
   );
   assert.equal(source.split("dropOldAddress").length, 2);
+});
+
+test("MainActivity keeps its page through a new font size, display size and bold text", async (t) => {
+  const root = newProject(t);
+  const changes = ({ main }) => main.$["android:configChanges"].split("|");
+  const plain = changes({
+    main: Manifest.getMainActivityOrThrow(
+      await Manifest.readAndroidManifestAsync(path.join(root, MANIFEST)),
+    ),
+  });
+  assert.ok(plain.includes("orientation"));
+  // A second prebuild names none of them twice.
+  await prebuild(root);
+  assert.deepEqual(changes(await prebuild(root)), [
+    ...plain,
+    "fontScale",
+    "density",
+    "fontWeightAdjustment",
+  ]);
 });
 
 test("an Expo whose MainActivity starts or handles Back in another way stops the build", async (t) => {

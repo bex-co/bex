@@ -61,8 +61,10 @@ describe("mobile configuration", () => {
         ?.projects?.map(({ packages }) => packages);
     // Found by a `*Package.kt` that names Expo's interface.
     expect(linked("bex-http")).toEqual([["co.bex.http.BexHttpPackage"]]);
-    // An activity, which the manifest names.
-    expect(linked("bex-launcher")).toEqual([[]]);
+    // And an activity, which the manifest names.
+    expect(linked("bex-launcher")).toEqual([
+      ["co.bex.launcher.TextSizePackage"],
+    ]);
   });
 
   it("claims only the verified production invite URLs", () => {

@@ -114,7 +114,9 @@ so a change there reaches customers only with a new build.
 - `modules/bex-launcher`: what the app's icon opens on Android, so that the
   browser's sign-in page is still there after a look at another app, and a
   tapped alert opens once, as does a link that started the app
-  ([ADR048](../docs/ADR048-mobile.md)). Its config plugin, named in `app.json`,
+  ([ADR048](../docs/ADR048-mobile.md)). It also keeps the open page, and what is
+  being typed there, when the phone gets another font size, display size or bold
+  text, and tells the JavaScript a new font size at once. Its config plugin, named in `app.json`,
   changes the project that `expo prebuild` generates.
   `scripts/launcher-tests.js` runs it on Expo's template, and the nightly
   workflow walks the result.
