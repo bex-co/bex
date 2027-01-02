@@ -204,6 +204,26 @@ const journeys = {
     await tap("Clear filters");
     await see(SERVICE_ROW);
   },
+  // The keyboard app stayed connected to the field, which was gone with its page,
+  // and took each Tab and the first Back (modules/bex-covered).
+  "keys after a search": async () => {
+    for (const open of [
+      () => tap(SERVICE_ROW),
+      () => device.openLink("bex:///services/srv-fixture"),
+    ]) {
+      await tap("Search resources");
+      await device.type("web");
+      await see("Clear search");
+      await open();
+      await see("Current state");
+      await device.pressKey("TAB");
+      await device.focusOn("Go back");
+      await device.pressKey("TAB");
+      await device.focusOn("Restart service");
+      await back();
+      await tap("Clear search");
+    }
+  },
   rotation: async () => {
     await tapAt(await reach(SERVICE_ROW));
     for (const quarter of [1, 0]) {
