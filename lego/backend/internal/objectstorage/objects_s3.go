@@ -147,6 +147,35 @@ func SingleRange(header string) string {
 	return fmt.Sprintf("bytes=%d-%d", first, last)
 }
 
+// RangeBounds returns the first and last byte, both inclusive, of the one range header
+// asks for in an object of size bytes, clamped to the object: a HEAD answers a range
+// without opening it, so it names the part its GET would serve. It is false when the
+// header is no single range, when no byte of it is in the object, and for an empty
+// object, whose suffix S3 answers with the whole (empty) object rather than a part.
+func RangeBounds(header string, size int64) (first, last int64, ok bool) {
+	f, l, single := singleRange(header)
+	if !single || size == 0 {
+		return 0, 0, false
+	}
+	if f < 0 {
+		if l == 0 {
+			return 0, 0, false
+		}
+		if l >= size {
+			return 0, size - 1, true
+		}
+		return size - l, size - 1, true
+	}
+	if f >= size {
+		return 0, 0, false
+	}
+	last = size - 1
+	if l >= 0 && l < last {
+		last = l
+	}
+	return f, last, true
+}
+
 // singleRange parses a Range header that asks for one range of bytes. first is -1 when it
 // asks for the last bytes of the object, and last is then how many; last is -1 when the range
 // has no end.

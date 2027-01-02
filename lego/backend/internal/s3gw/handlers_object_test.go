@@ -239,15 +239,18 @@ func TestARangeIsServedPartialAndOnePastTheEndIs416EvenWhereWasabiAnswers200(t *
 				}
 			}
 			// A resume at bytes=<size>- must not download everything again.
-			for _, rng := range []string{"bytes=1000-", "bytes=1500-2000", "bytes=1000-1000"} {
+			for _, rng := range []string{"bytes=1000-", "bytes=1500-2000", "bytes=1000-1000", "bytes=-0"} {
 				rec, doc := p.do(p.signed(k, "GET", "/bkt/o", nil, func(r *http.Request) { r.Header.Set("Range", rng) }))
 				if rec.Code != 416 || doc.Code != "InvalidRange" || rec.Body.Len() > 1000 && !strings.Contains(rec.Body.String(), "InvalidRange") {
 					t.Errorf("Range %s = %d %q, want 416 InvalidRange and not the object", rng, rec.Code, doc.Code)
 				}
 			}
-			// A header that is no single byte range is S3's to ignore: the whole object.
-			if rec, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, func(r *http.Request) { r.Header.Set("Range", "bytes=0-1,5-6") })); rec.Code != 200 || rec.Body.Len() != 1000 {
-				t.Errorf("a multi-range = %d with %d bytes, want the whole object", rec.Code, rec.Body.Len())
+			// A header that is no single byte range is S3's to ignore: the whole object,
+			// whatever the store would have answered to it.
+			for _, rng := range []string{"bytes=0-1,5-6", "bytes=abc", "chars=0-9", "bytes=5-2", "bytes=99999999999999999999-"} {
+				if rec, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, func(r *http.Request) { r.Header.Set("Range", rng) })); rec.Code != 200 || rec.Body.Len() != 1000 {
+					t.Errorf("%s = %d with %d bytes, want the whole object", rng, rec.Code, rec.Body.Len())
+				}
 			}
 		})
 	}
@@ -362,9 +365,6 @@ func TestAConditionalGetAnswersAsS3DoesOverWasabi(t *testing.T) {
 		if c.want == 304 && (get.Body.Len() != 0 || get.Header().Get("ETag") != tag || get.Header().Get("Last-Modified") != modified) {
 			t.Errorf("GET %v: a 304 with %d bytes, ETag %q, Last-Modified %q, want none, %q, %q", c.headers, get.Body.Len(), get.Header().Get("ETag"), get.Header().Get("Last-Modified"), tag, modified)
 		}
-		if c.headers[0][0] == rng {
-			continue // bex's HEAD ignores Range
-		}
 		if head, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil, send)); head.Code != c.want {
 			t.Errorf("HEAD %v = %d, want %d", c.headers, head.Code, c.want)
 		}
@@ -467,6 +467,65 @@ func TestARangeWithIfRangeAnswersAsS3Does(t *testing.T) {
 		}))
 		if rec.Code != c.want || (c.want == http.StatusOK && !bytes.Equal(rec.Body.Bytes(), data)) {
 			t.Errorf("past-the-end range, %s: = %d (%d bytes), want %d", c.name, rec.Code, rec.Body.Len(), c.want)
+		}
+	}
+}
+
+// TestAHeadWithRangeAnswersAsS3Does: a HEAD answers a Range as its GET does (#771 measured
+// GET and HEAD agreeing on S3; the public gateway pins the same rows), conditions first:
+// a satisfiable single range is 206 with its clamped Content-Range and length, one past
+// the end is 416, a header that is no single range is ignored (the whole object), and an
+// If-Range keeps or drops the range as on a GET. A suffix of an empty object is the whole
+// empty object. Before this, bex's HEAD ignored Range and answered 200 whole throughout.
+func TestAHeadWithRangeAnswersAsS3Does(t *testing.T) {
+	p := newPGRig(t)
+	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)
+	p.bucket("bkt", objectstorage.Oregon)
+	p.do(p.signed(k, "PUT", "/bkt/o", bytes.NewReader(payload(1000)), func(r *http.Request) { r.ContentLength = 1000 }))
+	p.do(p.signed(k, "PUT", "/bkt/empty", bytes.NewReader(nil), func(r *http.Request) { r.ContentLength = 0 }))
+	head, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil))
+	etag := head.Header().Get("ETag")
+	for _, c := range []struct {
+		name       string
+		headers    [][2]string
+		want       int
+		wantRange  string
+		wantLength string
+	}{
+		{"a range", [][2]string{{"Range", "bytes=0-9"}}, 206, "bytes 0-9/1000", "10"},
+		{"an open range", [][2]string{{"Range", "bytes=990-"}}, 206, "bytes 990-999/1000", "10"},
+		{"a suffix range", [][2]string{{"Range", "bytes=-16"}}, 206, "bytes 984-999/1000", "16"},
+		{"a range clamped", [][2]string{{"Range", "bytes=99-5000"}}, 206, "bytes 99-999/1000", "901"},
+		{"a range past the end", [][2]string{{"Range", "bytes=1000-"}}, 416, "", ""},
+		{"a zero suffix", [][2]string{{"Range", "bytes=-0"}}, 416, "", ""},
+		{"several ranges", [][2]string{{"Range", "bytes=0-9,20-29"}}, 200, "", "1000"},
+		{"what is no range", [][2]string{{"Range", "bytes=abc"}}, 200, "", "1000"},
+		{"a matching If-Range", [][2]string{{"Range", "bytes=0-9"}, {"If-Range", etag}}, 206, "bytes 0-9/1000", "10"},
+		{"a stale If-Range", [][2]string{{"Range", "bytes=0-9"}, {"If-Range", `"other"`}}, 200, "", "1000"},
+		{"a stale If-Range past the end", [][2]string{{"Range", "bytes=1000-"}, {"If-Range", `"other"`}}, 200, "", "1000"},
+		{"a matching If-Range past the end", [][2]string{{"Range", "bytes=1000-"}, {"If-Range", etag}}, 416, "", ""},
+		{"a failed If-Match with a range", [][2]string{{"Range", "bytes=0-9"}, {"If-Match", `"other"`}}, 412, "", ""},
+		{"a matching If-None-Match with a range", [][2]string{{"Range", "bytes=0-9"}, {"If-None-Match", etag}}, 304, "", ""},
+	} {
+		rec, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil, func(r *http.Request) {
+			for _, h := range c.headers {
+				r.Header.Set(h[0], h[1])
+			}
+		}))
+		if rec.Code != c.want || rec.Header().Get("Content-Range") != c.wantRange || rec.Header().Get("Content-Length") != c.wantLength || rec.Body.Len() != 0 {
+			t.Errorf("%s: HEAD = %d Content-Range %q Content-Length %q with %d bytes, want %d %q %q and no body",
+				c.name, rec.Code, rec.Header().Get("Content-Range"), rec.Header().Get("Content-Length"), rec.Body.Len(), c.want, c.wantRange, c.wantLength)
+		}
+	}
+	for _, c := range []struct {
+		rng, wantLength string
+		want            int
+	}{
+		{"bytes=-5", "0", 200}, {"bytes=0-9", "", 416}, {"bytes=0-", "", 416},
+	} {
+		rec, _ := p.do(p.signed(k, "HEAD", "/bkt/empty", nil, func(r *http.Request) { r.Header.Set("Range", c.rng) }))
+		if rec.Code != c.want || rec.Header().Get("Content-Length") != c.wantLength {
+			t.Errorf("an empty object's %s: HEAD = %d length %q, want %d %q", c.rng, rec.Code, rec.Header().Get("Content-Length"), c.want, c.wantLength)
 		}
 	}
 }
