@@ -103,9 +103,14 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
     (scope !== "repo" || normalizedRepo != null) &&
     nameProblem == null &&
     valueProblem == null;
-  const shownError = nameProblem ?? valueProblem ?? repoProblem ?? errorKey;
   const nameErrorId = `${ids}-name-error`;
   const valueErrorId = `${ids}-value-error`;
+  const repoErrorId = `${ids}-repo-error`;
+  const problems = [
+    { id: nameErrorId, key: nameProblem },
+    { id: valueErrorId, key: valueProblem },
+    { id: repoErrorId, key: repoProblem },
+  ].flatMap(({ id, key }) => (key == null ? [] : [{ id, key }]));
 
   function changeScope(next: ScopeDraft) {
     setDraft(next);
@@ -325,6 +330,7 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
               <SecretRepoField
                 value={repo}
                 onChange={(next) => changeScope({ scope, repo: next })}
+                errorId={repoProblem ? repoErrorId : undefined}
                 disabled={!canManage}
               />
             ) : null}
@@ -340,25 +346,15 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
               ? t("agentEnvironment.secrets.help")
               : t("agentEnvironment.secrets.readOnly")}
           </p>
-          {shownError ? (
+          {problems.length > 0 || errorKey ? (
             <p className="text-destructive text-sm" role="alert">
-              <span
-                id={
-                  nameProblem
-                    ? nameErrorId
-                    : valueProblem
-                      ? valueErrorId
-                      : undefined
-                }
-              >
-                {t(shownError)}
-              </span>
-              {/* The line says one reason at a time; the value reads its own. */}
-              {nameProblem && valueProblem ? (
-                <span id={valueErrorId} hidden>
-                  {t(valueProblem)}
+              {/* The line says one reason at a time; each field reads its own. */}
+              {problems.map((problem, index) => (
+                <span key={problem.id} id={problem.id} hidden={index > 0}>
+                  {t(problem.key)}
                 </span>
-              ) : null}
+              ))}
+              {problems.length === 0 && errorKey ? t(errorKey) : null}
             </p>
           ) : null}
         </form>
@@ -396,10 +392,13 @@ function SecretScopeBadge({ secret }: { secret: AgentSecretView }) {
 function SecretRepoField({
   value,
   onChange,
+  errorId,
   disabled,
 }: {
   value: string;
   onChange: (value: string) => void;
+  /** The line that says what is wrong with it, while something is. */
+  errorId?: string;
   disabled: boolean;
 }) {
   const { t } = useTranslations();
@@ -410,6 +409,8 @@ function SecretRepoField({
       placeholder={t("agentEnvironment.secrets.repoPlaceholder")}
       emptyText={t("agentEnvironment.secrets.repoEmpty")}
       ariaLabel={t("agentEnvironment.secrets.repoLabel")}
+      ariaInvalid={errorId !== undefined}
+      ariaDescribedBy={errorId}
       disabled={disabled}
       className="w-56 font-mono"
     />

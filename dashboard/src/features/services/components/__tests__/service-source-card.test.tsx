@@ -1376,9 +1376,13 @@ describe("ServiceSourceCard — the Branch check (w2/m863)", () => {
     );
     expect(setRepo).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Deploy" })).toBeDisabled();
+    expect(branch).toBeInvalid();
+    expect(branch).toHaveAccessibleDescription(NOT_FOUND);
 
     await user.type(branch, "s");
     expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument();
+    expect(branch).toBeValid();
+    expect(branch).not.toHaveAccessibleDescription();
     expect(screen.getByRole("button", { name: "Deploy" })).toBeEnabled();
   });
 

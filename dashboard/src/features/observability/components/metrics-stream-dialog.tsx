@@ -77,6 +77,7 @@ export function MetricsStreamDialog({
     spec && provider
       ? metricsUrlError(provider, url)
       : "observability.metricsRequired";
+  const shownUrlReason = touched || url !== "" ? urlReason : null;
   const tokenBlank = token.trim() === "";
   const tokenMissing = !editing && tokenBlank;
   const sameUrl =
@@ -158,7 +159,14 @@ export function MetricsStreamDialog({
                   <Label htmlFor="metrics-url">{spec.url.label}</Label>
                   {spec.url.options ? (
                     <Select value={url} onValueChange={setUrl}>
-                      <SelectTrigger id="metrics-url" className="w-full">
+                      <SelectTrigger
+                        id="metrics-url"
+                        aria-invalid={shownUrlReason !== null}
+                        aria-describedby={
+                          shownUrlReason ? "metrics-url-error" : undefined
+                        }
+                        className="w-full"
+                      >
                         <SelectValue
                           placeholder={t("observability.metricsSelect")}
                         />
@@ -179,24 +187,20 @@ export function MetricsStreamDialog({
                       placeholder={spec.url.placeholder}
                       autoComplete="off"
                       spellCheck={false}
-                      aria-invalid={
-                        (touched || url !== "") && urlReason !== null
-                      }
+                      aria-invalid={shownUrlReason !== null}
                       aria-describedby={
-                        (touched || url !== "") && urlReason
-                          ? "metrics-url-error"
-                          : undefined
+                        shownUrlReason ? "metrics-url-error" : undefined
                       }
                       className="font-mono text-sm"
                     />
                   )}
-                  {(touched || url !== "") && urlReason ? (
+                  {shownUrlReason ? (
                     <p
                       id="metrics-url-error"
                       role="alert"
                       className="text-destructive text-xs"
                     >
-                      {t(urlReason)}
+                      {t(shownUrlReason)}
                     </p>
                   ) : null}
                   <p className="text-muted-foreground text-xs">

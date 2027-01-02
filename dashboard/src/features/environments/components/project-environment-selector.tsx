@@ -26,7 +26,7 @@ export interface ProjectEnvironmentSelectorProps {
   onEnvironmentChange: (environmentId: string | null) => void;
   /** Optional custom row description (Render's `resourceDescription`). */
   description?: string;
-  /** Optional inline server refusal under the selects. */
+  /** Optional server refusal of the Environment, under the selects. */
   error?: string | null;
 }
 
@@ -48,6 +48,7 @@ export function ProjectEnvironmentSelector({
   const { t } = useTranslations();
   const protectedReasonId = useId();
   const descriptionId = useId();
+  const errorId = useId();
   const {
     projects,
     loading: projectsLoading,
@@ -187,8 +188,11 @@ export function ProjectEnvironmentSelector({
         >
           <SelectTrigger
             aria-label={t("environments.assignmentEnvironment")}
+            aria-invalid={error ? true : undefined}
             aria-describedby={
-              blockedEnvironments ? protectedReasonId : undefined
+              [blockedEnvironments && protectedReasonId, error && errorId]
+                .filter(Boolean)
+                .join(" ") || undefined
             }
             className={CREATE_SELECT_CLASS}
           >
@@ -238,7 +242,7 @@ export function ProjectEnvironmentSelector({
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="text-destructive text-sm">
+        <p id={errorId} role="alert" className="text-destructive text-sm">
           {error}
         </p>
       ) : null}

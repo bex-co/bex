@@ -1302,10 +1302,16 @@ function SourceBranchField({
         placeholder={t("services.buildDeployBranchPlaceholder")}
         emptyText={t("services.sourceBranchEmpty")}
         ariaLabel={t("services.buildDeployBranchLabel")}
+        ariaInvalid={error !== null}
+        ariaDescribedBy={error ? "update-source-branch-error" : undefined}
         className={cn(CREATE_INPUT_CLASS, "font-mono")}
       />
       {error ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p
+          id="update-source-branch-error"
+          role="alert"
+          className="text-xs text-destructive"
+        >
           {error}
         </p>
       ) : (

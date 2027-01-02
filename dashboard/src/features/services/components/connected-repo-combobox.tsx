@@ -12,6 +12,8 @@ export function ConnectedRepoCombobox({
   placeholder,
   emptyText,
   ariaLabel,
+  ariaDescribedBy,
+  ariaInvalid,
   className,
   disabled,
 }: {
@@ -20,6 +22,8 @@ export function ConnectedRepoCombobox({
   placeholder: string;
   emptyText: string;
   ariaLabel: string;
+  ariaDescribedBy?: string;
+  ariaInvalid?: boolean;
   className?: string;
   disabled?: boolean;
 }) {
@@ -36,6 +40,8 @@ export function ConnectedRepoCombobox({
       placeholder={placeholder}
       emptyText={emptyText}
       ariaLabel={ariaLabel}
+      ariaDescribedBy={ariaDescribedBy}
+      ariaInvalid={ariaInvalid}
       disabled={disabled}
       className={className}
     />

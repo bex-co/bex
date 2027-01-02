@@ -103,22 +103,42 @@ describe("adding a destination", () => {
     });
   });
 
-  it("says in each field why it is marked", async () => {
+  it.each([
+    ["Custom", "Endpoint", "Token"],
+    ["Datadog", "Datadog site", "API key"],
+  ])(
+    "says in each field of %s why it is marked",
+    async (provider, ...labels) => {
+      const user = userEvent.setup();
+      render(<MetricsStreamPanel />);
+      await user.click(screen.getByRole("button", { name: /Add destination/ }));
+      const dialog = screen.getByRole("dialog");
+      await pick(user, "Observability provider", provider);
+      const fields = labels.map((label) =>
+        within(dialog).getByLabelText(label),
+      );
+      for (const field of fields)
+        expect(field).not.toHaveAccessibleDescription();
+      fireEvent.submit(fields[0].closest("form")!);
+      for (const field of fields) {
+        expect(field).toBeInvalid();
+        expect(field).toHaveAccessibleDescription("Required field");
+      }
+      expect(add).not.toHaveBeenCalled();
+    },
+  );
+
+  it("marks a chosen site no longer", async () => {
     const user = userEvent.setup();
     render(<MetricsStreamPanel />);
     await user.click(screen.getByRole("button", { name: /Add destination/ }));
-    const dialog = screen.getByRole("dialog");
-    await pick(user, "Observability provider", "Custom");
-    const fields = ["Endpoint", "Token"].map((label) =>
-      within(dialog).getByLabelText(label),
-    );
-    for (const field of fields) expect(field).not.toHaveAccessibleDescription();
-    fireEvent.submit(fields[0].closest("form")!);
-    for (const field of fields) {
-      expect(field).toBeInvalid();
-      expect(field).toHaveAccessibleDescription("Required field");
-    }
-    expect(add).not.toHaveBeenCalled();
+    await pick(user, "Observability provider", "Datadog");
+    const site = screen.getByRole("combobox", { name: "Datadog site" });
+    fireEvent.submit(site.closest("form")!);
+    expect(site).toBeInvalid();
+    await pick(user, "Datadog site", "EU1 - datadoghq.eu");
+    expect(site).toBeValid();
+    expect(site).not.toHaveAccessibleDescription();
   });
 
   it("clears both fields when the provider changes, and checks the URL", async () => {

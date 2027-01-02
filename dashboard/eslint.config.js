@@ -36,6 +36,13 @@ const GRAPHQL_ERROR_CODE_SYNTAX = [
 const MARKED_FIELD_MESSAGE =
   'A field marked wrong names its reason in aria-describedby, only while it is wrong and beside any help: back in the field, a screen reader otherwise says "invalid" and not why.';
 
+// A reason drawn right beside a field, in the same group, is that field's. One
+// further off, as at a form's end, can be the whole form's, and is not read
+// here (w3-routine/397).
+const CONDITION = ":matches(ConditionalExpression, LogicalExpression)";
+const REASON_GROUP = `JSXElement:has(> JSXExpressionContainer:has(> ${CONDITION}:has(> JSXElement[openingElement.name.name='p']:has(> JSXOpeningElement:has(> JSXAttribute[name.name='role'][value.value='alert'])))))`;
+const BESIDE_REASON = `:matches(${REASON_GROUP}, ${REASON_GROUP} > JSXExpressionContainer > ${CONDITION})`;
+
 // The syntax dashboard source outside the tests is held to.
 const RESTRICTED_SYNTAX = [
   // Nitro's server build drops an import with no bindings, so the page
@@ -110,6 +117,11 @@ const RESTRICTED_SYNTAX = [
     selector:
       "JSXOpeningElement:has(> JSXAttribute[name.name=/^(aria-?)?invalid$/i]) > JSXAttribute[name.name=/^(aria-?)?describedby$/i]:matches([value.type='Literal'], [value.expression.type=/^(Template)?Literal$/]):not(:has(ConditionalExpression, LogicalExpression, CallExpression))",
     message: MARKED_FIELD_MESSAGE,
+  },
+  {
+    selector: `:matches(${BESIDE_REASON}, ${BESIDE_REASON} > JSXElement[openingElement.name.name='Select']) > JSXElement > JSXOpeningElement[name.name=/^(input|select|textarea|Input|Textarea|AutoTextarea|ShellCommandTextarea|NativeSelect|SelectTrigger|\\w*Combobox)$/]:not(:has(> JSXAttribute[name.name=/^(aria-?)?invalid$/i])):not(:has(> JSXSpreadAttribute))`,
+    message:
+      "The reason beside this field does not say that it is the field's: mark the field with aria-invalid while the reason shows, and name the reason in aria-describedby. A refusal of the whole form goes outside the field's group.",
   },
   // A date with no locale, or the browser's (undefined, [] or "default").
   {

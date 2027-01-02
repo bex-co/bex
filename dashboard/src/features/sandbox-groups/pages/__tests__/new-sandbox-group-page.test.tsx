@@ -634,6 +634,12 @@ describe("NewSandboxGroupPage (w3/156)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "That environment no longer exists. Choose another or none.",
     );
+    const environment = screen.getByRole("combobox", { name: "Environment" });
+    expect(environment).toBeInvalid();
+    expect(environment).toHaveAccessibleDescription(
+      "That environment no longer exists. Choose another or none.",
+    );
+    expect(screen.getByRole("combobox", { name: "Project" })).toBeValid();
   });
 
   it("navigates to the origin scope on Cancel", async () => {

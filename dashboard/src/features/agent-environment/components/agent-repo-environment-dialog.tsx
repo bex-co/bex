@@ -49,6 +49,9 @@ interface Draft {
 
 const BLANK_STEP: RepoStep = { name: "", run: "" };
 
+/** The form's one line that says why it cannot be saved. */
+const ERROR_ID = "agent-repo-environment-error";
+
 /** The lists to edit: a stored environment's, or one empty row in each. */
 function initialDraft(existing: RepoEnvironmentView | null): Draft {
   let id = 0;
@@ -151,9 +154,12 @@ export function AgentRepoEnvironmentDialog({
       ? "agentEnvironment.repoEnvs.repoInvalid"
       : existingRepos.includes(normalizedRepo)
         ? "agentEnvironment.repoEnvs.repoExists"
-        : existingRepos.length >= MAX_REPO_ENVIRONMENTS
-          ? "agentEnvironment.repoEnvs.limitExceeded"
-          : null;
+        : null;
+  // Of the workspace, not of the repository: no other one would be taken.
+  const limitProblem =
+    stored == null && existingRepos.length >= MAX_REPO_ENVIRONMENTS
+      ? "agentEnvironment.repoEnvs.limitExceeded"
+      : null;
   const setupProblems = repoStepProblems("setup", setup);
   const checkProblems = repoStepProblems("checks", checks);
   const sentSetup = trimRepoSteps(setup);
@@ -162,10 +168,18 @@ export function AgentRepoEnvironmentDialog({
   const rowsValid = [...setupProblems, ...checkProblems].every(
     (p) => p.name == null && p.run == null,
   );
-  const valid = repoProblem == null && environmentProblem == null && rowsValid;
-  const shownRepoProblem = attempted || repo.trim() !== "" ? repoProblem : null;
+  const valid =
+    repoProblem == null &&
+    limitProblem == null &&
+    environmentProblem == null &&
+    rowsValid;
+  const repoChecked = attempted || repo.trim() !== "";
+  const shownRepoProblem = repoChecked ? repoProblem : null;
   const shownError =
-    shownRepoProblem ?? (attempted ? environmentProblem : null) ?? errorKey;
+    shownRepoProblem ??
+    (repoChecked ? limitProblem : null) ??
+    (attempted ? environmentProblem : null) ??
+    errorKey;
 
   function edit(kind: RepoStepKind, rows: DraftStep[]) {
     setDraft((d) => ({ ...d, [kind]: rows }));
@@ -235,6 +249,7 @@ export function AgentRepoEnvironmentDialog({
                   setRepo(next);
                   setErrorKey(null);
                 }}
+                errorId={shownRepoProblem ? ERROR_ID : undefined}
               />
             </div>
           )}
@@ -251,7 +266,7 @@ export function AgentRepoEnvironmentDialog({
             />
           ))}
           {shownError ? (
-            <p className="text-destructive text-sm" role="alert">
+            <p id={ERROR_ID} className="text-destructive text-sm" role="alert">
               {t(shownError)}
             </p>
           ) : null}
@@ -290,9 +305,12 @@ export function AgentRepoEnvironmentDialog({
 function RepoField({
   value,
   onChange,
+  errorId,
 }: {
   value: string;
   onChange: (value: string) => void;
+  /** The line that says what is wrong with it, while something is. */
+  errorId?: string;
 }) {
   const { t } = useTranslations();
   return (
@@ -303,6 +321,8 @@ function RepoField({
         placeholder={t("agentEnvironment.repoEnvs.repoPlaceholder")}
         emptyText={t("agentEnvironment.repoEnvs.repoEmpty")}
         ariaLabel={t("agentEnvironment.repoEnvs.repoLabel")}
+        ariaInvalid={errorId !== undefined}
+        ariaDescribedBy={errorId}
         className="font-mono"
       />
     </div>

@@ -212,9 +212,9 @@ describe("AgentSecretsCard (ADR098)", () => {
     expect(set).not.toHaveBeenCalled();
   });
 
-  // w3-routine/392: the line says the name's reason first; each field reads its
-  // own, whichever the line says.
-  it("says in the name and in the value what is wrong with each", async () => {
+  // w3-routine/392, 397: the line says the name's reason first; each field
+  // reads its own, whichever the line says.
+  it("says in each field what is wrong with it", async () => {
     const { user } = setup([]);
     const tooLong = "A value can be at most 32 KiB.";
     fireEvent.change(valueField(), {
@@ -229,6 +229,14 @@ describe("AgentSecretsCard (ADR098)", () => {
     );
     expect(valueField()).toHaveAccessibleDescription(tooLong);
     expect(screen.getByText(tooLong)).not.toBeVisible();
+
+    const notARepo = "Enter the repository as owner/name.";
+    await pickScope(user, "One repository");
+    const repo = screen.getByRole("combobox", { name: "Repository" });
+    await user.type(repo, "acme");
+    expect(repo).toBeInvalid();
+    expect(repo).toHaveAccessibleDescription(notARepo);
+    expect(screen.getByText(notARepo)).not.toBeVisible();
   });
 
   it("maps a server limit refusal", async () => {
@@ -298,12 +306,19 @@ describe("AgentSecretsCard (ADR098)", () => {
     await pickScope(user, "One repository");
     expect(save()).toBeDisabled();
     const repo = screen.getByRole("combobox", { name: "Repository" });
+    expect(repo).toBeValid();
     await user.type(repo, "acme");
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Enter the repository as owner/name.",
     );
+    expect(repo).toBeInvalid();
+    expect(repo).toHaveAccessibleDescription(
+      "Enter the repository as owner/name.",
+    );
     expect(save()).toBeDisabled();
     await user.type(repo, "/api");
+    expect(repo).toBeValid();
+    expect(repo).not.toHaveAccessibleDescription();
     await user.click(save());
     expect(set).toHaveBeenCalledWith("API_DEPLOY_KEY", {
       value: "k-1",

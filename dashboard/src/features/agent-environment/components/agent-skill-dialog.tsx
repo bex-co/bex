@@ -38,6 +38,11 @@ export type AgentSkillDialogTarget =
   | { kind: "create"; content?: string }
   | { kind: "edit" | "view"; skill: AgentSkillDetail };
 
+/** The line under the fields that says why the skill cannot be saved. */
+const ERROR_ID = "agent-skill-error";
+
+type SkillField = "content" | "name" | "description" | "body";
+
 interface AgentSkillDialogProps {
   ownerId: string;
   target: AgentSkillDialogTarget;
@@ -90,15 +95,27 @@ export function AgentSkillDialog({
   }
 
   const trimmedName = name.trim();
-  const problem = asFile
-    ? content.trim() === ""
-      ? "agentEnvironment.skills.invalid"
-      : null
-    : (skillNameProblem(trimmedName) ??
-      skillDescriptionProblem(description) ??
-      skillBodyProblem(body));
+  const checks: [SkillField, string | null][] = asFile
+    ? [
+        [
+          "content",
+          content.trim() === "" ? "agentEnvironment.skills.invalid" : null,
+        ],
+      ]
+    : [
+        ["name", skillNameProblem(trimmedName)],
+        ["description", skillDescriptionProblem(description)],
+        ["body", skillBodyProblem(body)],
+      ];
+  const problem = checks.find(([, key]) => key != null);
   const touched = asFile || trimmedName !== "" || description !== "";
-  const shownError = (touched ? problem : null) ?? errorKey;
+  // One reason at a time: its field is marked, and names it.
+  const [wrongField, reason] = (touched ? problem : null) ?? [null, null];
+  const shownError = reason ?? errorKey;
+  const marked = (field: SkillField) =>
+    wrongField === field
+      ? { "aria-invalid": true, "aria-describedby": ERROR_ID }
+      : undefined;
   const canSave = !readOnly && !saving && problem == null && tab === "edit";
 
   async function save() {
@@ -185,6 +202,7 @@ export function AgentSkillDialog({
                     }}
                     readOnly={readOnly}
                     spellCheck={false}
+                    {...marked("content")}
                     className="h-80 resize-y font-mono text-xs"
                   />
                 </div>
@@ -209,6 +227,7 @@ export function AgentSkillDialog({
                         spellCheck={false}
                         autoCapitalize="off"
                         autoComplete="off"
+                        {...marked("name")}
                         className="font-mono"
                       />
                     </div>
@@ -227,6 +246,7 @@ export function AgentSkillDialog({
                         placeholder={t(
                           "agentEnvironment.skills.descriptionPlaceholder",
                         )}
+                        {...marked("description")}
                       />
                     </div>
                   </div>
@@ -259,6 +279,7 @@ export function AgentSkillDialog({
                       }}
                       readOnly={readOnly}
                       placeholder={t("agentEnvironment.skills.bodyPlaceholder")}
+                      {...marked("body")}
                       className="h-56 resize-y font-mono text-xs"
                     />
                   </div>
@@ -275,7 +296,11 @@ export function AgentSkillDialog({
                 </p>
               ) : null}
               {shownError ? (
-                <p className="text-destructive text-sm" role="alert">
+                <p
+                  id={ERROR_ID}
+                  className="text-destructive text-sm"
+                  role="alert"
+                >
                   {t(shownError)}
                 </p>
               ) : null}

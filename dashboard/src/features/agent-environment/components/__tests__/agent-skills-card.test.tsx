@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -8,6 +14,7 @@ import { codedGraphQLError } from "@/test/mocks/apollo";
 import { downloadTextFile } from "@/common/lib/download-file";
 import { AgentSkillsCard } from "@/features/agent-environment/components/agent-skills-card";
 import { AgentSkillsCardSkeleton } from "@/features/agent-environment/components/agent-skills-card-skeleton";
+import { MAX_SKILL_BODY_BYTES } from "@/features/agent-environment/lib/skills";
 import type {
   AgentSkillDetail,
   AgentSkillSummary,
@@ -139,15 +146,72 @@ describe("AgentSkillsCard (ADR099)", () => {
     const { user, create } = setup([]);
     await user.click(screen.getByRole("button", { name: "New skill" }));
     const dialog = screen.getByTestId("agent-skill-dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "Deploy_Staging");
-    await user.type(within(dialog).getByLabelText("Description"), "x");
+    const name = within(dialog).getByLabelText("Name");
+    const description = within(dialog).getByLabelText("Description");
+    await user.type(name, "Deploy_Staging");
+    await user.type(description, "x");
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
       "Use lowercase letters, digits and single hyphens",
     );
+    expect(name).toBeInvalid();
+    expect(name).toHaveAccessibleDescription(
+      /^Use lowercase letters, digits and single hyphens/,
+    );
+    expect(description).toBeValid();
     expect(
       within(dialog).getByRole("button", { name: "Save skill" }),
     ).toBeDisabled();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("marks the one field whose reason shows", async () => {
+    const { user } = setup([]);
+    await user.click(screen.getByRole("button", { name: "New skill" }));
+    const dialog = within(screen.getByTestId("agent-skill-dialog"));
+    const name = dialog.getByLabelText("Name");
+    const description = dialog.getByLabelText("Description");
+    const instructions = dialog.getByLabelText("Instructions");
+    for (const field of [name, description, instructions]) {
+      expect(field).toBeValid();
+    }
+
+    await user.type(name, "deploy");
+    expect(name).toBeValid();
+    expect(name).not.toHaveAccessibleDescription();
+    expect(description).toBeInvalid();
+    expect(description).toHaveAccessibleDescription(
+      "Enter a one-line description.",
+    );
+
+    await user.type(description, "Deploy");
+    expect(description).toBeValid();
+    fireEvent.change(instructions, {
+      target: { value: "x".repeat(MAX_SKILL_BODY_BYTES + 1) },
+    });
+    expect(instructions).toBeInvalid();
+    expect(instructions).toHaveAccessibleDescription(
+      dialog.getByRole("alert").textContent,
+    );
+    await user.clear(instructions);
+    expect(instructions).toBeValid();
+  });
+
+  it("marks an emptied SKILL.md", async () => {
+    const { user } = setup([]);
+    await user.upload(
+      screen.getByTestId("agent-skill-import"),
+      new File(["---\nname: lint\n---\n"], "SKILL.md", {
+        type: "text/markdown",
+      }),
+    );
+    const dialog = within(await screen.findByTestId("agent-skill-dialog"));
+    const file = dialog.getByLabelText("SKILL.md");
+    expect(file).toBeValid();
+    await user.clear(file);
+    expect(file).toBeInvalid();
+    expect(file).toHaveAccessibleDescription(
+      dialog.getByRole("alert").textContent,
+    );
   });
 
   it("edits with the opened version and maps a concurrent change", async () => {

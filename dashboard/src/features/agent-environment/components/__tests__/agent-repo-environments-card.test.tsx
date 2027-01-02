@@ -394,6 +394,23 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
     expect(set).not.toHaveBeenCalled();
   });
 
+  // No other repository would be taken either, so the field is not marked.
+  it("says the limit without marking the repository", async () => {
+    const full = Array.from({ length: MAX_REPO_ENVIRONMENTS }, (_, i) => ({
+      ...API,
+      repo: `acme/repo-${i}`,
+    }));
+    const { user } = setup(full);
+    await openAdd(user);
+    const repo = within(dialog()).getByRole("combobox", { name: "Repository" });
+    await user.type(repo, "acme/web");
+    expect(within(dialog()).getByRole("alert")).toHaveTextContent(
+      "reached its limit of 50 repository environments",
+    );
+    expect(repo).toBeValid();
+    expect(repo).not.toHaveAccessibleDescription();
+  });
+
   it("lets a member read a repository in use with no environment", async () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ role: "DEVELOPER", canManage: false }),
@@ -674,6 +691,13 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
     const { user, set } = setup();
     await openAdd(user);
     const repo = within(dialog()).getByRole("combobox", { name: "Repository" });
+    expect(repo).toBeValid();
+    // Left empty: marked by Save.
+    await user.click(saveButton());
+    expect(repo).toBeInvalid();
+    expect(repo).toHaveAccessibleDescription(
+      "Enter the repository as owner/name.",
+    );
     await user.type(repo, "acme");
     expect(within(dialog()).getByRole("alert")).toHaveTextContent(
       "Enter the repository as owner/name.",
@@ -682,10 +706,17 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
     expect(within(dialog()).getByRole("alert")).toHaveTextContent(
       "This repository already has an environment.",
     );
+    expect(repo).toBeInvalid();
+    expect(repo).toHaveAccessibleDescription(
+      /^This repository already has an environment\./,
+    );
     await user.type(field("Check 1 name"), "test");
     await user.type(field("Check 1 command"), "npm test");
     await user.click(saveButton());
     expect(set).not.toHaveBeenCalled();
+    await user.type(repo, "-2");
+    expect(repo).toBeValid();
+    expect(repo).not.toHaveAccessibleDescription();
   });
 
   it("stops adding rows at a list's limit", async () => {

@@ -7,8 +7,9 @@ import { describe, expect, it } from "vitest";
 // more rows or clears filters (w3-routine/343) and leaves the keyboard on no
 // element, a field that Enter does not submit from (w3-routine/344), a button
 // that submits without saying so (w3-routine/351), and a field marked wrong
-// that does not say why (w3-routine/392): these ask ESLint itself, with the real config. The fixture is not on disk, so the
-// type-aware rules are off.
+// that does not say why (w3-routine/392) or a reason beside one that is not
+// marked (w3-routine/397): these ask ESLint itself, with the real config. The
+// fixture is not on disk, so the type-aware rules are off.
 const FIXTURE = "src/features/clear-focus-fixture.tsx";
 const eslint = new ESLint({
   cwd: resolve(import.meta.dirname, "../../.."),
@@ -187,6 +188,45 @@ describe("the marked field lint", () => {
     ],
     ["a field without a mark", `<Input aria-describedby="name-help" />`],
     ["an icon", `<ImageCheckIcon invalid={list} />`],
+  ])("allows %s", async (_, element) => {
+    expect(await lintElement(element)).toEqual([]);
+  });
+});
+
+describe("the unmarked field lint", () => {
+  const REASON = `{list ? <p role="alert">{list}</p> : null}`;
+  const SELECT = `<Select value={box}><SelectTrigger id="site" /></Select>`;
+  const MARKED = `aria-invalid={Boolean(list)} aria-describedby={list ? "e" : undefined}`;
+
+  it.each([
+    ["a reason beside a field", `<div><Input value={box} />${REASON}</div>`],
+    [
+      "a reason drawn with &&",
+      `<div><Combobox />{list && <p role="alert" />}</div>`,
+    ],
+    ["a reason beside a select", `<div>${SELECT}${REASON}</div>`],
+    [
+      "one beside a select, where the other branch is marked",
+      `<div>{box ? ${SELECT} : <Input ${MARKED} />}${REASON}</div>`,
+    ],
+  ])("refuses %s", async (_, element) => {
+    expect(await lintElement(element)).toEqual(["no-restricted-syntax"]);
+  });
+
+  it.each([
+    ["a marked field", `<div><Input ${MARKED} />${REASON}</div>`],
+    [
+      "a field that is given its marks",
+      `<div><Input {...box} />${REASON}</div>`,
+    ],
+    [
+      "a form's reason outside the field's group",
+      `<form><div><Input value={box} /></div>${REASON}</form>`,
+    ],
+    [
+      "help beside a field",
+      `<div><Input />{list ? <p>{list}</p> : null}</div>`,
+    ],
   ])("allows %s", async (_, element) => {
     expect(await lintElement(element)).toEqual([]);
   });
