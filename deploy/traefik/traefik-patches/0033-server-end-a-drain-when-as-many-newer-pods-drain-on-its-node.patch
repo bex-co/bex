@@ -1,0 +1,435 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 1 Jan 2027 23:47:08 -0800
+Subject: [PATCH] server: end a drain when as many newer pods drain on its node
+
+An edge roll leaves each node's old pod draining for as long as the
+longest request it carries, up to graceTimeOut. Releases that follow one
+another closely can then leave one old pod for each on a node, every one
+with its own memory and its own share of what the scheduler gives out,
+until a new pod finds no room there (bex w37/m1149).
+
+BEX_EDGE_MAX_DRAINING names how many may drain on one node. In its
+drain, a pod looks every 15 s at the EndpointSlices of the services that
+name it, where a terminating pod stays until it has exited, and counts
+the ones that drain on its own node and were created after it. At that
+many its drain ends as at graceTimeOut: the connections still open
+close, and the metrics entrypoint serves until a scrape has read the
+final counters. Each look also gives the memory that ended connections
+held back to the node. Traefik's role already grants the two reads, the
+EndpointSlices and a pod by name. Unset, or outside a cluster, or while
+the API server does not answer, a drain has no such limit.
+---
+ pkg/server/drain_limit.go           | 154 ++++++++++++++++++++++++
+ pkg/server/drain_limit_test.go      | 174 ++++++++++++++++++++++++++++
+ pkg/server/server_entrypoint_tcp.go |  24 +++-
+ 3 files changed, 347 insertions(+), 5 deletions(-)
+ create mode 100644 pkg/server/drain_limit.go
+ create mode 100644 pkg/server/drain_limit_test.go
+
+diff --git a/pkg/server/drain_limit.go b/pkg/server/drain_limit.go
+new file mode 100644
+index 0000000..a771e52
+--- /dev/null
++++ b/pkg/server/drain_limit.go
+@@ -0,0 +1,154 @@
++package server
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"os"
++	"runtime/debug"
++	"strconv"
++	"time"
++
++	"github.com/rs/zerolog/log"
++	discoveryv1 "k8s.io/api/discovery/v1"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/client-go/kubernetes"
++	"k8s.io/client-go/rest"
++)
++
++// bex: an edge roll leaves each node's old pod draining for as long as the
++// longest request it carries, so releases that follow one another closely
++// leave several on a node, each with its own memory (w37/m1149).
++// DrainLimitEnv says how many may drain on one node: the pod with that many
++// newer ones draining beside it ends its drain, as at graceTimeOut, so a new
++// pod always has room. Unset, or outside a cluster, a drain has no such
++// limit.
++const DrainLimitEnv = "BEX_EDGE_MAX_DRAINING"
++
++// drainLimitPoll is how often a draining pod looks at the others.
++var drainLimitPoll = 15 * time.Second
++
++// drainLimit counts the pods that drain beside this one. It reads what
++// Traefik's own role grants: the EndpointSlices of the services that name
++// this pod, where a terminating pod stays until it has exited, and each such
++// pod's creation, by which a pod of a later release is known.
++type drainLimit struct {
++	client    kubernetes.Interface
++	namespace string
++	pod       string
++	most      int
++}
++
++// newDrainLimit returns the limit DrainLimitEnv sets, or nil for none.
++func newDrainLimit() *drainLimit {
++	value := os.Getenv(DrainLimitEnv)
++	if value == "" {
++		return nil
++	}
++	limit, err := func() (*drainLimit, error) {
++		most, err := strconv.Atoi(value)
++		if err != nil || most < 1 {
++			return nil, fmt.Errorf("want a count of pods, got %q", value)
++		}
++		l := &drainLimit{namespace: os.Getenv("POD_NAMESPACE"), pod: os.Getenv("POD_NAME"), most: most}
++		if l.namespace == "" || l.pod == "" {
++			return nil, errors.New("POD_NAMESPACE and POD_NAME must name this pod")
++		}
++		config, err := rest.InClusterConfig()
++		if err != nil {
++			return nil, err
++		}
++		l.client, err = kubernetes.NewForConfig(config)
++		return l, err
++	}()
++	if err != nil {
++		log.Error().Err(err).Msgf("%s sets no limit", DrainLimitEnv)
++		return nil
++	}
++	return limit
++}
++
++// watch calls end once `most` newer pods drain on this pod's node, and
++// returns then or when ctx ends. Each look also hands the memory that the
++// connections which ended held back to the node, whose pods share it.
++func (l *drainLimit) watch(ctx context.Context, end func()) {
++	ticker := time.NewTicker(drainLimitPoll)
++	defer ticker.Stop()
++	for {
++		newer, err := l.newerDraining(ctx)
++		switch {
++		case ctx.Err() != nil:
++			return
++		case err != nil:
++			log.Warn().Err(err).Msg("Cannot count the pods that drain on this node")
++		case newer >= l.most:
++			log.Info().Msgf("Ending this drain: %d newer pods drain on this node, and %s is %d", newer, DrainLimitEnv, l.most)
++			end()
++			return
++		}
++		debug.FreeOSMemory()
++		select {
++		case <-ctx.Done():
++			return
++		case <-ticker.C:
++		}
++	}
++}
++
++// newerDraining counts the terminating pods on this pod's node that were
++// created after it.
++func (l *drainLimit) newerDraining(ctx context.Context) (int, error) {
++	ctx, cancel := context.WithTimeout(ctx, drainLimitPoll)
++	defer cancel()
++	slices, err := l.client.DiscoveryV1().EndpointSlices(l.namespace).List(ctx, metav1.ListOptions{})
++	if err != nil {
++		return 0, err
++	}
++	// The services that name this pod, and its node.
++	node, services := "", map[string]bool{}
++	eachPod(slices.Items, func(service, pod string, endpoint discoveryv1.Endpoint) {
++		if pod == l.pod && endpoint.NodeName != nil {
++			node = *endpoint.NodeName
++			services[service] = true
++		}
++	})
++	if node == "" {
++		return 0, fmt.Errorf("no EndpointSlice names %s", l.pod)
++	}
++	draining := map[string]bool{}
++	eachPod(slices.Items, func(service, pod string, endpoint discoveryv1.Endpoint) {
++		if terminating := endpoint.Conditions.Terminating; services[service] && pod != l.pod &&
++			endpoint.NodeName != nil && *endpoint.NodeName == node && terminating != nil && *terminating {
++			draining[pod] = true
++		}
++	})
++	if len(draining) < l.most {
++		return 0, nil
++	}
++	self, err := l.client.CoreV1().Pods(l.namespace).Get(ctx, l.pod, metav1.GetOptions{})
++	if err != nil {
++		return 0, err
++	}
++	newer := 0
++	for name := range draining {
++		pod, err := l.client.CoreV1().Pods(l.namespace).Get(ctx, name, metav1.GetOptions{})
++		if err != nil {
++			continue // it has exited since
++		}
++		if created := pod.CreationTimestamp; created.After(self.CreationTimestamp.Time) ||
++			created.Equal(&self.CreationTimestamp) && name > l.pod {
++			newer++
++		}
++	}
++	return newer, nil
++}
++
++func eachPod(slices []discoveryv1.EndpointSlice, do func(service, pod string, endpoint discoveryv1.Endpoint)) {
++	for _, slice := range slices {
++		for _, endpoint := range slice.Endpoints {
++			if ref := endpoint.TargetRef; ref != nil && ref.Kind == "Pod" {
++				do(slice.Labels[discoveryv1.LabelServiceName], ref.Name, endpoint)
++			}
++		}
++	}
++}
+diff --git a/pkg/server/drain_limit_test.go b/pkg/server/drain_limit_test.go
+new file mode 100644
+index 0000000..70287c7
+--- /dev/null
++++ b/pkg/server/drain_limit_test.go
+@@ -0,0 +1,174 @@
++package server
++
++import (
++	"bufio"
++	"net"
++	"net/http"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	ptypes "github.com/traefik/paerser/types"
++	"github.com/traefik/traefik/v3/pkg/config/static"
++	"github.com/traefik/traefik/v3/pkg/observability/metrics"
++	tcprouter "github.com/traefik/traefik/v3/pkg/server/router/tcp"
++	corev1 "k8s.io/api/core/v1"
++	discoveryv1 "k8s.io/api/discovery/v1"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/apimachinery/pkg/runtime"
++	"k8s.io/client-go/kubernetes/fake"
++	"k8s.io/utils/ptr"
++)
++
++// edgePod is a pod of the edge's Service as its EndpointSlice shows it.
++type edgePod struct {
++	name, node string
++	age        time.Duration
++	draining   bool
++	service    string
++}
++
++// drainLimitOf returns the limit of the pod "self", with the pods in a
++// cluster's EndpointSlices, one slice for each pod.
++func drainLimitOf(most int, pods ...edgePod) *drainLimit {
++	start := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
++	var objects []runtime.Object
++	for _, pod := range pods {
++		service := pod.service
++		if service == "" {
++			service = "traefik"
++		}
++		objects = append(objects,
++			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "traefik", Name: pod.name, CreationTimestamp: metav1.NewTime(start.Add(-pod.age))}},
++			&discoveryv1.EndpointSlice{
++				ObjectMeta: metav1.ObjectMeta{Namespace: "traefik", Name: service + "-" + pod.name, Labels: map[string]string{discoveryv1.LabelServiceName: service}},
++				Endpoints: []discoveryv1.Endpoint{{
++					NodeName:   ptr.To(pod.node),
++					Conditions: discoveryv1.EndpointConditions{Terminating: ptr.To(pod.draining)},
++					TargetRef:  &corev1.ObjectReference{Kind: "Pod", Name: pod.name},
++				}},
++			})
++	}
++	return &drainLimit{client: fake.NewClientset(objects...), namespace: "traefik", pod: "self", most: most}
++}
++
++// bex: a draining pod counts the pods that drain beside it on its node and
++// were created after it, and no other (w37/m1149).
++func TestDrainLimitCountsNewerDrainingPods(t *testing.T) {
++	self := edgePod{name: "self", node: "a", age: 3 * time.Hour, draining: true}
++	newer := edgePod{name: "newer", node: "a", age: 2 * time.Hour, draining: true}
++	for _, test := range []struct {
++		desc   string
++		beside edgePod
++		want   int
++	}{
++		{"another newer one", edgePod{name: "newest", node: "a", age: time.Hour, draining: true}, 2},
++		{"one of its own second, by name", edgePod{name: "twin", node: "a", age: 3 * time.Hour, draining: true}, 2},
++		{"an older one", edgePod{name: "older", node: "a", age: 4 * time.Hour, draining: true}, 1},
++		{"the one that serves", edgePod{name: "serving", node: "a", age: time.Hour}, 1},
++		{"one on another node", edgePod{name: "elsewhere", node: "b", age: time.Hour, draining: true}, 1},
++		{"another service's", edgePod{name: "solver", node: "a", age: time.Hour, draining: true, service: "acme"}, 1},
++	} {
++		t.Run(test.desc, func(t *testing.T) {
++			got, err := drainLimitOf(1, self, newer, test.beside).newerDraining(t.Context())
++			require.NoError(t, err)
++			assert.Equal(t, test.want, got)
++		})
++	}
++
++	_, err := drainLimitOf(1, newer).newerDraining(t.Context())
++	assert.Error(t, err, "a pod no EndpointSlice names counts nothing")
++}
++
++// bex: no limit is set unless the environment names a count.
++func TestNewDrainLimit(t *testing.T) {
++	t.Setenv("POD_NAMESPACE", "traefik")
++	t.Setenv("POD_NAME", "self")
++	for _, value := range []string{"", "0", "many", "4"} { // "4" outside a cluster
++		t.Setenv(DrainLimitEnv, value)
++		assert.Nil(t, newDrainLimit(), value)
++	}
++}
++
++// bex: once as many newer pods drain on the node as the limit says, a drain
++// ends as at graceTimeOut: the request in flight is cut, and the metrics
++// entrypoint still waits for a scrape. Under the limit it runs on, and its
++// request is answered (w37/m1149).
++func TestDrainLimitEndsTheDrain(t *testing.T) {
++	defer func(poll, wait time.Duration) { drainLimitPoll, drainedScrapeWait = poll, wait }(drainLimitPoll, drainedScrapeWait)
++	drainLimitPoll, drainedScrapeWait = 200*time.Millisecond, time.Second
++
++	newEntryPoint := func(handler http.Handler) *TCPEntryPoint {
++		epConfig := &static.EntryPointsTransport{}
++		epConfig.SetDefaults()
++		epConfig.LifeCycle.GraceTimeOut = ptypes.Duration(20 * time.Second)
++		ep, err := NewTCPEntryPoint(t.Context(), "", &static.EntryPoint{
++			Address:          "127.0.0.1:0",
++			Transport:        epConfig,
++			ForwardedHeaders: &static.ForwardedHeaders{},
++			HTTP2:            &static.HTTP2Config{},
++		}, nil, nil)
++		require.NoError(t, err)
++		router, err := tcprouter.NewRouter(nil)
++		require.NoError(t, err)
++		router.SetHTTPHandler(handler)
++		ep.SwitchRouter(router)
++		go ep.Start(t.Context())
++		return ep
++	}
++
++	pods := []edgePod{
++		{name: "self", node: "a", age: 3 * time.Hour, draining: true},
++		{name: "newer", node: "a", age: 2 * time.Hour, draining: true},
++	}
++	for _, test := range []struct {
++		desc     string
++		most     int
++		answered bool
++	}{
++		{"at the limit", 1, false},
++		{"under the limit", 2, true},
++	} {
++		t.Run(test.desc, func(t *testing.T) {
++			inFlight := make(chan struct{})
++			web := newEntryPoint(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++				close(inFlight)
++				select {
++				case <-time.After(3 * time.Second):
++				case <-req.Context().Done():
++				}
++				rw.WriteHeader(http.StatusOK)
++			}))
++			metricsEP := newEntryPoint(metrics.PrometheusHandler())
++			eps := TCPEntryPoints{"web": web, "metrics": metricsEP}
++			eps.StopLast("metrics")
++
++			conn, err := net.DialTimeout("tcp", web.listener.Addr().String(), time.Second)
++			require.NoError(t, err)
++			defer conn.Close()
++			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
++			_, err = conn.Write([]byte("GET / HTTP/1.1\r\nHost: test\r\n\r\n"))
++			require.NoError(t, err)
++			<-inFlight
++
++			start := time.Now()
++			stopped := make(chan time.Duration, 1)
++			go func() {
++				eps.stop(drainLimitOf(test.most, pods...))
++				stopped <- time.Since(start)
++			}()
++			_, err = http.ReadResponse(bufio.NewReader(conn), nil)
++			ended, took := time.Since(start), <-stopped
++			if test.answered {
++				require.NoError(t, err, "the request in flight is answered")
++				assert.Greater(t, ended, 2*time.Second)
++			} else {
++				require.Error(t, err, "the request in flight is cut")
++				assert.Less(t, ended, 2*time.Second)
++			}
++			assert.Less(t, took, ended+drainedScrapeWait+2*time.Second, "the drain ends with its request")
++			assert.GreaterOrEqual(t, took, ended+drainedScrapeWait/2, "the metrics entrypoint waits for a scrape")
++		})
++	}
++}
+diff --git a/pkg/server/server_entrypoint_tcp.go b/pkg/server/server_entrypoint_tcp.go
+index 9f5fc1f..a85c4c3 100644
+--- a/pkg/server/server_entrypoint_tcp.go
++++ b/pkg/server/server_entrypoint_tcp.go
+@@ -165,7 +165,19 @@ func (eps TCPEntryPoints) StopLast(names ...string) {
+ 
+ // Stop the server entry points.
+ func (eps TCPEntryPoints) Stop() {
+-	shutdown := func(last bool) {
++	eps.stop(newDrainLimit())
++}
++
++func (eps TCPEntryPoints) stop(limit *drainLimit) {
++	// bex: the drain also ends when too many newer pods drain on this pod's
++	// node (drain_limit.go, w37/m1149).
++	draining, endDrain := context.WithCancel(context.Background())
++	defer endDrain()
++	if limit != nil {
++		go limit.watch(draining, endDrain)
++	}
++
++	shutdown := func(ctx context.Context, last bool) {
+ 		var wg sync.WaitGroup
+ 
+ 		for epn, ep := range eps {
+@@ -174,7 +186,7 @@ func (eps TCPEntryPoints) Stop() {
+ 			}
+ 			wg.Go(func() {
+ 				logger := log.With().Str(logs.EntryPointName, epn).Logger()
+-				ep.Shutdown(logger.WithContext(context.Background()))
++				ep.Shutdown(logger.WithContext(ctx))
+ 
+ 				logger.Debug().Msg("Entrypoint closed")
+ 			})
+@@ -183,7 +195,8 @@ func (eps TCPEntryPoints) Stop() {
+ 		wg.Wait()
+ 	}
+ 
+-	shutdown(false)
++	shutdown(draining, false)
++	endDrain()
+ 	for _, ep := range eps {
+ 		if ep.stopLast {
+ 			// bex: a scrape of the metrics entrypoint, and one of a plugin's
+@@ -197,7 +210,7 @@ func (eps TCPEntryPoints) Stop() {
+ 				}
+ 			}
+ 			cancel()
+-			shutdown(true)
++			shutdown(context.Background(), true)
+ 			return
+ 		}
+ 	}
+@@ -381,7 +394,8 @@ func (e *TCPEntryPoint) Shutdown(ctx context.Context) {
+ 		if err == nil {
+ 			return
+ 		}
+-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
++		// bex: or the drain ended before its deadline (drain_limit.go).
++		if ctx.Err() != nil {
+ 			logger.Debug().Err(err).Msg("Server failed to shutdown within deadline")
+ 			if err = server.Close(); err != nil {
+ 				logger.Error().Err(err).Send()
+-- 
+2.43.0
+

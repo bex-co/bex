@@ -677,6 +677,12 @@
 # spoke it on port 80 to a client that opens with the preface patches/0058
 # answers.
 #
+# traefik-patches/0033-server-end-a-drain-when-as-many-newer-pods-drain-on-its-node.patch
+# ends a pod's drain, as at graceTimeOut, once as many newer pods drain on its
+# node as BEX_EDGE_MAX_DRAINING says, so that edge rolls close to one another
+# leave the next new pod its room, and gives the memory a draining pod no longer
+# uses back to the node (w37/m1149).
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -738,7 +744,7 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
 RUN --mount=type=cache,target=/root/.cache/go-build \
     go vet ./pkg/codecbudget/ ./pkg/muxer/http/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/ ./pkg/server/router/tcp/ ./pkg/server/service/ ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
     && go test ./pkg/codecbudget/ ./pkg/server/router/ ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
-    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestTLSConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown|TestEntrypointAsksItsRoutesForAHost|TestEntrypointSpeaksNoHTTP2WithoutTLS' ./pkg/server/ ./pkg/server/router/tcp/ \
+    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestTLSConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown|TestEntrypointAsksItsRoutesForAHost|TestEntrypointSpeaksNoHTTP2WithoutTLS|TestDrainLimit|TestNewDrainLimit' ./pkg/server/ ./pkg/server/router/tcp/ \
     && go test -run 'ResponseGapTimeout|TestDisableHTTP2|TestKeepConnectionWhenSameConfiguration' ./pkg/server/service/
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \
