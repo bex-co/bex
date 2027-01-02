@@ -41,7 +41,7 @@ An open item is a claim that the work is still wanted and still undone. Boards g
 
 Read it in full: a milestone's `README.md` plus every task file `tNNN.md` not already in its `done/`, or the note itself. Then check its premise against the current codebase (the note may be weeks old and the bug already fixed). If the item's checkbox and its on-disk state disagree, trust the files and repair the drift as you land the outcome.
 
-Items restored by [`/unblock`](../unblock/SKILL.md) carry dated decisions and next actions on the board. Read and apply those decisions; verify their factual prerequisites without asking the user to decide the same thing again. A genuinely new blocker still gets its own precise gate.
+Items restored by [`/unblock`](../unblock/SKILL.md) or filed by [`/triage-security-findings`](../triage-security-findings/SKILL.md) carry dated decisions and next actions on the board. Read and apply those decisions; verify their factual prerequisites without asking the user to decide the same thing again. A genuinely new blocker still gets its own precise gate.
 
 A parked item the orchestrator dispatched because `board` listed it under `blocked.ready` has a gate that cleared by itself: production's pin now carries every commit its `pin must carry` names, and its `date gate` has passed. Confirm that with the commands the dispatch names, record it with `/pm unblock <wN/id> <the finding>`, then do what the gate said comes next (usually the live check) and land the outcome.
 
