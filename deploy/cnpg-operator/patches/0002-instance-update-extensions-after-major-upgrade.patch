@@ -38,8 +38,12 @@ session's does not decide what the script finds. While the script runs:
 - no other session can create, alter or drop a routine or an operator, and
   every transaction that wrote before that began has ended;
 - the routines and operators no superuser owns in those schemas are out of
-  them, in a schema of their own. They are back before the commit, so no
-  other session sees them move.
+  them, in a schema of their own whose name is random, so nobody can have
+  taken it. They are back before the commit, so no other session sees them
+  move.
+
+What follows the script runs under the empty search_path again, whatever the
+script set, and the connection goes back to its pool with its own.
 
 An extension with a routine or an operator that was added to it is not
 updated, and the log says what to take out. After the script, the
@@ -52,11 +56,11 @@ TimescaleDB's library refuses an update in a session that ran any other
 statement first, so this does not update it. No bex image admits it.
 ---
  .../manager/instance/upgrade/execute/cmd.go   |  17 +-
- .../instance/upgrade/execute/cmd_test.go      |  54 +++
- .../controller/extension_upgrade.go           | 457 ++++++++++++++++++
- .../controller/extension_upgrade_test.go      | 413 ++++++++++++++++
+ .../instance/upgrade/execute/cmd_test.go      |  54 ++
+ .../controller/extension_upgrade.go           | 475 ++++++++++++++++++
+ .../controller/extension_upgrade_test.go      | 426 ++++++++++++++++
  .../controller/instance_controller.go         |   2 +
- 5 files changed, 938 insertions(+), 5 deletions(-)
+ 5 files changed, 969 insertions(+), 5 deletions(-)
  create mode 100644 internal/management/controller/extension_upgrade.go
  create mode 100644 internal/management/controller/extension_upgrade_test.go
 
@@ -170,10 +174,10 @@ index 562ea90..fc1f291 100644
 +})
 diff --git a/internal/management/controller/extension_upgrade.go b/internal/management/controller/extension_upgrade.go
 new file mode 100644
-index 0000000..3f644ee
+index 0000000..baceab3
 --- /dev/null
 +++ b/internal/management/controller/extension_upgrade.go
-@@ -0,0 +1,457 @@
+@@ -0,0 +1,475 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -197,6 +201,7 @@ index 0000000..3f644ee
 +
 +import (
 +	"context"
++	"crypto/rand"
 +	"database/sql"
 +	"errors"
 +	"fmt"
@@ -265,6 +270,12 @@ index 0000000..3f644ee
 +END
 +$cnpg$`
 +
++	// regainSearchPathSQL empties search_path again after an update script, which
++	// may have set it for the session. The connection goes back to its pool
++	// with the one it was opened with.
++	regainSearchPathSQL = `RESET search_path;
++SET LOCAL search_path = ''`
++
 +	// customScriptsSQL reads the directory of pgextwlist's custom scripts, ''
 +	// when the server has none, and the database's owner.
 +	customScriptsSQL = `SELECT COALESCE(current_setting('extwlist.custom_path', true), ''), pg_get_userbyid(datdba)
@@ -305,6 +316,15 @@ index 0000000..3f644ee
 +FROM ` + notSuperusersSQL + ` JOIN pg_catalog.pg_namespace n ON n.oid = o.schema
 +WHERE n.nspname = $1 AND o.extname IS DISTINCT FROM $3`
 +)
++
++// keepSchemaName names the i-th schema an update keeps things in. Specs fix it.
++var keepSchemaName = unusedSchemaName
++
++// unusedSchemaName ends in random letters and digits, so nobody can have taken
++// the name before.
++func unusedSchemaName(i int) string {
++	return fmt.Sprintf("cnpg_extension_update_%d_%s", i, strings.ToLower(rand.Text()))
++}
 +
 +type pendingExtensionUpdate struct {
 +	name             string
@@ -520,7 +540,7 @@ index 0000000..3f644ee
 +	type move struct{ schema, keep string }
 +	var aside []move
 +	for i, schema := range schemas {
-+		keep := fmt.Sprintf("cnpg_extension_update_%d", i)
++		keep := keepSchemaName(i)
 +		var statements string
 +		if err := tx.QueryRowContext(ctx, moveSQL, schema, keep, name).Scan(&statements); err != nil {
 +			return err
@@ -535,8 +555,10 @@ index 0000000..3f644ee
 +	}
 +
 +	update := fmt.Sprintf("ALTER EXTENSION %s UPDATE", pgx.Identifier{name}.Sanitize())
-+	if _, err := tx.ExecContext(ctx, update); err != nil {
-+		return err
++	for _, stmt := range []string{update, regainSearchPathSQL} {
++		if _, err := tx.ExecContext(ctx, stmt); err != nil {
++			return err
++		}
 +	}
 +	if afterCreate != "" {
 +		if _, err := tx.ExecContext(ctx, afterCreate); err != nil {
@@ -633,10 +655,10 @@ index 0000000..3f644ee
 +}
 diff --git a/internal/management/controller/extension_upgrade_test.go b/internal/management/controller/extension_upgrade_test.go
 new file mode 100644
-index 0000000..6e640e6
+index 0000000..1163d8b
 --- /dev/null
 +++ b/internal/management/controller/extension_upgrade_test.go
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,426 @@
 +/*
 +Copyright © contributors to CloudNativePG, established as
 +CloudNativePG a Series of LF Projects, LLC.
@@ -661,6 +683,7 @@ index 0000000..6e640e6
 +import (
 +	"database/sql"
 +	"errors"
++	"fmt"
 +	"os"
 +	"path/filepath"
 +	"regexp"
@@ -716,6 +739,9 @@ index 0000000..6e640e6
 +		pgData = GinkgoT().TempDir()
 +		scriptPath = filepath.Join(pgData, updateExtensionsScriptName)
 +		recLog = &recordingLog{}
++
++		keepSchemaName = func(i int) string { return fmt.Sprintf("cnpg_extension_update_%d", i) }
++		DeferCleanup(func() { keepSchemaName = unusedSchemaName })
 +	})
 +
 +	newMockDB := func() (*sql.DB, sqlmock.Sqlmock) {
@@ -740,6 +766,10 @@ index 0000000..6e640e6
 +		mock.ExpectQuery(moveSQL).WithArgs(from, to, name).
 +			WillReturnRows(sqlmock.NewRows([]string{"statements"}).AddRow(statements))
 +	}
++	expectScript := func(mock sqlmock.Sqlmock, name string) {
++		mock.ExpectExec(`ALTER EXTENSION "` + name + `" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		mock.ExpectExec(regainSearchPathSQL).WillReturnResult(sqlmock.NewResult(0, 0))
++	}
 +	// expectUpdate expects the update of an extension in schema public, where
 +	// a superuser owns everything, to succeed, or to end in failure.
 +	expectUpdate := func(mock sqlmock.Sqlmock, name string, failure error) {
@@ -747,13 +777,12 @@ index 0000000..6e640e6
 +		mock.ExpectQuery(scriptSchemasSQL).WithArgs(name).
 +			WillReturnRows(sqlmock.NewRows([]string{"schemas"}).AddRow("{public}"))
 +		expectMove(mock, name, "public", "cnpg_extension_update_0", "")
-+		update := mock.ExpectExec(`ALTER EXTENSION "` + name + `" UPDATE`)
 +		if failure != nil {
-+			update.WillReturnError(failure)
++			mock.ExpectExec(`ALTER EXTENSION "` + name + `" UPDATE`).WillReturnError(failure)
 +			mock.ExpectRollback()
 +			return
 +		}
-+		update.WillReturnResult(sqlmock.NewResult(0, 0))
++		expectScript(mock, name)
 +		mock.ExpectCommit()
 +	}
 +	updatable := func(mock sqlmock.Sqlmock, names ...string) {
@@ -918,7 +947,7 @@ index 0000000..6e640e6
 +			"ALTER ROUTINE public.f(integer) SET SCHEMA cnpg_extension_update_1;")
 +		appMock.ExpectExec("CREATE SCHEMA cnpg_extension_update_1; " +
 +			"ALTER ROUTINE public.f(integer) SET SCHEMA cnpg_extension_update_1;").WillReturnResult(sqlmock.NewResult(0, 0))
-+		appMock.ExpectExec(`ALTER EXTENSION "earthdistance" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		expectScript(appMock, "earthdistance")
 +		expectMove(appMock, "earthdistance", "cnpg_extension_update_1", "public",
 +			"ALTER ROUTINE cnpg_extension_update_1.f(integer) SET SCHEMA public;")
 +		appMock.ExpectExec("ALTER ROUTINE cnpg_extension_update_1.f(integer) SET SCHEMA public; " +
@@ -932,6 +961,12 @@ index 0000000..6e640e6
 +		Expect(appMock.ExpectationsWereMet()).To(Succeed())
 +		Expect(recLog.entries).To(HaveLen(1))
 +		Expect(recLog.entries[0].msg).To(ContainSubstring(`Updated extension "earthdistance"`))
++	})
++
++	It("keeps it in a schema whose name nobody can have taken", func() {
++		// As written, without quotes, PostgreSQL reads the same name.
++		Expect(unusedSchemaName(0)).To(MatchRegexp(`^cnpg_extension_update_0_[a-z0-9]{26}$`))
++		Expect(unusedSchemaName(0)).ToNot(Equal(unusedSchemaName(0)))
 +	})
 +
 +	It("leaves the owners CREATE EXTENSION leaves, in the update's own transaction", func(ctx SpecContext) {
@@ -949,7 +984,7 @@ index 0000000..6e640e6
 +		appMock.ExpectQuery(scriptSchemasSQL).WithArgs("pg_repack").
 +			WillReturnRows(sqlmock.NewRows([]string{"schemas"}).AddRow("{repack}"))
 +		expectMove(appMock, "pg_repack", "repack", "cnpg_extension_update_0", "")
-+		appMock.ExpectExec(`ALTER EXTENSION "pg_repack" UPDATE`).WillReturnResult(sqlmock.NewResult(0, 0))
++		expectScript(appMock, "pg_repack")
 +		appMock.ExpectExec(afterCreate).WillReturnResult(sqlmock.NewResult(0, 0))
 +		appMock.ExpectCommit()
 +
