@@ -498,9 +498,12 @@ class EdgeUploadTest(unittest.TestCase):
         self.assertGreaterEqual(seen["at"], last)
 
     def test_a_body_past_its_workspaces_share_passes_on_as_it_arrives(self):
-        # 8 MiB in memory and the workspace's 16 MiB of disk, then the rest.
+        # 8 MiB in memory and the workspace's 16 MiB of disk, then the rest a
+        # piece a second: on a busy machine the first piece can still be on
+        # its way through Docker's port forward seconds after it was sent.
         size = 28 * MIB
-        pieces = [head("/overflow", f"Content-Length: {size}") + b"o" * (26 * MIB), b"o" * (2 * MIB)]
+        rest = [b"o" * (MIB // 4)] * 8
+        pieces = [head("/overflow", f"Content-Length: {size}") + b"o" * (26 * MIB)] + rest
         answer, _, _, last = send(self.ports["8443"], pieces, GAP / 2, answer_wait=30)
         self.assertIn(b"got=%d" % size, answer)
         (seen,) = self.uploads("/overflow")
