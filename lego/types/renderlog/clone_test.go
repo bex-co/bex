@@ -83,6 +83,11 @@ func TestCloneURLNamesTheHTTPSAddress(t *testing.T) {
 		"git@git.example.com:team/nested/app.git":        "https://git.example.com/team/nested/app",
 		"https://github.com/o/r@v1":                      "https://github.com/o/r@v1",
 		"git://github.com/o/r.git":                       "https://github.com/o/r",
+		"ssh://git@[2001:db8::1]/team/app.git":          "https://[2001:db8::1]/team/app",
+		"ssh://git@[2001:db8::1]:2222/team/app.git":     "https://[2001:db8::1]/team/app",
+		"git://[2001:db8::1]/team/app.git":              "https://[2001:db8::1]/team/app",
+		"git@[2001:db8::1]:team/app.git":                "https://[2001:db8::1]/team/app",
+		"git@git.example.com:/team/app.git":             "https://git.example.com/team/app",
 	} {
 		if got := CloneURL(repo); got != want {
 			t.Errorf("CloneURL(%q) = %q, want %q", repo, got, want)
