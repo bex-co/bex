@@ -33,7 +33,7 @@
     }
   },
   "dependencies": {
-    "@apollo/client": "^4.3.8",
+    "@apollo/client": "^4.3.9",
     "@callstack/react-theme-provider": "^3.0.9",
     "@expo/vector-icons": "^15.0.3",
     "@react-native-async-storage/async-storage": "2.2.0",
