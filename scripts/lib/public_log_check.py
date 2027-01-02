@@ -12,8 +12,8 @@ exec, top, events, wait) whose output reaches the log fails unless it
     json, and neither nodes, Machines, `describe pod`, logs nor exec (they name
     nodes and addresses, or carry whatever tenants sent or stored), or
   - sits under a reviewed `# public-log: <reason>` comment.
-A read of Secrets gets neither the third pass nor public_log.py's, which hashes
-names and leaves values as they are.
+A read of Secrets or of an API path (`get --raw`) gets neither the third pass
+nor public_log.py's, which hashes names and leaves values as they are.
 A script that offers --public-log is called with it. Scripts a job runs are
 reviewed, not parsed: their output goes through public_log.py.
 
@@ -29,11 +29,19 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "ops" / "li
 from public_log import COMPONENT_NAMESPACES  # noqa: E402
 
 READ_VERBS = {"get", "describe", "logs", "exec", "top", "events", "wait"}
-# Options that take the next word as their value.
+# Options that take the next word as their value: every one that kubectl's source
+# gives these verbs, because a value read as the verb or the resource hides it.
 VALUE_OPTS = {
     "-n", "--namespace", "--context", "--kubeconfig", "--request-timeout", "--as",
     "-l", "--selector", "-o", "--output", "--field-selector", "-c", "--container",
     "--sort-by", "--tail", "--since", "-f", "--filename", "--timeout", "--for",
+    "--template", "--raw", "-L", "--label-columns", "--chunk-size", "--subresource",
+    "-k", "--kustomize", "--types", "--since-time", "--limit-bytes", "--max-log-requests",
+    "--pod-running-timeout", "-v", "--v", "--vmodule", "--log-flush-frequency", "--profile",
+    "--profile-output", "--kuberc", "--cache-dir", "--cluster", "--user", "-s", "--server",
+    "--proxy-url", "--tls-server-name", "--certificate-authority", "--client-certificate",
+    "--client-key", "--token", "--username", "--password", "--as-uid", "--as-group",
+    "--as-user-extra",
 }
 NODE_RESOURCES = re.compile(r"^(nodes?|no|machines?(\.cluster\.x-k8s\.io)?|hcloudmachines?\S*)(/|$)")
 POD_RESOURCES = re.compile(r"^(pods?|po)(/|$)")
@@ -97,18 +105,28 @@ def pipeline(line: str, start: int) -> list[str]:
 
 
 def captured(line: str, pos: int) -> bool:
+    """Whether `pos` is inside $(...), <(...) or backticks, as the shell reads
+    the line: after a backslash or in single quotes none of them opens, and in
+    double quotes <( does not."""
     stack, i = [], 0
     while i < pos:
-        if line.startswith(("$(", "<("), i):
-            stack.append("cmd")
-            i += 2
-            continue
-        if line[i] == "(":
-            stack.append("(")
-        elif line[i] == ")" and stack:
+        c, top = line[i], stack[-1] if stack else ""
+        if top == "'":
+            if c == "'":
+                stack.pop()
+        elif c == "\\":
+            i += 1
+        elif line.startswith("$(", i) or (line.startswith("<(", i) and top != '"'):
+            stack.append("$(")
+            i += 1
+        elif c == "`" and c in stack:
+            del stack[stack.index(c):]
+        elif (c == '"' and top == '"') or (c == ")" and top in ("(", "$(")):
             stack.pop()
+        elif c in '`"' or (c in "'(" and top != '"'):
+            stack.append(c)
         i += 1
-    return "cmd" in stack or line[:pos].count("`") % 2 == 1
+    return "$(" in stack or "`" in stack
 
 
 def redirected(stage: str) -> bool:
@@ -117,8 +135,8 @@ def redirected(stage: str) -> bool:
 
 def parse(args: list[str]) -> dict:
     """The namespace, verb and resources of `kubectl <args>`, its output format,
-    and whether it spans every namespace."""
-    out = {"ns": None, "verb": None, "resources": [], "all": False, "output": None}
+    and whether it spans every namespace or reads an API path."""
+    out = {"ns": None, "verb": None, "resources": [], "all": False, "output": None, "raw": False}
     i = 0
     while i < len(args):
         a = args[i]
@@ -127,6 +145,8 @@ def parse(args: list[str]) -> dict:
             break
         if re.fullmatch(r"-A.*|--all-namespaces(=.*)?", a):
             out["all"] = True
+        if re.fullmatch(r"--raw(=.*)?", a):
+            out["raw"] = True
         fmt = re.fullmatch(r"(?:-o=?|--output=)(.+)", a)
         if fmt or a in ("-o", "--output"):
             out["output"] = fmt.group(1) if fmt else value
@@ -231,8 +251,8 @@ def violations(path: pathlib.Path, scripts: set[str]) -> list[str]:
                 sink = stages[-1]
                 if captured(line, m.start()) or redirected(stages[0]) or redirected(sink) or SILENT_SINKS.match(sink):
                     continue
-                if reads(cmd, SECRET_RESOURCES):
-                    prints = "prints a Secret to this public log"
+                if cmd["raw"] or reads(cmd, SECRET_RESOURCES):
+                    prints = f"prints {'an API path' if cmd['raw'] else 'a Secret'} to this public log"
                     fix = "capture it or redirect it to a file (public_log.py hashes names, not values)"
                 elif REDACTOR.match(sink) or platform_scoped(cmd):
                     continue

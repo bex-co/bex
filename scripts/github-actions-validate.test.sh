@@ -29,6 +29,7 @@ assert() {
   local dir="$tmp/wf-$RANDOM-$RANDOM"
   mkdir -p "$dir"
   printf '%s\n' "$body" >"$dir/${5:-ci.yml}"
+  [ "${5:-}" != .gitleaks.toml ] || body "      - uses: $PINNED" >"$dir/ci.yml" # never a tree without a workflow
   set +e
   local err; err="$(WORKFLOWS_DIR="$dir" "$SCRIPT" 2>&1 >/dev/null)"
   local got=$?
@@ -402,8 +403,15 @@ for o in "-o json" "-o yaml" "-oyaml" "-o=json" "--output yaml" "--output=json" 
   assert "a whole object ($o) from a platform namespace fails" 1 "$(prod_job "      - run: kubectl -n bex-system get pods $o")" '`kubectl get`'
 done
 for r in "get secrets -o yaml" "get secret x" "describe secret x" "get configmaps,secrets" "get deploy/x secret/y -o name" \
-  "get secret x -o yaml | python3 scripts/ops/lib/public_log.py"; do
+  "get secret x -o yaml | python3 scripts/ops/lib/public_log.py" \
+  "get --template '{{.data}}' secret x" "get -v 6 secret x" "get -L app secret x"; do
   assert "a Secret read fails: $r" 1 "$(prod_job "      - run: kubectl -n secrets $r")" 'prints a Secret to this public log'
+done
+for r in "--raw /api/v1/secrets" "--raw=/api/v1/secrets" "--raw /api/v1/secrets | python3 scripts/ops/lib/public_log.py"; do
+  assert "an API path read fails: $r" 1 "$(prod_job "      - run: kubectl -n bex-system get $r")" 'prints an API path to this public log'
+done
+for quoted in "'\`'" "'\$('" '\`' '\$\(' '"<("'; do
+  assert "a quoted $quoted captures nothing" 1 "$(prod_job "      - run: echo $quoted && kubectl get pods -A")" '`kubectl get`'
 done
 assert "a --public-log script called without it fails" 1 "$(prod_job "      - run: bash scripts/ops/cluster-diagnose.sh \"\$SID\"")" \
   'scripts/ops/cluster-diagnose.sh supports --public-log'
@@ -428,6 +436,10 @@ assert "redacted, captured, redirected and platform reads pass" 0 "$(prod_job " 
           kubectl -n auth get secret x -o yaml >>\"\$RUNNER_TEMP/secret\"
           s=\"\$(kubectl -n auth get secret x -o jsonpath='{.data.key}')\"
           until kubectl -n auth get secret x >/dev/null 2>&1; do sleep 5; done
+          s=\"it's (\$(kubectl get pods -A))\"
+          s=\"\`kubectl get pods -A\`\"
+          diff <(kubectl get pods -A) \"\$RUNNER_TEMP/pods\" >/dev/null
+          kubectl get --raw /readyz >/dev/null
           kubectl -n secrets get pod secret
           kubectl apply -f manifest.yaml
           bash scripts/ops/cluster-diagnose.sh \"\$SID\" --public-log")"
@@ -689,6 +701,28 @@ for i in "${!yq_workflows[@]}"; do
     echo "FAIL: another yq in ${yq_workflows[i]}.yml — not refused by its line: $yq_err" >&2
     fails=$((fails + 1))
   fi
+done
+
+# --- check 21: no allowlist hides a real credential from the secret scan -----
+# The repository's own .gitleaks.toml with one more allowlist.
+allowlisted() { # <targetRules> <regexes> [regexTarget]
+  cat "$root/.gitleaks.toml"
+  printf '\n[[allowlists]]\ndescription = "one more"\ntargetRules = [%s]\nregexTarget = "%s"\nregexes = [%s]\n' "$1" "${3:-secret}" "$2"
+}
+generic='"generic-api-key"'
+assert "a narrow allowlist passes" 0 "$(allowlisted "$generic" "'''^req-[0-9]{12}\$'''")" "" .gitleaks.toml
+for regex in '.*' '' '^[0-9a-f]{64}$' '(?i)^[0-9A-F-]{36}$' '^[A-Za-z0-9+/]{40,}={0,2}$' '^[a-z]+_' '[[:alnum:]]{20}'; do
+  assert "an allowlist for '$regex' fails" 1 "$(allowlisted "$generic" "'''$regex'''")" "(one more): " .gitleaks.toml
+done
+assert "an allowlist for a key's name fails" 1 "$(allowlisted "$generic" "'''(?i)api_?key'''" match)" \
+  "(one more): its regex matches a made-up key" .gitleaks.toml
+assert "a second regex in an allowlist fails" 1 "$(allowlisted "$generic" "'''^req-''', '''.*'''")" "write description, targetRules" .gitleaks.toml
+for rules in '"github-pat"' "$generic, \"github-pat\"" ''; do
+  assert "an allowlist for the rules [$rules] fails" 1 "$(allowlisted "$rules" "'''^req-[0-9]{12}\$'''")" "write description, targetRules" .gitleaks.toml
+done
+assert "a line-wide allowlist fails" 1 "$(allowlisted "$generic" "'''^req-[0-9]{12}\$'''" line)" "write description, targetRules" .gitleaks.toml
+for line in '\[extend\]' 'useDefault = true'; do
+  assert "a config without $line fails" 1 "$(grep -vx "$line" "$root/.gitleaks.toml")" "start it with [extend]" .gitleaks.toml
 done
 
 # GREEN: the real canonical tree passes end-to-end (inventory + deploy wiring).

@@ -57,6 +57,8 @@
 # 18. No cache beside a credential: a credentialed job restores no Actions cache.
 # 19. No tests beside a credential: a credentialed job runs no test suite.
 # 20. One yq: every workflow that installs yq installs the same version.
+# 21. A whole secret scan: .gitleaks.toml keeps the default rules, and each of its
+#     allowlists narrows one rule by a shape that no made-up key has.
 #
 # Setting WORKFLOWS_DIR overrides the scanned tree; the self-test
 # (github-actions-validate.test.sh) points it at fixtures to exercise the
@@ -1207,6 +1209,60 @@ if [ "$(cut -f1 <<<"$yq_pins" | sort -u | wc -l)" -gt 1 ]; then
   exit 1
 fi
 
+# 21. A whole secret scan. Tuning the scan's config must never quietly turn the
+# scan off, so the file has one form: the default rules, then allowlists with the
+# keys below in this order. Each narrows generic-api-key, the only rule that has
+# needed it (another rule needs an edit here), by one regex, which gitleaks
+# searches for in a finding's value or in the whole finding. A regex that matches
+# a made-up key in either is too wide.
+gitleaks_config_problems() {
+  python3 - "$1" <<'PY'
+import base64, hashlib, pathlib, re, sys, uuid, warnings
+
+ALLOWLIST = re.compile(r'''description = "([^"]*)"
+targetRules = \["generic-api-key"\]
+(?:regexTarget = "(?:secret|match)"
+)?regexes = \[(?:'){3}((?:(?!'{3}).)*)(?:'){3}\]''')
+
+# Made here, so that the scan does not report this file.
+digest = hashlib.sha256(b"made up").digest()
+letters = re.sub(r"\W", "", base64.b64encode(digest * 2).decode())
+keys = [chars[:size] for chars in (digest.hex(), digest.hex().upper(), letters) for size in (20, 32, 40, 64)]
+keys += [str(uuid.UUID(bytes=digest[:16])), base64.b64encode(digest).decode(), "sk_live_" + letters[:24], "ghp_" + letters[:36]]
+found = [f'{name} = "{key}"' for name in ("api_key", "access_token", "client_secret", "password") for key in keys]
+
+warnings.simplefilter("error")  # a [[:class:]], which Python reads as something else
+lines = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+head, *allowlists = "\n".join(line for line in lines if line and not line.startswith("#")).split("\n[[allowlists]]\n")
+if head != "[extend]\nuseDefault = true":
+    print("start it with [extend] and useDefault = true, and add only [[allowlists]]")
+for number, text in enumerate(allowlists, 1):
+    form = ALLOWLIST.fullmatch(text)
+    if not form:
+        print(f"allowlist {number}: write description, targetRules = [\"generic-api-key\"], regexTarget"
+              " (\"secret\" or \"match\", or leave it out) and one '''regex''' in regexes, in this order")
+        continue
+    try:
+        wide = any(re.search(form[2], probe) for probe in keys + found)
+    except (re.error, Warning) as err:
+        print(f"allowlist {number} ({form[1]}): this check cannot read its regex: {err}")
+        continue
+    if wide:
+        print(f"allowlist {number} ({form[1]}): its regex matches a made-up key too; describe only the shape that is never one")
+PY
+}
+gitleaks_config=.gitleaks.toml
+[ "$canonical_tree" -eq 1 ] || gitleaks_config="$WORKFLOWS_DIR/.gitleaks.toml"
+gitleaks_problems=""
+if [ -e "$gitleaks_config" ]; then
+  gitleaks_problems="$(gitleaks_config_problems "$gitleaks_config" 2>&1)" || gitleaks_problems="${gitleaks_problems:-it could not be read}"
+fi
+if [ -n "$gitleaks_problems" ]; then
+  echo "FAIL: .gitleaks.toml could hide a real credential from the secret scan (check 21):" >&2
+  printf '%s\n' "$gitleaks_problems" >&2
+  exit 1
+fi
+
 # The remaining checks pin the canonical tree's reviewed inventory + deploy.yml
 # wiring; they don't apply to a fixture dir, so stop here under an override.
 if [ "$canonical_tree" -eq 0 ]; then
@@ -1244,16 +1300,6 @@ if ! grep -Fq 'bash "$here/ci-fetch-verified.sh"' scripts/gitleaks.sh \
   || ! grep -Fq 'bash scripts/gitleaks.sh ' scripts/ship-gates.sh \
   || grep -qiE 'gitleaks/releases|gitleaks-action' .github/workflows/*.yml; then
   echo "FAIL: every secret scan must run the checksum-verified Gitleaks CLI through scripts/gitleaks.sh" >&2
-  exit 1
-fi
-# Tuning the scan's config must never quietly turn the scan off: only the
-# keys an allowlist needs to narrow named rules by shape are accepted (a list
-# of allowed lines, so a new key, a path or commit skip, an empty or missing
-# targetRules, or a line-wide match fails), and the default rules stay on.
-if [ -e .gitleaks.toml ] && { ! grep -qx 'useDefault = true' .gitleaks.toml \
-  || [ "$(grep -cx '\[\[allowlists\]\]' .gitleaks.toml)" -ne "$(grep -c '^targetRules = \["' .gitleaks.toml)" ] \
-  || grep -Evq '^(#.*|\[extend\]|useDefault = true|\[\[allowlists\]\]|description = ".*"|targetRules = \[".*|regexTarget = "(secret|match)"|regexes = \[.*)?$' .gitleaks.toml; }; then
-  echo "FAIL: .gitleaks.toml may only add allowlists that name their targetRules and match a secret or finding by shape, over the default rules" >&2
   exit 1
 fi
 if ! grep -Fqx '  SHELLCHECK_VERSION: 0.11.0' .github/workflows/scripts.yml \
