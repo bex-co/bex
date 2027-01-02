@@ -143,9 +143,14 @@ export default function TabLayout() {
           marginHorizontal: gutter - TAB_BAR_SIDE_INSET,
           marginVertical: 7,
         },
+        // The badge is no wider than the icon's box and has one height. Three
+        // digits fit at this size, and only while the phone's text size leaves
+        // them alone, as on the iPhone. The tabs' names still follow it.
+        tabBarAllowFontScaling: false,
         tabBarBadgeStyle: {
           backgroundColor: theme.error,
           color: theme.isDark ? theme.background : theme.card,
+          fontSize: fontSizes.xs,
         },
         tabBarStyle: {
           position: "absolute",

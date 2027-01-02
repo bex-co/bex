@@ -535,6 +535,76 @@ test("a screen reader names an alert by its title, text and time, and says that 
     await f.close();
   }
 });
+/** How wide Android's own font draws a digit, in font sizes. */
+const DIGIT_WIDTH = 0.5615;
+test("on Android the number on the Alerts tab fits its badge, also 100 and at the largest text size", async () => {
+  const native = adapters["react-native"];
+  native.Platform = { OS: "android", select: (values) => values.default };
+  native.Animated = {
+    Value: class {
+      interpolate = () => 1;
+      stopAnimation = () => undefined;
+    },
+    Text: "Text",
+    timing: () => ({ start: () => undefined }),
+  };
+  const library = "expo-router/build/react-navigation";
+  // The rest of it loads images.
+  adapters["../../elements"] = require(`${library}/elements/Badge`);
+  const { TabBarIcon } = require(`${library}/bottom-tabs/views/TabBarIcon`);
+  const { ThemeProvider } = require(`${library}/core`);
+  const { DefaultTheme } = require(`${library}/native/theming/DefaultTheme`);
+  // What Expo Router's own bar hands to each tab's icon.
+  const Tabs = ({ screenOptions, children }) =>
+    React.Children.toArray(children)
+      .filter(({ props }) => props.name === "notifications")
+      .map(({ key, props }) =>
+        React.createElement(TabBarIcon, {
+          key,
+          variant: "uikit",
+          size: "regular",
+          renderIcon: () => null,
+          allowFontScaling: screenOptions.tabBarAllowFontScaling,
+          badge: props.options.tabBarBadge,
+          badgeStyle: screenOptions.tabBarBadgeStyle,
+        }),
+      );
+  adapters["expo-router"].Tabs = Object.assign(Tabs, {
+    Screen: () => null,
+    Protected: () => null,
+  });
+  adapters["expo-router/unstable-native-tabs"] = {};
+  adapters["@/components/haptic-tab"] = { HapticTab: "HapticTab" };
+  adapters["@/components/tab-bar-icon"] = { TabBarIcon: "TabBarIcon" };
+  const { default: TabLayout } = require("../../app/(app)/(tabs)/_layout");
+
+  const unread = deployFailures().notificationInbox.at(-1);
+  const f = await openAlerts(
+    inboxData(
+      Array.from({ length: 100 }, (_, id) => ({ ...unread, id: `${id}` })),
+    ),
+  );
+  try {
+    await f.update(() =>
+      React.createElement(
+        ThemeProvider,
+        { value: DefaultTheme },
+        React.createElement(TabLayout),
+      ),
+    );
+    const [icon] = f.root.container.children;
+    const [badge] = icon.queryAll(({ type }) => type === "Text");
+    assert.deepEqual(badge.children, ["100"]);
+    // Its box stays as it is when the phone's text size changes.
+    assert.equal(badge.props.allowFontScaling, false);
+    const { fontSize, lineHeight, height, paddingHorizontal } = styleOf(badge);
+    const width = 3 * DIGIT_WIDTH * fontSize + 2 * paddingHorizontal;
+    assert.ok(width < styleOf(icon).width, `100 is ${width} wide`);
+    assert.ok(fontSize < lineHeight && lineHeight < height);
+  } finally {
+    await f.close();
+  }
+});
 test("a pull on Alerts reads the inbox at once, and first the access only while that is not confirmed", async () => {
   const f = await openAlerts();
   const control = () =>
