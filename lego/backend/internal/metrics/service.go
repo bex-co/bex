@@ -990,18 +990,18 @@ func checkMetricFilters(q MetricQuery) (MetricQuery, error) {
 		return q, err
 	}
 	q.StatusCodes = statusCodes
-	// Only the two request metrics have a per-request status axis
-	// (Prometheus `code` / Loki `status`). Any other metric must refuse the
-	// filter like the sibling host/path filters — never answer unfiltered.
-	if (len(statusCodes) > 0 || q.statusCodeMatchesNone) && q.Metric != MetricHTTPRequests && q.Metric != MetricHTTPLatency {
+	// Only the two request metrics have per-request axes (status, host,
+	// path); bandwidth (egress L3/L7) carries none. Every per-request
+	// filter below refuses any other metric — never answers unfiltered.
+	requestMetric := q.Metric == MetricHTTPRequests || q.Metric == MetricHTTPLatency
+	if (len(statusCodes) > 0 || q.statusCodeMatchesNone) && !requestMetric {
 		return q, fmt.Errorf("%w: statusCode filters apply only to http_requests and http_latency", core.ErrBadRequest)
 	}
 	if len(q.Hosts) > 0 || len(q.Paths) > 0 {
 		// host/path narrow request traffic only — they have no meaning for a
-		// resource metric, and bandwidth (egress L3/L7) carries no per-request
-		// host/path axis. Reject anything but the two request metrics up front,
-		// with a named error, before touching a store (w5/m58).
-		if q.Metric != MetricHTTPRequests && q.Metric != MetricHTTPLatency {
+		// resource metric. Reject anything but the two request metrics up
+		// front, with a named error, before touching a store (w5/m58).
+		if !requestMetric {
 			return q, fmt.Errorf("%w: host/path filters apply only to http_requests and http_latency", core.ErrBadRequest)
 		}
 		if q.Hosts, err = normalizeHostFilters(q.Hosts); err != nil {

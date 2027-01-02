@@ -816,13 +816,19 @@ func (q LogQuery) liveSubscribable() (LogQuery, error) {
 		}
 		routed = []string{LogTypeRequest}
 	}
-	if len(q.Level) > 0 && !q.wants(LogTypeApp) && !q.wants(LogTypeRequest) && !q.wants(LogTypeBuild) {
+	// The types a live tail can stream, written once for both refusals
+	// below. A closure, so the check after routing re-reads q.Types as the
+	// two hand-written conjunctions did.
+	wantsLiveType := func() bool {
+		return q.wants(LogTypeApp) || q.wants(LogTypeBuild) || q.wants(LogTypeRequest)
+	}
+	if len(q.Level) > 0 && !wantsLiveType() {
 		return q, fmt.Errorf("%w: %s filters %s, %s and %s logs, which type=%v does not include — drop the filter, or ask for app, request or build logs", core.ErrBadRequest, LabelLevel, LogTypeApp, LogTypeRequest, LogTypeBuild, q.Types)
 	}
 	if routed != nil {
 		q.Types = routed
 	}
-	if len(q.Types) > 0 && !q.wants(LogTypeApp) && !q.wants(LogTypeBuild) && !q.wants(LogTypeRequest) {
+	if len(q.Types) > 0 && !wantsLiveType() {
 		return q, fmt.Errorf("%w: the live tail streams only app, build and request logs; type=%v has no live producer — use the historical logs query", core.ErrBadRequest, q.Types)
 	}
 	return q, nil

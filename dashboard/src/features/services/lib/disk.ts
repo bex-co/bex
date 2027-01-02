@@ -1,4 +1,5 @@
 import type { en } from "@/i18n";
+import { scalingPlanState } from "@/features/services/lib/autoscaling-lock";
 import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 
 /**
@@ -105,19 +106,23 @@ export function diskAttachIneligibleReason({
   if (plan === null) {
     return "services.diskPaidOnly";
   }
-  const savedPaid = plan !== "free";
-  const runningPaid = (runningPlan ?? plan) !== "free";
-  if (savedPaid && !runningPaid) {
+  // The saved/running-paid derivation autoscaling eligibility uses
+  // (scalingPlanState), so the two cannot drift apart.
+  const { canScale, pendingFreeDeploy, pendingPaidDeploy } = scalingPlanState(
+    plan,
+    runningPlan,
+  );
+  if (pendingPaidDeploy) {
     return deployApplying
       ? "services.diskApplyingPaidDeploy"
       : "services.diskPendingPaidDeploy";
   }
-  if (!savedPaid && runningPaid) {
+  if (pendingFreeDeploy) {
     return deployApplying
       ? "services.diskApplyingFreeDeploy"
       : "services.diskPendingFreeDeploy";
   }
-  if (!savedPaid) {
+  if (!canScale) {
     return "services.diskPaidOnly";
   }
   if (autoscalingEnabled) {
