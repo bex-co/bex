@@ -199,6 +199,24 @@ func TestAWriteWithAnUnimplementedHeaderIsRefusedAndNeverIgnored(t *testing.T) {
 	}
 }
 
+// Authorization precedes pure request validation (the error ladder): a key
+// that may not write at all meets its denial — audited, as every denial is —
+// before the unimplemented-header refusal, never a 501 that skips the
+// authorize call altogether.
+func TestAnUnauthorizedWriteWithAnUnimplementedHeaderIsDeniedFirst(t *testing.T) {
+	g := newRig(t)
+	k := g.newKey(objectstorage.KeyPermissionRead, 0)
+	ran := false
+	spyOn(t, "PutObject", func(*request) *Error { ran = true; return nil })
+	rec, doc := g.do(g.signed(k, "PUT", "/b/k", nil, func(r *http.Request) { r.Header.Set("If-Match", `"etag"`) }))
+	if rec.Code != http.StatusForbidden || doc.Code != "AccessDenied" {
+		t.Errorf("a read-only key's conditional PUT = %d %q, want 403 AccessDenied", rec.Code, doc.Code)
+	}
+	if ran {
+		t.Error("a denied write reached its handler")
+	}
+}
+
 func TestPathsSplitIntoABucketAndAKeyAsPathStyleS3DoesIt(t *testing.T) {
 	for _, c := range []struct{ path, bucket, key string }{
 		{"/", "", ""}, {"/b", "b", ""}, {"/b/", "b", ""}, {"/b/k", "b", "k"}, {"/b/a/b/", "b", "a/b/"}, {"/b/a//b", "b", "a//b"}, {"/b/é", "b", "é"},
