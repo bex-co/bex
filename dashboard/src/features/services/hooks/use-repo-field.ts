@@ -240,6 +240,8 @@ export function useRepoField<T>(
     value: shown ? shown.value : start,
     /** The value is the customer's own, which `fill` leaves. */
     typed: shown?.typed ?? false,
+    /** The source the open tab names; empty while it names none. */
+    origin,
     update,
     fill,
   };

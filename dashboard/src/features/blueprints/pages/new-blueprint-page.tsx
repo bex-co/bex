@@ -53,6 +53,7 @@ import {
 } from "@/features/blueprints/lib/manual-env-var";
 import { blueprintRepoHost } from "@/features/blueprints/lib/repo-host";
 import type { RepoView } from "@/features/services/hooks/use-repos";
+import { useNameField } from "@/features/services/hooks/use-name-field";
 import { useRepoBranches } from "@/features/services/hooks/use-repo-branches";
 import { useSourceBranch } from "@/features/services/hooks/use-source-branch";
 import { useBranchLookup } from "@/features/git/hooks/use-branch-lookup";
@@ -766,8 +767,6 @@ export function NewBlueprintPage() {
   const [tab, setTab] = useState<SourceTab>(linked ? "git" : "github");
   const [selectedRepo, setSelectedRepo] = useState<RepoView | null>(null);
   const [gitUrl, setGitUrl] = useState(linked?.repo ?? "");
-  const [name, setName] = useState("");
-  const [nameEdited, setNameEdited] = useState(false);
   // A create refused because an approved Blueprint has the name (w8/250):
   // the field's value then, and the name the server refused. The field says
   // so until its value changes.
@@ -821,17 +820,14 @@ export function NewBlueprintPage() {
     defaultName,
   );
 
-  // Auto-fill the name while the user hasn't typed one: the source's default,
-  // or the free name the review proposes when an approved Blueprint already
-  // has that default, as every further copy of one file finds (w8/250). A
-  // review still loading is the previous source's, so it proposes nothing.
-  const autoName = previewLoading
-    ? defaultName
-    : (preview?.suggestedName ?? defaultName);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (autoName && !nameEdited) setName(autoName);
-  }, [autoName, nameEdited]);
+  // The name the field proposes: the source's default, or the free name the
+  // review proposes when an approved Blueprint already has that default, as
+  // every further copy of one file finds (w8/250). A review still loading is
+  // the previous source's, so it proposes nothing.
+  const { name, edit: editName } = useNameField(
+    { tab, selectedRepo, gitUrl },
+    previewLoading ? defaultName : (preview?.suggestedName ?? defaultName),
+  );
 
   // A Public Git URL with no branch typed previews the repository's default
   // branch; show it in the field once the preview names it (w4/532). A field
@@ -990,10 +986,7 @@ export function NewBlueprintPage() {
 
             <BlueprintNameField
               name={name}
-              onChange={(value) => {
-                setName(value);
-                setNameEdited(value !== "");
-              }}
+              onChange={editName}
               inputRef={nameInput}
               nameTaken={nameTaken}
               taken={taken}

@@ -74,16 +74,67 @@ describe("useServiceNameDraft", () => {
     expect(result.current.name).toBe("worker");
   });
 
-  it("keeps a typed name while its repository stays, until it is cleared", () => {
+  it("keeps a typed name while its repository stays, and an emptied one empty", () => {
     const git = (gitUrl: string): Source => ({ ...EMPTY, tab: "git", gitUrl });
     const { result, rerender } = renderDraft(git("https://example.com/a/docs"));
     act(() => result.current.editName("my-docs"));
     rerender(git("https://example.com/a/docs.git"));
     expect(result.current.name).toBe("my-docs");
 
-    // Clearing a typed name hands the field back to the current source.
     act(() => result.current.editName(""));
-    expect(result.current.name).toBe("docs");
+    expect(result.current.name).toBe("");
+    rerender(git("https://example.com/a/docs"));
+    expect(result.current.name).toBe("");
+    act(() => result.current.editName("a"));
+    expect(result.current.name).toBe("a");
+
+    act(() => result.current.editName(""));
+    rerender(git("https://example.com/a/wiki"));
+    expect(result.current.name).toBe("wiki");
+  });
+
+  // w3-routine/389: at the last letter the whole name came back.
+  it("lets the proposed name be erased letter by letter, its free form included", () => {
+    takenNames.set("web", "web-2");
+    const { result, rerender } = renderDraft({
+      ...EMPTY,
+      selectedRepo: repo("acme/web"),
+    });
+    for (const left of ["web-", "web", "we", "w", ""]) {
+      act(() => result.current.editName(left));
+      expect(result.current.name).toBe(left);
+    }
+    expect(result.current.nameValid).toBe(false);
+
+    // Nor does a tab without a source bring it back.
+    rerender({ ...EMPTY, tab: "git" });
+    expect(result.current.name).toBe("");
+    rerender({ ...EMPTY, selectedRepo: repo("acme/web") });
+    expect(result.current.name).toBe("");
+  });
+
+  it("fills a name emptied before there was a source from the first one", () => {
+    const { result, rerender } = renderDraft();
+    act(() => result.current.editName("x"));
+    act(() => result.current.editName(""));
+    expect(result.current.name).toBe("");
+    rerender({ ...EMPTY, selectedRepo: repo("acme/web-frontend") });
+    expect(result.current.name).toBe("web-frontend");
+  });
+
+  it("keeps a name emptied while its image was checked", () => {
+    const image = (imageDeployable: boolean): Source => ({
+      ...EMPTY,
+      tab: "image",
+      image: "acme/web:1",
+      imageDeployable,
+    });
+    const { result, rerender } = renderDraft(image(false));
+    expect(result.current.name).toBe("web");
+    act(() => result.current.editName("w"));
+    act(() => result.current.editName(""));
+    rerender(image(true));
+    expect(result.current.name).toBe("");
   });
 
   // w3-routine/332: Render's form starts afresh for another repository, its

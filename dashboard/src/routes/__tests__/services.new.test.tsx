@@ -881,7 +881,7 @@ describe("NewServicePage", () => {
       expect(screen.getByRole("button", { name: /^Deploy / })).toBeEnabled();
     });
 
-    it("re-enables auto-fill when name is cleared and a new repo is selected", async () => {
+    it("fills a cleared name from another repository", async () => {
       const REPO2: RepoView = {
         id: 1002,
         fullName: "acme-corp/api-service",
@@ -898,11 +898,9 @@ describe("NewServicePage", () => {
         await screen.findByRole("button", { name: /acme-corp\/web-frontend/ }),
       );
       const nameInput = screen.getByLabelText("Name");
-      // Clear the auto-filled name → nameEdited resets to false
       await user.clear(nameInput);
       // The picked repository folds into a summary row; Edit reopens the list.
       await user.click(screen.getByRole("button", { name: "Change source" }));
-      // Selecting a different repo now re-triggers auto-fill
       await user.click(
         screen.getByRole("button", { name: /acme-corp\/api-service/ }),
       );
@@ -3439,6 +3437,32 @@ describe("NewServicePage pressed with empty and wrong fields", () => {
     expect(
       screen.queryByText(/^There are errors above/),
     ).not.toBeInTheDocument();
+  });
+
+  // w3-routine/389: at the last letter the whole proposed name came back, so
+  // what was typed next stood after it.
+  it.each([
+    "web_service",
+    "private_service",
+    "background_worker",
+    "cron_job",
+    "static_site",
+  ])("leaves a %s's name empty once it is erased", async (type) => {
+    const user = userEvent.setup();
+    renderPage(`/?type=${type}`);
+    await pickRepo(user);
+    const name = screen.getByLabelText("Name");
+    await user.type(name, "{Backspace}".repeat("web-frontend".length));
+    expect(name).toHaveValue("");
+    await user.keyboard("api");
+    expect(name).toHaveValue("api");
+
+    // Typed and then cleared in one go.
+    await user.clear(name);
+    expect(name).toHaveValue("");
+    await user.keyboard("{Enter}");
+    expect(name).toHaveAccessibleDescription(/Required/);
+    expect(create).not.toHaveBeenCalled();
   });
 
   // The mark under Name moves the page: shown as the mouse goes down it took

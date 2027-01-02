@@ -325,7 +325,7 @@ describe("NewBlueprintPage", () => {
 
   // w3-routine/323: Branch filled only while empty, so the first repository's
   // stayed for the second and the review said its file did not exist.
-  it("takes the default branch of each repository picked, a typed name aside", async () => {
+  it("takes the default branch and the name of each repository picked, over a typed name", async () => {
     reposState.repos = [
       repo({ defaultBranch: "master" }),
       repo({
@@ -351,7 +351,7 @@ describe("NewBlueprintPage", () => {
       "https://github.com/acme/other.git",
       "main",
       "render.yaml",
-      "hello-go-2",
+      "other",
       undefined,
       [],
       undefined,
@@ -739,6 +739,50 @@ describe("NewBlueprintPage", () => {
     );
   });
 
+  // w3-routine/389: at the last letter the whole proposed name came back, and
+  // Enter on the emptied field deployed under it.
+  it("leaves the name empty once it is erased, and fills in another repository's", async () => {
+    reposState.repos = [
+      repo(),
+      repo({
+        id: 2,
+        fullName: "other/hello-go",
+        htmlUrl: "https://github.com/other/hello-go",
+        cloneUrl: "https://github.com/other/hello-go.git",
+      }),
+    ];
+    previewState.preview = validPreview();
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("acme/hello-go"));
+    const name = screen.getByLabelText("Blueprint Name");
+    await user.type(name, "{Backspace}".repeat("hello-go".length));
+    expect(name).toHaveValue("");
+    await user.keyboard("api");
+    expect(name).toHaveValue("api");
+
+    // Typed and then cleared in one go.
+    await user.clear(name);
+    expect(name).toHaveValue("");
+    await user.keyboard("{Enter}");
+    expect(name).toHaveAccessibleDescription(/Required/);
+    expect(create).not.toHaveBeenCalled();
+
+    await user.click(screen.getByText("other/hello-go"));
+    expect(name).toHaveValue("hello-go");
+  });
+
+  it("fills a name emptied before there was a source from the first one", async () => {
+    reposState.repos = [repo()];
+    const user = userEvent.setup();
+    renderPage();
+    const name = await screen.findByLabelText("Blueprint Name");
+    await user.type(name, "x{Backspace}");
+    expect(name).toHaveValue("");
+    await user.click(screen.getByText("acme/hello-go"));
+    expect(name).toHaveValue("hello-go");
+  });
+
   // w4/m125 + w5/m125: a preview whose only problems are resources another
   // Blueprint manages keeps Deploy reachable (the phrase arrives in the
   // create's refusal), told apart by code; any other problem blocks it.
@@ -996,6 +1040,29 @@ describe("NewBlueprintPage", () => {
         [],
         { existingResources: "create_new", resourceSuffix: "ab12" },
       );
+    });
+
+    it("leaves a name empty that was erased before the review proposed one", async () => {
+      reposState.repos = [repo()];
+      previewState.loading = true;
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByText("acme/hello-go"));
+      const nameField = screen.getByLabelText("Blueprint Name");
+      await user.type(nameField, "{Backspace}".repeat("hello-go".length));
+
+      previewState.preview = {
+        ...validPreview(),
+        suggestedName: "hello-go-ab12",
+      };
+      previewState.loading = false;
+      // Any re-render of the page picks the answer up.
+      await user.type(document.getElementById("bp-path")!, "2");
+      expect(
+        await screen.findByText(/parsed successfully/i),
+      ).toBeInTheDocument();
+      expect(nameField).toHaveValue("");
+      expect(nameField).toHaveAccessibleDescription(/Required/);
     });
 
     it("says so at the name field, and Deploy waits for another name", async () => {
