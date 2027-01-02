@@ -51,7 +51,7 @@ function freePort() {
 // starts with a `fetch` of the check's own: Kratos knows one session, and
 // nothing else answers.
 const VISITOR_EMAIL = "visitor@example.test";
-const VISITOR_COOKIE = "ory_kratos_session=qa";
+const VISITOR_COOKIE = "__Host-ory_kratos_session=qa";
 
 function stubFetch(email) {
   globalThis.fetch = async (input) => {

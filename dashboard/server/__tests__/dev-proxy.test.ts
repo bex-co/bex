@@ -233,3 +233,61 @@ describe("the path a proxy matches", () => {
     expect(received).toEqual([]);
   });
 });
+
+describe("Kratos under a path, as production serves it on the dashboard's host", () => {
+  let kratosOrigin: string;
+  let devKratos: number;
+  const publicBase = "http://localhost:5173/kratos";
+  const paths: string[] = [];
+
+  beforeAll(async () => {
+    const port = await listen((req, res) => {
+      paths.push(req.url ?? "");
+      res.setHeader("set-cookie", [
+        "__Host-ory_kratos_session=s; Path=/; Expires=Fri, 01 Jan 2100 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax",
+        "csrf_token_abc=c; Path=/; Domain=bex.co; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax",
+      ]);
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          action: `${kratosOrigin}/kratos/self-service/login?flow=f1`,
+          page: `${kratosOrigin}/graphql`,
+        }),
+      );
+    });
+    kratosOrigin = `http://127.0.0.1:${port}`;
+    const proxy = middlewareOf(
+      kratosDevProxy(`${kratosOrigin}/kratos`, publicBase),
+    );
+    devKratos = await listen((req, res) =>
+      proxy(req, res, () => res.end("app")),
+    );
+  });
+
+  it("forwards a request under the path and moves only Kratos's URLs to the dev origin", async () => {
+    const answer = await send(
+      devKratos,
+      "/kratos/self-service/login/browser",
+      {},
+      "GET",
+    );
+    expect(paths).toEqual(["/kratos/self-service/login/browser"]);
+    expect(JSON.parse(answer.body)).toEqual({
+      action: `${publicBase}/self-service/login?flow=f1`,
+      page: `${kratosOrigin}/graphql`,
+    });
+  });
+
+  it("keeps a __Host- cookie Secure, which the browser requires of it, and drops Domain and Secure from the rest", async () => {
+    const answer = await send(
+      devKratos,
+      "/kratos/self-service/login/browser",
+      {},
+      "GET",
+    );
+    expect(answer.headers["set-cookie"]).toEqual([
+      "__Host-ory_kratos_session=s; Path=/; Expires=Fri, 01 Jan 2100 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax",
+      "csrf_token_abc=c; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax",
+    ]);
+  });
+});

@@ -79,7 +79,7 @@ const FORWARDED_HEADERS = [
 
 /**
  * What an SSR query tells bex-api about the browser request it renders: the
- * Cookie, so the ory_kratos_session cookie reaches Kratos whoami and
+ * Cookie, so the Kratos session cookie reaches Kratos whoami and
  * authenticated SSR queries return real data on first paint
  * (docs/ADR012-auth.md), and where the person is (w9/m450), so an audit row an
  * SSR query causes names their client and not the dashboard pod: the

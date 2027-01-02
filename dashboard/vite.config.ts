@@ -270,8 +270,10 @@ export default defineConfig(({ mode }) => {
   // for it. The browser-facing URLs remain same-origin while their SSR siblings
   // double as the dev proxy's direct upstream targets.
   const env = loadEnv(mode, process.cwd(), "");
-  const kratosPublicURL = env.VITE_KRATOS_PUBLIC_URL || "https://auth.bex.co";
-  const kratosProxyTarget = env.VITE_KRATOS_SSR_URL || "https://auth.bex.co";
+  const kratosPublicURL =
+    env.VITE_KRATOS_PUBLIC_URL || "https://dashboard.bex.co/kratos";
+  const kratosProxyTarget =
+    env.VITE_KRATOS_SSR_URL || "https://dashboard.bex.co/kratos";
   const apiProxyTarget = env.VITE_SSR_API_URL || "https://api.bex.co/graphql";
   const securityHeaders = buildSecurityHeaders(
     kratosPublicURL,

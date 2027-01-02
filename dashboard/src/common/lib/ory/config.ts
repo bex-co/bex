@@ -28,8 +28,8 @@ export const oryConfig: OryClientConfiguration = {
   sdk: {
     url: KRATOS_PUBLIC_URL,
     options: {
-      // Kratos and this dashboard are deployed under different hosts, so
-      // cross-origin requests need the session/CSRF cookies forwarded.
+      // Production serves Kratos on this origin under /kratos/; a local run
+      // may reach it on another port, which needs the cookies sent as well.
       credentials: "include",
       // Elements' own flow submits (which it re-renders inline) hit the same
       // duplicate-ui-node Kratos quirk — see sanitize-flow-nodes.ts.

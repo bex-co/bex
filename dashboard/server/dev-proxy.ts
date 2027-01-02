@@ -119,9 +119,17 @@ function forwardedHeaders(req: IncomingMessage): Record<string, string> {
 function rewriteKratosURL(raw: string, target: URL, publicURL: URL): string {
   try {
     const url = new URL(raw);
-    if (url.origin === target.origin) {
+    // Kratos's own URLs, under the target's path: production's Kratos is
+    // https://dashboard.bex.co/kratos, whose origin also serves the
+    // dashboard's pages, which stay as they are.
+    const targetPath = target.pathname.replace(/\/$/, "");
+    if (
+      url.origin === target.origin &&
+      (url.pathname === targetPath || url.pathname.startsWith(`${targetPath}/`))
+    ) {
       const publicPath = publicURL.pathname.replace(/\/$/, "");
-      return `${publicURL.origin}${publicPath}${url.pathname}${url.search}${url.hash}`;
+      const path = url.pathname.slice(targetPath.length);
+      return `${publicURL.origin}${publicPath}${path}${url.search}${url.hash}`;
     }
 
     // Each dev-N Kratos is configured with its own localhost dashboard port.
@@ -166,12 +174,14 @@ function rewriteKratosJSON(
 
 /**
  * Dev-only same-origin tunnel to the prod Kratos (README "Local dev against
- * prod"): a localhost page can't call auth.bex.co directly — Kratos's
- * CSRF/session cookies are SameSite=Lax on a different site, so the browser
- * would never send them, and prod CORS only allows dashboard.bex.co.
- * Tunneling Kratos under the dev server's own origin makes every call
- * same-site; Set-Cookie rewriting drops `Domain=bex.co` (stored host-only
- * for localhost) and `Secure` (page is plain http). Opt in with:
+ * prod"): a localhost page can't call https://dashboard.bex.co/kratos
+ * directly — Kratos answers no other origin (no CORS), and its cookies are
+ * that host's own. Tunneling Kratos under the dev server's own origin makes
+ * every call same-origin; Set-Cookie rewriting drops any `Domain` (stored
+ * host-only for localhost) and `Secure` (page is plain http), except on a
+ * `__Host-` or `__Secure-` cookie, which the browser refuses without
+ * `Secure`: Chrome and Firefox keep a Secure cookie from http://localhost.
+ * Opt in with:
  *
  *   VITE_KRATOS_PUBLIC_URL=http://localhost:5173/kratos yarn dev
  *
@@ -181,7 +191,7 @@ function rewriteKratosJSON(
  * nitro in the plugins array.
  */
 export function kratosDevProxy(
-  target = "https://auth.bex.co",
+  target = "https://dashboard.bex.co/kratos",
   publicBase = "http://localhost:5173/kratos",
 ): Plugin {
   const targetURL = new URL(target);
@@ -226,9 +236,12 @@ export function kratosDevProxy(
           if (cookies.length) {
             res.setHeader(
               "set-cookie",
-              cookies.map((c) =>
-                c.replace(/;\s*domain=[^;]*/gi, "").replace(/;\s*secure/gi, ""),
-              ),
+              cookies.map((c) => {
+                const hostOnly = c.replace(/;\s*domain=[^;]*/gi, "");
+                return /^__(Host|Secure)-/.test(hostOnly)
+                  ? hostOnly
+                  : hostOnly.replace(/;\s*secure/gi, "");
+              }),
             );
           }
           const body = Buffer.from(await upstream.arrayBuffer());
@@ -257,12 +270,12 @@ export function kratosDevProxy(
 /**
  * Dev-only same-origin tunnel to bex-api (the API counterpart of
  * {@link kratosDevProxy}). A localhost page can't call `api.bex.co/graphql`
- * directly — prod CORS only allows `dashboard.bex.co`, and the `ory_kratos_session`
+ * directly — prod CORS only allows `dashboard.bex.co`, and the session
  * cookie is host-only on localhost (rewritten by the Kratos proxy on login), so a
  * cross-site call would be blocked and send no credential. Tunnelling `/graphql`
  * and `/v1/*` under the dev server's own origin makes the call same-site: the
  * browser attaches the localhost session cookie, which this forwards to bex-api
- * (auth.go reads `ory_kratos_session` and re-checks it against Kratos). The `/v1/*`
+ * (auth.go hands the cookies to Kratos, which names the session). The `/v1/*`
  * path also carries the live-log SSE stream, so response bodies must be streamed
  * instead of buffered. A redirect goes to the browser, as from bex-api itself: an
  * agent session's attachment opens from storage, never from this origin (ADR095

@@ -63,7 +63,7 @@ function logoutStatusCopy(
 
 /**
  * Logout page — calls Kratos's browser logout flow (which clears the
- * `ory_kratos_session` cookie) then redirects to login.
+ * session cookie) then redirects to login.
  *
  * SECURITY (codex #12): logout requires an explicit click — the page renders a
  * confirmation first and only calls Kratos when the user presses the button. This
