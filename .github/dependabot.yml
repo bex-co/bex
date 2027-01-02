@@ -103,7 +103,8 @@ updates:
   # with `npm ci` by mobile-release.yml). Same cadence as the dashboard; a bump
   # must stay within mobile/eas.json's `cli.version`. eas-cli pins its
   # dependencies exactly, so package.json's `overrides` carry the security
-  # releases within each major it uses; drop one once eas-cli ships it.
+  # releases within each major it uses (tar alone goes past its major, see
+  # mobile/README.md); drop one once eas-cli ships it.
   - package-ecosystem: "npm"
     directory: "/tools/eas"
     schedule:

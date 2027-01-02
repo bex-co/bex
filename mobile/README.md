@@ -184,7 +184,8 @@ The same build runs from a logged-in checkout. eas-cli is not a `mobile/`
 dependency: it lives in `tools/eas/`, whose `package-lock.json` locks it at
 exactly `24.14.0` with its whole dependency graph. eas-cli pins its own
 dependencies exactly, so `package.json`'s `overrides` lift them to their
-security releases within the majors eas-cli uses. Install it with `npm ci`,
+security releases within the majors eas-cli uses. Only `tar` goes past its
+major, to 8, because tar 7 has no fixed release. Install it with `npm ci`,
 never `npx eas-cli@…`, which resolves a fresh graph each time. From `mobile/`:
 
 ```bash
@@ -195,6 +196,12 @@ npm ci --prefix ../tools/eas --ignore-scripts
 Bump eas-cli by editing `tools/eas/package.json` and regenerating the lock
 (`npm install --package-lock-only` there), or through its Dependabot PR. Keep it
 within `eas.json`'s `cli.version` (`>= 22.2.0`).
+
+tar 8 needs Node 22. It writes the same project archive as tar 7, but two
+commands bex does not use fail with it: `eas project:new` cannot unpack its
+template, and `eas upload` of a tar archive cannot read the build's details. If a
+release fails while it packs or uploads the project, set the `tar` override back
+to `~7.5.24` and regenerate the lock.
 
 EAS archives a fresh clone of the whole repository and honors only committed
 ignore rules, so anything large and untracked must be in `.gitignore`, not just
