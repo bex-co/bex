@@ -91,8 +91,8 @@ func TestASuspendEndsADeployTheOperatorHasNotAdopted(t *testing.T) {
 			if canceled, _ := canceledReleaseGeneration(&stored); canceled < requested {
 				t.Errorf("cancel stamp = %d, want the release ended or a resume rolls it", canceled)
 			}
-			if survivor := stored.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration]; survivor != "" {
-				t.Errorf("release %s is still named as running", survivor)
+			if survivor, ok := appv1alpha1.GenerationAnnotation(&stored, appv1alpha1.AnnotationSurvivingReleaseGeneration); ok {
+				t.Errorf("release %d is still named as running", survivor)
 			}
 			next, err := st.CreateDeploy(ctx, row.ID, TriggerAPI, row.Image, requested+2, CommitInfo{}, "")
 			if err != nil {

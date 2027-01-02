@@ -124,3 +124,43 @@ func TestCancelOfThePendingDeployLeavesTheOlderOneRunning(t *testing.T) {
 		})
 	}
 }
+
+// w8-routine/640: the deploy waiting behind the one in progress is canceled, a
+// newer one is requested, and then the one in progress is canceled too. The
+// operator has to hear of both, and the newest deploy is left alone.
+func TestCancelOfTheDeployInProgressAfterTheWaitingOneReachesTheOperator(t *testing.T) {
+	ctx := context.Background()
+	a := sampleApp("web", "srv-1")
+	a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "2"}
+	a.Status.Phase, a.Status.ReleaseGeneration = appv1alpha1.PhaseDeploying, 1
+	ds := newFakeStore()
+	inProgress, _ := ds.CreateDeploy(ctx, "srv-1", store.TriggerCreate, a.Spec.Image, 1, store.CommitInfo{}, "")
+	waiting, _ := ds.CreateDeploy(ctx, "srv-1", store.TriggerAPI, a.Spec.Image, 2, store.CommitInfo{}, "")
+	svc, cl := newService(ds, a)
+	cancel := func(id, wantCanceled, wantKept string) {
+		t.Helper()
+		if got, err := svc.Cancel(ctx, "web", id); err != nil || got.Status != store.DeployCanceled {
+			t.Fatalf("Cancel = %+v, %v; want the deploy canceled", got, err)
+		}
+		app := getApp(t, cl, "web")
+		if canceled, kept := app.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration],
+			app.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration]; canceled != wantCanceled || kept != wantKept {
+			t.Fatalf("canceled=%q left running=%q, want %q %q", canceled, kept, wantCanceled, wantKept)
+		}
+	}
+	cancel(waiting.ID, "2", "1")
+
+	newest, _ := ds.CreateDeploy(ctx, "srv-1", store.TriggerAPI, a.Spec.Image, 3, store.CommitInfo{}, "")
+	app := getApp(t, cl, "web")
+	app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "3"
+	if err := cl.Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	cancel(inProgress.ID, "2", appv1alpha1.NoSurvivingRelease)
+	if row, _ := ds.GetDeploy(ctx, "srv-1", newest.ID); !store.IsOpenDeployStatus(row.Status) {
+		t.Errorf("the newest deploy is %s, want it left open", row.Status)
+	}
+	if app := getApp(t, cl, "web"); app.ReleaseCanceled(3) || !app.ReleaseCanceled(1) {
+		t.Error("the stamp ends the newest release, or not the one in flight")
+	}
+}

@@ -261,6 +261,27 @@ var _ = Describe("Canceling the pending release behind one in flight (w8/m117)",
 		servesOn("after the build failed")
 	})
 
+	It("a build canceled after the release waiting behind it gives way to the newest one (w8-routine/640)", func() {
+		duplicateCanceled(1)
+		trigger(55)
+		pass(2)
+		app := getApp()
+		Expect(app.Status.ReleaseGeneration).To(Equal(int64(1)), "nobody canceled generation 1 yet: it goes on ahead of generation 3")
+		Expect(app.Status.PendingReleaseGeneration).To(Equal(int64(3)))
+		Expect(jobExists("gen-3")).To(BeFalse())
+
+		By("bex-api cancels generation 1 too, and stops its build")
+		update(func(a *appv1alpha1.App) {
+			a.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration] = appv1alpha1.NoSurvivingRelease
+		})
+		Expect(k8sClient.Delete(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: build.JobName(name, "gen-1"), Namespace: "default"}},
+			client.PropagationPolicy(metav1.DeletePropagationBackground))).To(Succeed())
+		pass(2)
+		Expect(getApp().Status.ReleaseGeneration).To(Equal(int64(3)))
+		Expect(jobExists("gen-3")).To(BeTrue(), "the newest release builds")
+		Expect(jobExists("gen-1")).To(BeFalse(), "the canceled one never builds again")
+	})
+
 	It("an in-flight build that fails stays failed, not canceled", func() {
 		duplicateCanceled(1)
 
@@ -288,7 +309,9 @@ var _ = Describe("Canceling the pending release behind one in flight (w8/m117)",
 		Expect(getApp().Status.ReleaseGeneration).To(Equal(int64(1)), "precondition: generation 1 is carried")
 
 		By("bex-api cancels the first deploy too, and its own stop of the build fails")
-		update(func(a *appv1alpha1.App) { delete(a.Annotations, appv1alpha1.AnnotationSurvivingReleaseGeneration) })
+		update(func(a *appv1alpha1.App) {
+			a.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration] = appv1alpha1.NoSurvivingRelease
+		})
 		pass(2)
 
 		app := getApp()

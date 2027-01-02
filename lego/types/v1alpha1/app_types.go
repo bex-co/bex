@@ -177,9 +177,33 @@ const AnnotationSuspendCanceledReleaseGeneration = "app.bex.co/suspend-canceled-
 // running (w8/m117). The release AnnotationCanceledReleaseGeneration names was
 // only waiting in the latest-pending slot behind it (ADR060 §D1a), so the
 // cancel ends that deploy alone: the operator carries this release through its
-// build and rollout and settles the cancel once it has served. Every cancel
-// restates it, and one that leaves nothing running removes it.
+// build and rollout and settles the cancel once it has served. With another
+// deploy requested meanwhile, that one waits behind this release instead. Every
+// later cancel restates the name, and this release's own puts NoSurvivingRelease
+// in its place.
 const AnnotationSurvivingReleaseGeneration = "app.bex.co/surviving-release-generation"
+
+// NoSurvivingRelease is AnnotationSurvivingReleaseGeneration's value once the
+// release in flight was canceled as well as the newer one
+// AnnotationCanceledReleaseGeneration names (w8-routine/640). That stamp holds
+// one generation and never moves back, and the absence of a name does not say
+// it: bex-api used to leave none when another deploy was requested while the
+// cancel was on its way, and there the release in flight goes on. It is not a
+// generation, so a reader that does not know it reads no name.
+const NoSurvivingRelease = "none"
+
+// ReleaseCanceled reports that a cancel the App carries ended release
+// generation: it is the one AnnotationCanceledReleaseGeneration names, or an
+// older one that did not survive it (NoSurvivingRelease). An older release that
+// served is not: it was live.
+func (a *App) ReleaseCanceled(generation int64) bool {
+	canceled, ok := GenerationAnnotation(a, AnnotationCanceledReleaseGeneration)
+	if !ok || generation <= 0 || generation > canceled {
+		return false
+	}
+	served, _ := RevisionGeneration(a.Status.ActiveRevision)
+	return generation == canceled || (generation > served && a.Annotations[AnnotationSurvivingReleaseGeneration] == NoSurvivingRelease)
+}
 
 // AnnotationClearCacheReleaseGeneration records a repo-backed release that must
 // rebuild without importing the App's prior registry build cache (Render's

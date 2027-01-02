@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -32,8 +33,9 @@ import (
 // w8/m117: deploy A (generation 1) is in flight when deploy B (generation 2)
 // is triggered into the pending slot and canceled. The stamp names A as the
 // release the cancel leaves running, with the commit A's row records, and every
-// later cancel restates it: one that also ends A removes it, so neither a
-// suspend nor a second Cancel leaves the operator carrying a canceled release.
+// later cancel restates it: one that also ends A says that none survived, so
+// neither a suspend nor a second Cancel leaves the operator carrying a canceled
+// release.
 func TestCancelOfThePendingSlotNamesTheReleaseItLeavesRunning(t *testing.T) {
 	ctx := context.Background()
 	patches := 0
@@ -71,16 +73,21 @@ func TestCancelOfThePendingSlotNamesTheReleaseItLeavesRunning(t *testing.T) {
 	}
 
 	// A suspend, or Cancel of A itself: the stamp cannot move back to A, so
-	// it is the survivor's name that goes.
+	// it is the survivor's name that changes.
 	if err := CancelRelease(ctx, cl, app(), 1, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	expect("cancel A after B", "2", "", "aaa")
+	expect("cancel A after B", "2", appv1alpha1.NoSurvivingRelease, "aaa")
+	before = patches
+	if err := CancelRelease(ctx, cl, app(), 1, nil, ""); err != nil || patches != before {
+		t.Fatalf("a repeated cancel = %v after %d more patches, want a no-op", err, patches-before)
+	}
 }
 
 // A deploy C opened between Cancel choosing A and the stamp landing is newer
-// than both: the cancel of B names no survivor and leaves C's commit alone.
-func TestCancelRacingANewerDeployNamesNoSurvivor(t *testing.T) {
+// than both: the cancel of B leaves C's commit alone. Nobody canceled A, which
+// goes on ahead of C, so the stamp names it (w8-routine/640).
+func TestCancelRacingANewerDeployKeepsTheReleaseInFlight(t *testing.T) {
 	ctx := context.Background()
 	cl := cancelTestClient(t, &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a", UID: "uid-web",
@@ -94,8 +101,198 @@ func TestCancelRacingANewerDeployNamesNoSurvivor(t *testing.T) {
 	if err := cl.Get(ctx, client.ObjectKeyFromObject(a), a); err != nil {
 		t.Fatal(err)
 	}
-	if survivor, ok := a.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration]; ok || a.Spec.BuildCommit != "ccc" {
-		t.Fatalf("survivor=%q commit=%q, want none and C's commit", survivor, a.Spec.BuildCommit)
+	if survivor := a.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration]; survivor != "1" || a.Spec.BuildCommit != "ccc" {
+		t.Fatalf("survivor=%q commit=%q, want A named and C's commit", survivor, a.Spec.BuildCommit)
+	}
+}
+
+// The App has one cancel stamp, and it never moves back (w8-routine/640). A
+// cancel it cannot name, or moves past, is still said: the operator would run
+// the canceled release on otherwise. A release nobody canceled is never said to
+// have ended.
+func TestCancelStampSaysWhatHappenedToTheReleaseInFlight(t *testing.T) {
+	const none = appv1alpha1.NoSurvivingRelease
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name               string
+		canceled, survivor string // the stamp found
+		requested          string
+		inFlight           int64
+		cancel             int64
+		leaves             *Deploy
+		want, wantSurvivor string
+	}{
+		{"the survivor, once a newer deploy was requested", "2", "1", "3", 1, 1, nil, "2", none},
+		{"the release in flight past a stamp that names nobody", "2", "", "3", 1, 1, nil, "2", none},
+		{"a release the operator never took up", "2", "", "3", 0, 1, nil, "2", ""},
+		{"the next one before the operator has looked", "1", "", "2", 1, 2, nil, "2", none},
+		{"another after both", "2", none, "3", 1, 3, nil, "3", none},
+		{"one behind a newer release that runs on", "1", "", "3", 1, 3, &Deploy{Generation: 2}, "3", "2"},
+		{"a waiting one whose survivor was canceled meanwhile", "1", "", "2", 1, 2, &Deploy{Generation: 1}, "2", none},
+		{"a configuration change behind a release nobody canceled", "", "", "2", 1, 2, nil, "2", ""},
+		{"a deploy on its own", "", "", "1", 1, 1, nil, "1", ""},
+		{"a deploy long after both", "2", none, "9", 9, 9, nil, "9", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stored := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a", UID: "uid-web",
+					Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: tc.requested}},
+				Spec:   appv1alpha1.AppSpec{Image: "registry.example/web:1"},
+				Status: appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseDeploying, ReleaseGeneration: tc.inFlight},
+			}
+			for key, value := range map[string]string{appv1alpha1.AnnotationCanceledReleaseGeneration: tc.canceled,
+				appv1alpha1.AnnotationSurvivingReleaseGeneration: tc.survivor} {
+				if value != "" {
+					stored.Annotations[key] = value
+				}
+			}
+			a := stored.DeepCopy()
+			cl := cancelTestClient(t, stored, interceptor.Funcs{})
+			if err := CancelUnservedRelease(ctx, cl, a, tc.cancel, tc.leaves, ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(a), a); err != nil {
+				t.Fatal(err)
+			}
+			if got, survivor := a.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration], a.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration]; got != tc.want || survivor != tc.wantSurvivor {
+				t.Fatalf("canceled=%q survivor=%q, want %q %q", got, survivor, tc.want, tc.wantSurvivor)
+			}
+		})
+	}
+}
+
+// A release that went live before its cancel landed is live, also when a newer
+// deploy's cancel already holds the stamp (w8/265).
+func TestCancelOfAServedSurvivorIsTooLate(t *testing.T) {
+	a := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a", UID: "uid-web", Annotations: map[string]string{
+			appv1alpha1.AnnotationReleaseGeneration: "3", appv1alpha1.AnnotationCanceledReleaseGeneration: "2",
+			appv1alpha1.AnnotationSurvivingReleaseGeneration: "1"}},
+		Status: appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseRunning, ReleaseGeneration: 1, ActiveRevision: "rev-1"},
+	}
+	cl := cancelTestClient(t, a.DeepCopy(), interceptor.Funcs{})
+	if err := CancelUnservedRelease(context.Background(), cl, a, 1, nil, ""); !errors.Is(err, ErrReleaseServes) {
+		t.Fatalf("cancel = %v, want ErrReleaseServes", err)
+	}
+	if got := a.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration]; got != "1" {
+		t.Fatalf("survivor = %q, want the stamp left alone", got)
+	}
+}
+
+// bex-api before w8-routine/640 closed the deploy in flight as canceled and
+// could not tell the operator, and a cancel made at the same moment as another
+// can name a release that is canceled. The next pass says it, once. A release
+// whose deploy is open, or closed for another reason, goes on.
+func TestReconcileEndsTheCanceledReleaseStillInFlight(t *testing.T) {
+	const none = appv1alpha1.NoSurvivingRelease
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name     string
+		row      string // the deploy in flight's status
+		survivor string
+		phase    appv1alpha1.AppPhase
+		serving  string
+		want     string
+	}{
+		{"canceled, the stamp names nobody", DeployCanceled, "", appv1alpha1.PhaseDeploying, "", none},
+		{"canceled while it builds", DeployCanceled, "", appv1alpha1.PhaseBuilding, "", none},
+		{"canceled, the stamp names it", DeployCanceled, "1", appv1alpha1.PhaseDeploying, "", none},
+		{"open", DeployUpdateInProgress, "", appv1alpha1.PhaseDeploying, "", ""},
+		{"open and named", DeployUpdateInProgress, "1", appv1alpha1.PhaseDeploying, "", "1"},
+		{"failed", DeployUpdateFailed, "", appv1alpha1.PhaseDeploying, "", ""},
+		{"canceled, and it serves", DeployCanceled, "", appv1alpha1.PhaseDeploying, "rev-1", ""},
+		{"canceled, and it has settled", DeployCanceled, "", appv1alpha1.PhaseFailed, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, st, cl := newTestReconciler(t)
+			tenant, err := st.CreateTenant(ctx, "both-canceled", PlanHobby)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: "web", Image: "nginx:1.27-alpine", Port: 80, Replicas: 1, Tier: "free"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := rec.ReconcileOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+			first, err := st.DeployIDByGeneration(ctx, row.ID, 1)
+			if err != nil || first == "" {
+				t.Fatalf("the create deploy: %q, %v", first, err)
+			}
+			d := st.deploys[first]
+			d.Status = tc.row
+			if !IsOpenDeployStatus(tc.row) {
+				closed := d.CreatedAt
+				d.FinishedAt = &closed
+			}
+			st.deploys[first] = d
+			if _, err := st.CreateDeploy(ctx, row.ID, TriggerAPI, row.Image, 3, CommitInfo{}, ""); err != nil {
+				t.Fatal(err)
+			}
+			app := projectedApp(t, cl)
+			app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "3"
+			app.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "2"
+			if tc.survivor != "" {
+				app.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration] = tc.survivor
+			}
+			if err := cl.Update(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+			app.Status.Phase, app.Status.ReleaseGeneration, app.Status.ActiveRevision = tc.phase, 1, tc.serving
+			if err := cl.Status().Update(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := rec.ReconcileOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+			said := projectedApp(t, cl)
+			if got := said.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration]; got != tc.want {
+				t.Fatalf("survivor = %q, want %q", got, tc.want)
+			}
+			if got := said.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration]; got != "2" {
+				t.Fatalf("canceled = %q, want the newer cancel kept", got)
+			}
+			if err := rec.ReconcileOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if again := projectedApp(t, cl); again.ResourceVersion != said.ResourceVersion {
+				t.Fatal("a second pass wrote the App again")
+			}
+		})
+	}
+}
+
+// projectedApp is the one App the reconciler projected.
+func projectedApp(t *testing.T, cl client.Client) *appv1alpha1.App {
+	t.Helper()
+	var apps appv1alpha1.AppList
+	if err := cl.List(context.Background(), &apps); err != nil || len(apps.Items) != 1 {
+		t.Fatalf("%d Apps, %v", len(apps.Items), err)
+	}
+	app := &apps.Items[0]
+	if app.Annotations == nil {
+		app.Annotations = map[string]string{}
+	}
+	return app
+}
+
+// A cancel whose stamp landed while its row write failed closes on the next
+// pass, also when a newer deploy's cancel holds the stamp.
+func TestStampedCancelOfTheReleaseInFlightClosesItsRow(t *testing.T) {
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a", Generation: 3, Annotations: map[string]string{
+			appv1alpha1.AnnotationReleaseGeneration: "3", appv1alpha1.AnnotationCanceledReleaseGeneration: "2",
+			appv1alpha1.AnnotationSurvivingReleaseGeneration: appv1alpha1.NoSurvivingRelease}},
+		Spec:   appv1alpha1.AppSpec{Image: "python:3.12-alpine"},
+		Status: appv1alpha1.AppStatus{ReleaseGeneration: 1, Phase: appv1alpha1.PhaseDeploying},
+	}
+	if got := observedDeployStatus(Deploy{Generation: 1, Status: DeployUpdateInProgress}, app, false); got != DeployCanceled {
+		t.Errorf("the canceled deploy = %q, want canceled", got)
+	}
+	if got := observedDeployStatus(Deploy{Generation: 3, Status: DeployQueued, OverlapPending: true}, app, false); got == DeployCanceled {
+		t.Error("the deploy requested after both reads canceled")
 	}
 }
 

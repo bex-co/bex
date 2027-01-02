@@ -81,9 +81,7 @@ var releaseEnds = []struct {
 // cancelReleaseAt is bex-api's stamp for a cancel of release generation.
 func cancelReleaseAt(t *testing.T, cl client.Client, nn types.NamespacedName, generation int64) {
 	t.Helper()
-	updateApp(t, cl, nn, func(a *appv1alpha1.App) {
-		a.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = strconv.FormatInt(generation, 10)
-	})
+	stampCancel(t, cl, nn, generation, "")
 }
 
 // requirePass runs one pass, which must ask for another, and checks the release
@@ -245,6 +243,158 @@ func TestCanceledReleaseWithNothingWaitingLeavesTheServedOne(t *testing.T) {
 			}
 		})
 	}
+}
+
+// w8-routine/640: the release in flight is canceled after the one that waited
+// behind it was, with a third requested since. The App's one cancel stamp names
+// the newer of the two canceled.
+
+// stampCancel writes bex-api's cancel stamp of release canceled, with survivor
+// in the surviving release's place ("" for none).
+func stampCancel(t *testing.T, cl client.Client, nn types.NamespacedName, canceled int64, survivor string) {
+	t.Helper()
+	updateApp(t, cl, nn, func(a *appv1alpha1.App) {
+		a.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = strconv.FormatInt(canceled, 10)
+		delete(a.Annotations, appv1alpha1.AnnotationSurvivingReleaseGeneration)
+		if survivor != "" {
+			a.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration] = survivor
+		}
+	})
+}
+
+// cancelWaitingThenRequest cancels the release requested behind inFlight, which
+// survivor stands for in the stamp, and then requests another: the release in
+// flight goes on through both.
+func cancelWaitingThenRequest(t *testing.T, r *AppReconciler, cl client.Client, nn types.NamespacedName, inFlight int64, survivor string) (newest int64) {
+	t.Helper()
+	waiting, newest := inFlight+1, inFlight+2
+	carried := "rev-" + strconv.FormatInt(inFlight, 10)
+	deployImageAt(t, cl, nn, "nginx:waiting", waiting)
+	requirePass(t, r, cl, nn, "with one waiting", carried, 1, inFlight)
+	stampCancel(t, cl, nn, waiting, survivor)
+	deployImageAt(t, cl, nn, "nginx:newest", newest)
+	requirePass(t, r, cl, nn, "once the waiting one is canceled and another requested", carried, 1, inFlight)
+	return newest
+}
+
+// A first release canceled that way is stopped, and the newest one starts, as
+// when it is canceled with nothing canceled before it.
+func TestFirstReleaseCanceledAfterTheWaitingOneStops(t *testing.T) {
+	for _, service := range releaseServices {
+		t.Run(service.name, func(t *testing.T) {
+			r, cl, nn := replacedFirstRelease(t, service.serviceType, service.tier)
+			cancelWaitingThenRequest(t, r, cl, nn, 1, "1")
+
+			stampCancel(t, cl, nn, 2, appv1alpha1.NoSurvivingRelease)
+			requirePass(t, r, cl, nn, "the stop", "rev-1", 0, 1)
+			setDeploymentStatus(t, cl, nn, statusDrained)
+			requirePass(t, r, cl, nn, "once it has stopped", "rev-3", 1, 3)
+			setDeploymentStatus(t, cl, nn, statusRolledOut)
+			reconcileTwice(t, r, nn)
+			if live := liveApp(t, cl, nn); live.Status.Phase != appv1alpha1.PhaseRunning || live.Status.ActiveRevision != "rev-3" {
+				t.Fatalf("phase %q active %q, want the newest release live", live.Status.Phase, live.Status.ActiveRevision)
+			}
+		})
+	}
+}
+
+// Over a release that served, the one canceled gives way to it or to the newest
+// one, and the service is never scaled down.
+func TestReleaseCanceledAfterTheWaitingOneGivesWayToTheServedOne(t *testing.T) {
+	for _, service := range releaseServices {
+		for _, next := range []string{"rolls at once", "runs a step first"} {
+			t.Run(service.name+"/the next one "+next, func(t *testing.T) {
+				app := firstReleaseApp(service.serviceType, service.tier)
+				app.UID = "uid-web" // the fake client assigns none; the pre-deploy Job is keyed on it
+				r, cl, nn := lifecycleFixture(t, app, withInterceptor(deploymentGenerations))
+				served := rollFailingReleaseTwo(t, r, cl, nn)
+				cancelWaitingThenRequest(t, r, cl, nn, 2, "2")
+				if next == "runs a step first" {
+					updateApp(t, cl, nn, func(a *appv1alpha1.App) { a.Spec.PreDeployCommand = "migrate" })
+				}
+
+				stampCancel(t, cl, nn, 3, appv1alpha1.NoSurvivingRelease)
+				if next == "runs a step first" {
+					for _, when := range []string{"the step starts", "the step runs"} {
+						requirePass(t, r, cl, nn, when, "rev-1", 1, 4)
+						if got := deploymentTemplate(t, cl, nn); !equality.Semantic.DeepEqual(got, served) {
+							t.Fatalf("%s: the template is not the one release 1 served with", when)
+						}
+						setDeploymentStatus(t, cl, nn, statusServedPodReady)
+					}
+					passPreDeploy(t, cl, nn, 4)
+				}
+				requirePass(t, r, cl, nn, "the newest release", "rev-4", 1, 4)
+				if got := liveApp(t, cl, nn).Status.ActiveRevision; got != "rev-1" {
+					t.Fatalf("activeRevision = %q, want rev-1 until release 4 serves", got)
+				}
+				if got := liveDeployment(t, cl, nn).Spec.Strategy.RollingUpdate; got == nil || got.MaxUnavailable.IntValue() != 0 {
+					t.Fatalf("strategy = %+v, want every served instance kept until a new one is ready", got)
+				}
+			})
+		}
+	}
+}
+
+// Nobody canceled the release in flight here. Its stamp names it, or, from a
+// bex-api before w8-routine/640 that a newer request overtook, names none: the
+// release serves, and the newest one runs after it.
+func TestReleaseInFlightGoesOnPastACancelOfTheWaitingOne(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		inFlight int64
+	}{{"never served", 1}, {"over a served release", 2}} {
+		revision := "rev-" + strconv.FormatInt(tc.inFlight, 10)
+		for name, survivor := range map[string]string{"named": strconv.FormatInt(tc.inFlight, 10), "not named": ""} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				r, cl, nn := lifecycleFixture(t, firstReleaseApp(appv1alpha1.TypeWebService, "starter"), withInterceptor(deploymentGenerations))
+				if tc.inFlight == 1 {
+					reconcileTwice(t, r, nn)
+				} else {
+					rollFailingReleaseTwo(t, r, cl, nn)
+				}
+				newest := cancelWaitingThenRequest(t, r, cl, nn, tc.inFlight, survivor)
+				setDeploymentStatus(t, cl, nn, statusRolledOut)
+				served := false
+				for range 4 {
+					reconcileOnce(t, r, nn)
+					served = served || liveApp(t, cl, nn).Status.ActiveRevision == revision
+				}
+				if !served {
+					t.Fatalf("%s never served", revision)
+				}
+				if got := liveApp(t, cl, nn).Status.ReleaseGeneration; got != newest {
+					t.Fatalf("release %d current, want the newest one, %d, after it", got, newest)
+				}
+			})
+		}
+	}
+}
+
+// A stamp an older bex-api wrote for the cancel of the release in flight names
+// no survivor either, and reads the same. The release goes on, as it did, and
+// stops once bex-api says it was canceled.
+func TestUnsaidCancelOfTheReleaseInFlightSettlesOnceSaid(t *testing.T) {
+	r, cl, nn := replacedFirstRelease(t, appv1alpha1.TypeWebService, "free")
+	cancelWaitingThenRequest(t, r, cl, nn, 1, "")
+	requirePass(t, r, cl, nn, "unsaid", "rev-1", 1, 1)
+	stampCancel(t, cl, nn, 2, appv1alpha1.NoSurvivingRelease)
+	requirePass(t, r, cl, nn, "said", "rev-1", 0, 1)
+	setDeploymentStatus(t, cl, nn, statusDrained)
+	requirePass(t, r, cl, nn, "once it has stopped", "rev-3", 1, 3)
+}
+
+// The stamp can move twice before the operator looks, as when it restarts: the
+// release it still holds was canceled, the next one runs, and a third behind
+// that was canceled too. The one the stamp names runs, not the one still held.
+func TestCancelStampedOverAnEarlierOneEndsTheReleaseStillHeld(t *testing.T) {
+	r, cl, nn := replacedFirstRelease(t, appv1alpha1.TypeWebService, "starter")
+	deployImageAt(t, cl, nn, "nginx:2", 2)
+	deployImageAt(t, cl, nn, "nginx:2", 3)
+	stampCancel(t, cl, nn, 3, "2")
+	requirePass(t, r, cl, nn, "the stop", "rev-1", 0, 1)
+	setDeploymentStatus(t, cl, nn, statusDrained)
+	requirePass(t, r, cl, nn, "once it has stopped", "rev-2", 1, 2)
 }
 
 // A disk's volume is held on its node while the served release's instance takes

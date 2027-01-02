@@ -85,7 +85,7 @@ func TestGenerationAnnotationRejectsNonPositive(t *testing.T) {
 		AnnotationSurvivingReleaseGeneration,
 		AnnotationPendingSourceGeneration,
 	} {
-		for _, raw := range []string{"", "not-a-generation", "0", "-2"} {
+		for _, raw := range []string{"", "not-a-generation", "0", "-2", NoSurvivingRelease} {
 			app := &App{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{key: raw}}}
 			if generation, ok := GenerationAnnotation(app, key); ok {
 				t.Fatalf("%s %q = (%d, true), want ok=false", key, raw, generation)

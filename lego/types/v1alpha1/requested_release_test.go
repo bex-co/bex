@@ -60,6 +60,7 @@ func TestUnservedReleaseIsTheOneAHeldSaveMissed(t *testing.T) {
 		phase                      AppPhase
 		adopted, stamped, canceled int64
 		serving, policy, image     string
+		survivor                   string
 		want                       int64
 	}{
 		{name: "no deploy requested"},
@@ -79,15 +80,53 @@ func TestUnservedReleaseIsTheOneAHeldSaveMissed(t *testing.T) {
 		{name: "a deploy requested over a canceled first rollout", phase: PhaseDeploying, adopted: 1, stamped: 3, canceled: 1, want: 3},
 		{name: "a deploy requested after a canceled first release", phase: PhaseCanceled, stamped: 3, canceled: 1},
 		{name: "a deploy requested after a first release canceled as it rolled out", phase: PhaseCanceled, stamped: 3, canceled: 1, image: "app:1", want: 3},
+		{name: "a first build canceled after the deploy behind it", phase: PhaseBuilding, adopted: 1, stamped: 2, canceled: 2, survivor: NoSurvivingRelease, want: 2},
+		{name: "a deploy requested before that", phase: PhaseBuilding, adopted: 1, stamped: 3, canceled: 2, survivor: NoSurvivingRelease},
+		{name: "a deploy requested before that of a first rollout", phase: PhaseDeploying, adopted: 1, stamped: 3, canceled: 2, survivor: NoSurvivingRelease, want: 3},
+		{name: "a first build still ahead of both", phase: PhaseBuilding, adopted: 1, stamped: 3, canceled: 2, survivor: "1", want: 1},
 		{name: "a service that has served", phase: PhaseBuilding, adopted: 3, stamped: 3, serving: "rev-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &App{Status: AppStatus{Phase: tc.phase, ReleaseGeneration: tc.adopted, ActiveRevision: tc.serving, Image: tc.image}}
 			a.Labels = map[string]string{LabelOverlappingDeployPolicy: tc.policy}
 			a.Annotations = map[string]string{AnnotationReleaseGeneration: strconv.FormatInt(tc.stamped, 10),
-				AnnotationCanceledReleaseGeneration: strconv.FormatInt(tc.canceled, 10)}
+				AnnotationCanceledReleaseGeneration:  strconv.FormatInt(tc.canceled, 10),
+				AnnotationSurvivingReleaseGeneration: tc.survivor}
 			if got := a.UnservedRelease(); got != tc.want {
 				t.Errorf("release %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// A cancel stamp holds one generation. An older release ended with it only when
+// the stamp says that none survived: no name at all is also what bex-api before
+// w8-routine/640 wrote while the older release went on.
+func TestReleaseCanceled(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		canceled, survivor, serving   string
+		canceledReleases, notReleases []int64
+	}{
+		{name: "no cancel", notReleases: []int64{0, 1}},
+		{name: "one cancel", canceled: "3", canceledReleases: []int64{3}, notReleases: []int64{0, 1, 2, 4}},
+		{name: "one that left an older release running", canceled: "3", survivor: "2", canceledReleases: []int64{3}, notReleases: []int64{0, 1, 2, 4}},
+		{name: "one the older release did not survive", canceled: "3", survivor: NoSurvivingRelease, canceledReleases: []int64{1, 2, 3}, notReleases: []int64{0, 4}},
+		{name: "the same over a release that served", canceled: "4", survivor: NoSurvivingRelease, serving: "rev-2",
+			canceledReleases: []int64{3, 4}, notReleases: []int64{1, 2, 5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &App{Status: AppStatus{ActiveRevision: tc.serving}}
+			a.Annotations = map[string]string{AnnotationCanceledReleaseGeneration: tc.canceled, AnnotationSurvivingReleaseGeneration: tc.survivor}
+			for _, generation := range tc.canceledReleases {
+				if !a.ReleaseCanceled(generation) {
+					t.Errorf("release %d reads as not canceled", generation)
+				}
+			}
+			for _, generation := range tc.notReleases {
+				if a.ReleaseCanceled(generation) {
+					t.Errorf("release %d reads as canceled", generation)
+				}
 			}
 		})
 	}

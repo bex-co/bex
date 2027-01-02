@@ -124,11 +124,13 @@ func cancelRelease(ctx context.Context, c client.Client, a *appv1alpha1.App, gen
 // overwrite a newer release's cancel that landed since. A namesake recreated
 // since is never stamped (w5/157).
 //
-// A stamp that moves restates the survivor: survivor's release while the
-// canceled one is still the newest requested, else none — a deploy opened
-// since is newer than both, and the saved commit is its own. A cancel that
-// cannot move the stamp still ends the survivor if it names it: the suspend
-// that ends its rollout, or a Cancel of its own deploy.
+// A stamp that moves restates the survivor. A deploy opened since the canceled
+// one is newer than both, and the saved commit is then its own; the survivor
+// goes on ahead of it all the same. The stamp never moves back, so a cancel of
+// the release in flight once a newer one's is in place, the suspend that ends
+// its rollout or a Cancel of its own deploy, puts NoSurvivingRelease there
+// instead (w8-routine/640). A stamp that moves past a canceled release still in
+// flight goes on saying so.
 //
 // The operator writes the App's status throughout a rollout, which is exactly
 // when a cancel arrives, so losing the optimistic lock is ordinary. Each lost
@@ -139,30 +141,38 @@ func markReleaseCanceled(ctx context.Context, c client.Client, a *appv1alpha1.Ap
 		if err := core.RereadApp(ctx, c, a); err != nil {
 			return err
 		}
-		marked, _ := canceledReleaseGeneration(a)
 		// A stamp already naming this release is this cancel's own, retried
 		// after its row write failed: the operator settles it canceled, so the
 		// answer must stay canceled too.
-		if stamp.unservedOnly && marked != generation && servesGeneration(a, generation) {
+		if a.ReleaseCanceled(generation) {
+			return nil
+		}
+		if stamp.unservedOnly && servesGeneration(a, generation) {
 			return ErrReleaseServes
 		}
-		kept, keeps := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationSurvivingReleaseGeneration)
+		marked, _ := canceledReleaseGeneration(a)
 		moves := generation > marked
-		if !moves && !(keeps && kept == generation) {
+		if !moves && !wentOnPastCancel(a, generation) {
 			return nil
 		}
 		base := a.DeepCopy()
-		delete(a.Annotations, appv1alpha1.AnnotationSurvivingReleaseGeneration)
+		switch {
+		case moves && stamp.survivor != nil && !a.ReleaseCanceled(stamp.survivor.Generation):
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationSurvivingReleaseGeneration, strconv.FormatInt(stamp.survivor.Generation, 10))
+			// A saved-image release builds nothing, and a selected one runs
+			// its selection: the saved commit is neither's (w4/666).
+			requested, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+			if requested == generation && a.Spec.Repo != "" && !SelectionAdopted(a, stamp.survivor.Generation) {
+				a.Spec.BuildCommit = stamp.survivor.Commit
+			}
+		case !moves, a.ReleaseCanceled(a.Status.ReleaseGeneration):
+			// The release in flight ended with this cancel or an earlier one.
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationSurvivingReleaseGeneration, appv1alpha1.NoSurvivingRelease)
+		default:
+			delete(a.Annotations, appv1alpha1.AnnotationSurvivingReleaseGeneration)
+		}
 		if moves {
 			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationCanceledReleaseGeneration, strconv.FormatInt(generation, 10))
-			if requested, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration); stamp.survivor != nil && requested == generation {
-				metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationSurvivingReleaseGeneration, strconv.FormatInt(stamp.survivor.Generation, 10))
-				// A saved-image release builds nothing, and a selected one runs
-				// its selection: the saved commit is neither's (w4/666).
-				if a.Spec.Repo != "" && !SelectionAdopted(a, stamp.survivor.Generation) {
-					a.Spec.BuildCommit = stamp.survivor.Commit
-				}
-			}
 		}
 		if stamp.bySuspend {
 			a.Annotations[appv1alpha1.AnnotationSuspendCanceledReleaseGeneration] = a.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration]
@@ -176,6 +186,20 @@ func markReleaseCanceled(ctx context.Context, c client.Client, a *appv1alpha1.Ap
 		return fmt.Errorf("mark canceled release: %w", err)
 	}
 	return nil
+}
+
+// wentOnPastCancel reports that generation is the release the App's cancel stamp
+// of a newer one left running: the one it names, or, where it names none, the
+// one in flight (a canceled configuration change's stamp, and before
+// w8-routine/640 any that a newer request overtook).
+func wentOnPastCancel(a *appv1alpha1.App, generation int64) bool {
+	if canceled, _ := canceledReleaseGeneration(a); generation >= canceled {
+		return false
+	}
+	if survivor, ok := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationSurvivingReleaseGeneration); ok {
+		return survivor == generation
+	}
+	return a.Status.ReleaseGeneration == generation
 }
 
 // SelectionAdopted reports that the operator adopted generation as a selected
@@ -193,11 +217,10 @@ func canceledReleaseGeneration(a *appv1alpha1.App) (int64, bool) {
 	return appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationCanceledReleaseGeneration)
 }
 
-// releaseCanceledFor reports that the App's cancel stamp names this open row's
+// releaseCanceledFor reports that the App's cancel stamp ended this open row's
 // release. Generations only grow, so no later row can share it.
 func releaseCanceledFor(open Deploy, a *appv1alpha1.App) bool {
-	generation, ok := canceledReleaseGeneration(a)
-	return ok && open.Generation == generation && IsOpenDeployStatus(open.Status)
+	return a.ReleaseCanceled(open.Generation) && IsOpenDeployStatus(open.Status)
 }
 
 // endedBySuspend reports that the App's cancel stamp is a suspend's and covers

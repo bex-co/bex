@@ -815,6 +815,7 @@ func (r *Reconciler) recordObservations(ctx context.Context, d DesiredApp, cur *
 	for _, deploy := range open {
 		r.recordDeploy(ctx, d, deploy, cur)
 	}
+	r.endCanceledInFlight(ctx, d.ID, cur, open)
 	if len(open) == 0 {
 		if fact, ok := r.servedReleasePullFailureFor(ctx, d.ID, cur); ok {
 			if _, err := r.Store.InsertServiceEventFact(ctx, fact); err != nil {
@@ -935,6 +936,31 @@ func (r *Reconciler) settleResume(ctx context.Context, appID string, app *appv1a
 	// and logged its own suspender_added, is not logged twice.
 	if !lift {
 		RecordResumeKeptHold(ctx, r.Store, appID, mark, app, settled)
+	}
+}
+
+// endCanceledInFlight ends the release still in flight past a newer one's cancel
+// when its own deploy reads canceled: that cancel never reached the App. bex-api
+// before w8-routine/640 could not say it, and a cancel of the newer deploy made
+// at the same moment can still name as its survivor a release whose own cancel it
+// did not see. Without this the operator runs the release on and may put it live.
+// While the release's deploy is open, which is the usual case, nothing is read.
+func (r *Reconciler) endCanceledInFlight(ctx context.Context, appID string, app *appv1alpha1.App, open []Deploy) {
+	running, phase := app.Status.ReleaseGeneration, app.Status.Phase
+	if (phase != appv1alpha1.PhaseBuilding && phase != appv1alpha1.PhaseDeploying) ||
+		app.ReleaseCanceled(running) || servesGeneration(app, running) || !wentOnPastCancel(app, running) ||
+		slices.ContainsFunc(open, func(d Deploy) bool { return d.Generation == running }) {
+		return
+	}
+	id, err := r.Store.DeployIDByGeneration(ctx, appID, running)
+	if err == nil && id != "" {
+		var d Deploy
+		if d, err = r.Store.GetDeploy(ctx, appID, id); err == nil && d.Status == DeployCanceled {
+			err = CancelUnservedRelease(ctx, r.Client, app, running, nil, r.BuildNamespace, r.KpackNamespace)
+		}
+	}
+	if err != nil && !errors.Is(err, ErrReleaseServes) {
+		log.Printf("controlplane: end canceled release %s generation %d: %v", appID, running, err)
 	}
 }
 

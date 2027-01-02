@@ -97,7 +97,11 @@ func releaseInFlight(app *appv1alpha1.App) bool {
 	if selected := app.Status.SelectedReleaseGeneration; !pinnableRelease(app) || (selected != 0 && selected == app.Status.ReleaseGeneration && !selectedRelease(app)) {
 		return false
 	}
-	if canceled, ok := canceledReleaseGeneration(app); ok && canceled == app.Status.ReleaseGeneration {
+	if app.ReleaseCanceled(app.Status.ReleaseGeneration) {
+		return false
+	}
+	// A cancel's survivor ran alone, so a release before it had ended by then.
+	if survivor, ok := survivingReleaseGeneration(app); ok && app.Status.ReleaseGeneration < survivor {
 		return false
 	}
 	switch app.Status.Phase {
@@ -426,10 +430,10 @@ func latestRequestCanceled(app *appv1alpha1.App) bool {
 // release runs to completion — on its pinned identity (ADR060 §D1a), or, a
 // saved image replaced before it was adopted, rolled again (below) — or
 // stays settled as a failed generation; once it serves, the cancel settles on
-// it. bex-api removes the name when that release is ended too (a suspend, or a
-// cancel of its own deploy), and a release the pin could not carry ends with
-// the cancel as before. A selected release in flight is carried on its adopted
-// view like any pinned release (w4/666).
+// it. bex-api puts NoSurvivingRelease in place of the name when that release is
+// ended too (a suspend, or a cancel of its own deploy), and a release the pin
+// could not carry ends with the cancel as before. A selected release in flight
+// is carried on its adopted view like any pinned release (w4/666).
 //
 // A saved-image release the newer request reached before it was adopted was
 // replaced then; for one the cancel names, the survivor is still in flight

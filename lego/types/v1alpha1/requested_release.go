@@ -91,12 +91,12 @@ func (a *App) UnservedRelease() int64 {
 	adopted := a.Status.ReleaseGeneration
 	requested, _ := GenerationAnnotation(a, AnnotationReleaseGeneration)
 	canceled, _ := GenerationAnnotation(a, AnnotationCanceledReleaseGeneration)
-	if canceled == requested && (adopted == 0 || adopted == canceled) {
+	if canceled == requested && (adopted == 0 || a.ReleaseCanceled(adopted)) {
 		return canceled
 	}
 	// Otherwise a canceled release is out of it: the operator goes on with the
 	// one before it, or with the one after.
-	if adopted == canceled {
+	if a.ReleaseCanceled(adopted) {
 		adopted = 0
 	}
 	if requested == canceled {
