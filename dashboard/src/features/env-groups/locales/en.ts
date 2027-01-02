@@ -96,6 +96,11 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     message: "shared-production",
     description: "Env-group name placeholder",
   },
+  "envGroups.nameInUse": {
+    message: "Environment group name already exists.",
+    description:
+      "Error under the name of a new, renamed or cloned group when another group of the workspace has it (Render's words, w3-routine/402)",
+  },
   "envGroups.cancel": {
     message: "Cancel",
     description: "Cancel an env-group dialog",

@@ -2,14 +2,21 @@ import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
 import { CreateProjectDocument } from "@/graphql/definitions";
+import type { TakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  isNameConflictError,
+  mutationErrorMessage,
+} from "@/common/lib/graphql-error";
 
 export interface UseCreateProjectResult {
   /** Fires createProject; resolves the new id on success, null on failure. */
   create: (name: string, environmentName: string) => Promise<string | null>;
   busy: boolean;
+  /** The last create's name, when another project has it: its field says so
+   *  (`useTakenName`), and no toast. */
+  takenName: TakenName | null;
 }
 
 export interface UseCreateProjectOptions {
@@ -31,6 +38,7 @@ export function useCreateProject(
   const { currentWorkspaceId } = useWorkspace();
   const [mutate] = useMutation(CreateProjectDocument);
   const [busy, setBusy] = useState(false);
+  const [takenName, setTakenName] = useState<TakenName | null>(null);
 
   const create = useCallback(
     async (name: string, environmentName: string) => {
@@ -39,6 +47,7 @@ export function useCreateProject(
         return null;
       }
       setBusy(true);
+      setTakenName(null);
       try {
         const res = await mutate({
           variables: {
@@ -54,9 +63,13 @@ export function useCreateProject(
         }
         return id;
       } catch (err) {
-        toast.error(
-          mutationErrorMessage(err, t("projects.createError", { name })),
-        );
+        if (isNameConflictError(err)) {
+          setTakenName({ name });
+        } else {
+          toast.error(
+            mutationErrorMessage(err, t("projects.createError", { name })),
+          );
+        }
         return null;
       } finally {
         setBusy(false);
@@ -65,5 +78,5 @@ export function useCreateProject(
     [mutate, t, currentWorkspaceId, silentSuccessToast],
   );
 
-  return { create, busy };
+  return { create, busy, takenName };
 }

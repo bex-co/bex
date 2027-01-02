@@ -146,6 +146,7 @@ const zhLogs: Record<string, string> = {
   "logs.newViewTitle": "新建视图",
   "logs.viewNameLabel": "名称",
   "logs.viewNameRequired": "请为视图命名。",
+  "logs.viewNameInUse": "此项目中的另一个视图已使用该名称。",
   "logs.viewFiltersLabel": "筛选条件",
   "logs.viewAddFilter": "添加筛选条件",
   "logs.viewNoFilters": "没有筛选条件。显示所有日志。",

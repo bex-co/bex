@@ -89,6 +89,7 @@ const ruProjects: Record<string, string> = {
   "projects.settingsTitle": "Настройки проекта",
   "projects.nameCardTitle": "Название проекта",
   "projects.nameCardDescription": "Уникальное название вашего проекта",
+  "projects.nameInUse": "Это название уже используется другим проектом",
   "projects.deleteCardTitle": "Удалить проект",
   "projects.deleteCardDescription":
     "Вместе с ним удаляются его окружения и все их сервисы, базы данных, хранилища Key Value и не используемые по умолчанию группы песочниц. Его группы окружения становятся неназначенными. Это действие нельзя отменить.",

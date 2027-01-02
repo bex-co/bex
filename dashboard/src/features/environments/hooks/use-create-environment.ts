@@ -2,8 +2,12 @@ import { useCallback, useState } from "react";
 import { useApolloClient, useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
 import { CreateEnvironmentDocument } from "@/graphql/definitions";
+import type { TakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  isNameConflictError,
+  mutationErrorMessage,
+} from "@/common/lib/graphql-error";
 import {
   publishEnvironments,
   refreshEnvironments,
@@ -23,6 +27,9 @@ export interface UseCreateEnvironmentResult {
   create: (name: string) => Promise<string | null>;
   /** True from submit until the new environment is listed (or its refresh failed). */
   busy: boolean;
+  /** The last create's name, when another environment of the project has it:
+   *  its field says so (`useTakenName`), and no toast. */
+  takenName: TakenName | null;
 }
 
 /**
@@ -39,6 +46,7 @@ export function useCreateEnvironment(
   const client = useApolloClient();
   const [mutate] = useMutation(CreateEnvironmentDocument);
   const [busy, setBusy] = useState(false);
+  const [takenName, setTakenName] = useState<TakenName | null>(null);
 
   const publish = useCallback(
     async (name: string) => {
@@ -62,6 +70,7 @@ export function useCreateEnvironment(
   const create = useCallback(
     async (name: string) => {
       setBusy(true);
+      setTakenName(null);
       try {
         let id: string | null | undefined;
         try {
@@ -69,9 +78,16 @@ export function useCreateEnvironment(
           id = res.data?.createEnvironment?.id;
           if (!id) throw new Error("createEnvironment returned no id");
         } catch (err) {
-          toast.error(
-            mutationErrorMessage(err, t("environments.createError", { name })),
-          );
+          if (isNameConflictError(err)) {
+            setTakenName({ name });
+          } else {
+            toast.error(
+              mutationErrorMessage(
+                err,
+                t("environments.createError", { name }),
+              ),
+            );
+          }
           return null;
         }
         await publish(name);
@@ -83,5 +99,5 @@ export function useCreateEnvironment(
     [mutate, publish, t, projectId],
   );
 
-  return { create, busy };
+  return { create, busy, takenName };
 }

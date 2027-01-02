@@ -26,6 +26,7 @@ const ruEnvGroups: Record<string, string> = {
     "Исправьте отмеченные выше переменные и файлы, прежде чем создавать группу.",
   "envGroups.nameLabel": "Название группы",
   "envGroups.namePlaceholder": "shared-production",
+  "envGroups.nameInUse": "Группа окружения с таким названием уже существует.",
   "envGroups.cancel": "Отмена",
   "envGroups.createSubmit": "Создать группу окружения",
   "envGroups.emptyTitle": "У вас нет групп окружения.",

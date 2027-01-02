@@ -1,6 +1,5 @@
-import { useEffect } from "react";
+import { useGoToRefused } from "@/common/hooks/use-go-to-refused";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { goToField } from "@/common/lib/go-to-field";
 import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
 import { isGitHubRepo } from "@/features/services/lib/repo";
 
@@ -13,8 +12,8 @@ export function isRepoRefusal(err: unknown): boolean {
   return hasGraphQLErrorCode(err, "REPOSITORY_NOT_ACCESSIBLE");
 }
 
-/** What a form sent and bex-api refused. A new object for each refusal: the
- *  same repository refused twice takes the focus twice. */
+/** What a form sent and bex-api refused. A new object for each refusal
+ *  (`useGoToRefused`). */
 export interface RefusedRepo {
   repo: string;
 }
@@ -40,12 +39,7 @@ export function useRepoRefusal({
   errorId: string;
 }): string | null {
   const { t } = useTranslations();
-  useEffect(() => {
-    if (!refusedRepo) return;
-    goToField(
-      document.querySelector<HTMLElement>(`[aria-describedby~="${errorId}"]`),
-    );
-  }, [refusedRepo, errorId]);
+  useGoToRefused(refusedRepo, errorId);
   if (!refusedRepo || refusedRepo.repo !== repo) return null;
   // New Blueprint's words for the same answer.
   return t(

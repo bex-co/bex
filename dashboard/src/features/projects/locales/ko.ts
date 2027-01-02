@@ -84,6 +84,7 @@ const koProjects: Record<string, string> = {
   "projects.settingsTitle": "프로젝트 설정",
   "projects.nameCardTitle": "프로젝트 이름",
   "projects.nameCardDescription": "프로젝트의 고유한 이름",
+  "projects.nameInUse": "다른 프로젝트에서 이미 사용 중인 이름입니다",
   "projects.deleteCardTitle": "프로젝트 삭제",
   "projects.deleteCardDescription":
     "프로젝트의 환경과 그 안의 모든 서비스, 데이터베이스, Key Value 저장소 및 기본이 아닌 샌드박스 그룹이 함께 삭제됩니다. 프로젝트의 환경 그룹은 할당 해제됩니다. 이 작업은 되돌릴 수 없습니다.",

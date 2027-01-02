@@ -18,6 +18,7 @@ import {
   isInvalidLabel,
   isValidLabel,
 } from "@/common/lib/utils/resource-label";
+import { useTakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCreateEnvironment } from "@/features/environments/hooks/use-create-environment";
 
@@ -62,13 +63,19 @@ export function NewEnvironmentDialog({
   silentSuccessToast = false,
 }: NewEnvironmentDialogProps) {
   const { t } = useTranslations();
-  const { create, busy } = useCreateEnvironment(projectId, {
+  const { create, busy, takenName } = useCreateEnvironment(projectId, {
     silentSuccessToast,
   });
   const controlled = openProp !== undefined;
   const [openState, setOpenState] = useState(false);
   const open = controlled ? openProp : openState;
   const [name, setName] = useState("");
+  const nameTaken = useTakenName({
+    refused: takenName,
+    name: name.trim(),
+    errorId: "environment-name-error",
+  });
+  const nameWrong = nameTaken || isInvalidLabel(name);
 
   const canSubmit = isValidLabel(name) && !busy;
 
@@ -114,16 +121,20 @@ export function NewEnvironmentDialog({
             </Label>
             <Input
               id="environment-name"
-              aria-invalid={isInvalidLabel(name)}
+              aria-invalid={nameWrong}
               aria-describedby={
-                isInvalidLabel(name) ? "environment-name-error" : undefined
+                nameWrong ? "environment-name-error" : undefined
               }
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t("environments.fieldNamePlaceholder")}
               autoComplete="off"
             />
-            <LabelError id="environment-name-error" value={name} />
+            <LabelError
+              id="environment-name-error"
+              value={name}
+              taken={nameTaken && t("environments.nameInUse")}
+            />
           </div>
 
           <DialogFooter>

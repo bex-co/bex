@@ -89,6 +89,7 @@ const ptProjects: Record<string, string> = {
   "projects.settingsTitle": "Configurações do projeto",
   "projects.nameCardTitle": "Nome do projeto",
   "projects.nameCardDescription": "Um nome exclusivo para o seu projeto",
+  "projects.nameInUse": "O nome já está em uso por outro projeto",
   "projects.deleteCardTitle": "Excluir projeto",
   "projects.deleteCardDescription":
     "Seus ambientes e todos os serviços, bancos de dados, Key Values e grupos de sandbox não padrão deles são excluídos junto. Seus grupos de ambiente ficam sem atribuição. Esta ação não pode ser desfeita.",

@@ -9,8 +9,12 @@ import {
   ServicesDocument,
   SetDisplayNameDocument,
 } from "@/graphql/definitions";
+import type { TakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  isNameConflictError,
+  mutationErrorMessage,
+} from "@/common/lib/graphql-error";
 
 export interface UseDisplayNameResult {
   /**
@@ -23,6 +27,9 @@ export interface UseDisplayNameResult {
   busy: boolean;
   /** The label was saved but re-reading it failed; editing waits for a retry. */
   unpublished: boolean;
+  /** The last rename's label, when another service has it: its field says so,
+   *  and no toast. */
+  takenName: TakenName | null;
 }
 
 /**
@@ -62,6 +69,7 @@ export function useDisplayName(): UseDisplayNameResult {
   const [mutate] = useMutation(SetDisplayNameDocument);
   const [busy, setBusy] = useState(false);
   const [unpublished, setUnpublished] = useState(false);
+  const [takenName, setTakenName] = useState<TakenName | null>(null);
   // A publication that finishes after the row unmounted (the customer left
   // for another service) still refreshes the cache, but toasts and refreshes
   // nothing on the page they moved to.
@@ -108,13 +116,18 @@ export function useDisplayName(): UseDisplayNameResult {
   const setDisplayName = useCallback(
     async (id: string, displayName: string) => {
       setBusy(true);
+      setTakenName(null);
       try {
         try {
           await mutate({ variables: { id, displayName } });
         } catch (err) {
-          toast.error(
-            mutationErrorMessage(err, t("services.displayNameError")),
-          );
+          if (isNameConflictError(err)) {
+            setTakenName({ name: displayName });
+          } else {
+            toast.error(
+              mutationErrorMessage(err, t("services.displayNameError")),
+            );
+          }
           return false;
         }
         await publish(id, shownName(displayName, id));
@@ -126,5 +139,5 @@ export function useDisplayName(): UseDisplayNameResult {
     [mutate, publish, t],
   );
 
-  return { setDisplayName, busy, unpublished };
+  return { setDisplayName, busy, unpublished, takenName };
 }

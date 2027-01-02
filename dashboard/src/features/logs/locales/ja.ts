@@ -166,6 +166,8 @@ const jaLogs: Record<string, string> = {
   "logs.newViewTitle": "新しいビュー",
   "logs.viewNameLabel": "名前",
   "logs.viewNameRequired": "ビューの名前を入力してください。",
+  "logs.viewNameInUse":
+    "この名前は、このプロジェクト内の別のビューですでに使用されています。",
   "logs.viewFiltersLabel": "フィルター",
   "logs.viewAddFilter": "フィルターを追加",
   "logs.viewNoFilters": "フィルターはありません。すべてのログを表示します。",

@@ -26,6 +26,8 @@ const deEnvGroups: Record<string, string> = {
     "Korrigiere die oben markierten Variablen und Dateien, bevor du die Gruppe erstellst.",
   "envGroups.nameLabel": "Gruppenname",
   "envGroups.namePlaceholder": "shared-production",
+  "envGroups.nameInUse":
+    "Eine Umgebungsgruppe mit diesem Namen existiert bereits.",
   "envGroups.cancel": "Abbrechen",
   "envGroups.createSubmit": "Umgebungsgruppe erstellen",
   "envGroups.emptyTitle": "Du hast keine Umgebungsgruppen.",

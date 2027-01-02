@@ -20,8 +20,10 @@ import {
   UnlinkEnvGroupDocument,
   type PatchEnvGroupEnvironmentMutationVariables,
 } from "@/graphql/definitions";
+import type { TakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
+  hasGraphQLErrorCode,
   mutationErrorMessage,
   relayableReason,
   failureTitle,
@@ -61,6 +63,12 @@ function toastFailure(title: string, reason: string) {
   toast.error(failureTitle(title, reason), {
     description: reason || undefined,
   });
+}
+
+/** Whether another group of the workspace has the name a create, rename or
+ *  clone gave. */
+function isNameTaken(error: unknown): boolean {
+  return hasGraphQLErrorCode(error, "ENV_GROUP_NAME_EXISTS");
 }
 
 /**
@@ -146,6 +154,9 @@ export interface UseEnvGroupMutationsResult {
     context?: EnvGroupTransferContext,
   ) => Promise<string | null>;
   busy: boolean;
+  /** The name of the last create, rename or clone, when another group has it:
+   *  its field says so (`useTakenName`), and no toast. */
+  takenName: TakenName | null;
 }
 
 /**
@@ -168,6 +179,7 @@ export function useEnvGroupMutations(
   const [cloneEnvGroup] = useMutation(CloneEnvGroupDocument);
   const client = useApolloClient();
   const [busy, setBusy] = useState(false);
+  const [takenName, setTakenName] = useState<TakenName | null>(null);
 
   const createGroup = useCallback(
     async (input: CreateEnvGroupInput) => {
@@ -180,6 +192,7 @@ export function useEnvGroupMutations(
         return null;
       }
       setBusy(true);
+      setTakenName(null);
       try {
         const result = await createEnvGroup({
           variables: {
@@ -199,10 +212,14 @@ export function useEnvGroupMutations(
         toast.success(t("envGroups.createSuccess", { name: input.name }));
         return id;
       } catch (error) {
-        toastFailure(
-          t("envGroups.createError", { name: input.name }),
-          placementErrorMessage(error, "", t),
-        );
+        if (isNameTaken(error)) {
+          setTakenName({ name: input.name });
+        } else {
+          toastFailure(
+            t("envGroups.createError", { name: input.name }),
+            placementErrorMessage(error, "", t),
+          );
+        }
         // A create that failed may still have been saved — its answer can be
         // lost after the write (w4/m206). Re-read the list before the user
         // retries, so a group that was created is there to be seen.
@@ -218,6 +235,7 @@ export function useEnvGroupMutations(
   const renameGroup = useCallback(
     async (id: string, name: string) => {
       setBusy(true);
+      setTakenName(null);
       try {
         await renameEnvGroup({ variables: { id, name } });
         if (!options.skipRenameRefetch) {
@@ -226,7 +244,8 @@ export function useEnvGroupMutations(
         toast.success(t("envGroups.renameSuccess", { name }));
         return true;
       } catch (error) {
-        toastFailure(t("envGroups.renameError"), relayableReason(error));
+        if (isNameTaken(error)) setTakenName({ name });
+        else toastFailure(t("envGroups.renameError"), relayableReason(error));
         return false;
       } finally {
         setBusy(false);
@@ -432,6 +451,7 @@ export function useEnvGroupMutations(
       context?: EnvGroupTransferContext,
     ) => {
       setBusy(true);
+      setTakenName(null);
       try {
         const result = await cloneEnvGroup({
           variables: { id, name, ownerId, environmentId },
@@ -478,10 +498,14 @@ export function useEnvGroupMutations(
         }
         return cloneID;
       } catch (error) {
-        toastFailure(
-          t("envGroups.cloneError"),
-          placementErrorMessage(error, "", t),
-        );
+        if (isNameTaken(error)) {
+          setTakenName({ name, ownerId });
+        } else {
+          toastFailure(
+            t("envGroups.cloneError"),
+            placementErrorMessage(error, "", t),
+          );
+        }
         return null;
       } finally {
         setBusy(false);
@@ -499,6 +523,7 @@ export function useEnvGroupMutations(
     moveGroup,
     cloneGroup,
     busy,
+    takenName,
   };
 }
 

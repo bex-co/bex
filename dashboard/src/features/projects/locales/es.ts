@@ -88,6 +88,7 @@ const esProjects: Record<string, string> = {
   "projects.settingsTitle": "Configuración del proyecto",
   "projects.nameCardTitle": "Nombre del proyecto",
   "projects.nameCardDescription": "Un nombre único para tu proyecto",
+  "projects.nameInUse": "Otro proyecto ya usa este nombre",
   "projects.deleteCardTitle": "Eliminar proyecto",
   "projects.deleteCardDescription":
     "Se eliminan sus entornos y todos sus servicios, bases de datos, almacenes Key Value y grupos de sandbox no predeterminados. Sus grupos de entorno quedan sin asignar. Esta acción no se puede deshacer.",

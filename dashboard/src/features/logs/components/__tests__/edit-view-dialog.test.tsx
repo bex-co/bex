@@ -877,9 +877,13 @@ describe("EditViewDialog", () => {
         version: 1,
       },
     );
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      /view named "Request Logs" already exists in this project/,
+    // At the name, in the page's own words (w3-routine/402).
+    await waitFor(() =>
+      expect(within(dialog).getByLabelText("Name")).toHaveAccessibleDescription(
+        "Another view in this project already has this name.",
+      ),
     );
+    expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
     expect(onSaved).not.toHaveBeenCalled();
 
     // Request Logs reads web services only.

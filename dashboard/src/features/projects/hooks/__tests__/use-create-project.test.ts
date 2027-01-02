@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CombinedGraphQLErrors } from "@apollo/client/errors";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 
 const mutate = vi.fn();
 vi.mock("@apollo/client/react", () => ({
@@ -67,20 +67,12 @@ describe("useCreateProject", () => {
 
   // w6/m49: use-create-project.ts's original bare `catch {}` bound no error
   // variable at all — every failure got the identical generic toast. This
-  // pins the fix: a duplicate-name conflict shows the backend's specific
-  // reason instead.
-  it("shows the backend's specific reason on a name conflict", async () => {
+  // pins the fix: a refusal shows the backend's specific reason instead. A
+  // taken name is said at its field (w3-routine/402,
+  // routes/__tests__/taken-name.test.tsx).
+  it("shows the backend's specific reason for a refusal", async () => {
     mutate.mockRejectedValue(
-      new CombinedGraphQLErrors({
-        data: null,
-        errors: [
-          {
-            message:
-              'a project named "friendly-name" already exists in this workspace',
-            extensions: { code: "CONFLICT" },
-          },
-        ],
-      }),
+      codedGraphQLError("PLAN_LIMIT", {}, "this plan allows 1 project"),
     );
     const { result } = renderHook(() => useCreateProject());
 
@@ -88,9 +80,7 @@ describe("useCreateProject", () => {
       await result.current.create("friendly-name", "Production");
     });
 
-    expect(toastError).toHaveBeenCalledWith(
-      'A project named "friendly-name" already exists in this workspace',
-    );
+    expect(toastError).toHaveBeenCalledWith("This plan allows 1 project");
   });
 
   it("falls through to the generic toast for a non-conflict error", async () => {

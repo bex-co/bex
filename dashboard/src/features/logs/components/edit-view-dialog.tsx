@@ -38,8 +38,12 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { LabelError } from "@/common/components/label-error";
+import { useTakenName, type TakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  hasGraphQLErrorCode,
+  mutationErrorMessage,
+} from "@/common/lib/graphql-error";
 import { isValidLabel } from "@/common/lib/utils/resource-label";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
 import { useProjects } from "@/features/projects/hooks/use-projects";
@@ -223,6 +227,13 @@ function EditViewForm({
   );
   const [attempted, setAttempted] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [takenName, setTakenName] = useState<TakenName | null>(null);
+  const nameTaken = useTakenName({
+    refused: takenName,
+    name: name.trim(),
+    errorId: `${nameId}-error`,
+  });
+  const nameWrong = nameTaken || !isValidLabel(name);
   const { create, update, busy } = useSavedSearchMutations(projectId);
 
   const canAdd = canAddFilterRow(type, rows);
@@ -232,6 +243,7 @@ function EditViewForm({
     setAttempted(true);
     if (!isValidLabel(name) || saving) return;
     setFailure(null);
+    setTakenName(null);
     const filters = documentFromRows(
       rows,
       type,
@@ -245,7 +257,11 @@ function EditViewForm({
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      setFailure(mutationErrorMessage(err, t("logs.viewSaveFailed")));
+      if (hasGraphQLErrorCode(err, "duplicate_saved_search_name")) {
+        setTakenName({ name: name.trim() });
+      } else {
+        setFailure(mutationErrorMessage(err, t("logs.viewSaveFailed")));
+      }
     }
   }
 
@@ -274,11 +290,15 @@ function EditViewForm({
           id={nameId}
           value={name}
           autoComplete="off"
-          aria-invalid={attempted && !isValidLabel(name)}
-          aria-describedby={isValidLabel(name) ? undefined : `${nameId}-error`}
+          aria-invalid={attempted && nameWrong}
+          aria-describedby={nameWrong ? `${nameId}-error` : undefined}
           onChange={(event) => setName(event.target.value)}
         />
-        <LabelError id={`${nameId}-error`} value={name} />
+        <LabelError
+          id={`${nameId}-error`}
+          value={name}
+          taken={nameTaken && t("logs.viewNameInUse")}
+        />
         {attempted && name.trim() === "" ? (
           <p
             id={`${nameId}-error`}

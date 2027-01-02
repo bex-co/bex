@@ -164,6 +164,8 @@ const koLogs: Record<string, string> = {
   "logs.newViewTitle": "새 보기",
   "logs.viewNameLabel": "이름",
   "logs.viewNameRequired": "보기 이름을 입력하세요.",
+  "logs.viewNameInUse":
+    "이 프로젝트의 다른 보기에서 이미 사용 중인 이름입니다.",
   "logs.viewFiltersLabel": "필터",
   "logs.viewAddFilter": "필터 추가",
   "logs.viewNoFilters": "필터가 없습니다. 모든 로그를 표시합니다.",

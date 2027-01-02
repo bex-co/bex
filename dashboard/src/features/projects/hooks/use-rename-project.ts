@@ -8,8 +8,12 @@ import {
   ProjectsDocument,
   RenameProjectDocument,
 } from "@/graphql/definitions";
+import type { TakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  isNameConflictError,
+  mutationErrorMessage,
+} from "@/common/lib/graphql-error";
 
 export interface UseRenameProjectResult {
   /**
@@ -20,6 +24,9 @@ export interface UseRenameProjectResult {
   rename: (id: string, name: string) => Promise<boolean>;
   /** True from submit until the saved name is published (or its refresh failed). */
   busy: boolean;
+  /** The last rename's name, when another project has it: its field says so
+   *  (`useTakenName`), and no toast. */
+  takenName: TakenName | null;
 }
 
 /**
@@ -55,6 +62,7 @@ export function useRenameProject(): UseRenameProjectResult {
   const router = useRouter();
   const [mutate] = useMutation(RenameProjectDocument);
   const [busy, setBusy] = useState(false);
+  const [takenName, setTakenName] = useState<TakenName | null>(null);
 
   // The write already committed: a failed refresh is never a failed rename,
   // and its retry re-reads without renaming again.
@@ -83,13 +91,18 @@ export function useRenameProject(): UseRenameProjectResult {
   const rename = useCallback(
     async (id: string, name: string) => {
       setBusy(true);
+      setTakenName(null);
       try {
         try {
           await mutate({ variables: { id, name } });
         } catch (err) {
-          toast.error(
-            mutationErrorMessage(err, t("projects.renameError", { name })),
-          );
+          if (isNameConflictError(err)) {
+            setTakenName({ name });
+          } else {
+            toast.error(
+              mutationErrorMessage(err, t("projects.renameError", { name })),
+            );
+          }
           return false;
         }
         await publish(id, name);
@@ -101,5 +114,5 @@ export function useRenameProject(): UseRenameProjectResult {
     [mutate, publish, t],
   );
 
-  return { rename, busy };
+  return { rename, busy, takenName };
 }

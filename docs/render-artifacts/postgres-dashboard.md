@@ -362,7 +362,7 @@ The reference account (Render CLI, read only) holds no Postgres, so a replica's 
 
 ### Still apart
 
-- A taken replica name shows under the field, and a taken Postgres name in a toast, where Render's Name field says "Name in use" under the field for both.
+- A taken replica name shows under the field, and a taken Postgres name in a toast, where Render's Name field says "Name in use" under the field for both ([w3-routine/410](../../.pm/w3-routine/410.md)).
 - Render's PostgreSQL Configuration Overrides card has no bex counterpart on Info, for a primary or a replica.
 - The plan badge opens `/plan` for every viewer, where Render opens `info#postgres-instance` for a viewer who cannot update the database.
 - Render's Postgres Instance note is a tooltip; bex's is a line under the plan.

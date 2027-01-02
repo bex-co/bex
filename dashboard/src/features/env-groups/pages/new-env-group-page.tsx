@@ -69,7 +69,7 @@ function NewEnvGroupForm({
   });
   // The page it lands on reads from a primed cache: re-read the lists the
   // new group joins first, so it is there on arrival.
-  const { createGroup } = useEnvGroupMutations(() =>
+  const { createGroup, takenName } = useEnvGroupMutations(() =>
     Promise.all([
       currentWorkspaceId
         ? client.query({
@@ -111,7 +111,11 @@ function NewEnvGroupForm({
     >
       <CreateForm admits={press.admits} onSubmit={handleSubmit}>
         <div className="space-y-6">
-          <EnvGroupContentsFields draft={draft} pressed={press.pressed} />
+          <EnvGroupContentsFields
+            draft={draft}
+            pressed={press.pressed}
+            takenName={takenName}
+          />
           {press.pressed && !draft.contentsValid ? (
             <p className="text-destructive text-sm" role="alert">
               {t("envGroups.invalidInitialContents")}

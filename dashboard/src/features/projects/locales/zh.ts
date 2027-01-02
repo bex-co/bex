@@ -82,6 +82,7 @@ const zhProjects: Record<string, string> = {
   "projects.settingsTitle": "项目设置",
   "projects.nameCardTitle": "项目名称",
   "projects.nameCardDescription": "项目的唯一名称",
+  "projects.nameInUse": "另一个项目已使用该名称",
   "projects.deleteCardTitle": "删除项目",
   "projects.deleteCardDescription":
     "项目下的环境及其中的服务、数据库、Key Value 和非默认沙箱组将一并删除。其环境组将变为未分组状态。此操作无法撤销。",

@@ -37,6 +37,7 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { LabelError } from "@/common/components/label-error";
+import { useTakenName, type TakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ScopeSelect } from "@/features/env-groups/components/scope-select";
 import {
@@ -108,6 +109,7 @@ export function EnvGroupActions({
   cloneGroup,
   deleteGroup,
   busy,
+  takenName,
   onDeleted,
   onMoved,
   onCloned,
@@ -136,6 +138,8 @@ export function EnvGroupActions({
   ) => Promise<string | null>;
   deleteGroup: (id: string, name?: string) => Promise<boolean>;
   busy: boolean;
+  /** The name of the last rename or clone, when another group has it. */
+  takenName: TakenName | null;
   onDeleted: () => void;
   onMoved?: (target: EnvGroupEnvironmentTarget | null) => void;
   onCloned: (id: string, target?: EnvGroupEnvironmentTarget | null) => void;
@@ -243,6 +247,7 @@ export function EnvGroupActions({
           <RenameDialogContent
             group={group}
             busy={busy}
+            takenName={takenName}
             renameGroup={renameGroup}
             onClose={() => setDialog(null)}
           />
@@ -278,6 +283,7 @@ export function EnvGroupActions({
             projects={projects}
             placement={placement}
             busy={busy}
+            takenName={takenName}
             cloneGroup={cloneGroup}
             onCloned={onCloned}
             onClose={() => setDialog(null)}
@@ -382,11 +388,13 @@ export function EnvGroupFooterActions({
 function RenameDialogContent({
   group,
   busy,
+  takenName,
   renameGroup,
   onClose,
 }: {
   group: EnvGroupView;
   busy: boolean;
+  takenName: TakenName | null;
   renameGroup: (id: string, name: string) => Promise<boolean>;
   onClose: () => void;
 }) {
@@ -407,7 +415,12 @@ function RenameDialogContent({
         </DialogDescription>
       </DialogHeader>
       <DialogForm onSubmit={() => void handleRename()}>
-        <NameField id="env-group-rename" name={name} setName={setName} />
+        <NameField
+          id="env-group-rename"
+          name={name}
+          setName={setName}
+          takenName={takenName}
+        />
         <DialogFooter>
           <CancelButton busy={busy} onClick={onClose} />
           <Button type="submit" disabled={!isValidEnvGroupName(name) || busy}>
@@ -509,6 +522,7 @@ function CloneDialogContent({
   projects,
   placement,
   busy,
+  takenName,
   cloneGroup,
   onCloned,
   onClose,
@@ -518,6 +532,7 @@ function CloneDialogContent({
   projects: ProjectView[];
   placement: ReturnType<typeof useProtectedPlacement>;
   busy: boolean;
+  takenName: TakenName | null;
   cloneGroup: (
     id: string,
     name: string,
@@ -583,7 +598,13 @@ function CloneDialogContent({
         <DialogDescription>{t("envGroups.cloneDescription")}</DialogDescription>
       </DialogHeader>
       <DialogForm onSubmit={() => void handleClone()}>
-        <NameField id="env-group-clone-name" name={name} setName={setName} />
+        <NameField
+          id="env-group-clone-name"
+          name={name}
+          setName={setName}
+          takenName={takenName}
+          ownerId={cloneOwnerId}
+        />
         <div className="flex flex-col gap-2">
           <Label htmlFor="env-group-clone-workspace">
             {t("envGroups.workspaceLabel")}
@@ -647,18 +668,31 @@ function NameField({
   id,
   name,
   setName,
+  takenName,
+  ownerId,
 }: {
   id: string;
   name: string;
   setName: (name: string) => void;
+  takenName: TakenName | null;
+  /** The workspace a clone goes to: the name has to be free there. */
+  ownerId?: string;
 }) {
   const { t } = useTranslations();
+  const errorId = `${id}-error`;
+  const taken = useTakenName({
+    refused: takenName,
+    name: name.trim(),
+    ownerId,
+    errorId,
+  });
+  const wrong = taken || !isValidEnvGroupName(name);
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>{t("envGroups.nameLabel")}</Label>
       {/* An empty name is marked with no reason under it: the field reads it. */}
       {name.trim() === "" ? (
-        <p id={`${id}-error`} hidden>
+        <p id={errorId} hidden>
           {t("common.nameRequired")}
         </p>
       ) : null}
@@ -666,11 +700,15 @@ function NameField({
         id={id}
         value={name}
         onChange={(event) => setName(event.target.value)}
-        aria-invalid={!isValidEnvGroupName(name)}
-        aria-describedby={isValidEnvGroupName(name) ? undefined : `${id}-error`}
+        aria-invalid={wrong}
+        aria-describedby={wrong ? errorId : undefined}
         autoComplete="off"
       />
-      <LabelError id={`${id}-error`} value={name} />
+      <LabelError
+        id={errorId}
+        value={name}
+        taken={taken && t("envGroups.nameInUse")}
+      />
     </div>
   );
 }

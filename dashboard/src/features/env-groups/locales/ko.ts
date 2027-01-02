@@ -26,6 +26,7 @@ const koEnvGroups: Record<string, string> = {
     "그룹을 생성하기 전에 위에 표시된 변수와 파일을 수정하세요.",
   "envGroups.nameLabel": "그룹 이름",
   "envGroups.namePlaceholder": "shared-production",
+  "envGroups.nameInUse": "같은 이름의 환경 그룹이 이미 있습니다.",
   "envGroups.cancel": "취소",
   "envGroups.createSubmit": "환경 그룹 생성",
   "envGroups.emptyTitle": "환경 그룹이 없습니다.",

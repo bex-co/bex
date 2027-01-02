@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useDisplayName } from "@/features/services/hooks/use-display-name";
@@ -18,7 +19,9 @@ export interface DisplayNameRowProps {
  */
 export function DisplayNameRow({ serviceId, name }: DisplayNameRowProps) {
   const { t } = useTranslations();
-  const { setDisplayName, busy, unpublished } = useDisplayName();
+  const { setDisplayName, busy, unpublished, takenName } = useDisplayName();
+  // Null while the row is not edited.
+  const [draft, setDraft] = useState<string | null>(null);
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
 
@@ -34,6 +37,11 @@ export function DisplayNameRow({ serviceId, name }: DisplayNameRowProps) {
         unpublished ? t("services.displayNameUnpublished") : createReason
       }
       {...typedNameField(t)}
+      onDraftChange={setDraft}
+      // The row takes the focus back to the field after a refused save.
+      saveError={
+        takenName?.name === draft ? t("services.createFieldNameTaken") : null
+      }
       // The hook publishes the saved label to every view before resolving.
       onSave={(value) => setDisplayName(serviceId, value)}
     />

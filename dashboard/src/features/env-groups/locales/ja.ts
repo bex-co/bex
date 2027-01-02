@@ -26,6 +26,7 @@ const jaEnvGroups: Record<string, string> = {
     "グループを作成する前に、上で示された変数とファイルを修正してください。",
   "envGroups.nameLabel": "グループ名",
   "envGroups.namePlaceholder": "shared-production",
+  "envGroups.nameInUse": "この名前の環境グループはすでに存在します。",
   "envGroups.cancel": "キャンセル",
   "envGroups.createSubmit": "環境グループを作成",
   "envGroups.emptyTitle": "環境グループがありません。",

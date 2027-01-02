@@ -92,6 +92,7 @@ function renderActions(
       cloneGroup={options.cloneGroup ?? vi.fn()}
       deleteGroup={options.deleteGroup ?? vi.fn()}
       busy={false}
+      takenName={null}
       onDeleted={options.onDeleted ?? vi.fn()}
       onMoved={options.onMoved}
       onCloned={options.onCloned ?? vi.fn()}
@@ -506,6 +507,7 @@ describe("EnvGroupActions — protected placement (w3/m281)", () => {
         cloneGroup={vi.fn()}
         deleteGroup={vi.fn()}
         busy={false}
+        takenName={null}
         onDeleted={vi.fn()}
         onCloned={vi.fn()}
       />,

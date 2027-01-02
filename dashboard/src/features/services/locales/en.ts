@@ -4749,7 +4749,7 @@ const enServices: Record<string, TranslationEntry> = {
   "services.createFieldNameTaken": {
     message: "Name is already in use",
     description:
-      "Create-wizard inline error when the service name is already taken in the current workspace (w4/m19)",
+      "Inline error under the create wizard's Name and the Service Name on Settings when another service of the workspace has the name (w4/m19, w3-routine/402)",
   },
   "services.createFieldNameUseSuggestion": {
     message: "Use {name}",

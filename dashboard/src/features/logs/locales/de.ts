@@ -180,6 +180,8 @@ const deLogs: Record<string, string> = {
   "logs.newViewTitle": "Neue Ansicht",
   "logs.viewNameLabel": "Name",
   "logs.viewNameRequired": "Gib der Ansicht einen Namen.",
+  "logs.viewNameInUse":
+    "Eine andere Ansicht in diesem Projekt hat bereits diesen Namen.",
   "logs.viewFiltersLabel": "Filter",
   "logs.viewAddFilter": "Filter hinzufügen",
   "logs.viewNoFilters": "Keine Filter. Alle Logs werden angezeigt.",

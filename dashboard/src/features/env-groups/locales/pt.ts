@@ -26,6 +26,7 @@ const ptEnvGroups: Record<string, string> = {
     "Corrija as variáveis e os arquivos marcados acima antes de criar o grupo.",
   "envGroups.nameLabel": "Nome do grupo",
   "envGroups.namePlaceholder": "shared-production",
+  "envGroups.nameInUse": "Já existe um grupo de ambiente com esse nome.",
   "envGroups.cancel": "Cancelar",
   "envGroups.createSubmit": "Criar grupo de ambiente",
   "envGroups.emptyTitle": "Você não tem grupos de ambiente.",

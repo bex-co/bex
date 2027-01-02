@@ -363,6 +363,11 @@ const enProjects: Record<string, TranslationEntry> = {
     message: "A unique name for your project",
     description: "Project settings page's name card description",
   },
+  "projects.nameInUse": {
+    message: "Name is already used by another project",
+    description:
+      "Error under New Project's Name and the Project Name card's field when another project of the workspace has the name (Render's words, w3-routine/402)",
+  },
   "projects.deleteCardTitle": {
     message: "Delete Project",
     description: "Project settings page's danger-zone card title",

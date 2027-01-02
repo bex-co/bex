@@ -191,6 +191,7 @@ const ptLogs: Record<string, string> = {
   "logs.newViewTitle": "Nova visualização",
   "logs.viewNameLabel": "Nome",
   "logs.viewNameRequired": "Dê um nome à visualização.",
+  "logs.viewNameInUse": "Outra visualização deste projeto já tem este nome.",
   "logs.viewFiltersLabel": "Filtros",
   "logs.viewAddFilter": "Adicionar filtro",
   "logs.viewNoFilters": "Sem filtros. Mostrando todos os logs.",

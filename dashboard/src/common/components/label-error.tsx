@@ -6,12 +6,22 @@ import { isInvalidLabel } from "@/common/lib/utils/resource-label";
  * server's English `DISPLAY_NAME_*` toast is unreachable from the form. Wire
  * the field with `aria-invalid={isInvalidLabel(v)}` and `aria-describedby={id}`.
  */
-export function LabelError({ id, value }: { id: string; value: string }) {
+export function LabelError({
+  id,
+  value,
+  taken = false,
+}: {
+  id: string;
+  value: string;
+  /** What the field says while another one has the name (`useTakenName`). */
+  taken?: string | false;
+}) {
   const { t } = useTranslations();
-  if (!isInvalidLabel(value)) return null;
+  const reason = isInvalidLabel(value) ? t("common.labelInvalid") : taken;
+  if (!reason) return null;
   return (
     <p id={id} role="alert" className="text-xs text-destructive">
-      {t("common.labelInvalid")}
+      {reason}
     </p>
   );
 }

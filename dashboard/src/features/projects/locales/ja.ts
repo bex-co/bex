@@ -83,6 +83,7 @@ const jaProjects: Record<string, string> = {
   "projects.settingsTitle": "プロジェクトの設定",
   "projects.nameCardTitle": "プロジェクト名",
   "projects.nameCardDescription": "プロジェクトの一意な名前",
+  "projects.nameInUse": "この名前は、別のプロジェクトですでに使用されています",
   "projects.deleteCardTitle": "プロジェクトを削除",
   "projects.deleteCardDescription":
     "環境と、その中のすべてのサービス、データベース、Key Value ストア、およびデフォルト以外のサンドボックスグループも一緒に削除されます。環境グループは未割り当てになります。この操作は元に戻せません。",

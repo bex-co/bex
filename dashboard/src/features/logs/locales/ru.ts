@@ -190,6 +190,8 @@ const ruLogs: Record<string, string> = {
   "logs.newViewTitle": "Новое представление",
   "logs.viewNameLabel": "Название",
   "logs.viewNameRequired": "Укажите название представления.",
+  "logs.viewNameInUse":
+    "Это название уже используется другим представлением в этом проекте.",
   "logs.viewFiltersLabel": "Фильтры",
   "logs.viewAddFilter": "Добавить фильтр",
   "logs.viewNoFilters": "Без фильтров. Показаны все логи.",

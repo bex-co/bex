@@ -7,6 +7,7 @@ import { Label } from "@/common/components/ui/label";
 import { Textarea } from "@/common/components/ui/textarea";
 import { LabelError } from "@/common/components/label-error";
 import { isInvalidLabel } from "@/common/lib/utils/resource-label";
+import { useTakenName, type TakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { EnvImportDialog } from "@/features/services/components/env-import-dialog";
 import { takeDotenvPaste } from "@/features/services/lib/dotenv-import";
@@ -35,11 +36,14 @@ import {
 export function EnvGroupContentsFields({
   draft,
   pressed,
+  takenName,
 }: {
   draft: EnvGroupContentsDraft;
   /** The form was pressed: an empty name, or a blank row's key beside other
    *  rows, reads `Required`, as on Render. */
   pressed: boolean;
+  /** The name of the last create, when another group has it. */
+  takenName: TakenName | null;
 }) {
   const { t } = useTranslations();
   const {
@@ -59,6 +63,12 @@ export function EnvGroupContentsFields({
     pasteEnvVars,
   } = draft;
   const nameMissing = pressed && name.trim() === "";
+  const nameTaken = useTakenName({
+    refused: takenName,
+    name: name.trim(),
+    errorId: "env-group-name-error",
+  });
+  const nameWrong = nameMissing || nameTaken || isInvalidLabel(name);
   // Render's page goes on in the row it adds, after a press by mouse too.
   function addRow(add: () => number, field: "var-key" | "file-name") {
     const id = flushSync(add);
@@ -73,12 +83,8 @@ export function EnvGroupContentsFields({
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder={t("envGroups.namePlaceholder")}
-          aria-invalid={nameMissing || isInvalidLabel(name)}
-          aria-describedby={
-            nameMissing || isInvalidLabel(name)
-              ? "env-group-name-error"
-              : undefined
-          }
+          aria-invalid={nameWrong}
+          aria-describedby={nameWrong ? "env-group-name-error" : undefined}
           autoComplete="off"
         />
         {nameMissing ? (
@@ -90,7 +96,11 @@ export function EnvGroupContentsFields({
             {t("common.createRequired")}
           </p>
         ) : (
-          <LabelError id="env-group-name-error" value={name} />
+          <LabelError
+            id="env-group-name-error"
+            value={name}
+            taken={nameTaken && t("envGroups.nameInUse")}
+          />
         )}
       </div>
 

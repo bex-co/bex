@@ -89,6 +89,8 @@ const deProjects: Record<string, string> = {
   "projects.settingsTitle": "Projekteinstellungen",
   "projects.nameCardTitle": "Projektname",
   "projects.nameCardDescription": "Ein eindeutiger Name für dein Projekt",
+  "projects.nameInUse":
+    "Der Name wird bereits von einem anderen Projekt verwendet",
   "projects.deleteCardTitle": "Projekt löschen",
   "projects.deleteCardDescription":
     "Seine Umgebungen und alle zugehörigen Services, Datenbanken, Key-Value-Stores und nicht standardmäßigen Sandbox-Gruppen werden mit gelöscht. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet. Diese Aktion kann nicht rückgängig gemacht werden.",

@@ -694,6 +694,11 @@ const enLogs: Record<string, TranslationEntry> = {
     message: "Name the view.",
     description: "Inline refusal of a blank view name",
   },
+  "logs.viewNameInUse": {
+    message: "Another view in this project already has this name.",
+    description:
+      "Error under the Edit view modal's Name when another view of the project has it (Render's words, w3-routine/402)",
+  },
   "logs.viewFiltersLabel": {
     message: "Filters",
     description: "Heading of the filter rows in the Edit view modal",

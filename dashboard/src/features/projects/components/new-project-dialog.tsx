@@ -18,6 +18,7 @@ import {
   isInvalidLabel,
   isValidLabel,
 } from "@/common/lib/utils/resource-label";
+import { useTakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCreateProject } from "@/features/projects/hooks/use-create-project";
 
@@ -63,12 +64,18 @@ export function NewProjectDialog({
   onOpenChange: onOpenChangeProp,
 }: NewProjectDialogProps) {
   const { t } = useTranslations();
-  const { create, busy } = useCreateProject({ silentSuccessToast });
+  const { create, busy, takenName } = useCreateProject({ silentSuccessToast });
   const controlled = openProp !== undefined;
   const [openState, setOpenState] = useState(false);
   const open = controlled ? openProp : openState;
   const [name, setName] = useState("");
   const [environmentName, setEnvironmentName] = useState(DEFAULT_ENVIRONMENT);
+  const nameTaken = useTakenName({
+    refused: takenName,
+    name: name.trim(),
+    errorId: "project-name-error",
+  });
+  const nameWrong = nameTaken || isInvalidLabel(name);
 
   const canSubmit =
     isValidLabel(name) && isValidLabel(environmentName) && !busy;
@@ -123,16 +130,18 @@ export function NewProjectDialog({
             <Label htmlFor="project-name">{t("projects.fieldName")}</Label>
             <Input
               id="project-name"
-              aria-invalid={isInvalidLabel(name)}
-              aria-describedby={
-                isInvalidLabel(name) ? "project-name-error" : undefined
-              }
+              aria-invalid={nameWrong}
+              aria-describedby={nameWrong ? "project-name-error" : undefined}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t("projects.fieldNamePlaceholder")}
               autoComplete="off"
             />
-            <LabelError id="project-name-error" value={name} />
+            <LabelError
+              id="project-name-error"
+              value={name}
+              taken={nameTaken && t("projects.nameInUse")}
+            />
           </div>
 
           <div className="space-y-2">

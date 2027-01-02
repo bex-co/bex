@@ -29,6 +29,7 @@ import {
   isValidLabel,
 } from "@/common/lib/utils/resource-label";
 import { useFocusNext } from "@/common/hooks/use-focus-next";
+import { useTakenName } from "@/common/hooks/use-taken-name";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useRenameProject } from "@/features/projects/hooks/use-rename-project";
 import { projectResourceCount } from "@/features/projects/lib/resource-count";
@@ -52,9 +53,15 @@ export function ProjectSettingsPage() {
   const project =
     projectResult.state === "ready" ? projectResult.resource : undefined;
 
-  const { rename, busy: renaming } = useRenameProject();
+  const { rename, busy: renaming, takenName } = useRenameProject();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const nameTaken = useTakenName({
+    refused: takenName,
+    name: draft.trim(),
+    errorId: "project-name-error",
+  });
+  const draftWrong = nameTaken || isInvalidLabel(draft);
   const nameRef = useRef<HTMLInputElement>(null);
   const editRef = useRef<HTMLButtonElement>(null);
   const focusNext = useFocusNext();
@@ -163,9 +170,9 @@ export function ProjectSettingsPage() {
                 <Input
                   ref={nameRef}
                   aria-labelledby="project-name-card-title"
-                  aria-invalid={isInvalidLabel(draft)}
+                  aria-invalid={draftWrong}
                   aria-describedby={
-                    isInvalidLabel(draft) ? "project-name-error" : undefined
+                    draftWrong ? "project-name-error" : undefined
                   }
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
@@ -199,7 +206,11 @@ export function ProjectSettingsPage() {
                   <X />
                 </Button>
               </form>
-              <LabelError id="project-name-error" value={draft} />
+              <LabelError
+                id="project-name-error"
+                value={draft}
+                taken={nameTaken && t("projects.nameInUse")}
+              />
             </div>
           ) : (
             <div className="flex items-center gap-2">

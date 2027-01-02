@@ -187,6 +187,7 @@ const esLogs: Record<string, string> = {
   "logs.newViewTitle": "Nueva vista",
   "logs.viewNameLabel": "Nombre",
   "logs.viewNameRequired": "Ponle un nombre a la vista.",
+  "logs.viewNameInUse": "Otra vista de este proyecto ya tiene este nombre.",
   "logs.viewFiltersLabel": "Filtros",
   "logs.viewAddFilter": "Añadir filtro",
   "logs.viewNoFilters": "Sin filtros. Se muestran todos los logs.",

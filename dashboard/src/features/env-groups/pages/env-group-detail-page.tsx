@@ -261,6 +261,7 @@ export function EnvGroupDetailPage() {
             cloneGroup={mutations.cloneGroup}
             deleteGroup={deleteGroup}
             busy={mutations.busy}
+            takenName={mutations.takenName}
             activeDialog={activeDialog}
             onActiveDialogChange={setActiveDialog}
             onCloneToCreatePage={cloneGroupToCreatePage}
