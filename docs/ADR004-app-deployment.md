@@ -1041,7 +1041,7 @@ In each round the two forms left rotation within a second of each other and got 
 
 - **A checker outside the pod** with a readiness gate. Not built. bex would have to restart the container itself, a fault of the network between the checker and the node would read as a failed check on every service behind it, and no deploy could go live while the checker is down.
 - **Readiness through a helper, liveness as it is.** A helper that ends still takes the instance out of rotation.
-- **A cheaper process.** One check costs the container 19 to 21 ms on the test host, and the runtime's share is 18: most of it is the seccomp filter, which runc 1.5.1 (production's) builds again for each process with an unoptimized library. runc 1.5.4 takes 15 ms and crun 1.32 takes 4.3. Both replace the nodes as the patch does and leave a process for every check; crun would also change the runtime under every customer's container.
+- **A cheaper process.** One check costs the container 19 to 21 ms on the test host, and the runtime's share is 18: most of it is the seccomp filter, which runc 1.5.1 (production's) builds again for each process with an unoptimized library. runc 1.5.4, which the next node image carries (w8-routine/642), takes 15 ms and crun 1.32 takes 4.3. Both replace the nodes as the patch does and leave a process for every check; crun would also change the runtime under every customer's container.
 - **The stock kubelet's HTTP check.** As cheap, and wrong for a path that redirects to a page that fails.
 
 ## A private service has only the TCP check (w8-routine/406, 2026-11-22)

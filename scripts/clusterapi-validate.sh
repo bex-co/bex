@@ -14,8 +14,8 @@
 #   2. the platform pool floor stays at three nodes — prod OpenBao has three
 #      required-anti-affinity Raft members, so a two-node floor is not viable.
 #   3. the packer bake (infra/packer/bex-worker.pkr.hcl) installs no trimmed package.
-#   4. the packer containerd/runc pins MATCH the overlay — the bake and the
-#      download-at-boot pools must stay in lockstep.
+#   4. the packer containerd/runc pins MATCH the overlay, except that a newer
+#      runc may wait in the recipe until the control plane boots its snapshot.
 #   5. every CAPI workload runs the Packer Kubernetes pin or, mid-hop, the
 #      previous minor's release, on its own minor's snapshot; the control plane
 #      never trails a pool, and the retired 1.31-or-older line cannot return.
@@ -1330,16 +1330,23 @@ if ! grep -Fq '"caph-image-name=$IMAGE_NAME"' "$SNAPSHOT_WORKFLOW" \
   fail=1
 fi
 
-# 4. The bake pins and the overlay must not drift.
+# 4. The bake pins and the overlay must not drift. RUNC in the overlay is the
+# version the control plane's bootstrap checks its snapshot for, and an edit to
+# it replaces every control-plane node. So a newer runc goes into the recipe
+# first, and RUNC follows in the commit that moves the template's imageName.
 echo "==> $PACKER version pins match the overlay"
 if [ -f "$PACKER" ]; then
   ov_containerd="$(grep -oE 'CONTAINERD=[0-9][0-9.]*' "$OVERLAY" | head -1 | cut -d= -f2)"
   ov_runc="$(grep -oE 'RUNC=[0-9][0-9.]*' "$OVERLAY" | head -1 | cut -d= -f2)"
+  control_plane_image="$(N="$control_plane_infra" yq -N 'select(.kind=="HCloudMachineTemplate" and .metadata.name==strenv(N)) | .spec.template.spec.imageName' "$OVERLAY")"
   # Kubernetes itself may lead by one minor mid-hop (checked above).
   for pair in "containerd:$pk_containerd:$ov_containerd" "runc:$pk_runc:$ov_runc"; do
     name="${pair%%:*}"; rest="${pair#*:}"; pk="${rest%%:*}"; ov="${rest##*:}"
     if [ -z "$pk" ] || [ -z "$ov" ]; then
       echo "FAIL: could not read $name version (packer='$pk' overlay='$ov')" >&2; fail=1
+    elif [ "$name" = runc ] && [ "$pk" != "$ov" ] && [ "$control_plane_image" != "$pk_image" ] \
+      && [ "$(printf '%s\n' "$pk" "$ov" | sort -V | tail -1)" = "$pk" ]; then
+      echo "    runc $pk waits for the next snapshot; $control_plane_image, which the control plane boots, carries $ov"
     elif [ "$pk" != "$ov" ]; then
       echo "FAIL: $name version drift — packer '$pk' != overlay '$ov'; bump both (infra/packer/README.md § Bumping)" >&2; fail=1
     fi

@@ -55,9 +55,11 @@ variable "containerd_version" {
   default = "2.3.3"
 }
 
+# cluster.yaml's RUNC follows a new one with the roll onto its snapshot, never
+# before (README.md § Bumping).
 variable "runc_version" {
   type    = string
-  default = "1.5.1"
+  default = "1.5.4"
 }
 
 # Independent repository-reviewed trust anchors. Never replace these with a
@@ -65,7 +67,7 @@ variable "runc_version" {
 # both in one transaction.
 variable "runc_amd64_sha256" {
   type    = string
-  default = "177df879d50c913eb205e898d5c1c05a18f574053c0ce5524c471208eaf06f6f"
+  default = "cb3340bc6f990d86cb1bd0167f2e74fdf0c035238adac367960f623838f95a1c"
 }
 
 variable "containerd_amd64_sha256" {

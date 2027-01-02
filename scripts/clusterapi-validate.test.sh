@@ -758,8 +758,12 @@ set_bake() {
   printf 'KUBERNETES_VERSION=%s\nIMAGE_NAME=%s\n' "$v" "$sel" >"$dir/release.conf"
   sed -i.bak "s/^ARG KUBERNETES_VERSION=.*/ARG KUBERNETES_VERSION=v$v/" "$dir/framing/Dockerfile"
 }
+# set_runc <dir> <version>: the runc the control plane's bootstrap checks for.
+set_runc() { EXPORT="export RUNC=$2" yq -i '(select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.preKubeadmCommands[] | select(test("^export RUNC="))) = strenv(EXPORT)' "$1/cluster.yaml"; }
+# bake_runc <dir> <version>: the recipe's runc.
+bake_runc() { sed -i.bak -E "/variable \"runc_version\"/,/}/ s/default[[:space:]]*=[[:space:]]*\"[^\"]+\"/default = \"$2\"/" "$1/bex-worker.pkr.hcl"; }
 # set_stage <dir> <version> <kind> [name] [file]: one workload's version, its
-# template's selector and, for the control plane, its bootstrap assertion.
+# template's selector and, for the control plane, its bootstrap assertions.
 set_stage() {
   local dir="$1" v="$2" kind="$3" name="${4:-}" file="$1/${5:-cluster.yaml}" infra
   if [ "$kind" = KubeadmControlPlane ]; then
@@ -767,6 +771,7 @@ set_stage() {
     V="v$v" yq -i '(select(.kind=="KubeadmControlPlane") | .spec.version) = strenv(V)' "$file"
     EXPORT="export KUBERNETES_VERSION=\$(echo v$v | sed 's/^v//')" \
       yq -i '(select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.preKubeadmCommands[] | select(test("^export KUBERNETES_VERSION="))) = strenv(EXPORT)' "$file"
+    set_runc "$dir" "$(sed -n '/variable "runc_version"/,/}/ s/.*default *= *"\(.*\)"/\1/p' "$dir/bex-worker.pkr.hcl")"
   else
     infra="$(N="$name" yq -N 'select(.kind=="MachineDeployment" and .metadata.name==strenv(N)) | .spec.template.spec.infrastructureRef.name' "$file")"
     N="$name" V="v$v" yq -i '(select(.kind=="MachineDeployment" and .metadata.name==strenv(N)) | .spec.template.spec.version) = strenv(V)' "$file"
@@ -842,6 +847,23 @@ assert "a control plane whose bootstrap still asserts the previous release" 1 "$
 d="$(fixture hop-retired-line)"
 set_bake "$d" 1.32.13; set_fleet "$d" 1.31.14; set_autoscaler "$d" v1.31.5
 assert "a hop that keeps workloads on the retired 1.31 line" 1 "$d" "above 1.31"
+
+# ── A newer runc waits in the recipe for the snapshot that carries it ────────
+# An edit to the control plane's RUNC replaces its nodes, so only the recipe
+# moves before a bake (w8-routine/642). Once the control plane boots the
+# recipe's own snapshot, the two pins must agree.
+d="$(fixture runc-waits-for-the-bake)"
+bake_runc "$d" 1.5.10; set_runc "$d" 1.5.9
+assert "a newer runc in the recipe, the control plane on an earlier snapshot" 0 "$d"
+d="$(fixture runc-behind-the-fleet)"
+bake_runc "$d" 1.5.9; set_runc "$d" 1.5.10
+assert "a recipe whose runc is older than the fleet's" 1 "$d" "runc version drift — packer '1.5.9' != overlay '1.5.10'"
+d="$(fixture runc-rolled-without-its-pin)"
+bake_runc "$d" 1.5.10; set_stage "$d" 1.35.12 KubeadmControlPlane; set_runc "$d" 1.5.9
+assert "a control plane on the recipe's snapshot that asserts the earlier runc" 1 "$d" "runc version drift — packer '1.5.10' != overlay '1.5.9'"
+d="$(fixture containerd-leads)"
+sed -i.bak -E '/variable "containerd_version"/,/}/ s/default[[:space:]]*=[[:space:]]*"[^"]+"/default = "2.99.0"/' "$d/bex-worker.pkr.hcl"
+assert "a recipe whose containerd leads the fleet's" 1 "$d" "containerd version drift — packer '2.99.0'"
 
 # ── RED (w9/m1192): the unreachable-node toleration and bex-api's hold agree ──
 # bex-api holds an unreachable node's instances for nodeUnreachableHold; the

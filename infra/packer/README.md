@@ -57,6 +57,7 @@ The overlay's `HCloudMachineTemplate`s point at the versioned `IMAGE_NAME` in `r
    ```
    On the new node's provision log (`hcloud server ... ` cloud-init output, or `journalctl -u cloud-final`) confirm **no** `wget github.com/...runc|containerd`, **no** `pkgs.k8s.io` kubelet install, and **no** `kubeadm config images pull`. Then confirm a tenant App schedules and pulls from Zot first-try (the w1/m26 property this roll depends on).
 3. **Roll workers, then control plane** — merge/apply the overlay. MachineDeployments roll workers using their versioned templates. After those prove the snapshot, KCP rolls one stacked-etcd member at a time onto its new immutable template; watch quorum and `kubectl get machines,nodes -w` throughout.
+   - A snapshot with a newer runc takes `RUNC` in the control plane's bootstrap with it, in the commit that points the templates at it ([below](#bumping-the-kubernetes--containerd--runc-version)).
    - A kernel-only rebake keeps the same `imageName`. New machines use the new snapshot straight away. Bump `rolloutAfter` on every `MachineDeployment` and the `KubeadmControlPlane` to replace existing ones; the sandbox pool is applied out of band, so patch it live as well.
    - **The platform roll stalls on OpenBao.** Each rescheduled member starts sealed, and its PDB blocks the next drain until that member is unsealed. Follow [ADR015 § Node drain and rolling-maintenance unseal](../../docs/ADR015-openbao-backup-restore.md#node-drain-and-rolling-maintenance-unseal) after every platform node (`scripts/ops/bao-init.sh`).
 4. **Measure** — record machine-created → node-`Ready` before/after in [`.pm/w1/m36/README.md`](../../.pm/w1/done/m36/README.md) (Measurements).
@@ -71,8 +72,9 @@ The overlay's `HCloudMachineTemplate`s point at the versioned `IMAGE_NAME` in `r
 
 ## Bumping the Kubernetes / containerd / runc version
 
-1. Bump `kubernetes_version` / `containerd_version` / `runc_version` defaults in `bex-worker.pkr.hcl` (and pass `kubernetes_version` to the workflow).
+1. Bump `kubernetes_version` / `containerd_version` / `runc_version` and their `*_amd64_sha256` defaults in `bex-worker.pkr.hcl` (and pass `kubernetes_version` to the workflow). runc signs its sums: check `runc.sha256sum` with `gpg` against the `runc.keyring` of the release the nodes already run, and take the sum from there.
 2. Bump the matching pins in `cluster.yaml`: `version:` on `KubeadmControlPlane` + `MachineDeployment`s, the local baked-version assertions in control-plane bootstrap, its immutable template name, and the kubeadm-matched etcd image (`cluster.yaml` flags this).
+   - **runc waits for the roll.** `RUNC` there is the version a new control-plane node checks its snapshot for. An edit to it reaches production with the push and replaces every control-plane node, before the bake with the old snapshot again. So a newer runc goes into `bex-worker.pkr.hcl` alone. `RUNC`, and its copy in `scripts/gitops-checks/m59-execution-placement-production-user.sh`, follow in the commit that points the templates at the new snapshot. `scripts/clusterapi-validate.sh` allows that order and no other.
 3. Bake → verify → rotate the worker and control-plane `HCloudMachineTemplate` names → roll (above).
 
-`scripts/clusterapi-validate.sh` guards the shape **and the pins**: it fails CI if an active template leaves the reviewed versioned snapshot, bootstrap reintroduces privileged runtime downloads, or the Packer pins diverge from `cluster.yaml`.
+`scripts/clusterapi-validate.sh` guards the shape **and the pins**: it fails CI if an active template leaves the reviewed versioned snapshot, bootstrap reintroduces privileged runtime downloads, or the Packer pins diverge from `cluster.yaml` in any other way than a newer runc that waits for its snapshot.
