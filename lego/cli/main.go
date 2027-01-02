@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"strings"
@@ -89,6 +90,10 @@ func main() {
 	// the user's own consent environment, and `analytics notice`, also registered
 	// during Execute, prints Bex's notice.
 	cobra.OnInitialize(func() {
+		// Upstream keeps the OS name of its User-Agent in an unguarded variable
+		// that the first request fills, and `services list` starts with several
+		// requests at once. Fill it while nothing else runs.
+		cfg.AddUserAgent(http.Header{})
 		gate.Release()
 		bridge.RestoreUpdateNotifier()
 		gate.AdoptNoticeCommand(cmd.RootCmd)
