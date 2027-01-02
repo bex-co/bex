@@ -70,3 +70,15 @@ Signals: childsession, child_session, spawn, descendant
 Signals: env_export, formatenvexport, dotenv, downloadenvfile
 
 - Accepted residual: a value in an exported `.env` file can hold a command that runs if someone loads the file with a shell's `source`; the format is Render's, and parity comes first (`.pm/DO_NOT_DO.md` `#ENV-EXPORT-FORMAT`). Only someone who may change the variables can write such a value. Does bex itself, a script or a doc load the file that way, or does someone without that access reach a value?
+
+## What a sign-out leaves in the browser (#SIGN-OUT-KEEPS)
+
+Signals: pending_invite, recent_searches, forget_tab_records, clear_browser_account, selected_workspace
+
+- Accepted residual: a sign-out keeps an invite that was opened and not answered (Switch accounts takes it up), the recent searches, the selected workspace's id and dismissed banners, as ADR012 §8c-2 lists (`.pm/DO_NOT_DO.md` `#SIGN-OUT-KEEPS`). An invite is accepted only by the address it was sent to, and the recent searches are shown to their own account only. Does a credential, a secret value or a draft stay, or is one account shown another's data?
+
+## The consent form's CSRF secret is optional (#CONSENT-CSRF-OPTIONAL)
+
+Signals: consent_csrf, csrf_token
+
+- Accepted residual: without `CONSENT_CSRF_SECRET` the consent form's CSRF token is a plain hash of the challenge and the session id (`.pm/DO_NOT_DO.md` `#CONSENT-CSRF-OPTIONAL`, ADR131 Residuals). It is defense in depth behind the same-origin check and the subject check. Can a decision pass without one of those two?

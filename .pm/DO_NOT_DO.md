@@ -121,6 +121,18 @@ Use this file as a hard constraint when running `/pm-brainstorm` and `/pm`. If a
   - It covers this format only. A bex command, script or doc that itself loads an exported file with `source` is a real finding.
   - A scan or review that reports this again is dispositioned **accepted residual**. Re-open only on an explicit user decision; the natural trigger is Render changing its format.
 
+- **#SIGN-OUT-KEEPS — Do not clear a pending invite, the recent searches or the kept ids at a sign-out, and do not file work to do so.** _(The `#SIGN-OUT-KEEPS` label is stable: cite this item by that anchor.)_ User decision 2026-12-29, closing a security review. The observation is real and **accepted**: after a sign-out the browser still holds what [ADR012 §8c-2](../docs/ADR012-auth.md) lists as kept, and `dashboard/src/common/lib/ory/__tests__/sign-out-storage.test.ts` names each key with its reason.
+  - An invite that was opened and not answered stays in its tab, because Switch accounts signs out and takes it up as another account. The next person in that tab sees the preview that any holder of the link sees. They cannot join: an invite is accepted only by the address it was sent to ([ADR024](../docs/ADR024-members.md)).
+  - The recent searches, the selected workspace's id and dismissed banners stay, as Render's do ([ADR008](../docs/ADR008-vision.md#render-parity-first)). They are names and ids, no credential. The recent searches are stored under the account's id, and no other account is shown them.
+  - It covers these keys only. A credential, a secret value or a draft that outlives a sign-out is a real finding, and so is one account's data shown to another.
+  - A scan or review that reports this again is dispositioned **accepted residual**. Re-open only on an explicit user decision.
+
+- **#CONSENT-CSRF-OPTIONAL — Do not make `CONSENT_CSRF_SECRET` required, and do not file work to do so.** _(The `#CONSENT-CSRF-OPTIONAL` label is stable: cite this item by that anchor.)_ User decision 2026-12-26, recorded here 2026-12-29, closing a security review. The observation is real and **accepted**: without the secret, the consent form's CSRF token is a plain hash of the challenge and the Kratos session id ([ADR131 § Residuals](../docs/ADR131-security-review-oauth-consent.md#residuals)).
+  - The token is defense in depth. The same-origin check and the check that the consent's subject is the signed-in person each refuse a forged decision without it (`dashboard/src/common/server-fn/hydra-consent.ts`).
+  - A required secret would stop every CLI and app sign-in on an install that has not provisioned it.
+  - A way past the same-origin check or the subject check is a real finding.
+  - A scan or review that reports this again is dispositioned **accepted residual**. Re-open only on an explicit user decision.
+
 ## Retired labels
 
 No longer in force. They stay here because other files cite them.
