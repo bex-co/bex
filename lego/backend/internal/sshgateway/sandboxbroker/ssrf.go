@@ -57,21 +57,12 @@ func (g SSRFGuard) BlockedAddr(addr netip.Addr) bool {
 	return sshgateway.BlockedEgressAddr(addr, g.DenyPrefixes)
 }
 
-// ResolveAndCheck validates host:port, resolves DNS ONCE (for hostnames),
-// verifies that EVERY returned IP is public, and returns the exact AddrPort to
-// dial directly so DNS rebinding cannot redirect the subsequent dial.
-func (g SSRFGuard) ResolveAndCheck(ctx context.Context, rawHost string, port int) (addr netip.AddrPort, canonicalHost string, literalIP bool, err error) {
-	addrs, canonicalHost, literalIP, err := g.ResolveAndCheckAll(ctx, rawHost, port)
-	if err != nil {
-		return netip.AddrPort{}, canonicalHost, literalIP, err
-	}
-	return addrs[0], canonicalHost, literalIP, nil
-}
-
-// ResolveAndCheckAll is ResolveAndCheck returning every checked address in
-// dial order — IPv4 answers first in resolver order, then the rest — so a
-// dial that the first answer refuses falls through to the next checked
-// address (#779) instead of failing the connection.
+// ResolveAndCheckAll validates host:port, resolves DNS ONCE (for hostnames),
+// verifies that EVERY returned IP is public, and returns every checked
+// address in dial order — IPv4 answers first in resolver order, then the
+// rest — so dialling the exact AddrPorts directly cannot be redirected by
+// DNS rebinding, and a dial the first answer refuses falls through to the
+// next checked address (#779) instead of failing the connection.
 func (g SSRFGuard) ResolveAndCheckAll(ctx context.Context, rawHost string, port int) (addrs []netip.AddrPort, canonicalHost string, literalIP bool, err error) {
 	if port <= 0 || port > 65535 {
 		return nil, "", false, ErrInvalidTarget

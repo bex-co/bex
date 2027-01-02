@@ -154,9 +154,9 @@ func TestSSRFGuard(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	addr, host, lit, err := guard.ResolveAndCheck(ctx, "PUBLIC.Example.COM", 443)
-	if err != nil || lit || host != "public.example.com" || addr != netip.MustParseAddrPort("93.184.216.34:443") {
-		t.Fatalf("public resolve = (%v, %q, %v, %v)", addr, host, lit, err)
+	addrs, host, lit, err := guard.ResolveAndCheckAll(ctx, "PUBLIC.Example.COM", 443)
+	if err != nil || lit || host != "public.example.com" || len(addrs) != 1 || addrs[0] != netip.MustParseAddrPort("93.184.216.34:443") {
+		t.Fatalf("public resolve = (%v, %q, %v, %v)", addrs, host, lit, err)
 	}
 
 	blockedHosts := []string{
@@ -179,16 +179,16 @@ func TestSSRFGuard(t *testing.T) {
 		"metadata.google.internal",
 	}
 	for _, h := range blockedHosts {
-		if _, _, _, err := guard.ResolveAndCheck(ctx, h, 443); !errors.Is(err, ErrSSRFBlocked) {
-			t.Errorf("ResolveAndCheck(%q) err = %v, want ErrSSRFBlocked", h, err)
+		if _, _, _, err := guard.ResolveAndCheckAll(ctx, h, 443); !errors.Is(err, ErrSSRFBlocked) {
+			t.Errorf("ResolveAndCheckAll(%q) err = %v, want ErrSSRFBlocked", h, err)
 		}
 	}
 	// ADR123 F1: zoned IPv6 addresses (e.g. ::1%lo, fe80::1%eth0) must NEVER
 	// bypass BlockedEgressAddr / SSRFGuard (netip.Prefix.Contains returns false
 	// for any zoned address).
 	for _, zoned := range []string{"::1%lo", "fe80::1%eth0", "[::1%lo]", "[fe80::1%eth0]"} {
-		if _, _, _, err := guard.ResolveAndCheck(ctx, zoned, 443); !errors.Is(err, ErrSSRFBlocked) {
-			t.Errorf("ResolveAndCheck(%q) err = %v, want ErrSSRFBlocked", zoned, err)
+		if _, _, _, err := guard.ResolveAndCheckAll(ctx, zoned, 443); !errors.Is(err, ErrSSRFBlocked) {
+			t.Errorf("ResolveAndCheckAll(%q) err = %v, want ErrSSRFBlocked", zoned, err)
 		}
 	}
 	for _, zoned := range []string{"::1%lo", "fe80::1%eth0", "2001:4860:4860::8888%eth0"} {
@@ -197,7 +197,7 @@ func TestSSRFGuard(t *testing.T) {
 			t.Errorf("BlockedEgressAddr(%q) = false, want true", zoned)
 		}
 	}
-	if _, _, _, err := guard.ResolveAndCheck(ctx, "missing.example.com", 443); !errors.Is(err, ErrDNSLookupFailed) {
+	if _, _, _, err := guard.ResolveAndCheckAll(ctx, "missing.example.com", 443); !errors.Is(err, ErrDNSLookupFailed) {
 		t.Fatalf("missing host err = %v, want ErrDNSLookupFailed", err)
 	}
 }
@@ -234,10 +234,6 @@ func TestSSRFGuardResolveAllDialOrder(t *testing.T) {
 		if addrs[i] != want[i] {
 			t.Fatalf("ResolveAndCheckAll = %v, want %v", addrs, want)
 		}
-	}
-	one, _, _, err := guard.ResolveAndCheck(context.Background(), "dual.example.com", 443)
-	if err != nil || one != want[0] {
-		t.Fatalf("ResolveAndCheck = (%v, %v), want the first dial address %v", one, err, want[0])
 	}
 	if _, _, _, err := guard.ResolveAndCheckAll(context.Background(), "mixed.example.com", 443); !errors.Is(err, ErrSSRFBlocked) {
 		t.Fatalf("mixed answer err = %v, want ErrSSRFBlocked", err)
