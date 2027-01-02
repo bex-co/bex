@@ -400,18 +400,16 @@ func podCPU(series, containers string) string {
 
 // planCPUSeconds is a service's per-pod CPU seconds stated against its plan,
 // for a reader that takes their rate (the metrics stream). A sum must never
-// fall or jump, so a pod's share is one figure for its whole life: Free's, by
-// the catalog, where its limit is above its request, which no resize changes,
-// and 1 anywhere else. A Free service's pod has no seconds until the share is
-// known; any other's are sent as they were measured.
+// fall or jump, and a Free instance's limit moves, so Prometheus adds its
+// seconds up as they are used: bex:free_cpu_seconds_total, in
+// deploy/gitops/base/rules/alerting_rules.yml. Any other instance's are sent
+// as they were measured. A Free service's pod has none until its limit is
+// known.
 func planCPUSeconds(app *appv1alpha1.App, containers string) string {
-	free := tiers.Compute.Default()
-	cpu, limit := resource.MustParse(free.CPU), resource.MustParse(free.CPULimit)
-	share := cpu.AsApproximateFloat64() / limit.AsApproximateFloat64()
+	stated := fmt.Sprintf(`sum by (pod) (bex:free_cpu_seconds_total{namespace=%q,pod=~%q})`, app.Namespace, egressquery.PodNameRegex(app.Name))
 	measured := fmt.Sprintf(`sum by (pod) (max by (pod, container) (container_cpu_usage_seconds_total{%s}))`, containers)
-	stated := fmt.Sprintf(`%s * on(pod) (%g + %g * (%s >= bool %s))`, measured, share, 1-share, podCPU(requestsSeries, containers), podCPU(limitsSeries, containers))
 	if !core.PaidPlan(app.RunningTier()) {
-		return stated
+		measured = fmt.Sprintf(`(%s and on(pod) (%s == on(pod) %s))`, measured, podCPU(requestsSeries, containers), podCPU(limitsSeries, containers))
 	}
 	return fmt.Sprintf(`%s or on(pod) %s`, stated, measured)
 }

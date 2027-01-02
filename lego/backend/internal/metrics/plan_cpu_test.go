@@ -19,17 +19,134 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"sigs.k8s.io/yaml"
 
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+// freeCPURules writes the rule pack's free-cpu group to a file of its own for
+// promtool, which evaluates it once a minute as Prometheus does.
+func freeCPURules(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../../../deploy/gitops/base/rules/alerting_rules.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pack struct {
+		Groups []map[string]any `json:"groups"`
+	}
+	if err := yaml.Unmarshal(raw, &pack); err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range pack.Groups {
+		if group["name"] != "free-cpu" {
+			continue
+		}
+		if group["interval"] != "1m" {
+			t.Fatalf("the free-cpu group runs every %v; its rules count a minute at a time", group["interval"])
+		}
+		own, err := yaml.Marshal(map[string]any{"groups": []any{group}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "free-cpu.yml")
+		if err := os.WriteFile(path, own, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	t.Fatal("the rule pack has no free-cpu group")
+	return ""
+}
+
+// promtoolTest writes one `promtool test rules` test of rules, evaluated once a
+// minute, over series sampled every 15 seconds.
+type promtoolTest struct{ series, samples strings.Builder }
+
+func (p *promtoolTest) add(series, values string) {
+	fmt.Fprintf(&p.series, "      - series: '%s'\n        values: '%s'\n", series, values)
+}
+
+// expect has expr answer want at the time at, by the labels of each sample.
+func (p *promtoolTest) expect(expr, at string, want map[string]float64) {
+	fmt.Fprintf(&p.samples, "      - expr: '%s'\n        eval_time: %s\n        exp_samples:\n", strings.ReplaceAll(expr, "'", "''"), at)
+	for labels, v := range want {
+		fmt.Fprintf(&p.samples, "          - labels: '%s'\n            value: %g\n", labels, v)
+	}
+}
+
+func (p *promtoolTest) run(t *testing.T, promtool, rules string) {
+	t.Helper()
+	runPromtoolTests(t, promtool, fmt.Sprintf("rule_files: [%q]\nevaluation_interval: 1m\ntests:\n  - interval: 15s\n    input_series:\n%s    promql_expr_test:\n%s",
+		rules, p.series.String(), p.samples.String()))
+}
+
+// A Free instance's CPU seconds rise by its plan's 0.1 a second while it uses
+// all it may, whichever limit it runs under and however often that moves, and
+// the sum never falls: over a restarted container, or ten minutes that
+// Prometheus did not see. It begins at the plan's share of what an instance
+// that already runs has used, under the limit every start has.
+func TestFreeCPUSecondsFollowTheLimitOnPrometheus(t *testing.T) {
+	promtool, err := exec.LookPath("promtool")
+	if err != nil {
+		testenv.Skip(t, "promtool not on PATH")
+	}
+	free := tiers.Compute.Default()
+	plan, limit := resource.MustParse(free.CPU), resource.MustParse(free.CPULimit)
+	share := plan.AsApproximateFloat64() / limit.AsApproximateFloat64()
+	var p promtoolTest
+	add := func(metric, pod, more, values string) {
+		p.add(fmt.Sprintf(`%s{namespace="tea-web1",pod=%q,container="app"%s}`, metric, pod, more), values)
+	}
+	expect := func(expr, at string, want map[string]float64) {
+		byLabels := map[string]float64{}
+		for pod, v := range want {
+			byLabels[fmt.Sprintf(`{namespace="tea-web1",pod=%q}`, pod)] = v
+		}
+		p.expect(expr, at, byLabels)
+	}
+	// Forty minutes in four parts of 40 samples: 6 seconds a sample under 0.4
+	// CPU, 1.65 under 0.101, of which the cgroup makes 0.11.
+	const usage, cpu = "container_cpu_usage_seconds_total", `,resource="cpu"`
+	limits := func(pod, values string) {
+		add(limitsSeries, pod, cpu, values)
+		add(requestsSeries, pod, cpu, "0.1x160")
+	}
+	add(usage, "moves", "", "0+6x40 241.65+1.65x39 312+6x39 547.65+1.65x40")
+	// kube-state-metrics sees each move up to a minute late.
+	limits("moves", "0.4x43 0.101x39 0.4x39 0.101x40")
+	add(usage, "restarts", `,id="1"`, "0+6x40 stale")
+	add(usage, "restarts", `,id="2"`, "_x41 0+6x119")
+	limits("restarts", "0.4x160")
+	add(usage, "unseen", "", "0+6x40 _x40 486+6x79")
+	limits("unseen", "0.4x40 _x40 0.4x80")
+	add(usage, "half", "", "0+3x160") // half of what it may use
+	limits("half", "0.4x160")
+	add(usage, "running", "", "6000+6x160")
+	limits("running", "0.4x160")
+	expect(`round(bex:free_cpu_seconds_total{pod="running"})`, "1m", map[string]float64{"running": share * 6000})
+	const tenMinutes = `round(bex:free_cpu_seconds_total - bex:free_cpu_seconds_total offset 10m)`
+	// The 15 seconds between the two containers have no CPU.
+	expect(tenMinutes, "20m", map[string]float64{"moves": 60, "restarts": 59, "half": 30, "running": 60})
+	expect(tenMinutes, "30m", map[string]float64{"moves": 60, "restarts": 60, "half": 30, "running": 60})
+	expect(tenMinutes, "40m", map[string]float64{"moves": 60, "restarts": 60, "unseen": 60, "half": 30, "running": 60})
+	never := map[string]float64{"moves": 0, "restarts": 0, "unseen": 0, "half": 0, "running": 0}
+	expect(`resets(bex:free_cpu_seconds_total[40m])`, "40m", never)
+	// No minute adds more than the plan's 6 seconds.
+	expect(`max_over_time((bex:free_cpu_seconds_total - bex:free_cpu_seconds_total offset 1m)[39m:1m]) > bool 6.001`, "40m", never)
+	p.run(t, promtool, freeCPURules(t))
+}
 
 // A Free instance may use 0.4 CPU where its plan names 0.1 (w8-routine/m1009),
 // and no customer reads that: usage is stated against the plan, so an instance
@@ -51,17 +168,13 @@ func TestFreeCPUReadsAgainstThePlanOnPrometheus(t *testing.T) {
 		held    = "web-6d5896f9c9-held1" // Free, its limit taken down to 0.101 at 10m as its node filled
 		unknown = "web-6d5896f9c9-noksm" // kube-state-metrics never saw it
 	)
-	var b strings.Builder
-	b.WriteString("rule_files: []\nevaluation_interval: 15s\ntests:\n  - interval: 15s\n    input_series:\n")
-	add := func(series, values string) {
-		fmt.Fprintf(&b, "      - series: '%s'\n        values: '%s'\n", series, values)
-	}
+	var p promtoolTest
 	usage := func(pod, lead string, cores float64, samples int) {
-		add(fmt.Sprintf(`container_cpu_usage_seconds_total{namespace="ns",pod=%q,container="app"}`, pod), fmt.Sprintf("%s0+%gx%d", lead, cores*15, samples))
+		p.add(fmt.Sprintf(`container_cpu_usage_seconds_total{namespace="tea-web1",pod=%q,container="app"}`, pod), fmt.Sprintf("%s0+%gx%d", lead, cores*15, samples))
 	}
 	ksm := func(pod, lead string, request, limit float64, samples int) {
 		for name, v := range map[string]float64{"requests": request, "limits": limit} {
-			add(fmt.Sprintf(`kube_pod_container_resource_%s{namespace="ns",pod=%q,container="app",resource="cpu"}`, name, pod), fmt.Sprintf("%s%gx%d stale", lead, v, samples))
+			p.add(fmt.Sprintf(`kube_pod_container_resource_%s{namespace="tea-web1",pod=%q,container="app",resource="cpu"}`, name, pod), fmt.Sprintf("%s%gx%d stale", lead, v, samples))
 		}
 	}
 	usage(free, "", 0.4, 100)
@@ -78,18 +191,18 @@ func TestFreeCPUReadsAgainstThePlanOnPrometheus(t *testing.T) {
 	usage(unknown, "", 0.2, 100)
 	// All it may for 20 minutes: 0.4 CPU for ten, then the 0.11 the cgroup
 	// makes of 0.101.
-	add(fmt.Sprintf(`container_cpu_usage_seconds_total{namespace="ns",pod=%q,container="app"}`, held), "0+6x40 241.65+1.65x59")
-	add(fmt.Sprintf(`kube_pod_container_resource_requests{namespace="ns",pod=%q,container="app",resource="cpu"}`, held), "0.1x100")
-	add(fmt.Sprintf(`kube_pod_container_resource_limits{namespace="ns",pod=%q,container="app",resource="cpu"}`, held), "0.4x40 0.101x59")
+	p.add(fmt.Sprintf(`container_cpu_usage_seconds_total{namespace="tea-web1",pod=%q,container="app"}`, held), "0+6x40 241.65+1.65x59")
+	p.add(fmt.Sprintf(`kube_pod_container_resource_requests{namespace="tea-web1",pod=%q,container="app",resource="cpu"}`, held), "0.1x100")
+	p.add(fmt.Sprintf(`kube_pod_container_resource_limits{namespace="tea-web1",pod=%q,container="app",resource="cpu"}`, held), "0.4x40 0.101x59")
 
 	usageOn := func(free bool) string {
-		return promResourceQueryFor(ResourceMetricsRangeRequest{Namespace: "ns", App: "web", Metric: MetricCPU, Resolution: time.Minute, Free: free})
+		return promResourceQueryFor(ResourceMetricsRangeRequest{Namespace: "tea-web1", App: "web", Metric: MetricCPU, Resolution: time.Minute, Free: free})
 	}
 	cpu := usageOn(false)
-	limit := promLimitQueryFor(ResourceLimitRangeRequest{Namespace: "ns", App: "web", Metric: MetricCPU, Resolution: time.Minute})
+	limit := promLimitQueryFor(ResourceLimitRangeRequest{Namespace: "tea-web1", App: "web", Metric: MetricCPU, Resolution: time.Minute})
 	stream := func(tier, name string) string {
 		app := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Tier: tier}}
-		app.Namespace, app.Name = "ns", "web"
+		app.Namespace, app.Name = "tea-web1", "web"
 		for _, q := range StreamServiceQueries(app, nil) {
 			if q.Name == name {
 				return q.Query
@@ -101,7 +214,6 @@ func TestFreeCPUReadsAgainstThePlanOnPrometheus(t *testing.T) {
 	streamed := stream("free", "render.service.cpu.limit")
 	spent, spentPaid := stream("free", "render.service.cpu.time"), stream("starter", "render.service.cpu.time")
 	plans := map[string]float64{free: 0.1, before: 0.1, paid: 0.5, fresh: 0.1, held: 0.1}
-	b.WriteString("    promql_expr_test:\n")
 	for _, c := range []struct {
 		name, expr, at string
 		want           map[string]float64
@@ -116,20 +228,21 @@ func TestFreeCPUReadsAgainstThePlanOnPrometheus(t *testing.T) {
 		{"usage as the limit moves", cpu, "10m15s", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, gone: 0.1, held: 0.1, unknown: 0.2}},
 		{"limit", limit, "20m", plans},
 		{"the stream's limit", streamed, "20m", plans},
-		// A Free limit's seconds are a quarter of the measured ones, before and
-		// after its limit moved, so the sum never jumps. The pod whose share is
+		// A Free instance's seconds are added up against the plan, about 75
+		// seconds late, whichever limit it runs under. The pod whose limit is
 		// unknown has none on a Free service and the measured ones on a paid.
-		{"the stream's CPU seconds", spent, "20m", map[string]float64{free: 120, before: 120, paid: 360, fresh: 30, held: 76.5}},
-		{"the stream's CPU seconds before", spent, "10m", map[string]float64{free: 60, before: 60, paid: 180, gone: 60, held: 60}},
-		{"a paid service's CPU seconds", spentPaid, "20m", map[string]float64{free: 120, before: 120, paid: 360, fresh: 30, held: 76.5, unknown: 240}},
+		{"the stream's CPU seconds", spent, "20m", map[string]float64{free: 112.5, before: 120, paid: 360, fresh: 22.5, held: 112.5}},
+		{"the stream's CPU seconds before", spent, "10m", map[string]float64{free: 52.5, before: 60, paid: 180, gone: 52.5, held: 52.5}},
+		{"a paid service's CPU seconds", spentPaid, "20m", map[string]float64{free: 112.5, before: 120, paid: 360, fresh: 22.5, held: 112.5, unknown: 240}},
 	} {
-		// Rounded: a rate is exact only up to float error.
-		fmt.Fprintf(&b, "      # %s\n      - expr: 'round(%s, 0.001)'\n        eval_time: %s\n        exp_samples:\n", c.name, strings.ReplaceAll(c.expr, "'", "''"), c.at)
+		want := map[string]float64{}
 		for pod, v := range c.want {
-			fmt.Fprintf(&b, "          - labels: '{pod=%q}'\n            value: %g\n", pod, v)
+			want[fmt.Sprintf("{pod=%q}", pod)] = v
 		}
+		// Rounded: a rate is exact only up to float error.
+		p.expect(fmt.Sprintf("round(%s, 0.001)", c.expr), c.at, want)
 	}
-	runPromtoolTests(t, promtool, b.String())
+	p.run(t, promtool, freeCPURules(t))
 }
 
 // The metrics-server snapshot, which a cluster without Prometheus answers

@@ -4198,3 +4198,47 @@ groups:
           summary: 'Instance {{ $labels.pod }} prints more than 6,000 application log lines in a rolling 60 seconds'
           description: 'For 15 minutes the log shipper has dropped lines of instance {{ $labels.pod }} beyond Render''s per-instance limit of 6,000 application lines in any rolling 60-second window. Its history and live tail keep 6,000 lines and then none until those are 60 seconds old; other instances lose nothing. The service is likely logging in a loop.'
           runbook_url: docs/ADR010-observability.md#per-instance-line-cap
+  # What a Free instance has used, stated against its plan (w8-routine/m1011,
+  # docs/ADR010-observability.md). Its limit moves between 0.4 and 0.1 CPU
+  # while it runs, and a sum has to state each stretch against the limit of
+  # that stretch, so it is added up as it happens. The factor 60 below is this
+  # group's interval. lego/backend/internal/metrics/plan_cpu_test.go evaluates
+  # the group.
+  - name: free-cpu
+    interval: 1m
+    rules:
+      # Only a Free instance has a limit above its request. The lowest limit of
+      # the last minutes counts: kube-state-metrics is read once a minute, and
+      # an instance that used all it might has then used its plan's CPU,
+      # whichever way the limit has just moved.
+      - record: bex:free_cpu_limit
+        expr: |
+          min by (namespace, pod) (min_over_time(kube_pod_container_resource_limits{namespace=~"tea-[0-9a-z]+",container="app",resource="cpu"}[3m]))
+            > on (namespace, pod)
+          max by (namespace, pod) (kube_pod_container_resource_requests{namespace=~"tea-[0-9a-z]+",container="app",resource="cpu"})
+      # The sum so far, and what the last minute added to it: never more than
+      # the plan's CPU. The usage is read 30 seconds late, when every sample of
+      # its window has come in. A minute that cannot be read adds nothing, and
+      # a sum goes on after up to a day without Prometheus. It begins at a
+      # quarter of the seconds the instance had used, by the 0.4 CPU every
+      # start runs under.
+      - record: bex:free_cpu_seconds_total
+        expr: |
+          last_over_time(bex:free_cpu_seconds_total[1d])
+            + on (namespace, pod)
+          (
+            60 * max by (namespace, pod) (kube_pod_container_resource_requests{namespace=~"tea-[0-9a-z]+",container="app",resource="cpu"})
+              * on (namespace, pod)
+            clamp_max(
+              sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"}[2m] offset 30s))
+                / on (namespace, pod) bex:free_cpu_limit,
+              1
+            )
+              or on (namespace, pod)
+            0 * max by (namespace, pod) (container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"})
+          )
+            or on (namespace, pod)
+          0.25 * (
+            max by (namespace, pod) (container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"} offset 1m)
+              and on (namespace, pod) bex:free_cpu_limit
+          )

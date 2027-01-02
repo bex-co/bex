@@ -1,6 +1,6 @@
 # w8-routine · m1011 — A Free service keeps its 0.4 CPU while its node is quiet, and a paid one goes short of nothing when the node turns busy
 
-**Worker:** worker8 **Goal:** the requests a Free service answers are served on 0.4 CPU on a quiet node, as its start is, and not on 0.1. **Status:** todo
+**Worker:** worker8 **Goal:** the requests a Free service answers are served on 0.4 CPU on a quiet node, as its start is, and not on 0.1. **Status:** todo (t004 done)
 
 ## Tasks (in order)
 
@@ -9,7 +9,7 @@
 | [t001](t001.md) | The signal that a node is busy is chosen under load, by how late it is | 30m | — |
 | [t002](t002.md) | The operator goes by the node's idle CPU, and by its requests when there is no answer | 25m | t001 |
 | [t003](t003.md) | The rule under load: a sudden burst, a signal that is late, wrong or gone, and no flapping | 45m | t002 |
-| [t004](t004.md) | The metrics stream counts a held instance's CPU as every other surface does | 15m | — |
+| [t004](done/t004.md) — **DONE** | The metrics stream counts a held instance's CPU as every other surface does | 15m | — |
 | [t005](t005.md) | Production is walked on both processors | 25m | t003, t004 |
 | [t006](t006.md) | Render parity | 10m | t005 |
 | [t007](t007.md) | Simplify | 10m | t006 |
