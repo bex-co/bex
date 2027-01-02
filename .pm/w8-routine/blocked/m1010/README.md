@@ -49,7 +49,7 @@ Render's figures and where they are recorded: [ADR004](../../../../docs/ADR004-a
 
 ## What the checks cost
 
-Production, pin `88f25c15bf4a`, 2027-01-01, by [w8-routine/m1009](../m1009/README.md): 88 ms of CPU a check on EPYC Rome and 142 ms on Skylake, 18 checks a minute.
+Production, pin `88f25c15bf4a`, 2027-01-01, by [w8-routine/m1009](../../done/m1009/README.md): 88 ms of CPU a check on EPYC Rome and 142 ms on Skylake, 18 checks a minute.
 
 What a check is made of, measured for this milestone on the worker's Arm host (runc 1.3.6, the container's own `cpu.stat`, 30 of each, two rounds):
 
@@ -90,7 +90,7 @@ The last two fail [what stays as it is](#what-stays-as-it-is) and are out. t001 
 
 ## Source + Goal linkage
 
-- **Source:** [w8-routine/639](../../done/639.md), found by [w8-routine/m1009](../m1009/README.md), promoted 2027-01-01.
+- **Source:** [w8-routine/639](../../done/639.md), found by [w8-routine/m1009](../../done/m1009/README.md), promoted 2027-01-01.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): Render checks from outside, so an idle service there uses next to no CPU. Render parity is a task because health checks, CPU metrics and events are customer-facing.
 - **Expected outcome:** a Free service gets back a quarter to two fifths of its plan's 0.1 CPU, a Starter one 5 to 9% of its half, and the CPU chart of an idle service reads near zero.
 - **Why now:** every web service with a Health Check Path pays this all day, and on Skylake nodes, where a plan already does the least work, it pays the most.

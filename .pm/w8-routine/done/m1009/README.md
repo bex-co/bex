@@ -1,6 +1,6 @@
 # w8-routine · m1009 — A plan's CPU does the work Render's does: an app that starts in 31 s on Render's Free plan takes 91 to 214 s on bex's
 
-**Worker:** worker8 **Goal:** a service that moves from Render to bex on the same plan starts, wakes and answers in about the same time. **Status:** blocked on production's pin (all but t005's last reading and t009 done)
+**Worker:** worker8 **Goal:** a service that moves from Render to bex on the same plan starts, wakes and answers in about the same time. **Status:** done (2027-01-02)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) — **DONE** | The operator gives a service its CPU limit by that rule | 1h30m | t001 |
 | [t003](done/t003.md) — **DONE** | Metrics, autoscaling and every plan figure still read the plan's CPU | 1h | t002 |
 | [t004](done/t004.md) — **DONE** | A busy neighbor on a higher limit takes nothing from a paid service | 45m | t002 |
-| [t005](t005.md) — walked, one reading left | Production is walked with the same app | 45m | t003, t004 |
+| [t005](done/t005.md) — **DONE** | Production is walked with the same app | 45m | t003, t004 |
 | [t006](done/t006.md) — **DONE** | Render parity | 20m | t005 |
 | [t007](done/t007.md) — **DONE** | Simplify | 15m | t006 |
 | [t008](done/t008.md) — **DONE** | Test coverage | 45m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t009](done/t009.md) — **DONE** | Closeout | 10m | t007, t008 |
 
 ## Definition of done
 
@@ -73,16 +73,26 @@ A second public app says the same about Render from the other side. It is a larg
 Against the [definition of done](#definition-of-done):
 
 1. **Starts: met.** Every one began under `cpu.max` `40000 100000`. A deploy without a build took 17 to 30 s from the request to live, and 53 s on a sleeping service, which starts its live release first.
-2. **What every surface shows: met but for one reading, fixed on `main`.** The limit reads 0.1 by REST, GraphQL and MCP and 0.100 on the Metrics page, the Scaling page says 0.1 CPU, and the container has `RENDER_CPU_COUNT=0.1`. CPU usage passed the plan: 15 of the first 22 deploys charted 0.13 to 0.21 CPU and up to 205% in their first two minutes, and an instance that burned CPU for five minutes read 109%. The operator had taken the limit down to the plan's within 30 s of the start, and usage under the higher limit was set against the lower one. `153590559f` bounds it. Customers could read it by API and MCP only: the Metrics page of a Free service has no CPU chart, as Render's has none.
-3. **A paid service beside busy Free ones:** measured on a local cluster (t004), not on production, where the walk was Free only.
+2. **What every surface shows: met, one reading after a fix ([read again](#the-last-reading)).** The limit reads 0.1 by REST, GraphQL and MCP and 0.100 on the Metrics page, the Scaling page says 0.1 CPU, and the container has `RENDER_CPU_COUNT=0.1`. CPU usage passed the plan: 15 of the first 22 deploys charted 0.13 to 0.21 CPU and up to 205% in their first two minutes, and an instance that burned CPU for five minutes read 109%. The operator had taken the limit down to the plan's within 30 s of the start, and usage under the higher limit was set against the lower one. `153590559f` bounds it. Customers could read it by API and MCP only: the Metrics page of a Free service has no CPU chart, as Render's has none.
+3. **A paid service beside busy Free ones:** measured on a local cluster (t004), not on production, where the walk was Free only. On a node with every CPU requested and in use, paid services got 95 to 99% of their plan, and 94 to 100% before the change.
 
 Also read:
 
 - **An ordinary Free service,** image-backed with no health check path, went live in 8 s, slept after its 15 idle minutes, and answered the request that woke it in 5.7 s. The app, asleep, answered in 18.6 s.
 - **The roll restarted nothing.** None of the 14 running services that `bex-canary` and `bex` had before the walk got an instance after the roll at 02:15 UTC without a deploy of its own, and the oldest instances are from 2026-12-27. All 14 are paid: the two Free services there were asleep.
-- **After its start every instance runs at 0.1 CPU again.** All thirteen that were watched, on three nodes: those nodes are requested in full. [w8-routine/m1011](../m1011/README.md) has it.
+- **After its start every instance runs at 0.1 CPU again.** All thirteen that were watched, on three nodes: those nodes are requested in full. [w8-routine/m1011](../../blocked/m1011/README.md) has it.
 
 The fixtures were `srv-dcs73700jo1c739706jg` (Python image), `srv-dcs74ntoh93c73aupm6g` (the app) and `dpg-dcs739loh93c73aupm1g` (private Postgres 16), all (disposable), Free, deleted and checked `404`.
+
+## The last reading
+
+2027-01-02, 10:49 to 11:03 UTC, pin `5bdc3d9e3cbb`, which carries `153590559f` (`git merge-base --is-ancestor`), so the milestone was **unblocked**. One Free image service in `bex-canary`, no build, $0, that computed without a pause from its start. It was started four times on two EPYC Rome nodes, and its log printed `cpu.max` every ten seconds.
+
+- **Every start's limit went down while it computed,** which is what failed before: `40000 100000` at first, `11000 100000` 10 to 20 s later, and no change after that.
+- **No point passed the plan.** REST, GraphQL and MCP read at most 0.1 CPU and 100% in every start's first two minutes, and in the first one's first six. The limit read 0.1. At `c711b4595f5b`, 15 of 22 deploys had passed it and read up to 205%.
+- **Single points read low,** 69 to 95%, in a container whose own counter used 0.110 CPU without a break. The three surfaces agree on them, and another read of the same minutes with other steps gives 100%. [w8-routine/645](../../645.md) has it.
+
+The fixture was `srv-dcsdch5jnh0c73cnfpog` (disposable), deleted after 13 minutes and checked `404`.
 
 ## Not covered
 

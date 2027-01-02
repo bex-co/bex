@@ -73,7 +73,7 @@ Read in this repository on 2027-01-02, at `0fedad0c24`.
 
 ## w8-routine/m1009's last reading
 
-[w8-routine/m1009/t005](../m1009/t005.md) needs a burning Free instance whose limit is taken down. Once production carries t002 that happens on busy nodes only, so the reading is best made before, and t005 there says so.
+Made on 2027-01-02, pin `5bdc3d9e3cbb`, before production carries t002 ([w8-routine/m1009](../../done/m1009/README.md#the-last-reading)). Nothing here waits for it.
 
 ## Source + Goal linkage
 

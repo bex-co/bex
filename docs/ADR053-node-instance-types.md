@@ -175,7 +175,7 @@ Until the user decides whether a Kubernetes hop of `bex-tenant-0` may use cpx42 
 
 ## What a plan's CPU is worth (2027-01-01, w8-routine/m1009)
 
-A plan's CPU is a share of whatever processor the node has, and the kernel stops a service that has used it for the rest of each 100 ms. A tenth of a CPU on bex's general nodes does less work than a tenth on Render's. The same public Spring Boot app starts in 30.9 s on Render's Free plan and took 91 to 97 s on an EPYC Rome node of bex and 214 s on a Skylake one ([the milestone's table](../.pm/w8-routine/blocked/m1009/README.md#repro)).
+A plan's CPU is a share of whatever processor the node has, and the kernel stops a service that has used it for the rest of each 100 ms. A tenth of a CPU on bex's general nodes does less work than a tenth on Render's. The same public Spring Boot app starts in 30.9 s on Render's Free plan and took 91 to 97 s on an EPYC Rome node of bex and 214 s on a Skylake one ([the milestone's table](../.pm/w8-routine/done/m1009/README.md#repro)).
 
 **The factor of each processor.** CPU seconds for the same work, all measured at 0.1 CPU on production:
 
