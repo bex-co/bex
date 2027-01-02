@@ -12,13 +12,13 @@ import {
   BackHandler,
   findNodeHandle,
   Image,
-  Keyboard,
   PanResponder,
   Pressable,
   StyleSheet,
   useWindowDimensions,
   View,
 } from "react-native";
+import { CoveredPage } from "@/components/covered";
 import { Text } from "@/components/text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fontSizes, gutter, space } from "@/common/theme";
@@ -162,12 +162,6 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
     if (open) show();
     else hide();
   }, [open, show, hide]);
-
-  // The keyboard would cover the account row, and an iPhone's has no key that
-  // closes it. `visible` turns true for the button and for a swipe.
-  useEffect(() => {
-    if (visible) Keyboard.dismiss();
-  }, [visible]);
 
   // Move screen-reader focus into the menu on open and announce it; the system
   // restores focus toward the trigger on close (best effort).
@@ -349,7 +343,10 @@ export function AppDrawer({ open, onOpen, onClose, children }: AppDrawerProps) {
         ]}
         {...panResponder.panHandlers}
       >
-        {children}
+        {/* Covered from the button or the swipe until the menu is gone. The
+            keyboard closes with it: it would lie over the account row, and an
+            iPhone's has no key that closes it. */}
+        <CoveredPage covered={visible}>{children}</CoveredPage>
         {visible ? (
           <Pressable
             accessibilityRole="button"

@@ -34,6 +34,19 @@ async function seeStatus() {
   await see(SERVICE_ROW);
 }
 
+/**
+ * Tab goes round these buttons, here in the order of the alphabet, and to no
+ * other. `reached` is what had the focus before, when that counts too.
+ */
+async function tabStaysOn(buttons, ...reached) {
+  for (let press = 0; press < 3 * buttons.length; press++) {
+    await device.pressKey("TAB");
+    reached.push(await device.focused());
+  }
+  if (String([...new Set(reached)].sort()) !== String(buttons))
+    throw new Error(`Tab went to ${reached.join(" | ")}`);
+}
+
 /** Each starts on Status and ends there. */
 const journeys = {
   // The first start waits for Metro to build the bundle.
@@ -147,24 +160,49 @@ const journeys = {
     await tapAt(await reach(SERVICE_ROW));
     await see("Current state");
     // Past the actions, which are off for a moment when the page is back.
-    for (let press = 0; press < 4; press++) await device.pressTab();
+    for (let press = 0; press < 4; press++) await device.pressKey("TAB");
     const before = await device.focused();
     server.breakOff("MobileViewerCapabilities", Infinity, { unanswered: true });
     await see("Access not confirmed", 90);
-    const reached = [await device.focused()];
-    for (let press = 0; press < 8; press++) {
-      await device.pressTab();
-      reached.push(await device.focused());
-    }
-    const buttons = ["Back to Status", "Go back", "Try again"];
-    if (String([...new Set(reached)].sort()) !== String(buttons))
-      throw new Error(`Tab went to ${reached.join(" | ")}`);
+    await tabStaysOn(
+      ["Back to Status", "Go back", "Try again"],
+      await device.focused(),
+    );
     server.breakOff("MobileViewerCapabilities", 0);
     await see("Current state", 60);
     const after = await device.focused();
     if (!/^CPU/.test(before) || after !== before)
       throw new Error(`the focus went from ${before} to ${after}`);
     await back();
+  },
+  // Tab went on through the page beside the menu too, and letters went into its
+  // search field.
+  "keys in the open menu": async () => {
+    for (let press = 0; press < 10; press++) {
+      if ((await device.focused()) === "Open menu") break;
+      await device.pressKey("DPAD_UP");
+    }
+    await device.pressKey("ENTER");
+    await see("Close menu");
+    await tabStaysOn([
+      "Close menu",
+      "Fixture workspace, Admin · Pro",
+      "Signed in as Fixture Owner owner@example.com",
+    ]);
+    await device.focusOn("Close menu");
+    await device.pressKey("ENTER");
+    await device.focusOn("Open menu");
+
+    await tap("Search resources");
+    await device.type("none");
+    await see("Clear filters");
+    await tap("Open menu");
+    await see("Close menu");
+    await device.type("more");
+    await back();
+    await see("none");
+    await tap("Clear filters");
+    await see(SERVICE_ROW);
   },
   rotation: async () => {
     await tapAt(await reach(SERVICE_ROW));

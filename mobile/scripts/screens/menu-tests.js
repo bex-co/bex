@@ -8,6 +8,7 @@ const {
   drawn,
   h,
   headings,
+  inputs,
   label,
   modals,
   openDrawerLayout,
@@ -27,6 +28,7 @@ const { test } = require("../harness");
 const assert = require("node:assert/strict");
 const React = require("react");
 const { dataBoundary } = require("../../src/common/apollo/data-boundary");
+const { TextInput } = require("../../src/components/text-input");
 const {
   ResourceStatusScreen,
 } = require("../../src/features/resources/resource-status-screen");
@@ -207,20 +209,35 @@ test("at the largest text size the menu says in whole words that the account cou
     }
   }
 });
-test("the menu closes the keyboard, opened with its button or pulled out from the edge", async () => {
-  const page = (app) =>
-    app.root.container.queryAll(({ children }) => children[0] === "Tabs")[0];
+test("the menu closes the keyboard and lets nobody type into the page, opened with its button or pulled out from the edge", async () => {
+  world.tabs = () => h(TextInput);
+  const closeMenu = (app) => app.pressRow(translate("drawer.closeBackdrop"));
   for (const open of [
     (app) => app.openDrawer(),
     // Given up again: the keyboard closes when the swipe takes hold.
-    (app) => swipeFrom(4, page(app), [20, 0], [0, 0]),
+    (app) => swipeFrom(4, inputs(app)[0], [20, 0], [0, 0]),
   ]) {
     const app = await openDrawerLayout();
+    const editable = () => inputs(app)[0].props.editable !== false;
     try {
       await app.answer();
-      assert.equal(app.keyboard.closed, 0);
+      inputs(app)[0].props.onFocus();
+      assert.ok(world.focusedField);
       await open(app);
-      assert.equal(app.keyboard.closed, 1);
+      assert.equal(world.focusedField, null);
+      assert.ok(!editable());
+      // Not before the page is back in its place.
+      await app.openDrawer();
+      await closeMenu(app);
+      assert.ok(!editable());
+
+      adapters["react-native"].Animated.timing = () => ({
+        start: (done) => done?.(),
+      });
+      await app.openDrawer();
+      await closeMenu(app);
+      assert.ok(editable());
+      assert.equal(world.focusedField, null, "only a tap opens it again");
     } finally {
       await app.close();
     }

@@ -1637,20 +1637,14 @@ const drawn = (page, text) => {
 /**
  * The real layout inside the real drawer. Its animations never end, so the menu
  * stays mounted and Settings has to close by itself. `moved` holds the places
- * the page was set to without one: 0 in its own, 1 beside the menu. `keyboard`
- * counts how often the app closed it.
+ * the page was set to without one: 0 in its own, 1 beside the menu.
  */
 async function openDrawerLayout(changes = {}) {
   const native = adapters["react-native"];
   const listen = () => ({ remove: () => undefined });
   const moved = [];
-  const keyboard = { closed: 0 };
   Object.assign(native, {
     Image: "Image",
-    Keyboard: {
-      ...native.Keyboard,
-      dismiss: () => (keyboard.closed += 1),
-    },
     BackHandler: { addEventListener: listen },
     Animated: {
       Value: class {
@@ -1697,7 +1691,6 @@ async function openDrawerLayout(changes = {}) {
     ...app,
     row,
     moved,
-    keyboard,
     drawer: () =>
       app.root.container.queryAll((node) => node.props.accessibilityViewIsModal)
         .length === 1,

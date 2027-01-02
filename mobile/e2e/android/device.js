@@ -150,9 +150,10 @@ async function reach(wanted) {
   throw new Error(`cannot scroll to ${wanted}. On screen: ${shown(nodes)}`);
 }
 
-async function back() {
-  await shell("input", "keyevent", "KEYCODE_BACK");
-}
+const pressKey = (name) => shell("input", "keyevent", `KEYCODE_${name}`);
+const back = () => pressKey("BACK");
+/** As a hardware keyboard does. */
+const type = (text) => shell("input", "text", text);
 
 /** What Enter would press, or "nothing" when the screen does not show it. */
 async function focused() {
@@ -160,7 +161,13 @@ async function focused() {
   return nodes.find((node) => node.focused)?.labels[0] ?? "nothing";
 }
 
-const pressTab = () => shell("input", "keyevent", "KEYCODE_TAB");
+/** Until Enter would press it. */
+const focusOn = (wanted) =>
+  until(
+    `focus on ${wanted}`,
+    (nodes) => nodes.find((node) => node.focused && matches(wanted)(node)),
+    30,
+  );
 
 /** Until the home screen is in front, or no longer is. */
 async function homeInFront(wanted) {
@@ -179,7 +186,7 @@ const launcherStart = (flags, extras = "") =>
   ` -f ${flags} -n ${PACKAGE}/co.bex.launcher.LauncherActivity ${extras}`;
 
 async function home() {
-  await shell("input", "keyevent", "KEYCODE_HOME");
+  await pressKey("HOME");
   await homeInFront(true);
 }
 
@@ -326,13 +333,14 @@ module.exports = {
   back,
   endApp,
   focused,
+  focusOn,
   home,
   homeInFront,
   keepEvidence,
   keepWith,
   openLink,
   prepare,
-  pressTab,
+  pressKey,
   reach,
   rebuildWith,
   reopen,
@@ -347,5 +355,6 @@ module.exports = {
   tapAt,
   tapTab,
   tapTwoAlerts,
+  type,
   waitForMetro,
 };

@@ -15,10 +15,30 @@ const Page: ComponentType<ViewProps & { covered?: boolean }> =
   Platform.OS === "android" ? requireNativeView("BexCovered") : View;
 
 /**
- * Keeps a page mounted, with everything typed and scrolled. While there is a
- * `by`, that covers the page, and nothing of the page is seen, read out, typed
- * into (see `TextInput`) or, on Android, reached with Tab. A `Modal` of the page
+ * A page that something may lie over, and that stays as it is under it. While it
+ * is `covered`, nothing of it is typed into (see `TextInput`), said by itself
+ * (see `useAnnounced`) or, on Android, reached with Tab. A `Modal` of the page
  * has a window of its own over the cover, and stays as it is.
+ */
+export function CoveredPage({
+  covered,
+  children,
+  style,
+  ...props
+}: ViewProps & { covered: boolean }) {
+  const around = useContext(CoveredContext);
+  return (
+    <Page {...props} covered={covered} style={[styles.fill, style]}>
+      <CoveredContext.Provider value={covered || around}>
+        {children}
+      </CoveredContext.Provider>
+    </Page>
+  );
+}
+
+/**
+ * Keeps a page mounted, with everything typed and scrolled. While there is a
+ * `by`, that covers the page, and nothing of the page is seen or read out.
  */
 export function Covered({
   by,
@@ -28,23 +48,20 @@ export function Covered({
   children: ReactNode;
 }) {
   const covered = Boolean(by);
-  const around = useContext(CoveredContext);
   return (
     <>
       {/* Not collapsable: to add this view later would move the native ones
           below it, which lose their state. Transparent too: on Android a
           reader may ask for what is not important, and gets only what shows. */}
-      <Page
+      <CoveredPage
         covered={covered}
         collapsable={false}
-        style={[styles.fill, covered && styles.unseen]}
+        style={covered && styles.unseen}
         accessibilityElementsHidden={covered}
         importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
       >
-        <CoveredContext.Provider value={covered || around}>
-          {children}
-        </CoveredContext.Provider>
-      </Page>
+        {children}
+      </CoveredPage>
       {covered ? <View style={styles.cover}>{by}</View> : null}
     </>
   );
