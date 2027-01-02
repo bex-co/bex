@@ -22,6 +22,10 @@ spec:
         # BEX_SHELL_TICKET_SECRET is installed.
         - port: 8080
           protocol: TCP
+        # Agent attach (w3/m43): Traefik forwards an agent session's
+        # conversation stream on api.bex.co here (ingressroute-agent-attach.yaml).
+        - port: 8083
+          protocol: TCP
     - from:
         - namespaceSelector:
             matchLabels:

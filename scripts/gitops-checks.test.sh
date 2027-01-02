@@ -270,9 +270,22 @@ for edit in \
   'del(.ingressDeny)'; do
   refuses $ports "operator-webhook-ingress must deny" "$(ccnp_edit operator-webhook-ingress "$edit")" prod-apps
 done
+for edit in \
+  'del(.ingressDeny[0].toPorts[0].ports[0])' \
+  'del(.ingressDeny[0].toPorts[0].ports[1])' \
+  'del(.ingressDeny[0].toPorts[0].ports[2])' \
+  '.ingressDeny[0].fromEndpoints[0].matchExpressions[1].values += ["monitoring"]' \
+  'del(.ingressDeny[0].fromEndpoints[0].matchExpressions[0])' \
+  'del(.ingressDeny[0].fromEndpoints[0].matchExpressions[1])' \
+  '.ingressDeny[0].fromEntities = ["host"]' \
+  '.enableDefaultDeny.ingress = true' \
+  'del(.ingressDeny)'; do
+  refuses $ports "ssh-gateway-edge-ingress must deny" "$(ccnp_edit ssh-gateway-edge-ingress "$edit")" prod-apps
+done
 refuses $ports "no such policy" 'select(.metadata.name != "bex-api-internal-ingress")' prod-apps
 refuses $ports "no such policy" 'select(.metadata.name != "bex-db-ingress")' prod-apps
 refuses $ports "no such policy" 'select(.metadata.name != "operator-webhook-ingress")' prod-apps
+refuses $ports "no such policy" 'select(.metadata.name != "ssh-gateway-edge-ingress")' prod-apps
 probe_job='select(.kind == "CronJob" and .metadata.name == "analytics-datasource-probe")'
 refuses $ports "must carry app.kubernetes.io/name: analytics-datasource-probe" "del($probe_job | .spec.jobTemplate.spec.template.metadata)" prod-apps
 refuses $ports "must carry app.kubernetes.io/name: analytics-datasource-probe" \

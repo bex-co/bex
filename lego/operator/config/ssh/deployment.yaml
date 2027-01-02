@@ -160,8 +160,10 @@ spec:
             # pod CIDR (kept in lockstep with clusterNetwork.pods.cidrBlocks in
             # infra/clusterapi/overlays/hetzner-caph/cluster.yaml and bex-api's
             # BEX_TRUSTED_PROXY_CIDRS by a scripts/gitops-validate.sh check);
-            # trusting the whole pod range is safe because networkpolicy.yaml
-            # already admits :2222 ingress only from the traefik namespace.
+            # trusting the whole pod range is safe because the Cilium policy
+            # ssh-gateway-edge-ingress (deploy/gitops/base/network-policies.yaml)
+            # refuses :2222, :8080 and :8083 to every pod outside the traefik
+            # namespace.
             - name: BEX_SSH_PROXY_PROTOCOL_TRUSTED_CIDRS
               value: 10.244.0.0/16
             # Browser Web Shell (w2/m55, docs/ADR035-ssh.md § Browser Web Shell):

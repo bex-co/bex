@@ -25,7 +25,8 @@ reviewed() {
   same "$want" "$got" "$1 $2/$3 must have exactly the spec this check lists"
 }
 
-# Traefik reaches 2222 (native SSH) and 8080 (Browser Web Shell); monitoring
+# Traefik reaches 2222 (native SSH), 8080 (Browser Web Shell) and 8083 (agent
+# attach), which ssh-gateway-edge-ingress refuses to every other pod; monitoring
 # scrapes 9090; sandbox-regime namespaces reach only ADR047/ADR062's source-Pod-
 # bound Git/model credential listeners on 8082/8084, the full-tier egress proxy
 # on 8085 (w10/m19), and the sandbox credential broker on 8086 (w2/m535) and
@@ -36,7 +37,7 @@ reviewed NetworkPolicy bex-system bex-ssh-gateway-ingress <<'SPEC'
  "policyTypes": ["Ingress"],
  "ingress": [
   {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "traefik"}}}],
-   "ports": [{"port": 2222, "protocol": "TCP"}, {"port": 8080, "protocol": "TCP"}]},
+   "ports": [{"port": 2222, "protocol": "TCP"}, {"port": 8080, "protocol": "TCP"}, {"port": 8083, "protocol": "TCP"}]},
   {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "monitoring"}}}],
    "ports": [{"port": 9090, "protocol": "TCP"}]},
   {"from": [{"namespaceSelector": {"matchLabels": {"app.bex.co/regime": "sandbox"}}}],
@@ -729,6 +730,7 @@ done <<'ELSEWHERE'
 CiliumClusterwideNetworkPolicy -/bex-api-internal-ingress gitops-checks/control-plane-ports-refuse-edge-monitoring
 CiliumClusterwideNetworkPolicy -/bex-db-ingress gitops-checks/control-plane-ports-refuse-edge-monitoring
 CiliumClusterwideNetworkPolicy -/operator-webhook-ingress gitops-checks/control-plane-ports-refuse-edge-monitoring
+CiliumClusterwideNetworkPolicy -/ssh-gateway-edge-ingress gitops-checks/control-plane-ports-refuse-edge-monitoring
 CiliumClusterwideNetworkPolicy -/deny-send-only-private-ingress private-ingress-deny-check
 CiliumClusterwideNetworkPolicy -/deny-tenant-node-and-metadata-egress gitops-checks/workspace-pods-reach-no-node-or-metadata
 CiliumClusterwideNetworkPolicy -/edge-cache-tier-boundary gitops-checks/edge-cache-tier-boundary

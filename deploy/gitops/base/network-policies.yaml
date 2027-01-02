@@ -229,7 +229,9 @@ spec:
 #   back the ports neither namespace needs: bex-api :8091 and bex-db :5432 and
 #   :8000 (the two policies right after this one), the operator's :9443
 #   (operator-webhook-ingress below), bex-api :8095 and the ssh-gateway's
-#   internal ports (tenant-node-egress.yaml).
+#   internal ports (tenant-node-egress.yaml). Another leaves the ssh-gateway's
+#   public ports, :2222, :8080 and :8083, to traefik (ssh-gateway-edge-ingress
+#   below).
 # Blocked: tenant pods in the apps namespace.
 # Every bex-system pod but the listener reader (w6/m530) and the image-pull
 # proxy (w4/m717): both have tighter ingress policies of their own (listener-reader
@@ -434,6 +436,44 @@ spec:
       toPorts:
         - ports:
             - port: "9443"
+              protocol: TCP
+
+---
+# The ssh-gateway's public ports answer Traefik alone: native SSH (:2222), the
+# Browser Web Shell (:8080) and agent attach (:8083). On these the gateway takes
+# the client's address from its peer, so the peer has to be the edge. The deny
+# is on every peer that has a pod namespace other than traefik; Exists leaves
+# out the hosts, which have none, as in operator-webhook-ingress above. The
+# gateway's other ports have policies of their own (tenant-node-egress.yaml),
+# and :9090 serves the kubelet's probes and Prometheus.
+# enableDefaultDeny.ingress is false: this policy only subtracts.
+# scripts/gitops-checks/control-plane-ports-refuse-edge-monitoring.sh pins it.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: ssh-gateway-edge-ingress
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: bex-system
+      k8s:app.kubernetes.io/name: bex-ssh-gateway
+  enableDefaultDeny:
+    ingress: false
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: Exists
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [traefik]
+      toPorts:
+        - ports:
+            - port: "2222"
+              protocol: TCP
+            - port: "8080"
+              protocol: TCP
+            - port: "8083"
               protocol: TCP
 
 ---
