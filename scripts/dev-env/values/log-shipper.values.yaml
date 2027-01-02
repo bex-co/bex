@@ -305,8 +305,9 @@ alloy:
         // of its own, "<app>.wildcard" (v1alpha1.ChildIngressName,
         // w4/m326 t012): its lines are the App's. App names hold no
         // dot, so the suffix names no other App. (The www/apex
-        // redirect hosts' "-host-redirects" Ingress is not stripped:
-        // that could be another App's own name.)
+        // redirect hosts' ".host-redirects" Ingress is not stripped:
+        // its lines keep a name no App has, so no App's request logs
+        // show its redirects.)
         stage.regex {
           source     = "ingress_name"
           expression = "^(?P<ingress_app>.+?)(?:\\.wildcard)?$"

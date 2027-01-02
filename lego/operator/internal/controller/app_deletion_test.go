@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -514,21 +515,21 @@ func TestAppDeletionRemovesEveryIngressTheAppOwns(t *testing.T) {
 		before func(*testing.T, client.Client, *appv1alpha1.App)
 		want   []string // the Ingresses the App had
 	}{
-		{name: "web service with a www/apex pair", spec: pairedSpec(), want: []string{"web", "web-host-redirects"}},
+		{name: "web service with a www/apex pair", spec: pairedSpec(), want: []string{"web", "web.host-redirects"}},
 		{
 			name: "static site with a www/apex pair",
 			spec: pairedSpec(func(s *appv1alpha1.AppSpec) { s.Type = appv1alpha1.TypeStaticSite }),
-			want: []string{"web", "web-host-redirects"},
+			want: []string{"web", "web.host-redirects"},
 		},
 		{
 			name: "only the redirecting half is verified",
 			spec: pairedSpec(func(s *appv1alpha1.AppSpec) { s.Hosts = []string{"www.example.com"} }),
-			want: []string{"web", "web-host-redirects"},
+			want: []string{"web", "web.host-redirects"},
 		},
 		{
 			name: "a pair and a wildcard",
 			spec: pairedSpec(func(s *appv1alpha1.AppSpec) { s.Hosts = append(s.Hosts, "*.example.com") }),
-			want: []string{"web", "web-host-redirects", "web.wildcard"},
+			want: []string{"web", "web.host-redirects", "web.wildcard"},
 		},
 		{
 			name: "the domain is removed and no reconcile follows",
@@ -539,7 +540,7 @@ func TestAppDeletionRemovesEveryIngressTheAppOwns(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			want: []string{"web", "web-host-redirects"},
+			want: []string{"web", "web.host-redirects"},
 		},
 		{
 			name: "the serving Ingress is already gone",
@@ -549,9 +550,9 @@ func TestAppDeletionRemovesEveryIngressTheAppOwns(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			want: []string{"web", "web-host-redirects"},
+			want: []string{"web", "web.host-redirects"},
 		},
-		{name: "no cluster issuer", spec: pairedSpec(), noIssuer: true, want: []string{"web", "web-host-redirects"}},
+		{name: "no cluster issuer", spec: pairedSpec(), noIssuer: true, want: []string{"web", "web.host-redirects"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := exposedApp("web", tc.spec)
@@ -583,9 +584,9 @@ func TestAppDeletionRemovesEveryIngressTheAppOwns(t *testing.T) {
 	}
 }
 
-// A service may be called "<app>-host-redirects", the name of <app>'s redirect
-// Ingress. Neither deleting nor reconciling one of the two touches the Ingress
-// the other controls.
+// A service may be called "<app>-host-redirects", the name <app>'s redirect
+// Ingress had. Neither deleting nor reconciling one of the two touches the
+// Ingress the other controls.
 func TestAppKeepsTheIngressAnotherAppControls(t *testing.T) {
 	const shared = "web-host-redirects"
 	for _, tc := range []struct {
@@ -603,6 +604,9 @@ func TestAppKeepsTheIngressAnotherAppControls(t *testing.T) {
 			apps := map[string]*appv1alpha1.App{"web": exposedApp("web", tc.web), shared: exposedApp(shared, appv1alpha1.AppSpec{})}
 			r, cl := ingressOwnershipFixture(t, "letsencrypt-prod", apps["web"], apps[shared])
 			writeIngresses(t, r, apps[tc.holder])
+			if tc.holder == "web" {
+				backToPriorRedirectIngress(t, r, cl, apps["web"])
+			}
 			key := client.ObjectKey{Namespace: "default", Name: shared}
 			var before, after networkingv1.Ingress
 			if err := cl.Get(ctx, key, &before); err != nil {
@@ -629,6 +633,184 @@ func TestAppKeepsTheIngressAnotherAppControls(t *testing.T) {
 				t.Errorf("%s's Ingress was replaced: UID %s, was %s", tc.holder, after.UID, before.UID)
 			}
 		})
+	}
+}
+
+// backToPriorRedirectIngress gives app's redirect Ingress the name it had
+// until 2027-01-02, with its Certificates, as an operator of then left them.
+func backToPriorRedirectIngress(t *testing.T, r *AppReconciler, cl client.Client, app *appv1alpha1.App) *networkingv1.Ingress {
+	t.Helper()
+	ctx := context.Background()
+	var current networkingv1.Ingress
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: hostRedirectIngressName(app.Name)}, &current); err != nil {
+		t.Fatal(err)
+	}
+	prior := &networkingv1.Ingress{
+		ObjectMeta: metav1.ObjectMeta{Name: app.Name + "-host-redirects", Namespace: app.Namespace,
+			Labels: current.Labels, Annotations: current.Annotations, OwnerReferences: current.OwnerReferences},
+		Spec: current.Spec,
+	}
+	if err := cl.Create(ctx, prior); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.adoptCertificates(ctx, prior, &current); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Delete(ctx, &current); err != nil {
+		t.Fatal(err)
+	}
+	return prior
+}
+
+// A service called "web-host-redirects" and web's redirects each have an
+// Ingress, whichever was written first, and each outlives the other.
+func TestAServiceMayBeNamedLikeAnothersRedirects(t *testing.T) {
+	const named = "web-host-redirects"
+	for _, order := range [][]string{{"web", named}, {named, "web"}} {
+		for _, deleted := range order {
+			t.Run(order[0]+" first, "+deleted+" deleted", func(t *testing.T) {
+				apps := map[string]*appv1alpha1.App{"web": exposedApp("web", pairedSpec()), named: exposedApp(named, appv1alpha1.AppSpec{})}
+				r, cl := ingressOwnershipFixture(t, "letsencrypt-prod", apps["web"], apps[named])
+				for range 2 {
+					for _, name := range order {
+						writeIngresses(t, r, apps[name])
+					}
+					issueForIngresses(t, cl)
+				}
+				hosts := map[string][]string{"web": {"web.onbex.co", "example.com", "www.example.com"}, named: {named + ".onbex.co"}}
+				requireDistinctTraefikRouters(t, cl, slices.Concat(hosts["web"], hosts[named])...)
+
+				deleteToCompletion(t, r, cl, apps[deleted])
+				kept := order[0]
+				if kept == deleted {
+					kept = order[1]
+				}
+				requireDistinctTraefikRouters(t, cl, hosts[kept]...)
+			})
+		}
+	}
+}
+
+// An App whose redirect Ingress has the name it had until 2027-01-02 moves to
+// the new one in one pass. Its hosts are routed at every step, and each
+// Certificate stays the one it was: deleting the prior Ingress takes only what
+// it still controls.
+func TestRedirectIngressMovesOffItsPriorName(t *testing.T) {
+	ctx := context.Background()
+	spec := pairedSpec(func(s *appv1alpha1.AppSpec) {
+		s.Hosts = append(s.Hosts, "example.org", "www.example.org")
+		s.HostRedirects["www.example.org"] = "example.org"
+	})
+	app := exposedApp("web", spec)
+	r, cl := ingressOwnershipFixture(t, "letsencrypt-prod", app)
+	writeIngresses(t, r, app)
+	issueForIngresses(t, cl)
+	prior := backToPriorRedirectIngress(t, r, cl, app)
+	certificate := func(host string) *unstructured.Unstructured {
+		t.Helper()
+		cert := &unstructured.Unstructured{}
+		cert.SetGroupVersionKind(certManagerCertificateGVK)
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: appv1alpha1.TLSSecretName("web", false, host)}, cert); err != nil {
+			t.Fatal(err)
+		}
+		return cert
+	}
+	// One the operator took over for another issuer is the App's, not the
+	// Ingress's, and stays so.
+	takenOverBefore := certificate("www.example.org")
+	takenOverBefore.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(app, appv1alpha1.SchemeGroupVersion.WithKind("App"))})
+	if err := cl.Update(ctx, takenOverBefore); err != nil {
+		t.Fatal(err)
+	}
+	before := certificate("www.example.com")
+	if !metav1.IsControlledBy(before, prior) {
+		t.Fatalf("the prior Ingress does not control its Certificate: %v", before.GetOwnerReferences())
+	}
+
+	var atDelete error
+	deleted := 0
+	r.Client = interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+		if obj.GetName() == prior.Name {
+			deleted++
+			var current networkingv1.Ingress
+			atDelete = c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "web.host-redirects"}, &current)
+			if atDelete == nil && !metav1.IsControlledBy(certificate("www.example.com"), &current) {
+				atDelete = errors.New("the prior Ingress still controls the Certificate")
+			}
+		}
+		return c.Delete(ctx, obj, opts...)
+	}})
+	writeIngresses(t, r, app)
+	if deleted != 1 || atDelete != nil {
+		t.Fatalf("prior Ingress deleted %d times, want once; the new one then: %v", deleted, atDelete)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(prior), &networkingv1.Ingress{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("the prior Ingress is still there: %v", err)
+	}
+	requireDistinctTraefikRouters(t, cl, app.Spec.EffectiveHosts("web", r.BaseDomain)...)
+	if after := certificate("www.example.com"); after.GetUID() != before.GetUID() {
+		t.Errorf("the Certificate was replaced: UID %s, was %s", after.GetUID(), before.GetUID())
+	}
+	if after := certificate("www.example.org"); !metav1.IsControlledBy(after, app) {
+		t.Errorf("the Certificate the App took over is now %v's", after.GetOwnerReferences())
+	}
+
+	// The next pass gives each host its one path back, and so the router name
+	// and metric series it had before the move.
+	writeIngresses(t, r, app)
+	for _, host := range []string{"www.example.com", "www.example.org"} {
+		if n := ingressPaths(t, cl, "default", "web.host-redirects", host); n != 1 {
+			t.Errorf("%s has %d paths after the move, want 1", host, n)
+		}
+		if was, is := appv1alpha1.TraefikRouterKey("default", prior.Name, host, "/"), appv1alpha1.TraefikRouterKey("default", "web.host-redirects", host, "/"); was != is {
+			t.Errorf("%s's router key was %q and is %q", host, was, is)
+		}
+	}
+}
+
+// Deleting an App removes its TLS Secrets, one no record of its names
+// included, and leaves those of a live App whose name begins like them.
+func TestAppDeletionKeepsTheTLSSecretsOfAnAppNamedLikeThem(t *testing.T) {
+	ctx := context.Background()
+	web := exposedApp("web", appv1alpha1.AppSpec{Hosts: []string{"example.com"}})
+	shop := exposedApp("web-tls-shop", appv1alpha1.AppSpec{Host: "shop.example", Hosts: []string{"www.shop.example"}})
+	// A host shop served once: only its history names the Secret now.
+	shop.Annotations = map[string]string{annotTLSSecretHistory: `["web-tls-shop-tls-old.shop.example"]`}
+	r, cl := ingressOwnershipFixture(t, "letsencrypt-prod", web, shop)
+	for _, app := range []*appv1alpha1.App{web, shop} {
+		writeIngresses(t, r, app)
+	}
+	issueForIngresses(t, cl)
+	for _, name := range []string{"web-tls-shop-tls-old.shop.example", "web-tls-unrecorded.example.com"} {
+		if err := cl.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secrets := func() map[string]types.UID {
+		var list corev1.SecretList
+		if err := cl.List(ctx, &list); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]types.UID{}
+		for i := range list.Items {
+			out[list.Items[i].Name] = list.Items[i].UID
+		}
+		return out
+	}
+	want := secrets()
+	for _, name := range []string{"web-tls-example.com", "web-tls-unrecorded.example.com"} {
+		if _, ok := want[name]; !ok {
+			t.Fatalf("web has no Secret %s before its deletion: %v", name, want)
+		}
+		delete(want, name)
+	}
+	if len(want) != 3 {
+		t.Fatalf("Secrets of web-tls-shop = %v, want its first host's, its second's and its old one's", want)
+	}
+
+	deleteToCompletion(t, r, cl, web)
+	if got := secrets(); !maps.Equal(got, want) {
+		t.Errorf("Secrets after web's deletion = %v, want web-tls-shop's untouched: %v", got, want)
 	}
 }
 

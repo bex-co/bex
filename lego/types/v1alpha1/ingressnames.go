@@ -25,11 +25,18 @@ import (
 
 // The suffixes of the Ingresses an App owns beside its serving Ingress (named
 // after the App): the auto-paired www/apex redirects (w6/m23) and its wildcard
-// custom domains' low-priority route (w4/m326).
+// custom domains' low-priority route (w4/m326). An App's name has no dot, so
+// neither is ever the name of another App's serving Ingress.
 const (
-	HostRedirectsIngressSuffix = "-host-redirects"
+	HostRedirectsIngressSuffix = ".host-redirects"
 	WildcardIngressSuffix      = ".wildcard"
 )
+
+// PriorHostRedirectsIngressSuffix is the redirect Ingress's suffix until
+// 2027-01-02, which a service's own name can end in. The operator moves an
+// App's redirects off it when it next writes them. Both suffixes give a host
+// the same TraefikRouterKey, so its metric series go on across the move.
+const PriorHostRedirectsIngressSuffix = "-host-redirects"
 
 // ChildIngressName is appName+suffix, shortened with a hash of appName when
 // that exceeds a DNS label: the operator writes the Ingress under it, and
@@ -63,6 +70,7 @@ func TraefikRouterKey(namespace, ingress, host, path string) string {
 func ChildIngressNames(appName string) []string {
 	return []string{
 		ChildIngressName(appName, HostRedirectsIngressSuffix),
+		ChildIngressName(appName, PriorHostRedirectsIngressSuffix),
 		ChildIngressName(appName, WildcardIngressSuffix),
 	}
 }

@@ -206,6 +206,36 @@ func (r *AppReconciler) deleteDroppedCertificate(ctx context.Context, ing *netwo
 	return nil
 }
 
+// adoptCertificates hands the Certificates of ing's TLS entries over from
+// prior, the Ingress ing replaces, in one update each. Deleting prior would
+// otherwise delete them, and ingress-shim looks at ing again only when ing or a
+// Certificate it controls changes: ing would have none until cert-manager's
+// next resync, 10 hours apart. The Secrets, and orders under way, stay as they
+// are. A Certificate prior does not control is left alone.
+func (r *AppReconciler) adoptCertificates(ctx context.Context, ing, prior *networkingv1.Ingress) error {
+	if err := r.Get(ctx, client.ObjectKeyFromObject(prior), prior); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	for name := range ingressTLSSecretNames(ing) {
+		cert := &unstructured.Unstructured{}
+		cert.SetGroupVersionKind(certManagerCertificateGVK)
+		if err := r.Get(ctx, client.ObjectKey{Namespace: ing.Namespace, Name: name}, cert); err != nil {
+			if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+				continue
+			}
+			return fmt.Errorf("read Certificate %s/%s to hand it over: %w", ing.Namespace, name, err)
+		}
+		if !metav1.IsControlledBy(cert, prior) {
+			continue
+		}
+		cert.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(ing, networkingv1.SchemeGroupVersion.WithKind("Ingress"))})
+		if err := r.Update(ctx, cert); err != nil {
+			return fmt.Errorf("hand Certificate %s/%s over to Ingress %s: %w", ing.Namespace, name, ing.Name, err)
+		}
+	}
+	return nil
+}
+
 // issuedTLSSecret returns the Secret namespace/name once it holds non-empty
 // tls.crt and tls.key data, nil until then. Reads through buildPlaneClient
 // because workspace Secrets are absent from the manager's Secret cache.

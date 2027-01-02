@@ -243,10 +243,10 @@ func TraefikRouterNamesForIngress(ingress *networkingv1.Ingress) ([]string, erro
 
 // appIngress reports whether ingress is one of app's own: the serving Ingress
 // named after it, unless another App controls that name, or a child Ingress
-// beside it (v1alpha1.ChildIngressNames) that app controls. A child name can
-// also be another App's own name (an App "web-host-redirects" beside "web"),
-// so a name alone never makes an Ingress an App's, and a router is never
-// metered for two Apps.
+// beside it (v1alpha1.ChildIngressNames) that app controls. A child name from
+// before 2027-01-02 can also be another App's own name (an App
+// "web-host-redirects" beside "web"), so a name alone never makes an Ingress
+// an App's, and a router is never metered for two Apps.
 func appIngress(ingress *networkingv1.Ingress, app *appv1alpha1.App, children map[string]bool) bool {
 	switch {
 	case ingress.Name == app.Name:

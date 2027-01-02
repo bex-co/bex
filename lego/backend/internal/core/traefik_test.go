@@ -300,8 +300,8 @@ func TestTraefikRouterNamesFollowARouteWrittenTwice(t *testing.T) {
 // have Ingresses of their own beside its serving one. Their routers are the
 // App's traffic too, metered and charted with it — a wildcard-only App has no
 // serving Ingress at all — but only the Ingresses the App controls: another
-// App may be named like a child ("web-host-redirects"), and its serving
-// Ingress name may be another App's child.
+// App may be named like the child a redirect Ingress was until 2027-01-02
+// ("web-host-redirects"), which an App not yet moved still has.
 func TestTraefikRouterNamesIncludeTheAppsChildIngresses(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := networkingv1.AddToScheme(scheme); err != nil {
@@ -320,7 +320,8 @@ func TestTraefikRouterNamesIncludeTheAppsChildIngresses(t *testing.T) {
 		}
 	}
 	serving := ownedBy("web", traefikTestIngress("web", "web", "web.example.com"))
-	redirects := ownedBy("web", traefikTestIngress("web-host-redirects", "web", "www.web.example.com"))
+	redirects := ownedBy("web", traefikTestIngress("web.host-redirects", "web", "www.web.example.com"))
+	prior := ownedBy("web", traefikTestIngress("web-host-redirects", "web", "www.web.example.com"))
 	wildcard := ownedBy("web", traefikTestIngress("web.wildcard", "web", "*.example.com"))
 	base := &Base{
 		Client:    fake.NewClientBuilder().WithScheme(scheme).WithObjects(serving, redirects, wildcard).Build(),
@@ -339,6 +340,13 @@ func TestTraefikRouterNamesIncludeTheAppsChildIngresses(t *testing.T) {
 		t.Fatalf("routers = %v, want the serving, redirect and wildcard Ingresses' %v", names, want)
 	}
 
+	// A redirect Ingress not yet moved off its prior name is the App's too, and
+	// its routers have the names the moved one's have.
+	base.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(serving, prior, wildcard).Build()
+	if before, err := base.TraefikRouterNames(context.Background(), app("web")); err != nil || !slices.Equal(before, names) {
+		t.Fatalf("routers under the redirect Ingress's prior name = %v, %v, want %v", before, err, names)
+	}
+
 	// Every host those routers serve, for the request-log recorder (w6/501).
 	if err := appv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -352,8 +360,9 @@ func TestTraefikRouterNamesIncludeTheAppsChildIngresses(t *testing.T) {
 		t.Fatalf("hosts of a deleted App = %v, %v, want none", hosts, err)
 	}
 
-	// The App named like web's redirect child has no Ingress of its own: it
-	// meters none of web's routers.
+	// The App named like web's prior redirect child has no Ingress of its own:
+	// it meters none of web's routers.
+	base.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(serving, prior, wildcard).Build()
 	names, err = base.TraefikRouterNames(context.Background(), app("web-host-redirects"))
 	if err == nil || len(names) != 0 {
 		t.Fatalf("an App named like another's child: names=%v err=%v, want no routers of web's", names, err)

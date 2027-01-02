@@ -4557,7 +4557,8 @@ func (r *AppReconciler) deleteStaleChildren(ctx context.Context, app *appv1alpha
 // such child left, which only a later pass sees after a delete. An object that
 // another controller owns is not app's child, whatever its name: a service may
 // be called "<app>-host-redirects", and its serving Ingress then has the name
-// of app's redirect Ingress. One with no controller is deleted.
+// app's redirect Ingress had (v1alpha1.PriorHostRedirectsIngressSuffix). One
+// with no controller is deleted.
 //
 // The read comes first because a child is absent on every steady-state pass,
 // and a blind Delete is a live API round trip where this is a cached one.
@@ -5973,6 +5974,13 @@ func hostRedirectResourceName(appName, source string) string {
 	return strings.TrimRight(appName[:63-len(suffix)], "-") + suffix
 }
 
+// hostRedirectsMiddlewareName is the edge plugin's redirect Middleware. No
+// other Middleware's name ends so, and it has no dot: Traefik writes one as a
+// hyphen in the Middleware's ID, which traefikMiddlewareRef would then miss.
+func hostRedirectsMiddlewareName(appName string) string {
+	return appv1alpha1.ChildIngressName(appName, "-host-redirects")
+}
+
 func hostRedirectIngressName(appName string) string {
 	return appv1alpha1.ChildIngressName(appName, appv1alpha1.HostRedirectsIngressSuffix)
 }
@@ -6027,18 +6035,19 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 			}
 		}
 	case len(redirects) > 0:
-		if err := upsert(hostRedirectIngressName(app.Name), hostRedirectsSpec(redirects, app.Spec.Type == appv1alpha1.TypeStaticSite)); err != nil {
+		if err := upsert(hostRedirectsMiddlewareName(app.Name), hostRedirectsSpec(redirects, app.Spec.Type == appv1alpha1.TypeStaticSite)); err != nil {
 			return nil, err
 		}
 	}
 
-	ingressName := hostRedirectIngressName(app.Name)
+	ing := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: hostRedirectIngressName(app.Name), Namespace: app.Namespace}}
+	prior := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{
+		Name: appv1alpha1.ChildIngressName(app.Name, appv1alpha1.PriorHostRedirectsIngressSuffix), Namespace: app.Namespace,
+	}}
+	stale := []client.Object{prior}
 	if len(redirects) == 0 {
-		if err := r.deleteStaleChildren(ctx, app, &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: app.Namespace}}); err != nil {
-			return nil, err
-		}
+		stale = append(stale, ing)
 	} else {
-		ing := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: app.Namespace}}
 		if err := r.writeAppIngress(ctx, app, ing, func() error {
 			r.applyIngressRouting(ing, middlewareNames)
 			ing.Labels = map[string]string{labelHostRedirectOwner: app.Name}
@@ -6052,6 +6061,14 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 		}); err != nil {
 			return nil, err
 		}
+		if err := r.adoptCertificates(ctx, ing, prior); err != nil {
+			return nil, err
+		}
+	}
+	// The prior Ingress goes only once ing routes its hosts and holds their
+	// Certificates, so no host loses either.
+	if err := r.deleteStaleChildren(ctx, app, stale...); err != nil {
+		return nil, err
 	}
 
 	// Prune stale redirect middlewares only after the redirect Ingress no longer
@@ -10923,6 +10940,22 @@ func (r *AppReconciler) quiesceTLSProducers(ctx context.Context, app *appv1alpha
 	return !pending, errors.Join(errs...)
 }
 
+// otherAppsTLSSecretNames is every cert-manager TLS Secret name the other Apps
+// of app's namespace may own (tlsSecretNameSet).
+func (r *AppReconciler) otherAppsTLSSecretNames(ctx context.Context, app *appv1alpha1.App) (map[string]struct{}, error) {
+	var apps appv1alpha1.AppList
+	if err := r.List(ctx, &apps, client.InNamespace(app.Namespace)); err != nil {
+		return nil, fmt.Errorf("list Apps for their TLS Secret names: %w", err)
+	}
+	names := map[string]struct{}{}
+	for i := range apps.Items {
+		if apps.Items[i].Name != app.Name {
+			maps.Copy(names, r.tlsSecretNameSet(&apps.Items[i]))
+		}
+	}
+	return names, nil
+}
+
 func (r *AppReconciler) deleteTLSSecrets(ctx context.Context, app *appv1alpha1.App) (bool, error) {
 	secretClient := r.buildPlaneClient()
 	// Namespace deletion is the stronger garbage-collection boundary. Its
@@ -10938,8 +10971,13 @@ func (r *AppReconciler) deleteTLSSecrets(ctx context.Context, app *appv1alpha1.A
 		return true, nil
 	}
 	names := r.tlsSecretNameSet(app)
+	others, err := r.otherAppsTLSSecretNames(ctx, app)
+	if err != nil {
+		return false, err
+	}
 	// Migration safety for Apps whose custom host was removed before m61 wrote
-	// the history annotation. These names are operator-reserved for this App.
+	// the history annotation. The prefix is not this App's alone: App "web-tls-shop"
+	// owns "web-tls-shop-tls", so a name another App may own is left to it.
 	var secrets metav1.PartialObjectMetadataList // names alone; the namespace's records can be large
 	secrets.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("SecretList"))
 	if err := secretClient.List(ctx, &secrets, client.InNamespace(app.Namespace)); err != nil {
@@ -10947,6 +10985,9 @@ func (r *AppReconciler) deleteTLSSecrets(ctx context.Context, app *appv1alpha1.A
 	}
 	for idx := range secrets.Items {
 		name := secrets.Items[idx].Name
+		if _, taken := others[name]; taken {
+			continue
+		}
 		if name == app.Name+"-tls" || strings.HasPrefix(name, app.Name+"-tls-") {
 			names[name] = struct{}{}
 		}
