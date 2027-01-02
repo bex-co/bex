@@ -131,7 +131,8 @@
 #      (scripts/ops_boundary_guard.py). Blocks: on 2026-12-15 a stolen token
 #      changed scripts such jobs run, and one CODEOWNERS line on scripts/ops/
 #      can name who approves a change to them. It also fails when CODEOWNERS
-#      leaves out a path whose owners approve changes, or names one person.
+#      is missing, leaves out a path whose owners approve changes, or names
+#      one person.
 #  21. A pushed commit's message, a line the push adds to Markdown under
 #      .pm/, docs/ or .claude/ or to an AGENTS.md or CLAUDE.md, or the comment
 #      on a line it adds to code names a milestone or task without its

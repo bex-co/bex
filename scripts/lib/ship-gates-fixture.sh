@@ -118,8 +118,9 @@ for ledger in docs-pages render-changelog dashboard-operations; do
   printf '| Page | Disposition | Pointer |\n| --- | --- | --- |\n| %s | gap | w9/002 |\n' "$ledger" >"$repo/docs/render-artifacts/$ledger.md"
 done
 # manifest_flag_guard.py imports deploy_latency.py from scripts/ops/; gate 20
-# reads every workflow through ops_boundary_guard.py.
+# reads every workflow and CODEOWNERS through ops_boundary_guard.py.
 mkdir -p "$repo/scripts/ops"
+cp "$root/.github/CODEOWNERS" "$repo/.github/"
 cp "$root/scripts/ops/deploy_latency.py" "$repo/scripts/ops/"
 cp "$root/scripts/ops_boundary_guard.py" "$root/scripts/script_callers.py" "$root/scripts/scripts_gate.py" "$root/scripts/run_tests.py" "$repo/scripts/"
 # Gate 32 runs on scripts.yml's trigger paths, here only those its own cases

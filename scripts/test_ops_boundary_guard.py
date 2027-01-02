@@ -284,16 +284,14 @@ class Owners(Repo):
             with self.subTest(pattern=pattern):
                 self.assertRegex(" ".join(self.owners(*lines, f"{pattern} @one @two")), "not one of the reviewed paths")
 
-    def test_codeowners_may_be_missing_only_while_the_review_is_off(self):
-        self.assertEqual(guard.check_owners(self.repo), [])
-        self.write(".github/main-review.json", '{"enforcement": "disabled"}')
-        self.assertEqual(guard.check_owners(self.repo), [])
-        self.write(".github/main-review.json", '{"enforcement": "active"}')
-        self.assertRegex(" ".join(guard.check_owners(self.repo)), "^missing")
+    def test_codeowners_is_never_missing(self):
+        self.assertEqual(guard.check_owners(self.repo), ["missing"])
 
     def test_a_gap_in_codeowners_fails_the_command(self):
+        lines = [f"/{path} @one @two" for path in guard.REVIEWED]
+        self.owners(*lines)
         self.assertEqual(guard.main(["--repo", str(self.repo)]), 0)
-        self.owners("/scripts/ops/ @one @two")
+        self.owners(*lines[1:])
         self.assertEqual(guard.main(["--repo", str(self.repo)]), 1)
 
 

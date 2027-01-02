@@ -42,8 +42,7 @@ PINNED files keep a path outside scripts/ops/ that others depend on.
 .github/CODEOWNERS lists scripts/ops/, .github/ and each PINNED file, and no
 other path, because the last line that matches a file decides its owners. Each
 line names a team or at least two people: GitHub waives the review of a change
-whose author is its only owner. The file may be missing only while
-.github/main-review.json records the review as off.
+whose author is its only owner.
 
 Not covered: other code such a job runs (Go packages it builds or tests,
 terraform and packer configurations, npm packages), data files it reads, and
@@ -59,7 +58,6 @@ printed), 2 unusable.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import pathlib
 import re
@@ -77,7 +75,6 @@ PINNED = {
                               "raw.githubusercontent.com/bex-co/bex/main/scripts/install-bex.sh",
 }
 CODEOWNERS = ".github/CODEOWNERS"
-REVIEW = ".github/main-review.json"
 REVIEWED = (OPS, ".github/", *PINNED)
 WORKFLOWS = ".github/workflows/"
 CODE = (".sh", ".bash", ".py", ".js", ".cjs", ".mjs")
@@ -277,12 +274,7 @@ def owner_gaps(text: str) -> list[str]:
 
 def check_owners(repo: pathlib.Path) -> list[str]:
     path = repo / CODEOWNERS
-    if path.exists():
-        return owner_gaps(path.read_text(encoding="utf-8"))
-    review = repo / REVIEW
-    if review.exists() and json.loads(review.read_text(encoding="utf-8"))["enforcement"] == "active":
-        return [f"missing, and {REVIEW} records the review as on"]
-    return []
+    return owner_gaps(path.read_text(encoding="utf-8")) if path.exists() else ["missing"]
 
 
 def _tracked(repo: pathlib.Path) -> set[str]:
@@ -305,7 +297,7 @@ def main(argv: list[str]) -> int:
             return 0
         problems = check(repo, tracked)
         gaps = check_owners(repo)
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"ops-boundary: unusable: {exc}", file=sys.stderr)
         return 2
     for problem in problems:

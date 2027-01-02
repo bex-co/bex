@@ -1,6 +1,6 @@
 # Runbook: require an owner's review on `main`
 
-`main` can require that an owner approves every change to `scripts/ops/`, `.github/` and `scripts/install-bex.sh`, the files that run with production credentials. **It is off** until an administrator switches it on with the steps below. [`.github/main-review.json`](../../.github/main-review.json) holds the rule and records whether it should be on.
+`main` can require that an owner approves every change to `scripts/ops/`, `.github/` and `scripts/install-bex.sh`, the files that run with production credentials. **It is off** until an administrator switches it on with the steps below; until then GitHub only asks the owners in [`.github/CODEOWNERS`](../../.github/CODEOWNERS) to review a pull request that touches one of these files. [`.github/main-review.json`](../../.github/main-review.json) holds the rule and records whether it should be on.
 
 ## What changes while it is on
 
@@ -18,7 +18,7 @@
 
 ## Switch it on
 
-An administrator's `gh` login is required. `.github/CODEOWNERS` must be on `main` first, with at least two people or a team on each line (`python3 scripts/ops_boundary_guard.py` checks it), and GitHub must accept it:
+An administrator's `gh` login is required. `.github/CODEOWNERS` names the owners, at least two people or a team on each line (`python3 scripts/ops_boundary_guard.py` checks it), and GitHub must accept it:
 
 ```bash
 gh api repos/bex-co/bex/codeowners/errors -q '.errors' # expect []
