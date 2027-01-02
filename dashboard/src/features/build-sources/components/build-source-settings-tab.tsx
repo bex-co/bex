@@ -36,7 +36,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
-import { focusAfterPress } from "@/common/hooks/use-focus-next";
+import {
+  firstControl,
+  focusAfterPress,
+  useFocusNext,
+  type FindControl,
+} from "@/common/hooks/use-focus-next";
 import {
   useTranslations,
   type Translate,
@@ -205,6 +210,26 @@ function useUnsavedSettingsFieldWarnings(
   );
 }
 
+/** The field of `form` that has the focus: Enter there saves. */
+function focusedField(form: HTMLElement | null): HTMLInputElement | null {
+  const focused = document.activeElement;
+  return form?.contains(focused) && focused?.matches("input, textarea")
+    ? (focused as HTMLInputElement)
+    : null;
+}
+
+/** Finds `field` in the form as saved. A save drops the blank paths, so a path
+ *  has moved up by those above it, and the next one is in a blank one's place.
+ *  Call it while the blank ones are still drawn. */
+function fieldOnceSaved(field: HTMLInputElement): FindControl {
+  const list = field.closest<HTMLElement>("[data-path-list]");
+  if (!list) return () => field;
+  const rows = () => [...list.querySelectorAll("input")];
+  const above = rows().slice(0, rows().indexOf(field));
+  const index = above.filter((row) => row.value.trim() !== "").length;
+  return () => rows()[index] ?? rows().at(-1) ?? firstControl(list);
+}
+
 /**
  * Settings & Safe Delete tab (`/build-sources/$buildSourceId/settings`,
  * `w2/m614/t006`): persists edits via `updateBuildSource` without triggering a
@@ -231,6 +256,8 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
 
   const [draft, setDraft] = useState(() => initialDraft(source));
   const nameRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const focusField = useFocusNext();
   const [verifyBranch, setVerifyBranch] = useState<string | null>(null);
 
   const isGit = source.kind === "git";
@@ -325,11 +352,14 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
   async function persist(variables: UpdateBuildSourceMutationVariables) {
     // Save stays off once all is saved.
     const focusNext = focusAfterPress();
+    // Enter in a field: the save turns the field off for a while.
+    const field = focusedField(formRef.current);
     const updated = await update(variables);
     if (updated) {
       setDraft(initialDraft(updated));
       focusNext(() => nameRef.current);
     }
+    if (field) focusField(updated ? fieldOnceSaved(field) : () => field);
     return Boolean(updated);
   }
 
@@ -371,7 +401,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
       <BuildSourceIdentityCard source={source} />
 
       {/* Editable configuration */}
-      <form onSubmit={(e) => void handleSave(e)}>
+      <form ref={formRef} onSubmit={(e) => void handleSave(e)}>
         <Card>
           <CardHeader>
             <CardTitle>{t("buildSources.settingsConfigTitle")}</CardTitle>

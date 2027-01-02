@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import i18n, { switchLanguage } from "@/i18n/init";
 import { FocusKeeper } from "@/common/components/focus-keeper";
 import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
+import { blurDisabledFields } from "@/test/kratos-flow";
 import { press } from "@/test/press";
 import {
   RouterProvider,
@@ -393,12 +394,20 @@ vi.mock("@/features/services/components/registry-credential-select", () => ({
   RegistryCredentialSelect: () => <div data-testid="registry-cred-select" />,
 }));
 vi.mock("@/features/build-sources/hooks/use-update-build-source", () => ({
-  useUpdateBuildSource: () => ({
-    update: updateMock,
-    busy: updateState.busy,
-    nameTaken: updateState.nameTaken,
-    clearNameTaken: updateState.clearNameTaken,
-  }),
+  useUpdateBuildSource: () => {
+    const [saving, setSaving] = useState(false);
+    return {
+      update: (variables: unknown) => {
+        setSaving(true);
+        return Promise.resolve(updateMock(variables)).finally(() =>
+          setSaving(false),
+        );
+      },
+      busy: saving || updateState.busy,
+      nameTaken: updateState.nameTaken,
+      clearNameTaken: updateState.clearNameTaken,
+    };
+  },
 }));
 vi.mock("@/features/git/hooks/use-branch-lookup", () => ({
   useBranchLookup: () => ({
@@ -2176,19 +2185,27 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     });
   });
 
-  // Save stays off once all is saved (w3-routine/353).
-  it("puts the keyboard in the first field once Verify Settings has saved", async () => {
-    function Saved() {
+  /** The tab over a source that holds what is saved, once `answer` is called:
+   *  with false, the save is refused. */
+  async function renderSavingSettings(source = GIT_SOURCE) {
+    let answer!: (accepted: boolean) => void;
+    function Saving() {
       const context = useBuildSourceDetailContext();
       const [buildSource, setBuildSource] = useState(context.buildSource);
-      updateMock.mockImplementation(async () => {
-        const saved = {
-          ...GIT_SOURCE,
-          git: { ...GIT_SOURCE.git!, rootDir: "packages/api" },
-        };
-        setBuildSource(saved);
-        return saved;
-      });
+      updateMock.mockImplementation(
+        ({ name, git }: { name?: string; git: BuildSourceView["git"] }) =>
+          new Promise((resolve) => {
+            answer = (accepted) => {
+              const saved = {
+                ...buildSource,
+                name: name ?? buildSource.name,
+                git: { ...buildSource.git, ...git },
+              } as BuildSourceView;
+              if (accepted) setBuildSource(saved);
+              resolve(accepted ? saved : null);
+            };
+          }),
+      );
       return (
         <BuildSourceDetailContext.Provider value={{ ...context, buildSource }}>
           <FocusKeeper />
@@ -2196,12 +2213,16 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
         </BuildSourceDetailContext.Provider>
       );
     }
+    renderTab(<Saving />, source);
+    await screen.findByLabelText("Name");
+    return (accepted = true) => act(async () => answer(accepted));
+  }
+
+  // Save stays off once all is saved (w3-routine/353).
+  it("puts the keyboard in the first field once Verify Settings has saved", async () => {
     const user = userEvent.setup();
-    renderTab(<Saved />);
-    await user.type(
-      await screen.findByLabelText("Root Directory"),
-      "packages/api",
-    );
+    const answer = await renderSavingSettings();
+    await user.type(screen.getByLabelText("Root Directory"), "packages/api");
     await press(user, screen.getByRole("button", { name: "Save changes" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Verify Settings",
@@ -2210,8 +2231,125 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
       user,
       within(dialog).getByRole("button", { name: "Update Fields" }),
     );
+    await answer();
     await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  });
+
+  // The fields are off while the save runs, which takes the focus from the one
+  // that has it (w3-routine/391).
+  describe("a save by Enter in a field", () => {
+    const source: BuildSourceView = {
+      ...GIT_SOURCE,
+      git: {
+        ...GIT_SOURCE.git!,
+        buildFilter: {
+          paths: ["src/**"],
+          ignoredPaths: ["docs/**", "test/**"],
+        },
+      },
+    };
+    const field = (name: string, row = 0) =>
+      screen.getAllByRole("textbox", { name })[row]!;
+    const ignored = (row: number) => field("Ignored Paths", row);
+
+    /** Saves by Enter in the field that has the focus, up to the answer. */
+    async function enter(user: ReturnType<typeof userEvent.setup>) {
+      const focused = document.activeElement;
+      blurDisabledFields();
+      await user.keyboard("{Enter}");
+      expect(focused).toBeDisabled();
+      expect(document.body).toHaveFocus();
+    }
+
+    it.each([
+      ["Name", () => field("Name")],
+      ["Build Command", () => field("Build Command")],
+      ["a path", () => ignored(1)],
+    ])("leaves the focus in %s", async (_, edited) => {
+      const user = userEvent.setup();
+      const answer = await renderSavingSettings(source);
+      await user.type(edited(), "x");
+      const value = (edited() as HTMLInputElement).value;
+      await enter(user);
+      await answer();
+      expect(edited()).toHaveFocus();
+      expect(edited()).toHaveValue(value);
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+    });
+
+    it("follows a path that moves up as the blank one above it goes", async () => {
+      const user = userEvent.setup();
+      const answer = await renderSavingSettings(source);
+      await user.clear(ignored(0));
+      await user.type(ignored(1), "x");
+      await enter(user);
+      await answer();
+      expect(ignored(0)).toHaveFocus();
+      expect(ignored(0)).toHaveValue("test/**x");
+    });
+
+    it.each([
+      ["the next path", "Ignored Paths", 0, () => ignored(0), "test/**"],
+      ["the last path", "Ignored Paths", 1, () => ignored(0), "docs/**"],
+      [
+        "the button that adds one",
+        "Included Paths",
+        0,
+        () => screen.getByRole("button", { name: "Add included path" }),
+        "",
+      ],
+    ])("goes from a path emptied to %s", async (_, list, row, next, value) => {
+      const user = userEvent.setup();
+      const answer = await renderSavingSettings(source);
+      await user.clear(field(list, row));
+      await enter(user);
+      await answer();
+      expect(next()).toHaveFocus();
+      expect((next() as HTMLInputElement).value).toBe(value);
+    });
+
+    it("leaves the focus in the same path when it is refused", async () => {
+      const user = userEvent.setup();
+      const answer = await renderSavingSettings(source);
+      await user.clear(ignored(0));
+      await user.type(ignored(1), "x");
+      await enter(user);
+      await answer(false);
+      expect(ignored(1)).toHaveFocus();
+      expect(ignored(1)).toHaveValue("test/**x");
+    });
+
+    it("leaves the focus where the person moved it meanwhile", async () => {
+      const user = userEvent.setup();
+      const answer = await renderSavingSettings(source);
+      await user.type(field("Name"), "x");
+      await enter(user);
+      const elsewhere = screen.getByRole("link", { name: "Core" });
+      act(() => elsewhere.focus());
+      await answer();
+      expect(field("Name")).toBeEnabled();
+      expect(elsewhere).toHaveFocus();
+    });
+
+    it("by Enter on Save changes goes to Name, and by a click moves nothing", async () => {
+      const user = userEvent.setup();
+      const answer = await renderSavingSettings(source);
+      const save = screen.getByRole("button", { name: "Save changes" });
+      await user.type(field("Build Command"), "x");
+      await press(user, save);
+      await answer();
+      await waitFor(() => expect(field("Name")).toHaveFocus());
+
+      await user.type(field("Build Command"), "y");
+      await user.click(save);
+      await answer();
+      expect(field("Build Command")).toBeEnabled();
+      expect(save).toBeDisabled();
+      expect(save).toHaveFocus();
+    });
   });
 
   it("opens Verify Settings for a Docker build source and saves nothing when canceled", async () => {

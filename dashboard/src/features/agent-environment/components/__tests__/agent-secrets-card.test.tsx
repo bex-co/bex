@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
+import { press } from "@/test/press";
 import { AgentSecretsCard } from "@/features/agent-environment/components/agent-secrets-card";
 import type { UseAgentSecretsResult } from "@/features/agent-environment/hooks/use-agent-secrets";
 import type { AgentSecretView } from "@/features/agent-environment/lib/secrets";
@@ -169,6 +171,18 @@ describe("AgentSecretsCard (ADR098)", () => {
     expect(toast.success).toHaveBeenCalledWith("Saved SENTRY_DSN");
     expect(valueField()).toHaveValue("");
     expect(nameField()).toHaveValue("");
+  });
+
+  // Save stays off while the form is empty (w3-routine/391).
+  it("puts the keyboard in the name field for the next secret once saved", async () => {
+    const { user } = setup();
+    render(<FocusKeeper />);
+    await user.type(nameField(), "SENTRY_DSN");
+    await user.type(valueField(), "v");
+    await press(user, save());
+    await waitFor(() => expect(nameField()).toHaveFocus());
+    expect(nameField()).toHaveValue("");
+    expect(save()).toBeDisabled();
   });
 
   it("refuses reserved and malformed names before saving", async () => {

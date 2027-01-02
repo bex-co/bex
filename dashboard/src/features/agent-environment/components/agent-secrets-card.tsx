@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { focusAfterPress } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { ConnectedRepoCombobox } from "@/features/services/components/connected-repo-combobox";
@@ -68,6 +69,7 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
   const [draft, setDraft] = useState<ScopeDraft | null>(null);
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const nameField = useRef<HTMLInputElement>(null);
   const scopeTrigger = useRef<HTMLButtonElement>(null);
 
   if (loading) {
@@ -117,6 +119,8 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
   }
 
   async function save() {
+    // Save stays off while the form is empty.
+    const focusNext = focusAfterPress();
     setErrorKey(null);
     try {
       await set(trimmed, {
@@ -130,6 +134,7 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
       setName("");
       setValue("");
       setDraft(null);
+      focusNext(() => nameField.current);
     } catch (err) {
       setErrorKey(secretErrorKey(err));
     }
@@ -254,6 +259,7 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
         >
           <div className="flex max-w-2xl flex-wrap gap-2">
             <Input
+              ref={nameField}
               value={name}
               onChange={(e) => {
                 setName(e.target.value);

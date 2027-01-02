@@ -681,7 +681,7 @@ export function PathList({
   }
 
   return (
-    <div ref={list} className="space-y-2">
+    <div ref={list} data-path-list className="space-y-2">
       <div className="text-sm font-medium">{title}</div>
       <div className="text-xs text-muted-foreground">{hint}</div>
       {values.map((value, i) => {
