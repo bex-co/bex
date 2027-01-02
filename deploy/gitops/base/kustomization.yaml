@@ -58,6 +58,8 @@ resources:
   - bex-ssh-apps-rbac.yaml # SSH gateway's namespace-scoped pod read + exec grant
   - log-forwarder-rbac.yaml # the log stream forwarder's read-only App/Database/KeyValue list (ADR129, w6/m1002)
   - log-forwarder-egress.yaml # its egress: DNS, its four sources and the public internet only (ADR129 D3)
+  - log-shipper-rbac.yaml # the log shipper's pod list and log read, before its Application's wave 2
+  - prometheus-rbac.yaml # the Prometheus server's target discovery and node metrics, before its Application's wave 1
   - static-server-egress.yaml # the static server's egress: DNS, the API server and the public internet only (ADR103); local overlay drops it (Calico CNI)
   - activator-api-node-egress.yaml # Cilium egressDeny: the activator and bex-api reach a cluster node on the API server's ports only (ADR022); local overlay drops it (Calico CNI)
   - operator-apps-rbac.yaml # operator's apps-namespace-scoped secrets grants (w7/m7)

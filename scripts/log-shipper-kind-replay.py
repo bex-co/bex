@@ -17,6 +17,11 @@ shows before `==> Exited with status 3`: Loki must hold all three runs for
 every pod, and the replay checks run 1's file really was gone. --jobs is then
 the pod count, at most 100 on the one node.
 
+Every run also checks the log shipper's rights
+(deploy/gitops/base/log-shipper-rbac.yaml): a platform pod's lines and Traefik's
+access lines, the two kinds it reads through the API server instead of from
+files, arrive as well, and its own log names no call the API server refused.
+
 On 2026-10-18 it found Alloy v1.11.2 losing 4 of 800 lines and v1.11.3 none
 (see deploy/log-shipper/Dockerfile). Run it before pinning a new bex-alloy
 build or a chart bump; BEX_ALLOY_IMAGE replaces the pinned image, and a
@@ -60,6 +65,15 @@ PROBES = {
 CRASHLOOP_MAX_PODS = 100  # kubelet max-pods is 110, and the node runs Loki and Alloy
 # Loki's default max_entries_limit_per_query; one query holds every run.
 MAX_LOKI_ENTRIES = 5000
+# What the shipper reads through the API: by the type Loki files the lines under,
+# the pod's namespace and labels, as production's relabel rules select them, and
+# the lines it writes.
+API_TAILED = {
+    "platform": ("dashboard", {}, [f"PLATFORM-{n}" for n in (1, 2, 3)]),
+    "request": ("traefik", {"app.kubernetes.io/name": "traefik"},
+                [json.dumps({"RequestHost": "api.bex.co", "RequestMethod": "GET", "RequestPath": f"/replay/{n}",
+                             "DownstreamStatus": 200}) for n in (1, 2, 3)]),
+}
 
 
 class Cluster:
@@ -73,6 +87,8 @@ class Cluster:
 def bring_up(cluster, tmp, image):
     cluster.kubectl("label", "node", cluster.node, "bex.co/pool=platform")  # Loki's pool
     cluster.kubectl("create", "namespace", "monitoring")
+    # The shipper's rights: its chart makes none.
+    cluster.kubectl("apply", "-f", "deploy/gitops/base/log-shipper-rbac.yaml")
     for rendered in (render_chart(tmp, "loki", "loki.yaml", "loki", "--set", "singleBinary.persistence.size=2Gi"),
                      render_chart(tmp, "alloy", "log-shipper.yaml", "log-shipper")):
         cluster.kubectl("apply", "-n", "monitoring", "-f", str(rendered))
@@ -86,6 +102,17 @@ def bring_up(cluster, tmp, image):
     print(cluster.kubectl("-n", "monitoring", "exec", "ds/log-shipper", "-c", "alloy", "--",
                           "/bin/alloy", "--version").splitlines()[0])
     run("docker", "exec", cluster.node, "crictl", "pull", "docker.io/library/alpine:3")
+
+
+def start_api_tailed(cluster):
+    for kind, (namespace, labels, lines) in API_TAILED.items():
+        cluster.kubectl("create", "namespace", namespace)
+        cluster.kubectl("apply", "-f", "-", input=json.dumps({
+            "apiVersion": "v1", "kind": "Pod",
+            "metadata": {"name": f"replay-{kind}", "namespace": namespace, "labels": labels},
+            "spec": {"terminationGracePeriodSeconds": 0, "containers": [{
+                "name": "app", "image": "alpine:3", "imagePullPolicy": "IfNotPresent",
+                "command": ["sh", "-c", "printf '%s\\n' \"$@\"; exec sleep infinity", "sh", *lines]}]}}))
 
 
 def run_jobs(cluster, command, jobs, spacing):
@@ -146,10 +173,10 @@ def run_file(pod, restart):
     return f"/var/log/pods/{NAMESPACE}_{pod['metadata']['name']}_{pod['metadata']['uid']}/app/{restart}.log"
 
 
-def loki_lines(cluster, since):
-    """Every line Loki holds for the namespace, by pod, read through the API
+def loki_lines(cluster, since, selector):
+    """Every line Loki holds under the selector, by pod, read through the API
     server's service proxy (no port-forward to race)."""
-    query = urllib.parse.urlencode({"query": f'{{namespace="{NAMESPACE}"}}', "limit": MAX_LOKI_ENTRIES,
+    query = urllib.parse.urlencode({"query": selector, "limit": MAX_LOKI_ENTRIES,
                                     "direction": "forward", "start": int(since * 1e9), "end": int(time.time() * 1e9)})
     data = json.loads(cluster.kubectl(
         "get", "--raw", f"/api/v1/namespaces/monitoring/services/loki:3100/proxy/loki/api/v1/query_range?{query}"))
@@ -159,16 +186,21 @@ def loki_lines(cluster, since):
     return by_pod
 
 
-def compare(cluster, written, lines_per_run, jobs, since, settle=120):
-    # A file is picked up on the shipper's next discovery pass and pushed in
-    # one-second batches: wait for every line, then judge what is still missing.
+def wait_for(written, read, settle=120):
+    """The lines read() still lacks of each list in written, and what it holds.
+    A file is picked up on the shipper's next discovery pass and pushed in
+    one-second batches: wait for every line, then judge what is still missing."""
     deadline = time.time() + settle
     while True:
-        stored = loki_lines(cluster, since)
+        stored = read()
         missing = {name: [line for line in lines if line not in stored.get(name, [])] for name, lines in written.items()}
         if not any(missing.values()) or time.time() > deadline:
-            break
+            return missing, stored
         time.sleep(5)
+
+
+def compare(cluster, written, lines_per_run, jobs, since):
+    missing, stored = wait_for(written, lambda: loki_lines(cluster, since, f'{{namespace="{NAMESPACE}"}}'))
     total = sum(len(lines) for lines in written.values())
     lost = sum(len(lines) for lines in missing.values())
     for name in sorted(written):
@@ -176,6 +208,22 @@ def compare(cluster, written, lines_per_run, jobs, since, settle=120):
             print(f"{name}: wrote {len(written[name])}, Loki holds {len(stored.get(name, []))}, missing {missing[name]}")
     print(f"{len(written)} pods, {total} lines written, {lost} missing from Loki")
     return lost == 0 and len(written) == jobs and total == lines_per_run * jobs
+
+
+def compare_api_tailed(cluster, since):
+    """The API-read kinds arrived, and the API server refused the shipper nothing."""
+    missing, _ = wait_for(
+        {kind: lines for kind, (_, _, lines) in API_TAILED.items()},
+        # A request line's stream has no pod label: take every stream of its type.
+        # Alloy's API tailer keeps each line's newline.
+        lambda: {kind: [line.rstrip("\n") for lines in loki_lines(cluster, since, f'{{type="{kind}"}}').values() for line in lines]
+                 for kind in API_TAILED})
+    for kind, lines in missing.items():
+        print(f"type={kind}: wrote {len(API_TAILED[kind][2])}, missing {lines}")
+    refused = [line for line in cluster.kubectl("-n", "monitoring", "logs", "ds/log-shipper", "-c", "alloy", "--tail=-1").splitlines()
+               if "forbidden" in line.lower()]
+    print(f"{len(refused)} calls refused by the API server", *refused[:5], sep="\n  ")
+    return not any(missing.values()) and not refused
 
 
 def main():
@@ -201,9 +249,11 @@ def main():
         try:
             bring_up(cluster, tmp, os.environ.get("BEX_ALLOY_IMAGE"))
             since = time.time() - 60
+            start_api_tailed(cluster)
             workload = run_crashloops if args.probe == "crashloop" else run_jobs
             written = workload(cluster, command, args.jobs, args.spacing)
             ok = compare(cluster, written, lines_per_run, args.jobs, since)
+            ok = compare_api_tailed(cluster, since) and ok
         finally:
             if args.keep:
                 print(f"kept: kubectl --kubeconfig {kubeconfig} …; remove with "

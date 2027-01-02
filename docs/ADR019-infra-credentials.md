@@ -199,7 +199,7 @@ All workflows target operator-custodied ARM64 self-hosted runners. Since 2026-09
 
 | Kubeconfig | Minted by | Lives | May do |
 | --- | --- | --- | --- |
-| `bex-operator` | `scripts/operator-kubeconfig.sh` | 12 h (`BEX_OPERATOR_TOKEN_TTL`) | read, `pods/log`, delete Pods and Jobs |
+| `bex-operator` | `scripts/operator-kubeconfig.sh` | 12 h (`BEX_OPERATOR_TOKEN_TTL`) | read, `pods/log`, delete Pods and Jobs, fetch the certificate `scripts/seal-secret.sh` seals with |
 | `bex-operator-exec` | `scripts/operator-kubeconfig.sh --exec` | 1 h | `exec`, `attach` and `port-forward`, plus the reads `kubectl` resolves the Pod with |
 | admin (break-glass) | `scripts/ops/fetch-app-kubeconfig.sh` | the admin certificate's life | everything |
 

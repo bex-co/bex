@@ -327,6 +327,11 @@ spec:
           registry: ghcr.io
           repository: bex-co/bex-alloy
           digest: sha256:5be8deab522f76eec6571b6f4efcc5d3fe688d410b3a0abdabd858fcf13820b2
+        # The pipeline makes two API calls, listing pods (discovery.kubernetes)
+        # and reading pod logs (loki.source.kubernetes), and log-shipper-rbac.yaml
+        # grants those. The chart can only make its whole role or none.
+        rbac:
+          create: false
         controller:
           type: daemonset
           # w1/m19 t003: DaemonSet exception — must tail logs on EVERY node

@@ -147,6 +147,12 @@ spec:
         # cache is in-process, above), no canary/tests, no self-monitoring, no
         # bundled minio — this exists solely to answer bex-api's query_range
         # calls.
+        # No rules sidecar either: nothing here defines a Loki rule. It is the
+        # only part that calls the API server, so the pod gets no token.
+        sidecar:
+          rules: { enabled: false }
+        serviceAccount:
+          automountServiceAccountToken: false
         gateway: { enabled: false }
         chunksCache: { enabled: false }
         resultsCache: { enabled: false }

@@ -1,0 +1,31 @@
+# What the Prometheus server (prometheus.yaml) may ask the API server: to find
+# its scrape targets it lists and watches pods and nodes, and it reads
+# cAdvisor's and the kubelet's metrics through the API server's node proxy. The
+# chart's own role, for the chart's own scrape jobs, is off (`rbac.create`), and
+# this one syncs before that Application. A job that makes another call adds its
+# right here and to
+# scripts/gitops-checks/platform-accounts-hold-only-reviewed-rights.sh.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bex-prometheus
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["nodes/proxy"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bex-prometheus
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bex-prometheus
+subjects:
+  - kind: ServiceAccount
+    name: prometheus-server
+    namespace: monitoring

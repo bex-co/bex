@@ -1,0 +1,31 @@
+# What the log shipper (log-shipper.yaml) may ask the API server: the two calls
+# its pipeline makes. discovery.kubernetes lists and watches pods, and
+# loki.source.kubernetes reads the logs of the platform's and Traefik's. Every
+# other pipeline tails files. The chart's own role, one for every component
+# Alloy has, is off (`rbac.create`), and this one syncs before that Application.
+# A pipeline that makes another call adds its right here and to
+# scripts/gitops-checks/platform-accounts-hold-only-reviewed-rights.sh.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bex-log-shipper
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bex-log-shipper
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bex-log-shipper
+subjects:
+  - kind: ServiceAccount
+    name: log-shipper
+    namespace: monitoring
