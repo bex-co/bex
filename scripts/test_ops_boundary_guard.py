@@ -326,6 +326,15 @@ class Owners(Repo):
             with self.subTest(path=path):
                 self.assertEqual(self.owners(*lines[:i], *lines[i + 1:]), [f"no line for /{path}"])
 
+    def test_the_directories_whose_code_runs_beside_a_key_by_design_are_reviewed(self):
+        lines = [f"/{path} @one @two" for path in guard.REVIEWED]
+        for path in ("infra/terraform/", "infra/packer/"):
+            with self.subTest(path=path):
+                self.assertEqual(self.owners(*(line for line in lines if path not in line)), [f"no line for /{path}"])
+                self.write(f"{path}build.sh", "echo\n")
+                self.write(".github/workflows/w.yml", secret_job(f"bash {path}build.sh"))
+                self.assert_clean()
+
     def test_a_codeowners_line_names_two_people_or_a_team(self):
         rest = [f"/{path} @one @two" for path in guard.REVIEWED[1:]]
         self.assertEqual(self.owners("/scripts/ops/ @org/team", *rest), [])

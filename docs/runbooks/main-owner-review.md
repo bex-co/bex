@@ -1,6 +1,10 @@
 # Runbook: require an owner's review on `main`
 
-`main` can require that an owner approves every change to `scripts/ops/`, `.github/` and `scripts/install-bex.sh`, the files that run with production credentials. **It is off** until an administrator switches it on with the steps below; until then GitHub only asks the owners in [`.github/CODEOWNERS`](../../.github/CODEOWNERS) to review a pull request that touches one of these files. [`.github/main-review.json`](../../.github/main-review.json) holds the rule and records whether it should be on.
+`main` can require that an owner approves every change to `scripts/ops/`, `.github/`, `infra/terraform/`, `infra/packer/` and `scripts/install-bex.sh`. These hold the code that runs beside the keys only GitHub jobs have: SSH, the Terraform state, the deploy keys of other repositories and the backup decryption key. **It is off** until an administrator switches it on with the steps below; until then GitHub only asks the owners in [`.github/CODEOWNERS`](../../.github/CODEOWNERS) to review a pull request that touches one of these files. [`.github/main-review.json`](../../.github/main-review.json) holds the rule and records whether it should be on.
+
+**What it does not stop.** A change under `deploy/gitops/` or `lego/` still goes live without review, so the rule keeps those keys and not the production cluster. An administrator's token can remove the rule.
+
+`scripts/ops_boundary_guard.py` keeps the list honest: a job that holds a credential runs scripts from these paths only, sources no other file and builds no Go package. The one exception is `cli-release.yml`, which builds the CLI from `lego/cli` to sign it, and never runs it.
 
 ## What changes while it is on
 

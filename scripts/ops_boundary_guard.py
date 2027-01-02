@@ -24,18 +24,25 @@ run beside them, so one CODEOWNERS line can name who approves a change to them.
 Nobody has to approve one until main requires an owner's review
 (docs/runbooks/main-owner-review.md).
 
+That review keeps the keys that only these jobs hold: SSH, the Terraform state,
+the deploy keys of other repositories. It does not keep production as it is: a
+change under deploy/gitops/ or lego/ still goes live without review, and an
+administrator's token can remove the rule.
+
 A job holds a credential when a `${{ }}` expression in it, or in the
 workflow's top-level env, reads any secret but the automatic GITHUB_TOKEN
 (`secrets.NAME`, `secrets['NAME']` or the whole `secrets` object, anywhere in
 the expression), or when it may mint an OIDC token (`id-token: write` — block
 or flow map, quoted or not — in the job's permissions, or the workflow's when
-the job sets none). Every script such a job runs must sit under scripts/ops/ or
-.github/, and so must every script those run or import, transitively. Naming a
-script's path counts as running it, whatever command takes the path, except in
-a comment or in what an `echo` or `printf` prints. A path with an expansion in
-an environment variable, a Go file built or run, and a Python import of a
-module beside the importer, in its lib/, or one directory up count too. A path
-built at run time from other words is not resolved.
+the job sets none). Every script such a job runs must sit under scripts/ops/,
+.github/, infra/terraform/ or infra/packer/ (Terraform and Packer run their
+configuration beside the key it is for), and so must every script those run or
+import, transitively. Naming a script's path counts as running it, whatever
+command takes the path, except in a comment or in what an `echo` or `printf`
+prints. A path with an expansion in an environment variable, a Go file built or
+run, and a Python import of a module beside the importer, in its lib/, or one
+directory up count too. A path built at run time from other words is not
+resolved.
 
 Nor may such a job source (`.`, `source`) any other file, whatever its name:
 read its values with scripts/ops/lib/release-values.sh. And it builds, runs or
@@ -44,14 +51,14 @@ result, which the job checks before it uses it. EXEMPT names the files that may.
 
 PINNED files keep a path outside scripts/ops/ that others depend on.
 
-.github/CODEOWNERS lists scripts/ops/, .github/ and each PINNED file, and no
+.github/CODEOWNERS lists those four directories and each PINNED file, and no
 other path, because the last line that matches a file decides its owners. Each
 line names a team or at least two people: GitHub waives the review of a change
 whose author is its only owner.
 
-Not covered: other code such a job runs (terraform and packer configurations,
-npm packages, what an image build runs), data files it reads, and what the
-GITHUB_TOKEN's own write permissions allow.
+Not covered: other code such a job runs (npm packages, what an image build
+runs), data files it reads, and what the GITHUB_TOKEN's own write permissions
+allow.
 
   python3 scripts/ops_boundary_guard.py [--repo DIR]          # check
   python3 scripts/ops_boundary_guard.py [--repo DIR] --list   # what credential jobs run
@@ -74,7 +81,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_test_inputs as cti  # noqa: E402
 
 OPS = "scripts/ops/"
-ALLOWED = (OPS, ".github/")
+ALLOWED = (OPS, ".github/", "infra/terraform/", "infra/packer/")
 # Path -> why it cannot move under scripts/ops/.
 PINNED = {
     "scripts/install-bex.sh": "every released CLI and the install docs fetch it from "
@@ -87,7 +94,7 @@ EXEMPT = {
     "scripts/ops/bex-cli-auth-e2e.sh": "no such job runs it: bex-cli-release-notes.sh names it",
 }
 CODEOWNERS = ".github/CODEOWNERS"
-REVIEWED = (OPS, ".github/", *PINNED)
+REVIEWED = (*ALLOWED, *PINNED)
 WORKFLOWS = ".github/workflows/"
 CODE = (".sh", ".bash", ".py", ".js", ".cjs", ".mjs")
 

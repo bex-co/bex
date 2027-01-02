@@ -1,6 +1,9 @@
-# Who approves a change to the files that run with production credentials, once
-# main requires it (docs/runbooks/main-owner-review.md). Until then GitHub only
-# asks for their review. scripts/ops_boundary_guard.py says which lines belong here.
+# Who approves a change to the code that runs beside the keys only GitHub jobs
+# hold, once main requires it (docs/runbooks/main-owner-review.md). Until then
+# GitHub only asks for their review. scripts/ops_boundary_guard.py says which
+# lines belong here.
 /scripts/ops/ @puncsky @doranoda
 /.github/ @puncsky @doranoda
+/infra/terraform/ @puncsky @doranoda
+/infra/packer/ @puncsky @doranoda
 /scripts/install-bex.sh @puncsky @doranoda
