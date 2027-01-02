@@ -19,6 +19,7 @@ package objectgw
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -297,43 +298,17 @@ func (h *Handler) serveObject(w *countingWriter, r *http.Request, b Bucket, key,
 	}
 
 	w.stream()
+	if conditionalRequest(r) {
+		h.serveJudgedMiss(w, r, b, wasabiKey, st)
+		return
+	}
 	forwarded := forwardHeaders(r.Header)
-	resp, err := h.Origin.Fetch(r.Context(), b.Region, wasabiKey, r.Method, forwarded)
-	if err != nil {
-		if r.Context().Err() != nil {
-			// The visitor left during the fetch: there is no one to answer.
-			return
-		}
-		log.Printf("objectgw: origin: %v", err)
-		unavailable(w, st, 5, "temporarily unavailable")
+	resp := h.fetchObject(w, r, b, wasabiKey, st, r.Method, forwarded)
+	if resp == nil {
 		return
 	}
 	// Read to its end before it is closed, so the connection goes back to the pool.
 	defer drainClose(resp)
-
-	switch resp.StatusCode {
-	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified:
-	case http.StatusPreconditionFailed:
-		// The store's own body is an XML error with its request id; the visitor
-		// gets the status and a plain line instead.
-		plain(w, st, http.StatusPreconditionFailed, resultPreconditionFailed, "precondition failed")
-		return
-	case http.StatusRequestedRangeNotSatisfiable:
-		if cr := resp.Header.Get("Content-Range"); cr != "" {
-			w.Header().Set("Content-Range", cr)
-		}
-		plain(w, st, http.StatusRequestedRangeNotSatisfiable, resultRangeNotSatisfiable, "range not satisfiable")
-		return
-	case http.StatusNotFound:
-		plain(w, st, http.StatusNotFound, resultNotFound, "not found")
-		return
-	default:
-		// Anything else (the store's 403 for our own credential, a 5xx) is the
-		// gateway's problem, not the visitor's, and its detail stays in the log.
-		log.Printf("objectgw: origin answered %d for %s", resp.StatusCode, b.ID)
-		plain(w, st, http.StatusBadGateway, resultError, "bad gateway")
-		return
-	}
 
 	if cacheable(r, forwarded, resp) {
 		if obj, filled, err := h.tryFill(cacheKey, resp); filled {
@@ -351,7 +326,278 @@ func (h *Handler) serveObject(w *countingWriter, r *http.Request, b Bucket, key,
 			return
 		}
 	}
-	h.relay(w, r, b, resp)
+	h.relayAnswer(w, r, b, resp, st)
+}
+
+// conditionalRequest reports whether the visitor sent a Range or any of the
+// four conditional headers: the requests a miss must judge as S3 does instead
+// of relaying Wasabi's own answers to. An If-Range alone is not one, as a
+// range is what it qualifies.
+func conditionalRequest(r *http.Request) bool {
+	for _, name := range forwardedRequestHeaders {
+		if r.Header.Get(name) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// fetchObject asks the store for the object with the given method and
+// forwarded headers. A nil answer means the visitor was already answered: a
+// 503 for a failed fetch, or nothing when the visitor left during it.
+func (h *Handler) fetchObject(w *countingWriter, r *http.Request, b Bucket, wasabiKey string, st *reqState, method string, forwarded http.Header) *http.Response {
+	resp, err := h.Origin.Fetch(r.Context(), b.Region, wasabiKey, method, forwarded)
+	if err != nil {
+		if r.Context().Err() != nil {
+			// The visitor left during the fetch: there is no one to answer.
+			return nil
+		}
+		log.Printf("objectgw: origin: %v", err)
+		unavailable(w, st, 5, "temporarily unavailable")
+		return nil
+	}
+	return resp
+}
+
+// relayAnswer answers from one store response: its status relayed for a served
+// object, and a plain line (never the store's XML) for every refusal.
+func (h *Handler) relayAnswer(w *countingWriter, r *http.Request, b Bucket, resp *http.Response, st *reqState) {
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified:
+		h.relay(w, r, b, resp)
+	case http.StatusPreconditionFailed:
+		plain(w, st, http.StatusPreconditionFailed, resultPreconditionFailed, "precondition failed")
+	case http.StatusRequestedRangeNotSatisfiable:
+		if cr := resp.Header.Get("Content-Range"); cr != "" {
+			w.Header().Set("Content-Range", cr)
+		}
+		plain(w, st, http.StatusRequestedRangeNotSatisfiable, resultRangeNotSatisfiable, "range not satisfiable")
+	case http.StatusNotFound:
+		plain(w, st, http.StatusNotFound, resultNotFound, "not found")
+	default:
+		// Anything else (the store's 403 for our own credential, a 5xx) is the
+		// gateway's problem, not the visitor's, and its detail stays in the log.
+		log.Printf("objectgw: origin answered %d for %s", resp.StatusCode, b.ID)
+		plain(w, st, http.StatusBadGateway, resultError, "bad gateway")
+	}
+}
+
+// rangeNotSatisfiable answers a past-end range for an object of size bytes,
+// as a cache hit does.
+func rangeNotSatisfiable(w *countingWriter, st *reqState, size int64) {
+	if size >= 0 {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+	}
+	plain(w, st, http.StatusRequestedRangeNotSatisfiable, resultRangeNotSatisfiable, "range not satisfiable")
+}
+
+// serveJudgedMiss answers a conditional or ranged request that missed the
+// cache as S3 does, where Wasabi's own answers to the same headers differ
+// (measured, #771/#780) and are not what a hit answers. Most such requests
+// still reach Wasabi once, with their conditions in the form Wasabi answers
+// as S3 does; the rest — a list of tags, or a 412 condition beside a 304 one —
+// are judged here from a HEAD, and the version judged is then opened pinned
+// by its ETag, as the S3 gateway opens it. If-Range is judged here either
+// way, from the answered object's validators: a match keeps the range, a
+// mismatch serves the whole object, and a past-end range is 416 only on a
+// match, never the whole object on a stale validator spliced into a resume.
+func (h *Handler) serveJudgedMiss(w *countingWriter, r *http.Request, b Bucket, wasabiKey string, st *reqState) {
+	opts := objectstorage.ConditionsFromHeader(r.Header, "")
+	rng := r.Header.Get("Range")
+	if len(rng) > maxForwardedHeaderBytes {
+		rng = ""
+	}
+	ifRange := r.Header.Get("If-Range")
+	if send, ok := opts.StoreConditions(); ok && withinForwardBound(r.Header) {
+		forwarded := conditionHeaders(send)
+		if rng != "" {
+			forwarded.Set("Range", rng)
+		}
+		h.serveNormalizedMiss(w, r, b, wasabiKey, st, forwarded, rng, ifRange)
+		return
+	}
+	h.serveHeadJudgedMiss(w, r, b, wasabiKey, st, opts, rng, ifRange)
+}
+
+// withinForwardBound reports whether every forwardable header of the request
+// is within the bound forwarded values have always had.
+func withinForwardBound(h http.Header) bool {
+	for _, name := range forwardedRequestHeaders {
+		if len(h.Get(name)) > maxForwardedHeaderBytes {
+			return false
+		}
+	}
+	return true
+}
+
+// conditionHeaders renders conditions in the header form they are forwarded in.
+func conditionHeaders(o objectstorage.GetOptions) http.Header {
+	h := http.Header{}
+	if o.IfMatch != "" {
+		h.Set("If-Match", o.IfMatch)
+	}
+	if o.IfNoneMatch != "" {
+		h.Set("If-None-Match", o.IfNoneMatch)
+	}
+	if !o.IfModifiedSince.IsZero() {
+		h.Set("If-Modified-Since", o.IfModifiedSince.UTC().Format(http.TimeFormat))
+	}
+	if !o.IfUnmodifiedSince.IsZero() {
+		h.Set("If-Unmodified-Since", o.IfUnmodifiedSince.UTC().Format(http.TimeFormat))
+	}
+	return h
+}
+
+func headerTime(h http.Header, name string) time.Time {
+	t, err := http.ParseTime(h.Get(name))
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// serveNormalizedMiss is the one-request form: the store judges the normalized
+// conditions as S3 does, and the gateway judges only If-Range and the store's
+// past-end range answer (a presigned range past the end gets the whole object
+// from Wasabi, measured) against the answered object.
+func (h *Handler) serveNormalizedMiss(w *countingWriter, r *http.Request, b Bucket, wasabiKey string, st *reqState, forwarded http.Header, rng, ifRange string) {
+	resp := h.fetchObject(w, r, b, wasabiKey, st, r.Method, forwarded)
+	if resp == nil {
+		return
+	}
+	etag, modified := resp.Header.Get("ETag"), headerTime(resp.Header, "Last-Modified")
+	if rng != "" && ifRange != "" && resp.StatusCode == http.StatusPartialContent &&
+		!objectstorage.IfRangeMatches(ifRange, etag, modified) {
+		drainClose(resp)
+		whole := forwarded.Clone()
+		whole.Del("Range")
+		resp = h.fetchObject(w, r, b, wasabiKey, st, r.Method, whole)
+		if resp == nil {
+			return
+		}
+		defer drainClose(resp)
+		h.relayAnswer(w, r, b, resp, st)
+		return
+	}
+	if rng != "" && resp.StatusCode == http.StatusOK && resp.ContentLength >= 0 &&
+		!objectstorage.RangeSatisfiable(rng, resp.ContentLength) {
+		// Wasabi answered a range past its end with the whole object. On a
+		// stale If-Range that whole object is the right answer; otherwise the
+		// range is not satisfiable, as a hit answers.
+		if ifRange != "" && !objectstorage.IfRangeMatches(ifRange, etag, modified) {
+			defer drainClose(resp)
+			h.relayAnswer(w, r, b, resp, st)
+			return
+		}
+		size := resp.ContentLength
+		drainClose(resp)
+		rangeNotSatisfiable(w, st, size)
+		return
+	}
+	if rng != "" && ifRange != "" && resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		// A past-end range opens nothing to judge If-Range by, so a HEAD names
+		// the object: a mismatch serves the whole object instead of the 416.
+		cr := resp.Header.Get("Content-Range")
+		drainClose(resp)
+		head := h.fetchObject(w, r, b, wasabiKey, st, http.MethodHead, http.Header{})
+		if head == nil {
+			return
+		}
+		match := head.StatusCode == http.StatusOK &&
+			objectstorage.IfRangeMatches(ifRange, head.Header.Get("ETag"), headerTime(head.Header, "Last-Modified"))
+		notFound := head.StatusCode == http.StatusNotFound
+		drainClose(head)
+		switch {
+		case notFound:
+			plain(w, st, http.StatusNotFound, resultNotFound, "not found")
+		case match:
+			if cr != "" {
+				w.Header().Set("Content-Range", cr)
+			}
+			plain(w, st, http.StatusRequestedRangeNotSatisfiable, resultRangeNotSatisfiable, "range not satisfiable")
+		default:
+			whole := forwarded.Clone()
+			whole.Del("Range")
+			resp = h.fetchObject(w, r, b, wasabiKey, st, r.Method, whole)
+			if resp == nil {
+				return
+			}
+			defer drainClose(resp)
+			h.relayAnswer(w, r, b, resp, st)
+		}
+		return
+	}
+	defer drainClose(resp)
+	h.relayAnswer(w, r, b, resp, st)
+}
+
+// serveHeadJudgedMiss judges the conditions here from a HEAD, then opens the
+// version that was judged pinned by its ETag. An object replaced in between
+// (the pinned open answers 412) is judged from the start, a few times.
+func (h *Handler) serveHeadJudgedMiss(w *countingWriter, r *http.Request, b Bucket, wasabiKey string, st *reqState, opts objectstorage.GetOptions, rng, ifRange string) {
+	for range 3 {
+		head := h.fetchObject(w, r, b, wasabiKey, st, http.MethodHead, http.Header{})
+		if head == nil {
+			return
+		}
+		if head.StatusCode == http.StatusNotFound {
+			drainClose(head)
+			plain(w, st, http.StatusNotFound, resultNotFound, "not found")
+			return
+		}
+		if head.StatusCode != http.StatusOK {
+			status := head.StatusCode
+			drainClose(head)
+			log.Printf("objectgw: origin answered %d for %s", status, b.ID)
+			plain(w, st, http.StatusBadGateway, resultError, "bad gateway")
+			return
+		}
+		etag, modified, size := head.Header.Get("ETag"), headerTime(head.Header, "Last-Modified"), head.ContentLength
+		entity := entityHeadersOf(head.Header)
+		drainClose(head)
+		switch opts.ConditionStatus(etag, modified) {
+		case http.StatusNotModified:
+			for name, values := range entity {
+				w.Header()[name] = values
+			}
+			// A 304 promises no bytes: the HEAD's Content-Length must not ride on it.
+			w.Header().Del("Content-Length")
+			w.Header().Del("Content-Range")
+			w.WriteHeader(http.StatusNotModified)
+			return
+		case http.StatusPreconditionFailed:
+			plain(w, st, http.StatusPreconditionFailed, resultPreconditionFailed, "precondition failed")
+			return
+		}
+		useRange := rng
+		if ifRange != "" && rng != "" && !objectstorage.IfRangeMatches(ifRange, etag, modified) {
+			useRange = ""
+		}
+		if useRange != "" && size >= 0 && !objectstorage.RangeSatisfiable(useRange, size) {
+			rangeNotSatisfiable(w, st, size)
+			return
+		}
+		forwarded := http.Header{}
+		if etag != "" {
+			forwarded.Set("If-Match", etag)
+		}
+		if useRange != "" {
+			forwarded.Set("Range", useRange)
+		}
+		resp := h.fetchObject(w, r, b, wasabiKey, st, r.Method, forwarded)
+		if resp == nil {
+			return
+		}
+		if resp.StatusCode == http.StatusPreconditionFailed {
+			drainClose(resp)
+			continue // replaced between the HEAD and the open: judge the new one
+		}
+		h.relayAnswer(w, r, b, resp, st)
+		drainClose(resp)
+		return
+	}
+	log.Printf("objectgw: object for %s changed at every open", b.ID)
+	plain(w, st, http.StatusBadGateway, resultError, "bad gateway")
 }
 
 // cacheable reports whether the answer is a whole small object the cache may
@@ -392,10 +638,38 @@ func entityHeadersOf(in http.Header) http.Header {
 	return out
 }
 
-// serveCached answers from a whole object in memory. http.ServeContent
-// evaluates Range, If-Range and the four conditional headers and answers HEAD,
-// so a hit and a miss differ only in where the bytes came from.
+// serveCached answers from a whole object in memory. The four conditional
+// headers and If-Range are judged here as S3 does, then ServeContent serves
+// the range (or the whole object) and answers HEAD, so a hit and a miss
+// differ only in where the bytes came from. ServeContent's own judging is
+// stricter than S3's in places Wasabi's is too — a weak or unquoted tag never
+// matches it — which is why the conditions are stripped from the request it
+// sees once they have passed here.
 func (h *Handler) serveCached(w *countingWriter, r *http.Request, b Bucket, obj *cachedObject) {
+	etag := obj.header.Get("ETag")
+	if etag != "" && !obj.modTime.IsZero() && (conditionalRequest(r) || r.Header.Get("If-Range") != "") {
+		switch objectstorage.ConditionsFromHeader(r.Header, "").ConditionStatus(etag, obj.modTime) {
+		case http.StatusPreconditionFailed:
+			writePlain(w, http.StatusPreconditionFailed, "precondition failed")
+			h.Limits.Charge(b.ID, b.WorkspaceID, w.n)
+			return
+		case http.StatusNotModified:
+			hdr := w.Header()
+			for name, values := range obj.header {
+				hdr[name] = values
+			}
+			// As ServeContent's own 304: no type or length rides on an answer
+			// that carries no bytes.
+			hdr.Del("Content-Length")
+			hdr.Del("Content-Type")
+			hdr.Del("Content-Encoding")
+			hdr.Del("Content-Range")
+			w.WriteHeader(http.StatusNotModified)
+			h.Limits.Charge(b.ID, b.WorkspaceID, w.n)
+			return
+		}
+		r = judgedRequest(r, etag, obj.modTime)
+	}
 	hdr := w.Header()
 	for name, values := range obj.header {
 		hdr[name] = values
@@ -406,6 +680,24 @@ func (h *Handler) serveCached(w *countingWriter, r *http.Request, b Bucket, obj 
 	}
 	http.ServeContent(preconditionWriter{w, obj.header}, r, "", obj.modTime, bytes.NewReader(obj.body))
 	h.Limits.Charge(b.ID, b.WorkspaceID, w.n)
+}
+
+// judgedRequest is r with the conditions already judged seen removed, and
+// with Range removed when If-Range does not name the object: ServeContent
+// then serves exactly what the judging decided.
+func judgedRequest(r *http.Request, etag string, modTime time.Time) *http.Request {
+	clone := r.Clone(r.Context())
+	clone.Header = r.Header.Clone()
+	for _, name := range []string{"If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"} {
+		clone.Header.Del(name)
+	}
+	if ifRange := r.Header.Get("If-Range"); ifRange != "" {
+		clone.Header.Del("If-Range")
+		if r.Header.Get("Range") != "" && !objectstorage.IfRangeMatches(ifRange, etag, modTime) {
+			clone.Header.Del("Range")
+		}
+	}
+	return clone
 }
 
 // preconditionWriter makes the answer ServeContent gives to a failed If-Match

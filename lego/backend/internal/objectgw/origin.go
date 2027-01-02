@@ -32,10 +32,12 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/s3client"
 )
 
-// Origin fetches an object, or its headers, from the object store. The gateway
-// hands the visitor's Range and conditional headers to Wasabi and relays what it
-// answers, so partial content, 304 and 416 are Wasabi's own and the bytes are
-// byte-identical to what was stored (ADR112 D4).
+// Origin fetches an object, or its headers, from the object store. A plain
+// request hands its Range and conditional headers to Wasabi and relays what it
+// answers; a conditional or ranged miss puts the conditions in the form
+// Wasabi answers as S3 does, or judges them at the gateway from a HEAD (see
+// serveJudgedMiss), so partial content, 304 and 416 answer as S3 does and the
+// bytes are byte-identical to what was stored (ADR112 D4).
 type Origin interface {
 	// Fetch asks region's store for the object at the full Wasabi key, with GET
 	// or HEAD, carrying the forwardable request headers. The caller closes the
@@ -57,11 +59,10 @@ var forwardedRequestHeaders = []string{"Range", "If-Match", "If-None-Match", "If
 // maxForwardedHeaderBytes bounds one forwarded header value.
 const maxForwardedHeaderBytes = 512
 
-// forwardHeaders picks the headers of the visitor's request that go to Wasabi.
-// A request with If-Range is not partial here: the gateway cannot ask Wasabi to
-// check the validator, and a ranged answer for an object that changed would
-// corrupt a resumed download, so Range is dropped and the whole object served,
-// which the standard allows a server to do.
+// forwardHeaders picks the headers of a plain request that go to Wasabi: one
+// with no Range or conditional header reaches here (serveJudgedMiss takes
+// those), so this only drops a Range an If-Range qualifies into whole-object
+// service at the store, bounded in size.
 func forwardHeaders(in http.Header) http.Header {
 	out := http.Header{}
 	for _, name := range forwardedRequestHeaders {

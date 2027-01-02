@@ -48,6 +48,30 @@ func (o GetOptions) ConditionStatus(etag string, lastModified time.Time) int {
 	return 0
 }
 
+// ConditionsFromHeader reads the four conditional headers a read sends, or, with prefix
+// "X-Amz-Copy-Source-", the ones a copy sends about its source. A header that is not a
+// valid HTTP date is ignored, as S3 does.
+func ConditionsFromHeader(h http.Header, prefix string) GetOptions {
+	o := GetOptions{IfMatch: h.Get(prefix + "If-Match"), IfNoneMatch: h.Get(prefix + "If-None-Match")}
+	o.IfModifiedSince = httpTime(h.Get(prefix + "If-Modified-Since"))
+	o.IfUnmodifiedSince = httpTime(h.Get(prefix + "If-Unmodified-Since"))
+	return o
+}
+
+// httpTime is v as an HTTP date, or the zero time when v is empty or not one.
+func httpTime(v string) time.Time {
+	t, err := http.ParseTime(v)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// StoreConditions is storeConditions, exported for the public gateway, which forwards
+// headers over HTTP instead of through this client but must put them in the form
+// Wasabi answers as S3 does.
+func (o GetOptions) StoreConditions() (GetOptions, bool) { return o.storeConditions() }
+
 // storeConditions returns o with its conditions in a form Wasabi answers as S3 does, so one
 // GET carries them, or false when there is none and bex has to judge them (getJudged).
 // Measured on both stores on 2027-01-01 (#771, #780): Wasabi matches a single tag, quoted or
