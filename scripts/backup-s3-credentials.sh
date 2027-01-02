@@ -372,7 +372,7 @@ TENANT_MINTER=bex-tenant-backup-minter # the IAM user, and its Secret in bex-sys
 DISK_BUCKET=bex-disk-snapshots
 DISK_PREFIX=disks
 
-# policy_document prints one version of a managed policy, its keys sorted.
+# policy_document prints one version of a managed policy, to compare.
 policy_document() {
   root_iam_nofile get-policy-version --policy-arn "$1" --version-id "$2" |
     python3 -c '
@@ -383,8 +383,8 @@ from urllib.parse import unquote
 document = json.load(sys.stdin)["PolicyVersion"]["Document"]
 if isinstance(document, str):
     document = json.loads(unquote(document))
-print(json.dumps(document, sort_keys=True, indent=2))
-'
+print(json.dumps(document))
+' | bex_policy_form
 }
 
 # require_archives_tested refuses while a tenant Postgres Cluster that archives
@@ -461,8 +461,8 @@ ensure_tenant_backup_policy() (
   arn="$(jq -er '.Arn' <<<"$policy")" || return
   version="$(jq -er '.DefaultVersionId' <<<"$policy")" || return
   policy_document "$arn" "$version" >"$tmp/installed" || return
-  jq -S . "$tmp/policy.json" >"$tmp/reviewed" || return
-  if [ "$(jq -cS . "$tmp/installed")" != "$(jq -cS . "$tmp/reviewed")" ]; then
+  bex_policy_form <"$tmp/policy.json" >"$tmp/reviewed" || return
+  if ! cmp -s "$tmp/installed" "$tmp/reviewed"; then
     echo "publishing a new version of $TENANT_POLICY in place of $version:" >&2
     diff -u -L "installed ($version)" -L "infra/wasabi/tenant-backup-policy.json" "$tmp/installed" "$tmp/reviewed" >&2 || true
     require_minting_context "$arn" || return
@@ -481,7 +481,7 @@ ensure_tenant_backup_policy() (
     fi
     version="$(root_iam "$tmp/policy.json" create-policy-version --policy-arn "$arn" \
       --policy-document file:///policy.json --set-as-default | jq -er '.PolicyVersion.VersionId')" || return
-    [ "$(policy_document "$arn" "$version" | jq -cS .)" = "$(jq -cS . "$tmp/reviewed")" ] || {
+    policy_document "$arn" "$version" | cmp -s - "$tmp/reviewed" || {
       echo "error: $version of $TENANT_POLICY is not the reviewed policy" >&2
       return 1
     }

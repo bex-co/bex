@@ -99,6 +99,28 @@ grep -qF '"arn:aws:iam::<account>:user/bc-tea-*"' <<<"$out" \
 grep -qF 'Secret bex-system/bex-build-cache-minter' <<<"$out" \
   && pass "the dry run names the Secret it would install" || fail "the dry run does not name the minter Secret"
 
+# installed_policy <jq filter>: what the script says of a managed policy that is
+# the reviewed file put through the filter.
+installed_policy() {
+  (
+    . scripts/ops/lib/wasabi-root.sh
+    eval "$(sed -n '/^ensure_workspace_policy() {$/,/^}$/p' "$SCRIPT")"
+    iam() {
+      case "$1" in
+        list-policies) echo '{"Policies":[{"PolicyName":"p","Arn":"arn:p","DefaultVersionId":"v1"}]}' ;;
+        get-policy-version) jq -c "$filter | {PolicyVersion: {Document: .}}" infra/wasabi/build-cache-workspace-policy.json ;;
+      esac
+    }
+    filter="$1" WORKSPACE_POLICY=p
+    ensure_workspace_policy 2>&1
+  )
+}
+[ "$(installed_policy 'walk(if type == "array" and length == 1 then .[0] else . end)')" = arn:p ] \
+  && pass "the workspace policy is the reviewed one in the form Wasabi returns it" || fail "the reviewed workspace policy is refused in the form Wasabi returns it"
+out="$(installed_policy '.Statement[1].Resource = "*"')" && status=0 || status=$?
+[ "$status" = 1 ] && grep -q differs <<<"$out" \
+  && pass "a workspace policy that differs is refused" || fail "a wider workspace policy should be refused"
+
 resources="$(jq -r '[.Statement[].Resource] | flatten | sort | join(",")' "$WORKSPACE_POLICY")"
 [ "$resources" = 'arn:aws:s3:::bex-build-cache,arn:aws:s3:::bex-build-cache/${aws:username}/*' ] \
   && pass "a workspace key's objects are its own prefix of the cache bucket" \

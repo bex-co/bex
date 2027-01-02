@@ -65,6 +65,15 @@ def matches(pattern, value):
 listed = lambda value: value if isinstance(value, list) else [value]
 
 
+def stored(value):
+    """A policy as Wasabi returns it: a list of one item is the item itself."""
+    if isinstance(value, dict):
+        return {k: stored(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return stored(value[0]) if len(value) == 1 else [stored(v) for v in value]
+    return value
+
+
 def need(action, resource, **context):
     user, allowed = state["users"][caller], False
     documents = list(user["inline"].values()) + [state["policies"][arn] for arn in user["attached"] if arn in state["policies"]]
@@ -104,7 +113,7 @@ def iam():
         answer({"Policy": {"Arn": arn}})
     if operation == "get-policy-version":
         need(action, option("--policy-arn"))
-        answer({"PolicyVersion": {"Document": quote(json.dumps(state["policies"][option("--policy-arn")]))}})
+        answer({"PolicyVersion": {"Document": quote(json.dumps(stored(state["policies"][option("--policy-arn")])))}})
     if operation == "list-users":
         need(action, arn + "user/")
         answer({"Users": [{"UserName": n} for n in state["users"]]})

@@ -8,6 +8,7 @@
 #   bex_require_wasabi_root    # where the command needs them: exits naming the pair
 #   bex_prove_wasabi_root      # where it administers IAM, before any change: also
 #                              # exits when Wasabi IAM refuses the pair
+#   bex_policy_form <doc.json  # a policy document in the one form to compare it in
 #
 # The key comes from WASABI_ROOT_ACCESS_KEY and WASABI_ROOT_SECRET_KEY (.env
 # only, never a GitHub secret), or, when neither is set, from an exported
@@ -33,6 +34,13 @@ bex_require_wasabi_root() {
   [ -n "${ROOT_ACCESS:-}" ] && [ -n "${ROOT_SECRET:-}" ] && return 0
   echo "error: Wasabi's root key (WASABI_ROOT_ACCESS_KEY and WASABI_ROOT_SECRET_KEY) is missing or empty: set both in .env, or export AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. TF_STATE_ACCESS_KEY is an IAM user's key, not the root key (docs/ADR019-infra-credentials.md)" >&2
   exit 1
+}
+
+# Wasabi stores a list of one item in a policy as the item itself, and IAM reads
+# the two alike. So a policy it returns is compared with a reviewed file only
+# once both are in this form: keys sorted, and a list of one item its item.
+bex_policy_form() {
+  jq -S 'walk(if type == "array" and length == 1 then .[0] else . end)'
 }
 
 # A pair that is not the root key also gets a 403 for a bucket it may not see,

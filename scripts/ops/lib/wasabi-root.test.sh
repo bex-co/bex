@@ -35,6 +35,12 @@ out="$(env -i PATH="$PATH" "${state[@]}" bash -c \
   && pass "a missing root key stops the script, naming the pair" || fail "bex_require_wasabi_root (exit $rc): $out"
 grep -q 'state-' <<<"$out" && fail "the refusal printed a credential" || pass "the refusal prints no credential"
 
+form() { bash -c '. scripts/ops/lib/wasabi-root.sh; bex_policy_form' <<<"$1"; }
+[ "$(form '{"Statement":[{"Resource":["a"],"Action":["x","y"]}]}')" = "$(form '{"Statement":{"Action":["x","y"],"Resource":"a"}}')" ] \
+  && pass "a policy has one form, with its lists of one item or as Wasabi returns it" || fail "bex_policy_form tells a list of one item from the item"
+[ "$(form '{"Action":["x","y"]}')" != "$(form '{"Action":["x"]}')" ] \
+  && pass "policies that differ have different forms" || fail "bex_policy_form hides a difference"
+
 # Every script that needs the root key, from a copy with no .env.
 REPO="$(mktemp -d)"
 trap 'rm -rf "$REPO"' EXIT

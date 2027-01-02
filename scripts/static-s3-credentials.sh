@@ -446,8 +446,8 @@ import json, sys
 from urllib.parse import unquote
 
 document = json.load(sys.stdin)["PolicyVersion"]["Document"]
-print(json.dumps(json.loads(unquote(document)) if isinstance(document, str) else document))')"
-  if [ "$(jq -cS . <<<"$installed")" != "$(jq -cS . infra/wasabi/static-publish-workspace-policy.json)" ]; then
+print(json.dumps(json.loads(unquote(document)) if isinstance(document, str) else document))' | bex_policy_form)"
+  if [ "$installed" != "$(bex_policy_form <infra/wasabi/static-publish-workspace-policy.json)" ]; then
     echo "error: the managed $WORKSPACE_POLICY policy differs from infra/wasabi/static-publish-workspace-policy.json" >&2
     return 1
   fi

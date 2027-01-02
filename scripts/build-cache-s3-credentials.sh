@@ -372,9 +372,9 @@ from urllib.parse import unquote
 document = json.load(sys.stdin)["PolicyVersion"]["Document"]
 if isinstance(document, str):
     document = json.loads(unquote(document))
-print(json.dumps(document, sort_keys=True, separators=(",", ":")))
-')"
-  if [ "$installed" != "$(jq -cS . infra/wasabi/build-cache-workspace-policy.json)" ]; then
+print(json.dumps(document))
+' | bex_policy_form)"
+  if [ "$installed" != "$(bex_policy_form <infra/wasabi/build-cache-workspace-policy.json)" ]; then
     echo "error: the managed $WORKSPACE_POLICY policy differs from infra/wasabi/build-cache-workspace-policy.json" >&2
     return 1
   fi

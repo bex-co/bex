@@ -94,8 +94,11 @@ esac
 case "$AWS_ACCESS_KEY_ID $all" in
   "root "*" list-policies "*) [ -n "${STUB_POLICY:-}" ] || { echo '{"Policies":[]}'; exit; }
     echo '{"Policies":[{"PolicyName":"bex-tenant-backup","Arn":"arn:aws:iam::123456789012:policy/bex-tenant-backup","DefaultVersionId":"v7"}]}' ;;
-  "root "*" get-policy-version "*"--version-id v7") jq -c '{PolicyVersion: {Document: (tojson | @uri)}}' "$STUB_POLICY" ;;
-  "root "*" get-policy-version "*"--version-id v8") jq -c '{PolicyVersion: {Document: .}}' "$STUB_STATE/published" ;;
+  # Wasabi returns a list of one item as the item itself.
+  "root "*" get-policy-version "*"--version-id v7")
+    jq -c 'walk(if type == "array" and length == 1 then .[0] else . end) | {PolicyVersion: {Document: (tojson | @uri)}}' "$STUB_POLICY" ;;
+  "root "*" get-policy-version "*"--version-id v8")
+    jq -c 'walk(if type == "array" and length == 1 then .[0] else . end) | {PolicyVersion: {Document: .}}' "$STUB_STATE/published" ;;
   "root "*" list-policy-versions "*) jq -cn --arg versions "$STUB_VERSIONS" \
     '{Versions: ($versions | split(" ") | map({VersionId: ., IsDefaultVersion: (. == "v7")}))}' ;;
   "root "*" delete-policy-version "*) ;;
@@ -523,7 +526,7 @@ else
 fi
 run provision tenant-policy STUB_POLICY="$STUBS/current.json"
 if [ "$rc" = 0 ] && [ -z "$(published)" ]; then
-  pass "the reviewed policy is left as it is"
+  pass "the reviewed policy is left as it is, in the form Wasabi returns it"
 else
   fail "provision tenant-policy with nothing to change (exit $rc): $out"
 fi
