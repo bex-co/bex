@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -91,6 +92,54 @@ func TestPGAServiceCannotTakeAPublicBucketsHost(t *testing.T) {
 	for _, name := range []string{"sbx-site", portLabel + "x", strings.Replace(portLabel, "--", "-", 1)} {
 		if app := create(name); app.Slug != name {
 			t.Errorf("service %q got slug %q, want its own name: only the exact shape of a sandbox port host is reserved", name, app.Slug)
+		}
+	}
+}
+
+// TestPGASlugIsNoServicesObjectName: the private network of a workspace knows
+// each of its services by its slug and by its App's name, "<workspace id>-<name>",
+// so no slug starts as those names do. The service keeps the name it was given,
+// and the rest of it gets a suffix, as a taken subdomain does on Render.
+func TestPGASlugIsNoServicesObjectName(t *testing.T) {
+	st := newReplayTestStore(t)
+	ctx := context.Background()
+	tenant := func(name string) Tenant {
+		t.Helper()
+		ten, err := st.CreateTenant(ctx, name, "hobby")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.DeleteTenant(ctx, ten.ID) })
+		return ten
+	}
+	ten, other := tenant("object-slug"), tenant("object-slug-other")
+	create := func(tenantID, name string) App {
+		t.Helper()
+		app, err := st.CreateApp(ctx, App{TenantID: tenantID, Name: name, Image: "nginx:1", Port: 80, Replicas: 1, Tier: "starter"})
+		if err != nil {
+			t.Fatalf("CreateApp(%q): %v", name, err)
+		}
+		forgetSlugAtCleanup(t, st, app)
+		return app
+	}
+
+	for name, rest := range map[string]string{
+		CRName(ten.ID, "qz7"):  "qz7",
+		CRName(ten.ID, "-qz8"): "qz8", // a slug starts with a letter or digit
+	} {
+		app := create(ten.ID, name)
+		if app.Name != name || !regexp.MustCompile("^"+rest+"-[0-9a-z]{4}$").MatchString(app.Slug) {
+			t.Errorf("service %q got name %q and slug %q, want its name kept and %s plus a four-character suffix", name, app.Name, app.Slug, rest)
+		}
+		if got, err := st.GetApp(ctx, app.ID); err != nil || got.Slug != app.Slug {
+			t.Errorf("stored slug = %q, %v; want %q", got.Slug, err, app.Slug)
+		}
+	}
+
+	// Another workspace's id names nothing on this one's private network.
+	for _, name := range []string{CRName(other.ID, "qz9"), ten.ID, ten.ID + "x"} {
+		if app := create(ten.ID, name); app.Slug != name {
+			t.Errorf("service %q got slug %q, want its own name", name, app.Slug)
 		}
 	}
 }

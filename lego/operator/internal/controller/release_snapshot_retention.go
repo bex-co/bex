@@ -381,12 +381,14 @@ func (r *AppReconciler) listReleaseSnapshots(ctx context.Context, app *appv1alph
 }
 
 // ownSourceSnapshot reports whether s copies one of the service's own sources
-// (`<app>-env`, `<app>-files`) at gen. Such a copy adds nothing to its source's
-// name, where a shared source's puts the App in front (AppReleaseSnapshotName),
-// so its name without the generation is the source its label names.
+// (`<app>-env`, `<app>-files`) at gen. One separator after the App's name, such
+// a copy's name goes on with the source's own part, where a shared source's goes
+// on with the whole source (AppReleaseSnapshotName). The label tells the two
+// apart.
 func ownSourceSnapshot(app *appv1alpha1.App, s *corev1.Secret, gen int64) bool {
 	source := strings.TrimSuffix(s.Name, appv1alpha1.ReleaseSnapshotSuffix+strconv.FormatInt(gen, 10))
-	return strings.HasPrefix(source, app.Name+"-") && s.Labels[appv1alpha1.ReleaseSnapshotOfLabel] == k8sname.Fit(source)
+	own, ok := strings.CutPrefix(source, app.Name)
+	return ok && own != "" && s.Labels[appv1alpha1.ReleaseSnapshotOfLabel] == k8sname.Fit(app.Name+"-"+own[1:])
 }
 
 // snapshotSize is the size describeSnapshot or its writer stamped on s, never

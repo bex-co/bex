@@ -223,6 +223,87 @@ func TestProjectNativeBuildEnvRefusesForeignOwner(t *testing.T) {
 	}
 }
 
+// Where builds run in the App's own namespace, the build's Secret is none of
+// those bex-api writes there for a service, whatever that service is called.
+func TestProjectNativeBuildEnvBesideAServicesOwnSecrets(t *testing.T) {
+	ctx := context.Background()
+	web := nativeEnvApp("web", nil, "web-env")
+	named := nativeEnvApp("web-native", nil, "web-native-env")
+	cl := fake.NewClientBuilder().WithScheme(nativeEnvScheme(t)).WithObjects(
+		envSecret("default", "web-env", map[string]string{"FROM": "web"}),
+		envSecret("default", "web-native-env", map[string]string{"FROM": "web-native"}),
+	).Build()
+	r := &AppReconciler{Client: cl, BuildClient: cl}
+	for _, app := range []*appv1alpha1.App{web, named} {
+		name, rev, err := r.projectNativeBuildEnv(ctx, app, app.Namespace, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(readSecret(t, cl, "default", name).Data["FROM"]); got != app.Name || rev != "1" {
+			t.Errorf("%s builds with %q's variables from %s at revision %s", app.Name, got, name, rev)
+		}
+		r.endPriorNativeEnv(ctx, app, name, build.PhaseSucceeded)
+	}
+	if got := readSecret(t, cl, "default", "web-native-env"); string(got.Data["FROM"]) != "web-native" || len(got.Labels) != 0 {
+		t.Errorf("web's build changed web-native's own Secret: %v %v", got.Labels, got.Data)
+	}
+}
+
+// An App whose builds run in its own namespace leaves the name its build Secret
+// had there. The revision counts on, so the layer cache reuses no layer of
+// another environment, and the prior Secret goes once a build that read the new
+// one is over, not under a build that mounts it.
+func TestProjectNativeBuildEnvMovesOffItsPriorName(t *testing.T) {
+	ctx := context.Background()
+	app := nativeEnvApp("web", nil, "web-env")
+	priorAt := func(revision, input string) *corev1.Secret {
+		s := envSecret("default", "web-native-env", map[string]string{"MESSAGE": "v1"})
+		s.Labels = artifactLabels(app, "native-env-secret")
+		s.Annotations = map[string]string{annotNativeEnvRevision: revision, annotNativeEnvInput: input}
+		return s
+	}
+	same := nativeEnvInputToken("uid-web", map[string][]byte{"MESSAGE": []byte("v1")}, nil, nil)
+	for _, tc := range []struct{ name, input, want string }{
+		{"the same environment", same, "5"},
+		{"another environment", "of another", "6"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cl := fake.NewClientBuilder().WithScheme(nativeEnvScheme(t)).WithObjects(
+				envSecret("default", "web-env", map[string]string{"MESSAGE": "v1"}), priorAt("5", tc.input)).Build()
+			r := &AppReconciler{Client: cl, BuildClient: cl}
+			prior := func() bool {
+				return cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: "web-native-env"}, &corev1.Secret{}) == nil
+			}
+			for range 2 {
+				name, rev, err := r.projectNativeBuildEnv(ctx, app, "default", nil, nil)
+				if err != nil || name != "bld-web-native-env" || rev != tc.want {
+					t.Fatalf("projected %q at revision %q, %v; want bld-web-native-env at %s", name, rev, err, tc.want)
+				}
+				r.endPriorNativeEnv(ctx, app, name, build.PhaseBuilding)
+				if !prior() {
+					t.Fatal("the prior Secret went while a build may mount it")
+				}
+			}
+			r.endPriorNativeEnv(ctx, app, "", build.PhaseSucceeded)
+			if !prior() {
+				t.Fatal("the prior Secret went with a build that read no environment, and its revision with it")
+			}
+			r.endPriorNativeEnv(ctx, app, "bld-web-native-env", build.PhaseSucceeded)
+			if prior() {
+				t.Fatal("the prior Secret stays after the build that replaced it")
+			}
+		})
+	}
+
+	// web-native was created since, and bex-api wrote its variables into the
+	// Secret: it is that service's now.
+	taken := priorAt("5", same)
+	taken.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(nativeEnvApp("web-native", nil, ""), appv1alpha1.SchemeGroupVersion.WithKind("App"))}
+	cl := fake.NewClientBuilder().WithScheme(nativeEnvScheme(t)).WithObjects(taken).Build()
+	(&AppReconciler{Client: cl, BuildClient: cl}).endPriorNativeEnv(ctx, app, "bld-web-native-env", build.PhaseSucceeded)
+	readSecret(t, cl, "default", "web-native-env")
+}
+
 // Two Apps linking one group each get their own merged destination; deleting or
 // rebuilding one never rewrites the other's input or the shared group source.
 func TestProjectNativeBuildEnvSharedGroupIsolation(t *testing.T) {

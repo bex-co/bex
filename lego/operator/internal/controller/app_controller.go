@@ -1643,6 +1643,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	// status, the waiting ones told explicitly.
 	dispatchRecorded := recordBuildDispatch(app, obs, time.Now())
 	r.endBuildReach(ctx, app, buildNs, obs.Phase)
+	r.endPriorNativeEnv(ctx, app, inputs.envSecret, obs.Phase)
 	// An attempt that read the build's tokens failed and the Job runs
 	// another: that one reads tokens signed after it (w41/021). Best-effort:
 	// the next pass counts the attempts again.
@@ -2300,11 +2301,17 @@ func (r *AppReconciler) projectBuildInputs(ctx context.Context, app *appv1alpha1
 		filesSecrets: filesSecrets, files: slices.Sorted(maps.Keys(files)), fileSizes: sizes}, nil
 }
 
-// nativeEnvSecretName is the App-owned merged native-build env Secret. Linked
-// group Secrets and the service's own Secret collapse into one deterministic
-// per-App destination so the build keeps a single BuildKit secret mount and two
-// Apps sharing a group never contend over the shared `<evg>-env` name (w4/m93).
+// nativeEnvSecretName is the App-owned merged native-build env Secret in a
+// build namespace of its own. Linked group Secrets and the service's own Secret
+// collapse into one deterministic per-App destination so the build keeps a
+// single BuildKit secret mount and two Apps sharing a group never contend over
+// the shared `<evg>-env` name (w4/m93).
 func nativeEnvSecretName(app string) string { return app + "-native-env" }
+
+// colocatedNativeEnvSecretName is nativeEnvSecretName where builds run in the
+// App's own namespace. The "bld-" prefix keeps it apart from the
+// "<service>-env" names bex-api writes there, as nativeFilesSecretName's does.
+func colocatedNativeEnvSecretName(app string) string { return build.JobName(app, "native-env") }
 
 const (
 	// annotNativeEnvRevision is the opaque BuildKit cache key for the effective
@@ -2371,11 +2378,24 @@ func (r *AppReconciler) projectNativeBuildEnv(ctx context.Context, app *appv1alp
 	}
 	maps.Copy(data, refData)
 	input := nativeEnvInputToken(string(app.UID), data, literals, files)
+	name := nativeEnvSecretName(app.Name)
+	var prior *corev1.Secret
+	if buildNs == app.Namespace {
+		name = colocatedNativeEnvSecretName(app.Name)
+		if prior, err = r.priorNativeEnvSecret(ctx, app); err != nil {
+			return "", "", err
+		}
+	}
 	var revision string
-	merged := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: nativeEnvSecretName(app.Name), Namespace: buildNs}}
+	merged := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: buildNs}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.buildPlaneClient(), merged, func() error {
 		if err := checkOwnedArtifact(merged, app); err != nil {
 			return err
+		}
+		if merged.ResourceVersion == "" && prior != nil {
+			// The revision counts on: a number the layer cache has seen would
+			// reuse the layers of another environment.
+			merged.Annotations = maps.Clone(prior.Annotations)
 		}
 		prevInput, prevRev := "", ""
 		if merged.Annotations != nil {
@@ -2404,6 +2424,36 @@ func (r *AppReconciler) projectNativeBuildEnv(ctx context.Context, app *appv1alp
 		revision = merged.Annotations[annotNativeEnvRevision]
 	}
 	return merged.Name, revision, nil
+}
+
+// priorNativeEnvSecret is colocatedNativeEnvSecretName's Secret under the name
+// it had until 2027-01-02, nil when app has none.
+func (r *AppReconciler) priorNativeEnvSecret(ctx context.Context, app *appv1alpha1.App) (*corev1.Secret, error) {
+	prior := &corev1.Secret{}
+	if err := r.buildPlaneClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: nativeEnvSecretName(app.Name)}, prior); err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	if !artifactIdentity(app).Owns(prior) {
+		return nil, nil
+	}
+	return prior, nil
+}
+
+// endPriorNativeEnv deletes priorNativeEnvSecret when the build that read
+// envSecret is over; until then a build from before the move may mount it. One
+// that another App's "<service>-env" has replaced since stays. Best-effort: the
+// next build's end or the finalizer retries.
+func (r *AppReconciler) endPriorNativeEnv(ctx context.Context, app *appv1alpha1.App, envSecret string, phase build.Phase) {
+	if envSecret != colocatedNativeEnvSecretName(app.Name) || phase != build.PhaseSucceeded && phase != build.PhaseFailed {
+		return
+	}
+	prior, err := r.priorNativeEnvSecret(ctx, app)
+	if err == nil && prior != nil && !anothersChild(prior, app) {
+		err = client.IgnoreNotFound(r.buildPlaneClient().Delete(ctx, prior))
+	}
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "deleting the prior build env Secret", "app", app.Name)
+	}
 }
 
 // readBuildEnvSources reads a build's ordered env Secret sources (envFromSources

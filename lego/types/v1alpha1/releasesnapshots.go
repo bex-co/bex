@@ -55,12 +55,24 @@ func ReleaseSnapshotName(source string, generation int64) string {
 // linked service at its own generation 3. Copy-once then handed the second service
 // the first one's copy (possibly stale values), owned and garbage-collected by the
 // first (w1/m152 t004).
+//
+// An App called "<name>-<evg-id>" has a dot, which no App's name has, between
+// its name and its own sources' ("<name>-<evg-id>.env-r<gen>"). It keeps them
+// apart from the copies an App called <name> has of that group's.
 func AppReleaseSnapshotName(app, source string, generation int64) string {
-	if strings.HasPrefix(source, app+"-") {
-		return ReleaseSnapshotName(source, generation)
+	own, ok := strings.CutPrefix(source, app+"-")
+	switch {
+	case !ok:
+		return ReleaseSnapshotName(app+"-"+source, generation)
+	case endsInEnvGroupID.MatchString(app):
+		return ReleaseSnapshotName(app+"."+own, generation)
 	}
-	return ReleaseSnapshotName(app+"-"+source, generation)
+	return ReleaseSnapshotName(source, generation)
 }
+
+// endsInEnvGroupID matches a name that ends in a minted environment group id:
+// "evg-" and an xid (lego/backend/internal/id).
+var endsInEnvGroupID = regexp.MustCompile(`-evg-[0-9a-v]{20}$`)
 
 // IsReleaseSnapshotName reports whether name is itself a snapshot. The suffix must
 // be followed by digits only and preceded by a non-empty source, so a tenant Secret

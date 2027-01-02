@@ -88,6 +88,11 @@ func TestTLSSecretName(t *testing.T) {
 		{"a", false, "*.example.com", "a-tls--wildcard.example.com"},
 		{"a", true, "*.example.com", "a-tls"},
 		{"a", false, long, "a-tls-99a9d9674c365e9e"},
+		// A "-tls-" in the first label would read as where the host begins.
+		{"a", false, "b-tls-c.example.com", "a-tls-b707436804e69090"},
+		{"a", false, "tls-c.example.com", "a-tls-4db94c3e10a440f5"},
+		{"a", false, "tls.example.com", "a-tls-tls.example.com"},
+		{"a", false, "www.b-tls-c.com", "a-tls-www.b-tls-c.com"},
 	} {
 		got := TLSSecretName(tc.app, tc.first, tc.host)
 		if got != tc.want || len(got) > 253 {
@@ -149,6 +154,35 @@ func TestTLSSecretNamesOfOneAppAreDistinct(t *testing.T) {
 				t.Fatalf("%q and %q share the Secret %q", other, host, name)
 			}
 			owner[name] = host
+		}
+	}
+}
+
+// No two Apps share a Secret, whatever they and their hosts are called: one
+// certificate cannot serve both.
+func TestNoTwoAppsShareATLSSecret(t *testing.T) {
+	apps := []string{"web", "web-tls", "web-tls-shop", "web-tls-tls", "web-tls-shop-tls", "web-tls-shop-tls-eu", "web-tls-99a9d9674c365e9e"}
+	labels := []string{"www", "tls", "wildcard", "shop", "shop-tls", "tls-www", "shop-tls-www", "tls-shop-tls-www", "shop-tls-eu-tls-www",
+		"tls-tls-www", "tls--wildcard", "shop-tls--wildcard", "99a9d9674c365e9e", strings.Repeat("x", 63)}
+	owner := map[string][2]string{}
+	for _, app := range apps {
+		for _, label := range labels {
+			for _, base := range []string{"example.com", "shop-tls-www.com", strings.Repeat(strings.Repeat("y", 59)+".", 3) + "com"} {
+				host := label + "." + base
+				for _, h := range []string{host, WildcardHostPrefix + host} {
+					name := TLSSecretName(app, false, h)
+					if errs := validation.IsDNS1123Subdomain(name); len(errs) != 0 {
+						t.Fatalf("TLSSecretName(%q, %q) = %q: %v", app, h, name, errs)
+					}
+					if other, dup := owner[name]; dup {
+						t.Errorf("%s's %s and %s's %s share the Secret %q", other[0], other[1], app, h, name)
+					}
+					owner[name] = [2]string{app, h}
+				}
+			}
+		}
+		if other, dup := owner[TLSSecretName(app, true, "")]; dup {
+			t.Errorf("%s's first host and %s's %s share a Secret", app, other[0], other[1])
 		}
 	}
 }

@@ -815,6 +815,81 @@ func TestAppDeletionKeepsTheTLSSecretsOfAnAppNamedLikeThem(t *testing.T) {
 	}
 }
 
+// Every host of every service has a Certificate and a Secret of its own,
+// whatever the services and their hosts are called and whichever is written
+// first, and deleting one service leaves the other's as they were.
+func TestEveryServiceKeepsItsCertificates(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ host, other, otherHost string }{
+		{"shop-tls-foo.com", "web-tls-shop", "foo.com"},
+		{"tls-foo.com", "web-tls", "foo.com"},
+		{"shop-tls--wildcard.foo.com", "web-tls-shop", "*.foo.com"},
+	} {
+		for _, webFirst := range []bool{true, false} {
+			for _, deleted := range []string{"web", tc.other} {
+				t.Run(fmt.Sprintf("web at %s, %s at %s, web first %v, %s deleted", tc.host, tc.other, tc.otherHost, webFirst, deleted), func(t *testing.T) {
+					apps := map[string]*appv1alpha1.App{
+						"web":    exposedApp("web", appv1alpha1.AppSpec{Hosts: []string{tc.host}}),
+						tc.other: exposedApp(tc.other, appv1alpha1.AppSpec{Hosts: []string{tc.otherHost}}),
+					}
+					order := []string{"web", tc.other}
+					if !webFirst {
+						slices.Reverse(order)
+					}
+					r, cl := ingressOwnershipFixture(t, "letsencrypt-prod", apps["web"], apps[tc.other])
+					for _, name := range order {
+						writeIngresses(t, r, apps[name])
+						issueForIngresses(t, cl)
+					}
+					// certificateOf is the UIDs of app's one Certificate and its
+					// Secret, the Certificate its own Ingress's.
+					certificateOf := func(app string) [2]types.UID {
+						t.Helper()
+						var ingresses networkingv1.IngressList
+						if err := cl.List(ctx, &ingresses); err != nil {
+							t.Fatal(err)
+						}
+						var out [2]types.UID
+						for i := range ingresses.Items {
+							ing := &ingresses.Items[i]
+							if !metav1.IsControlledBy(ing, apps[app]) {
+								continue
+							}
+							for name := range ingressTLSSecretNames(ing) {
+								cert, secret := &unstructured.Unstructured{}, &corev1.Secret{}
+								cert.SetGroupVersionKind(certManagerCertificateGVK)
+								for _, obj := range []client.Object{cert, secret} {
+									if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: name}, obj); err != nil {
+										t.Fatal(err)
+									}
+								}
+								if !metav1.IsControlledBy(cert, ing) {
+									t.Fatalf("%s's Certificate %s is %v's", app, name, cert.GetOwnerReferences())
+								}
+								out = [2]types.UID{cert.GetUID(), secret.GetUID()}
+							}
+						}
+						if out[0] == "" || out[1] == "" {
+							t.Fatalf("%s has no Certificate", app)
+						}
+						return out
+					}
+					kept := order[0]
+					if kept == deleted {
+						kept = order[1]
+					}
+					certificateOf(deleted)
+					before := certificateOf(kept)
+					deleteToCompletion(t, r, cl, apps[deleted])
+					if after := certificateOf(kept); after != before {
+						t.Errorf("%s's Certificate and Secret were replaced: %v, were %v", kept, after, before)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestStaticAppDeletionWaitsForPurgeCompletionAndJobAbsence(t *testing.T) {
 	app := deletionApp("static-delete")
 	app.Spec.Type = appv1alpha1.TypeStaticSite

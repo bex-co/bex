@@ -1672,6 +1672,14 @@ func randomSlugSuffix() string {
 // suffixedSlug is name with a fresh random "-xxxx" suffix.
 func suffixedSlug(name string) string { return name + "-" + randomSlugSuffix() }
 
+// slugBase is the name a service's slug is made from: the service's own, less
+// the workspace id it may start with. The workspace's private network knows each
+// of its services by its slug and as CRName, and no slug starts as those names
+// do, so each names one service there (docs/ADR041 D1).
+func slugBase(tenantID, name string) string {
+	return strings.TrimLeft(strings.TrimPrefix(name, CRName(tenantID, "")), "-")
+}
+
 // isSlugConflict reports whether err is a unique-violation on apps_slug_idx
 // specifically — the signal CreateApp retries on with a suffixed slug (a
 // concurrent create took the same one), as opposed to a tenant_id+name conflict
@@ -1745,16 +1753,18 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 	} else {
 		a.ID = ids.New(ServiceIDKind(a.Type))
 	}
-	a.Slug = a.Name
+	base := slugBase(a.TenantID, a.Name)
+	a.Slug = base
 	// A re-created service's new subdomain sits beside its predecessor's App,
 	// whose Ingress and slug Service keep the bare slug until they are gone. The
 	// ledger holds that slug too, unless the predecessor was deleted before
 	// migration 0278 recorded it. A name with the shape of a public bucket's host
 	// (pub-<xid>) would take that bucket's host (ADR112 D4), and one with the
 	// shape of a sandbox port's host (sbx-<xid>--<port>) that port's public URL
-	// (w22/m937), so either takes a suffix too, as a taken subdomain does.
-	if a.ObjectName != "" || publichost.Reserved(a.Name) || sandboxhost.Reserved(a.Name) {
-		a.Slug = suffixedSlug(a.Name)
+	// (w22/m937), so either takes a suffix too, as a taken subdomain does. So does
+	// the rest of a name that starts with the workspace's id (slugBase).
+	if a.ObjectName != "" || base != a.Name || publichost.Reserved(a.Name) || sandboxhost.Reserved(a.Name) {
+		a.Slug = suffixedSlug(base)
 	}
 	for attempt := 0; ; attempt++ {
 		deployID := ids.New(ids.Deploy)
@@ -1780,7 +1790,7 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 					return err
 				}
 			}
-			slug, err := claimSlug(ctx, tx, a.ID, a.Name, a.Slug)
+			slug, err := claimSlug(ctx, tx, a.ID, base, a.Slug)
 			if err != nil {
 				return err
 			}
@@ -1853,7 +1863,7 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 			return a, nil
 		}
 		if isSlugConflict(err) && attempt < maxSlugMintAttempts {
-			a.Slug = suffixedSlug(a.Name)
+			a.Slug = suffixedSlug(base)
 			continue
 		}
 		return App{}, classify("app", err)

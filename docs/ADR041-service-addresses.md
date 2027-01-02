@@ -50,7 +50,7 @@ public    https://<slug>.<BEX_BASE_DOMAIN>
 internal  <slug>:<port>            (protocol prefix optional, chosen by the caller)
 ```
 
-The slug is already globally unique across all workspaces (w4/m19), DNS-safe ([ADR020](ADR020-identifiers.md) hyphen rule), and **immutable** (service rename mutates only `displayName`, never `spec.subdomain` — ADR018 w8-routine/m8 row), so slug-named Services cannot collide in the shared namespace and internal addresses are rename-stable. Legacy CRs without a slug fall back to the CR name via `PlatformSubdomain` — for them the slug-named Service coincides with today's CR-named Service, a no-op.
+The slug is already globally unique across all workspaces (w4/m19), DNS-safe ([ADR020](ADR020-identifiers.md) hyphen rule), and **immutable** (service rename mutates only `displayName`, never `spec.subdomain` — ADR018 w8-routine/m8 row), so slug-named Services cannot collide in the shared namespace and internal addresses are rename-stable. No slug starts with its own workspace's id and a hyphen, as every CR name of that workspace does: for a service called `<workspace id>-web`, `store.CreateApp` mints `web-xxxx` (`slugBase`, 2027-01-02). It keeps the name it was given, and the suffix is the one a taken subdomain gets on Render. Legacy CRs without a slug fall back to the CR name via `PlatformSubdomain` — for them the slug-named Service coincides with today's CR-named Service, a no-op.
 
 ### D2 — Mechanism: a second slug-named ClusterIP Service
 

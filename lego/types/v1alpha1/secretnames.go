@@ -99,8 +99,8 @@ const (
 // the legacy "<app>-tls": renaming it would point the Ingress at an empty
 // Secret until cert-manager re-issued. Any other is "<app>-tls-<host>", a
 // wildcard "*.<base>" is "<app>-tls--wildcard.<base>", and past the
-// 253-character Secret name limit either is a hash of the host, so a long
-// host still gets a name of its own.
+// 253-character Secret name limit either is "<app>-tls-<hash of the host>", so
+// a long host still gets a name of its own.
 //
 // No two hosts of one App share a name, which is what keeps their
 // certificates apart. A host starts with a letter or digit, so the hyphen
@@ -108,6 +108,12 @@ const (
 // "wildcard.example.com". Spelled plain "wildcard", both named one Secret,
 // so cert-manager issued only one of their two certificates and bex-api
 // reported both hosts issued. A hash has no dot, which every host has.
+//
+// No two Apps share one either, so each has its own certificates whatever the
+// services of a workspace are called. An App's name has no dot, so the last
+// "-tls-" before the name's first dot is where the host begins. A host whose
+// first label would move that place, such as "shop-tls-eu.example.com", takes
+// the hash too.
 func TLSSecretName(app string, first bool, host string) string {
 	if first {
 		return app + "-tls"
@@ -117,7 +123,8 @@ func TLSSecretName(app string, first bool, host string) string {
 		part = "-wildcard." + base
 	}
 	name := app + "-tls-" + part
-	if len(name) > validation.DNS1123SubdomainMaxLength {
+	label, _, _ := strings.Cut(host, ".")
+	if strings.Contains("-"+label, "-tls-") || len(name) > validation.DNS1123SubdomainMaxLength {
 		sum := sha256.Sum256([]byte(host))
 		name = fmt.Sprintf("%s-tls-%x", app, sum[:8])
 	}

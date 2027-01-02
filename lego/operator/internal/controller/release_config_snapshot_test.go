@@ -18,6 +18,8 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -336,5 +338,58 @@ func TestLinkedServicesSnapshotASharedGroupSeparately(t *testing.T) {
 		if !metav1.IsControlledBy(&snap, app) {
 			t.Errorf("%s's group copy %s is owned by another service, whose GC or deletion would drop it", app.Name, ref)
 		}
+	}
+}
+
+// A service may be called like another one and the group that one reads. Each
+// release still reads its own copies, whichever service deployed first, and a
+// rollback finds them.
+func TestEveryReleaseReadsItsOwnServicesCopies(t *testing.T) {
+	ctx := context.Background()
+	const group = "evg-d98210cbbpdc73dcrkvg"
+	for _, webFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("web first %v", webFirst), func(t *testing.T) {
+			web := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: snapshotTestNS, UID: "web", Generation: 3},
+				Spec: appv1alpha1.AppSpec{Image: "nginx:1", Port: 3000,
+					EnvFromSecrets: []string{group + "-env"}, FilesFromSecrets: []string{group + "-files"}},
+				Status: appv1alpha1.AppStatus{ReleaseGeneration: 3},
+			}
+			named := web.DeepCopy()
+			named.Name, named.UID = "web-"+group, "named"
+			named.Spec.EnvFromSecrets, named.Spec.EnvFromSecret = nil, named.Name+"-env"
+			named.Spec.FilesFromSecrets = []string{named.Name + "-files"}
+			cl := fake.NewClientBuilder().WithScheme(deletionScheme(t)).WithStatusSubresource(web, named).WithObjects(web, named,
+				secret(group+"-env", "the group's"), secret(group+"-files", "the group's"),
+				secret(named.Name+"-env", "its own"), secret(named.Name+"-files", "its own")).Build()
+			r := &AppReconciler{Client: cl, Scheme: cl.Scheme()}
+			apps := []*appv1alpha1.App{web, named}
+			if !webFirst {
+				slices.Reverse(apps)
+			}
+			for _, app := range apps {
+				if err := r.ensureReleaseConfigSnapshot(ctx, app); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, app := range apps {
+				want := "the group's"
+				if app == named {
+					want = "its own"
+				}
+				for _, source := range releaseConfigSources(app) {
+					read, err := r.readMaterializedConfiguration(ctx, app, source)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := string(read.Data["MESSAGE"]); got != want || !metav1.IsControlledBy(read, app) {
+						t.Errorf("%s reads %q as %s from %s of %v, want its own copy of %q", app.Name, got, source, read.Name, read.OwnerReferences, want)
+					}
+					if got := ownSourceSnapshot(app, read, 3); got != (app == named) {
+						t.Errorf("ownSourceSnapshot(%s, %s) = %v", app.Name, read.Name, got)
+					}
+				}
+			}
+		})
 	}
 }

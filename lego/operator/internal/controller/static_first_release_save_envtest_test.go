@@ -782,7 +782,7 @@ var _ = Describe("A static site's first deploy with a save during its build (w8/
 			passes(nn, 2)
 			_, err := buildJobFor(nn.Name, "gen-1")
 			Expect(err).NotTo(HaveOccurred(), "the build starts once the hold is over")
-			for _, projected := range []string{nativeEnvSecretName(nn.Name), nativeFilesSecretName(nn.Name)} {
+			for _, projected := range []string{colocatedNativeEnvSecretName(nn.Name), nativeFilesSecretName(nn.Name)} {
 				s := &corev1.Secret{}
 				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: projected, Namespace: ns}, s)).To(Succeed())
 				Expect(string(s.Data["KEY"])).To(Equal("v1"), projected)

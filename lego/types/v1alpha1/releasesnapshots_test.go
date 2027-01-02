@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // The operator writes these names and bex-api reads them; both sides call this
@@ -71,6 +72,36 @@ func TestAppReleaseSnapshotNameScopesSharedSources(t *testing.T) {
 	// snapshot already on a cluster read them.
 	if got := AppReleaseSnapshotName("srv-a", "srv-a-env", 3); got != ReleaseSnapshotName("srv-a-env", 3) {
 		t.Errorf("own snapshot = %q", got)
+	}
+}
+
+// No two Apps share a copy, whatever they are called: an App may be called like
+// another one and the group that one reads.
+func TestNoTwoAppsShareAReleaseSnapshot(t *testing.T) {
+	const group, other = "evg-d98210cbbpdc73dcrkvg", "evg-d98210cbbpdc73dcrl00"
+	owner := map[string]string{}
+	for _, app := range []string{"web", "web-" + group, "web-" + group + "-" + other, "web-evg-shared", "web-env", "web-" + group + "-env"} {
+		for _, source := range []string{app + "-env", app + "-files", group + "-env", group + "-files", other + "-env"} {
+			name := AppReleaseSnapshotName(app, source, 3)
+			if !IsReleaseSnapshotName(name) || len(validation.IsDNS1123Subdomain(name)) != 0 {
+				t.Errorf("AppReleaseSnapshotName(%q, %q) = %q is no snapshot name", app, source, name)
+			}
+			if first, dup := owner[name]; dup {
+				t.Errorf("%s and %s share the copy %q", first, app, name)
+			}
+			owner[name] = app + "'s copy of " + source
+		}
+	}
+	// Only a name that ends in a minted id has the dot.
+	for app, want := range map[string]string{
+		"web-" + group:        "web-" + group + ".env-r3",
+		"web-" + group + "-a": "web-" + group + "-a-env-r3",
+		"web-evg-shared":      "web-evg-shared-env-r3",
+		group:                 group + "-env-r3",
+	} {
+		if got := AppReleaseSnapshotName(app, app+"-env", 3); got != want {
+			t.Errorf("%s's own copy = %q, want %q", app, got, want)
+		}
 	}
 }
 
