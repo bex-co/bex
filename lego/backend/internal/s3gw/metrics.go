@@ -49,9 +49,17 @@ var authFailureReasons = map[string]string{
 	"InternalError":                     "internal",
 }
 
+// The results of a preflight, the closed set of its counter's label.
+const (
+	preflightAllowed = "allowed"
+	preflightDenied  = "denied"
+	preflightLimited = "limited" // refused by the address's preflight budget
+)
+
 // Metrics is the gateway's Prometheus telemetry. A nil *Metrics records nothing.
 type Metrics struct {
 	requests       *prometheus.CounterVec
+	preflights     *prometheus.CounterVec
 	authFailures   *prometheus.CounterVec
 	bytes          *prometheus.CounterVec
 	egressRefusals prometheus.Counter
@@ -66,6 +74,10 @@ func NewMetrics(reg prometheus.Registerer, streams func() (inFlight, limit int))
 			Namespace: "bex", Subsystem: "s3gw", Name: "requests_total",
 			Help: "Requests bex-s3 answered, by S3 operation, S3 error code (OK for a success) and HTTP status. A client that left before its answer started is not counted.",
 		}, []string{"operation", "code", "status"}),
+		preflights: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "s3gw", Name: "preflights_total",
+			Help: "CORS preflights bex-s3 answered, which requests_total does not count, by result: allowed, denied, or limited (the client address is over its preflight limit).",
+		}, []string{"result"}),
 		authFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "s3gw", Name: "auth_failures_total",
 			Help: "Requests refused before an operation ran, by reason: unknown_key, bad_signature, clock_skew, expired, malformed, denied, throttled, internal, or secret_store (OpenBao failing on the key path).",
@@ -83,7 +95,7 @@ func NewMetrics(reg prometheus.Registerer, streams func() (inFlight, limit int))
 			Help: "Bytes of ListObjects and ListObjectsV2 answers: what Wasabi counts as egress for the listings bex serves.",
 		}),
 	}
-	reg.MustRegister(m.requests, m.authFailures, m.bytes, m.egressRefusals, m.listingBytes,
+	reg.MustRegister(m.requests, m.preflights, m.authFailures, m.bytes, m.egressRefusals, m.listingBytes,
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "s3gw", Name: "streams_in_flight",
 			Help: "Uploads and downloads in flight on this replica.",
@@ -96,10 +108,20 @@ func NewMetrics(reg prometheus.Registerer, streams func() (inFlight, limit int))
 	// Every direction exists from the start, so a rate over a quiet series is 0, not absent.
 	m.bytes.WithLabelValues("in")
 	m.bytes.WithLabelValues("out")
+	for _, result := range []string{preflightAllowed, preflightDenied, preflightLimited} {
+		m.preflights.WithLabelValues(result)
+	}
 	for _, reason := range authFailureReasons {
 		m.authFailures.WithLabelValues(reason)
 	}
 	return m
+}
+
+// preflight counts one answered preflight.
+func (m *Metrics) preflight(result string) {
+	if m != nil {
+		m.preflights.WithLabelValues(result).Inc()
+	}
 }
 
 // opUnauthenticated is the operation of a request that was not bound to a key.

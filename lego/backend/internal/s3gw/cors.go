@@ -17,7 +17,6 @@ limitations under the License.
 package s3gw
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 
@@ -31,13 +30,15 @@ import (
 // the matching rule's headers. A preflight carries no credentials, so it cannot name
 // its workspace: it resolves its bucket only from the key id inside the
 // X-Amz-Credential of a presigned URL's query, which is a routing hint and never an
-// authentication. An unknown or revoked id, a missing bucket and a refused origin all
-// answer the same 403 with no CORS header, so a preflight cannot tell them apart. A
-// header-signed browser SDK cannot be served, because its preflight carries no key id.
-// Credentials are never allowed.
+// authentication. An unknown or revoked id, a missing bucket, a refused origin and an
+// address over its preflight limit all answer the same 403 with no CORS header, and a
+// preflight spends the same budget whatever its bucket. A header-signed browser SDK cannot
+// be served, because its preflight carries no key id. Credentials are never allowed.
 
-// preflight answers an OPTIONS request.
+// preflight answers an OPTIONS request and counts it, apart from the S3 requests.
 func (g *Gateway) preflight(w http.ResponseWriter, r *http.Request) {
+	result := preflightDenied
+	defer func() { g.cfg.Metrics.preflight(result) }()
 	deny := func() { writeError(w, r, errAccessDenied("CORSResponse: This CORS request is not allowed.")) }
 	origin, method := r.Header.Get("Origin"), r.Header.Get("Access-Control-Request-Method")
 	if origin == "" || method == "" {
@@ -56,15 +57,18 @@ func (g *Gateway) preflight(w http.ResponseWriter, r *http.Request) {
 		deny()
 		return
 	}
+	// Charged before the lookup, so that it bounds the lookups and costs the same whatever
+	// they find.
+	if !g.limits.allowPreflight(client) {
+		result = preflightLimited
+		deny()
+		return
+	}
 	bucketName, _ := splitPath(r.URL.Path)
-	// A preflight only reads: a system bucket is created by an authenticated request. One
-	// that does not exist yet has no rules, and naming it is no failure of the address.
+	// A preflight only reads: a system bucket is created by an authenticated request, and
+	// one that does not exist yet has no rules.
 	b, err := g.cfg.Service.GetBucket(r.Context(), key.WorkspaceID, bucketName)
 	if err != nil {
-		_, system := objectstorage.SystemBucketRegion(bucketName)
-		if !system || !errors.Is(err, objectstorage.ErrBucketNotFound) {
-			g.failures.record(client)
-		}
 		deny()
 		return
 	}
@@ -75,6 +79,7 @@ func (g *Gateway) preflight(w http.ResponseWriter, r *http.Request) {
 		deny()
 		return
 	}
+	result = preflightAllowed
 	h := w.Header()
 	m.SetPreflight(h, origin, requested)
 	h.Add("Vary", "Origin")

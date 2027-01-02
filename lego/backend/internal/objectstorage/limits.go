@@ -93,6 +93,11 @@ const (
 	S3RequestBurstPerWorkspace      = 200
 	S3RequestsPerSecondPerKey       = 50
 	S3RequestBurstPerKey            = 100
+	// S3PreflightsPerSecondPerAddress caps the CORS preflights of one client address (an
+	// IPv6 address by its /64), which carry no signature to charge a key by. A browser sends
+	// at most one for each request, so a page with one key meets the key's own limit first.
+	S3PreflightsPerSecondPerAddress = 50
+	S3PreflightBurstPerAddress      = 100
 	// ListingsPerSecondPerWorkspace caps listings, which Wasabi counts as egress.
 	ListingsPerSecondPerWorkspace = 5
 	// MaxOpenMultipartUploads is the most unfinished multipart uploads one workspace

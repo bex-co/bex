@@ -86,12 +86,14 @@ func (g *Gateway) lookupFromCaches(keyID string) (objectstorage.Credential, *Err
 // requestLimits are the S3 surface's request rates (ADR112 D3, D8), per replica: 100 a
 // second per workspace (burst 200) and 50 a second per access key (burst 100). They
 // bound a client that opens thousands of tiny requests; the stream caps and the pacing
-// bound the bytes. A refusal is 503 SlowDown, which SDKs retry, never 429.
+// bound the bytes. A refusal is 503 SlowDown, which SDKs retry, never 429. Preflights
+// have a budget of their own, 50 a second per client address (burst 100).
 type requestLimits struct {
 	perWorkspace *core.KeyedRateLimiter[string]
 	perKey       *core.KeyedRateLimiter[string]
 	listings     *core.KeyedRateLimiter[string]
-	deciding     sync.Mutex // held by allow/allowListing from clock read to answer
+	preflights   *core.KeyedRateLimiter[string]
+	deciding     sync.Mutex // held by every allow method from clock read to answer
 	// now is the clock the budgets refill by. A test freezes it, so a burst
 	// meets exactly its budget however slowly the host serves it.
 	now func() time.Time
@@ -102,6 +104,7 @@ func newRequestLimits() *requestLimits {
 		perWorkspace: core.NewKeyedRateLimiter[string](objectstorage.S3RequestsPerSecondPerWorkspace*60, objectstorage.S3RequestBurstPerWorkspace, 10*time.Minute, time.Minute),
 		perKey:       core.NewKeyedRateLimiter[string](objectstorage.S3RequestsPerSecondPerKey*60, objectstorage.S3RequestBurstPerKey, 10*time.Minute, time.Minute),
 		listings:     core.NewKeyedRateLimiter[string](objectstorage.ListingsPerSecondPerWorkspace*60, objectstorage.ListingsPerSecondPerWorkspace, 10*time.Minute, time.Minute),
+		preflights:   core.NewKeyedRateLimiter[string](objectstorage.S3PreflightsPerSecondPerAddress*60, objectstorage.S3PreflightBurstPerAddress, 10*time.Minute, time.Minute),
 		now:          time.Now,
 	}
 }
@@ -125,4 +128,12 @@ func (l *requestLimits) allowListing(workspaceID string) bool {
 	l.deciding.Lock()
 	defer l.deciding.Unlock()
 	return l.listings.Bucket(workspaceID).AllowN(l.now(), 1)
+}
+
+// allowPreflight spends one preflight of the address's budget. A preflight is unsigned, so
+// it never spends the requests of the key or the workspace it names.
+func (l *requestLimits) allowPreflight(client string) bool {
+	l.deciding.Lock()
+	defer l.deciding.Unlock()
+	return l.preflights.Bucket(client).AllowN(l.now(), 1)
 }

@@ -434,6 +434,13 @@ func (p *pgRig) preflight(target, origin, method, headers string) *httptest.Resp
 	return rec
 }
 
+// refusal is the part of an error document that says why: the resource after it is the
+// caller's own path, and the request id is each request's own.
+func refusal(rec *httptest.ResponseRecorder) string {
+	why, _, _ := strings.Cut(rec.Body.String(), "<Resource>")
+	return why
+}
+
 func TestThePreflightIsRoutedByTheKeyIdOfAPresignedURLAndEveryRefusalLooksTheSame(t *testing.T) {
 	p := newPGRig(t)
 	k := p.newKey(objectstorage.KeyPermissionRead, 0)
@@ -477,8 +484,7 @@ func TestThePreflightIsRoutedByTheKeyIdOfAPresignedURLAndEveryRefusalLooksTheSam
 				t.Errorf("%s: carries %s", name, header)
 			}
 		}
-		sig := rec.Body.String()
-		sig = sig[:strings.Index(sig, "<Resource>")] // the path is the caller's own
+		sig := refusal(rec)
 		if rec.Code != 403 || (first != "" && sig != first) {
 			t.Errorf("%s = %d %q; every refusal must be the same 403 (first %q)", name, rec.Code, sig, first)
 		}
