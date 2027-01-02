@@ -80,6 +80,16 @@ type Server struct {
 	// Wasabi does on a presigned GET (ADR112 § Not verified, 2026-11-16), instead of
 	// S3's 416.
 	rangeQuirk bool
+	// conditionQuirk makes a GET or HEAD judge its conditions as Wasabi does (SetConditionQuirk).
+	conditionQuirk bool
+}
+
+// SetConditionQuirk makes a GET or HEAD judge its conditional headers as Wasabi does instead of
+// as S3 does, measured on 2027-01-01 (#771, #780): see wasabiConditionalStatus.
+func (s *Server) SetConditionQuirk(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.conditionQuirk = on
 }
 
 // SetRangeQuirk makes a Range past an object's end answer 200 with the whole object
@@ -356,7 +366,11 @@ func (s *Server) getObject(w http.ResponseWriter, r *http.Request, objects map[s
 	}
 	w.Header().Set("ETag", o.ETag)
 	w.Header().Set("Last-Modified", o.LastModified.Format(http.TimeFormat))
-	switch conditionalStatus(r, o) {
+	judge := conditionalStatus
+	if s.conditionQuirk {
+		judge = wasabiConditionalStatus
+	}
+	switch judge(r, o) {
 	case http.StatusPreconditionFailed:
 		s.fail(w, r, http.StatusPreconditionFailed, "PreconditionFailed", "a condition of the request was not met")
 		return
@@ -413,6 +427,33 @@ func conditionalStatus(r *http.Request, o *Object) int {
 			return http.StatusNotModified
 		}
 		return 0
+	}
+	if t, err := http.ParseTime(r.Header.Get("If-Modified-Since")); err == nil && !o.LastModified.After(t) {
+		return http.StatusNotModified
+	}
+	return 0
+}
+
+// wasabiConditionalStatus is conditionalStatus with Wasabi's measured answers: a tag matches
+// quoted or not, and never weak or in a list; "*" matches in If-None-Match only. With
+// If-None-Match nothing else is judged, one of If-Match and If-Unmodified-Since that holds is
+// enough, and If-Modified-Since is judged only when it is alone.
+func wasabiConditionalStatus(r *http.Request, o *Object) int {
+	is := func(tag string) bool { return tag == o.ETag || tag == strings.Trim(o.ETag, `"`) }
+	if n := r.Header.Get("If-None-Match"); n != "" {
+		if n == "*" || is(n) {
+			return http.StatusNotModified
+		}
+		return 0
+	}
+	match := r.Header.Get("If-Match")
+	unmodified, err := http.ParseTime(r.Header.Get("If-Unmodified-Since"))
+	dated := err == nil
+	if match != "" || dated {
+		if (match != "" && is(match)) || (dated && !o.LastModified.After(unmodified)) {
+			return 0
+		}
+		return http.StatusPreconditionFailed
 	}
 	if t, err := http.ParseTime(r.Header.Get("If-Modified-Since")); err == nil && !o.LastModified.After(t) {
 		return http.StatusNotModified

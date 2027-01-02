@@ -501,7 +501,9 @@ func (w *wasabiStore) GetObjectWith(ctx context.Context, key string, opts GetOpt
 		if errors.As(err, &re) {
 			switch re.HTTPStatusCode() {
 			case http.StatusNotModified:
-				return ObjectBody{}, ErrNotModified
+				held := ObjectInfo{Key: key, ETag: re.Response.Header.Get("ETag")}
+				held.LastModified, _ = http.ParseTime(re.Response.Header.Get("Last-Modified")) // zero when absent
+				return ObjectBody{ObjectInfo: held}, ErrNotModified
 			case http.StatusPreconditionFailed:
 				return ObjectBody{}, ErrPreconditionFailed
 			case http.StatusRequestedRangeNotSatisfiable:

@@ -26,6 +26,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -288,6 +289,126 @@ func TestConditionalReadsAnswer304And412AsS3Does(t *testing.T) {
 	head, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil, both))
 	if get.Code != http.StatusOK || head.Code != http.StatusOK {
 		t.Errorf("If-Match matches with If-Unmodified-Since in the past: GET %d, HEAD %d, want 200, 200", get.Code, head.Code)
+	}
+}
+
+// TestAConditionalGetAnswersAsS3DoesOverWasabi holds what AWS S3 answered to each condition,
+// alone, combined and with a Range, on a public object on 2027-01-01 (#771, #780). GET and HEAD
+// answer it, though the store judges conditions as Wasabi does. A GET is one request to the
+// store unless Wasabi has no form for the conditions: then a HEAD judges them first.
+func TestAConditionalGetAnswersAsS3DoesOverWasabi(t *testing.T) {
+	p := newPGRig(t)
+	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)
+	p.bucket("bkt", objectstorage.Oregon)
+	fake := p.Fakes[objectstorage.Oregon]
+	fake.SetRangeQuirk(true)
+	fake.SetConditionQuirk(true)
+	p.do(p.signed(k, "PUT", "/bkt/o", bytes.NewReader(payload(1000)), func(r *http.Request) { r.ContentLength = 1000 }))
+	stored, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil))
+	tag, modified := stored.Header().Get("ETag"), stored.Header().Get("Last-Modified")
+	lm, err := http.ParseTime(modified)
+	if err != nil || tag == "" {
+		t.Fatalf("HEAD validators = %q %q (%v)", tag, modified, err)
+	}
+	bare, old, late := strings.Trim(tag, `"`), lm.Add(-time.Hour).Format(http.TimeFormat), lm.Add(time.Hour).Format(http.TimeFormat)
+	const im, inm, ims, ius, rng, other = "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "Range", `"other"`
+	for _, c := range []struct {
+		headers [][2]string
+		want    int
+		judged  bool // by a HEAD, since Wasabi has no form for it
+	}{
+		{[][2]string{{im, tag}}, 200, false}, {[][2]string{{im, other}}, 412, false},
+		{[][2]string{{im, "W/" + tag}}, 200, false}, {[][2]string{{im, bare}}, 200, false}, {[][2]string{{im, "*"}}, 200, false},
+		{[][2]string{{im, other + ", " + tag}}, 200, true}, {[][2]string{{im, other + ", W/" + tag}}, 200, true},
+		{[][2]string{{inm, tag}}, 304, false}, {[][2]string{{inm, other}}, 200, false},
+		{[][2]string{{inm, "W/" + tag}}, 304, false}, {[][2]string{{inm, bare}}, 304, false}, {[][2]string{{inm, "*"}}, 304, false},
+		{[][2]string{{inm, other + ", " + tag}}, 304, true}, {[][2]string{{inm, other + ", W/" + tag}}, 304, true}, {[][2]string{{inm, other + ", " + bare}}, 304, true},
+		{[][2]string{{ims, modified}}, 304, false}, {[][2]string{{ims, old}}, 200, false},
+		{[][2]string{{ius, modified}}, 200, false}, {[][2]string{{ius, old}}, 412, false},
+
+		{[][2]string{{im, tag}, {ius, old}}, 200, false}, {[][2]string{{im, other}, {ius, late}}, 412, false},
+		{[][2]string{{im, tag}, {inm, tag}}, 304, true}, {[][2]string{{im, tag}, {inm, other}}, 200, true},
+		{[][2]string{{im, other}, {inm, tag}}, 412, true}, {[][2]string{{im, other}, {inm, other}}, 412, true},
+		{[][2]string{{im, tag}, {ims, modified}}, 304, true}, {[][2]string{{im, other}, {ims, modified}}, 412, true},
+		{[][2]string{{ius, old}, {inm, tag}}, 412, true}, {[][2]string{{ius, old}, {inm, other}}, 412, true}, {[][2]string{{ius, late}, {inm, tag}}, 304, true},
+		{[][2]string{{ius, old}, {ims, modified}}, 412, true}, {[][2]string{{ius, late}, {ims, modified}}, 304, true},
+		{[][2]string{{inm, tag}, {ims, old}}, 304, false}, {[][2]string{{inm, other}, {ims, modified}}, 200, false},
+		{[][2]string{{im, tag}, {inm, other}, {ims, modified}}, 200, true}, {[][2]string{{im, tag}, {ius, old}, {inm, tag}}, 304, true},
+
+		{[][2]string{{rng, "bytes=0-9"}, {im, tag}}, 206, false}, {[][2]string{{rng, "bytes=0-9"}, {im, other}}, 412, false},
+		{[][2]string{{rng, "bytes=0-9"}, {inm, tag}}, 304, false}, {[][2]string{{rng, "bytes=0-9"}, {im, other + ", " + tag}}, 206, true},
+		{[][2]string{{rng, "bytes=1000-"}, {im, tag}}, 416, false}, {[][2]string{{rng, "bytes=1000-"}, {im, other}}, 412, false},
+		{[][2]string{{rng, "bytes=1000-"}, {inm, "W/" + tag}}, 304, false},
+	} {
+		send := func(r *http.Request) {
+			for _, h := range c.headers {
+				r.Header.Set(h[0], h[1])
+			}
+		}
+		before := len(fake.Requests())
+		get, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, send))
+		asked := len(fake.Requests()) - before
+		if get.Code != c.want {
+			t.Errorf("GET %v = %d, want %d", c.headers, get.Code, c.want)
+			continue
+		}
+		requests := 1
+		if c.judged && c.want < 300 {
+			requests = 2
+		}
+		if asked != requests {
+			t.Errorf("GET %v asked the store %d times, want %d", c.headers, asked, requests)
+		}
+		if c.want == 304 && (get.Body.Len() != 0 || get.Header().Get("ETag") != tag || get.Header().Get("Last-Modified") != modified) {
+			t.Errorf("GET %v: a 304 with %d bytes, ETag %q, Last-Modified %q, want none, %q, %q", c.headers, get.Body.Len(), get.Header().Get("ETag"), get.Header().Get("Last-Modified"), tag, modified)
+		}
+		if c.headers[0][0] == rng {
+			continue // bex's HEAD ignores Range
+		}
+		if head, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil, send)); head.Code != c.want {
+			t.Errorf("HEAD %v = %d, want %d", c.headers, head.Code, c.want)
+		}
+	}
+}
+
+// afterHead is a store where something happens between a HEAD and what follows it.
+type afterHead struct {
+	objectstorage.Store
+	then func()
+}
+
+func (s afterHead) Head(ctx context.Context, key string) (objectstorage.ObjectInfo, error) {
+	info, err := s.Store.Head(ctx, key)
+	s.then()
+	return info, err
+}
+
+// A read that bex judges opens the version it judged: an object replaced in between is judged
+// again, and one that is replaced every time is a 503 the client retries.
+func TestAConditionalGetServesOnlyTheVersionItJudged(t *testing.T) {
+	p := newPGRig(t)
+	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)
+	key := p.bucket("bkt", objectstorage.Oregon) + "o"
+	fake := p.Fakes[objectstorage.Oregon]
+	put := func(body string) { fake.Put(objectstorage.Oregon.Bucket(), key, []byte(body)) }
+	put("new")
+	stored, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil))
+	list := func(r *http.Request) { r.Header.Set("If-None-Match", `"other", `+stored.Header().Get("ETag")) }
+	heads := 0
+	then := func() {}
+	p.Stores[objectstorage.Oregon] = afterHead{p.Stores[objectstorage.Oregon], func() { heads++; then() }}
+	p.gw.cfg.Service = objectstorage.NewService(p.Own, p.Stores)
+
+	put("old")
+	then = func() { put("new") }
+	if rec, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, list)); rec.Code != http.StatusNotModified || heads != 2 {
+		t.Errorf("an object replaced by the version the client has = %d %q after %d HEADs, want 304 after 2", rec.Code, rec.Body, heads)
+	}
+	put("old")
+	heads = 0
+	then = func() { put(strconv.Itoa(heads)) }
+	if rec, doc := p.do(p.signed(k, "GET", "/bkt/o", nil, list)); rec.Code != http.StatusServiceUnavailable || doc.Code != "SlowDown" {
+		t.Errorf("an object replaced every time = %d %q, want 503 SlowDown", rec.Code, doc.Code)
 	}
 }
 

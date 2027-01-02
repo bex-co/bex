@@ -48,6 +48,53 @@ func (o GetOptions) ConditionStatus(etag string, lastModified time.Time) int {
 	return 0
 }
 
+// storeConditions returns o with its conditions in a form Wasabi answers as S3 does, so one
+// GET carries them, or false when there is none and bex has to judge them (getJudged).
+// Measured on both stores on 2027-01-01 (#771, #780): Wasabi matches a single tag, quoted or
+// not, and "If-None-Match: *", but never a weak tag, a list or "If-Match: *", and it does not
+// judge a condition that answers 412 and one that answers 304 in S3's order when both are sent.
+func (o GetOptions) storeConditions() (GetOptions, bool) {
+	out := GetOptions{Range: o.Range}
+	if o.IfMatch != "" {
+		tag, single := singleTag(o.IfMatch)
+		if !single {
+			return GetOptions{}, false
+		}
+		if tag != "*" { // any object matches "*", and a missing one is a 404 without it too
+			out.IfMatch = tag
+		}
+	} else {
+		out.IfUnmodifiedSince = o.IfUnmodifiedSince
+	}
+	if o.IfNoneMatch != "" {
+		tag, single := singleTag(o.IfNoneMatch)
+		if !single {
+			return GetOptions{}, false
+		}
+		out.IfNoneMatch = tag
+	} else {
+		out.IfModifiedSince = o.IfModifiedSince
+	}
+	refuses := out.IfMatch != "" || !out.IfUnmodifiedSince.IsZero()
+	holdsBack := out.IfNoneMatch != "" || !out.IfModifiedSince.IsZero()
+	if refuses && holdsBack {
+		return GetOptions{}, false
+	}
+	return out, true
+}
+
+// singleTag returns the one entity tag of an If-Match or If-None-Match value, quoted and
+// without a weak prefix, or "*". It is false for a list.
+func singleTag(list string) (string, bool) {
+	if strings.Contains(list, ",") {
+		return "", false
+	}
+	if strings.TrimSpace(list) == "*" {
+		return "*", true
+	}
+	return `"` + opaqueTag(list) + `"`, true
+}
+
 // IfRangeMatches reports whether an If-Range value names the object identified by
 // etag and lastModified, as S3 answers (measured on 2027-01-01): a quoted entity
 // tag matches with its weak prefix disregarded, and an HTTP date matches when the
@@ -76,7 +123,9 @@ func etagListHas(list, etag string) bool {
 }
 
 // etagEqual compares two entity tags without their quotes or a weak prefix.
-func etagEqual(a, b string) bool {
-	norm := func(s string) string { return strings.Trim(strings.TrimPrefix(strings.TrimSpace(s), "W/"), `"`) }
-	return norm(a) == norm(b)
+func etagEqual(a, b string) bool { return opaqueTag(a) == opaqueTag(b) }
+
+// opaqueTag is an entity tag without its quotes or a weak prefix.
+func opaqueTag(tag string) string {
+	return strings.Trim(strings.TrimPrefix(strings.TrimSpace(tag), "W/"), `"`)
 }
