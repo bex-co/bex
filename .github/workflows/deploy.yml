@@ -346,6 +346,28 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # cosign: the layer caches below and step 1c's image are verified; steps
+      # 1d' and 1e sign.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # --- layer caches (w6/m158 t002, w22/m1173) ---
+      # The operator, controller, image-committer and agent images start from
+      # the layers an earlier deploy exported to GHCR. A cache tag can move, so a
+      # build takes its cache by digest, and only a digest this workflow's own
+      # run on main signed (step 1d'). scripts/ops/build-cache.sh holds the rule.
+      # Without one, whatever the reason, the output is empty and that image
+      # builds without a cache: a cache never fails a deploy.
+      - id: layer_caches
+        name: layer caches — keep the ones this workflow signed on main
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SIGNER: https://github.com/${{ github.repository }}/.github/workflows/deploy.yml@refs/heads/main
+        run: |
+          bash scripts/ops/build-cache.sh import "$SIGNER" \
+            operator="$IMAGE:buildcache" \
+            controller="$OPENSANDBOX_CONTROLLER_IMAGE:buildcache" \
+            image_committer="$OPENSANDBOX_CONTROLLER_IMAGE:image-committer-buildcache" \
+            agent_sandbox="$AGENT_SANDBOX_IMAGE:buildcache" >> "$GITHUB_OUTPUT"
       - id: build_operator
         # A hung build (stalled registry or package download) must fail inside
         # the job instead of holding the deploy queue for the 6h job default;
@@ -358,16 +380,13 @@ jobs:
           push: true
           # The hosted ubuntu-latest runner's 4 vCPUs.
           build-args: GOMAXPROCS=4
-          # Layer cache in GHCR (w6/m158 t002): unchanged layers and module
-          # downloads come from the previous main build. Only main-only, reviewed
-          # workflows hold write access to these packages, so a cache layer is as
-          # trusted as the pinned image; a failed export never fails the deploy.
-          # The go build cache lives in a cache mount, so the exported layers
-          # carry only binaries. Only images
-          # whose shipped layers install no OS packages are cached (operator,
-          # controller): a cached apt/apk layer would stop picking up security
-          # fixes and then trip the CVE gate.
-          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+          # Unchanged layers and module downloads come from the signed cache (the
+          # layer_caches step); a failed export never fails the deploy. The go
+          # build cache lives in a cache mount, so the exported layers carry only
+          # binaries. Only images whose shipped layers install no OS packages are
+          # cached (operator, controller): a cached apt/apk layer would stop
+          # picking up security fixes and then trip the CVE gate.
+          cache-from: ${{ steps.layer_caches.outputs.operator }}
           cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max,ignore-error=true
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
@@ -403,8 +422,6 @@ jobs:
             ${{ env.DASHBOARD_IMAGE }}:${{ github.sha }}
             ${{ env.DASHBOARD_IMAGE }}:latest
 
-      # cosign: step 1c verifies a reused image's signature; step 1e signs.
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # --- Trivy and its vulnerability DB, for step 1c and the scans in 1f ---
       # Fetch the vulnerability DB once, before the scans, with a short
       # per-attempt timeout that alternates GHCR and the GCR mirror. Trivy's
@@ -495,7 +512,7 @@ jobs:
           push: true
           # The hosted runner's 4 vCPUs, as for the operator image.
           build-args: GOMAXPROCS=4
-          cache-from: type=registry,ref=${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:buildcache
+          cache-from: ${{ steps.layer_caches.outputs.controller }}
           cache-to: type=registry,ref=${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:buildcache,mode=max,ignore-error=true
           tags: |
             ${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:${{ github.sha }}
@@ -515,7 +532,7 @@ jobs:
           file: deploy/opensandbox/image-committer.Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
-          cache-from: type=registry,ref=${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:image-committer-buildcache
+          cache-from: ${{ steps.layer_caches.outputs.image_committer }}
           cache-to: type=registry,ref=${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:image-committer-buildcache,mode=max,ignore-error=true
           tags: |
             ${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:image-committer-${{ github.sha }}
@@ -562,11 +579,31 @@ jobs:
           # packages on each deploy, and the apt layer is rebuilt when that
           # list changes, so apt updates still arrive with the next deploy.
           build-args: AGENT_APT_CHECK=${{ github.sha }}
-          cache-from: type=registry,ref=${{ env.AGENT_SANDBOX_IMAGE }}:buildcache
+          cache-from: ${{ steps.layer_caches.outputs.agent_sandbox }}
           cache-to: type=registry,ref=${{ env.AGENT_SANDBOX_IMAGE }}:buildcache,mode=max,ignore-error=true
           tags: |
             ${{ env.AGENT_SANDBOX_IMAGE }}:${{ github.sha }}
             ${{ env.AGENT_SANDBOX_IMAGE }}:latest
+
+      # --- 1d'. sign the layer caches these builds exported ---
+      # The next deploy starts from a cache only when this step signed it. The
+      # builds that finished are signed even when a later one failed, and a cache
+      # that cannot be signed only makes the next deploy build without it.
+      - name: sign the layer caches for the next deploy
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          OPERATOR: ${{ steps.build_operator.outputs.metadata }}
+          CONTROLLER: ${{ steps.build_opensandbox_controller.outputs.metadata }}
+          IMAGE_COMMITTER: ${{ steps.build_opensandbox_image_committer.outputs.metadata }}
+          AGENT_SANDBOX: ${{ steps.build_agent_sandbox.outputs.metadata }}
+        run: |
+          bash scripts/ops/build-cache.sh sign \
+            "$IMAGE" "$OPERATOR" \
+            "$OPENSANDBOX_CONTROLLER_IMAGE" "$CONTROLLER" \
+            "$OPENSANDBOX_CONTROLLER_IMAGE" "$IMAGE_COMMITTER" \
+            "$AGENT_SANDBOX_IMAGE" "$AGENT_SANDBOX"
 
       # --- 1e. supply chain: cosign sign + SBOM every pushed image (w6/m6 t002) ---
       # Keyless Sigstore signing (the workflow's own GitHub Actions OIDC identity,

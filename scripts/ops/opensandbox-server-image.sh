@@ -33,6 +33,8 @@
 # Needs docker (logged in to the registry), cosign, and trivy with its database
 # already downloaded. Messages go to stderr; stdout carries only the outputs.
 set -euo pipefail
+# shellcheck source=scripts/ops/lib/signed-image.sh
+. "$(dirname "$0")/lib/signed-image.sh"
 
 usage="usage: opensandbox-server-image.sh <image> <server version> <platform> <signer identity>"
 image="${1:?$usage}"
@@ -66,22 +68,13 @@ if grep -Ei '^[[:space:]]*(COPY|ADD)[[:space:]]' "$context/server.Dockerfile" |
   exit 0
 fi
 
-# timeout(1) is GNU's, and macOS has none: perl's alarm bounds the call there.
-bounded() { # <seconds> <command...>
-  if command -v timeout >/dev/null; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$@"; fi
-}
-
-manifest="$(bounded 60 docker buildx imagetools inspect "$image:$tag" --format '{{json .Manifest}}')" || manifest=""
-digest="$(printf '%s' "$manifest" |
-  python3 -c 'import json, sys; print(json.load(sys.stdin).get("digest", ""))' 2>/dev/null)" || digest=""
-if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+if ! digest="$(registry_digest "$image:$tag")"; then
   echo "no image is published as $image:$tag (refresh $stamp); building one" >&2
   echo "digest="
   exit 0
 fi
 
-if ! bounded 120 cosign verify --certificate-identity "$signer" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com "$image@$digest" >/dev/null 2>&1; then
+if ! signed_by "$signer" "$image@$digest"; then
   echo "::warning::$image:$tag ($digest) is not signed by $signer; building" >&2
   echo "digest="
   exit 0

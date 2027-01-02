@@ -62,6 +62,8 @@ cosign verify-attestation \
   ghcr.io/bex-co/bex-operator@sha256:<digest>   # the in-toto SBOM attestation
 ```
 
+**Layer caches (2027-01-02).** The builds that reuse layers from GHCR take their cache by digest, and only one that `deploy.yml` on `main` signed: each deploy checks the caches before its builds and signs the ones it exports (`scripts/ops/build-cache.sh`). A cache that is missing, or that cannot be checked or signed, means a build without a cache, never a failed deploy.
+
 **Follow-up-filed ([w6/006](../.pm/w6/done/006.md)):** CNB tenant images built in-cluster via BuildKit and pushed to the internal Zot registry are not signed. The build Job has no OIDC identity (Zot is internal, not a public registry), and admission-time verification is explicitly out of scope for this task. The note records the deferral and the path to closing it (a signing key injected into the build Job + verification at admission).
 
 ## 3. Injection / input-validation surface
