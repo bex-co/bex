@@ -1709,7 +1709,7 @@ func privateHosts(serviceType, slug string) []string {
 // workspacePrivateHosts is the privateHosts of every service tenantID has. Read
 // it under lockServiceNames, so that no other create adds to it.
 func workspacePrivateHosts(ctx context.Context, tx pgx.Tx, tenantID string) (map[string]bool, error) {
-	rows, err := tx.Query(ctx, `SELECT type, slug FROM apps WHERE tenant_id = $1`, tenantID)
+	rows, err := tx.Query(ctx, `SELECT a.type, a.slug FROM apps a WHERE a.tenant_id = $1 AND `+serviceAppsOnly, tenantID)
 	if err != nil {
 		return nil, err
 	}
