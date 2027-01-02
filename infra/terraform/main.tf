@@ -79,6 +79,7 @@ resource "hcloud_server" "bootstrap" {
     k3s_channel        = var.k3s_channel
     k3s_version        = var.k3s_version
     k3s_install_sha256 = var.k3s_install_sha256
+    k3s_sha256         = var.k3s_sha256
   })
 
   network {

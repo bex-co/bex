@@ -4,9 +4,14 @@
 # brings its own ingress/gateway; this node only needs to host CAPI controllers.
 runcmd:
   - PUBIP=$(curl -s --max-time 5 http://169.254.169.254/hetzner/v1/metadata/public-ipv4)
-  # Fetch install.sh from the exact release tag, verify its repository-pinned
-  # digest, and only then execute it as root. INSTALL_K3S_VERSION independently
-  # pins the binary the verified installer downloads.
+  # The installer and the k3s binary come from the exact release, and root runs
+  # them only when both match the digests pinned in variables.tf. cloud-init
+  # joins these items into one /bin/sh script without `set -e`, so each check
+  # ends the script itself. The installer downloads nothing of its own: it sets
+  # up the binary checked here.
   - curl -fsSL -o /run/k3s-install.sh "https://raw.githubusercontent.com/k3s-io/k3s/${k3s_version}/install.sh"
-  - printf '%s  %s\n' '${k3s_install_sha256}' /run/k3s-install.sh | sha256sum --check --strict
-  - INSTALL_K3S_VERSION=${k3s_version} sh /run/k3s-install.sh --disable traefik --write-kubeconfig-mode 600 --tls-san "$PUBIP"
+  - printf '%s  %s\n' '${k3s_install_sha256}' /run/k3s-install.sh | sha256sum --check --strict || { echo "k3s installer digest mismatch, not running it" >&2; exit 1; }
+  - curl -fsSL -o /run/k3s-binary "https://github.com/k3s-io/k3s/releases/download/${k3s_version}/k3s"
+  - printf '%s  %s\n' '${k3s_sha256}' /run/k3s-binary | sha256sum --check --strict || { echo "k3s binary digest mismatch, not installing it" >&2; exit 1; }
+  - install -m 0755 /run/k3s-binary /usr/local/bin/k3s
+  - INSTALL_K3S_SKIP_DOWNLOAD=true sh /run/k3s-install.sh --disable traefik --write-kubeconfig-mode 600 --tls-san "$PUBIP"

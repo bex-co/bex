@@ -31,6 +31,11 @@ variable "bootstrap_server_type" {
   description = "Server type for the bootstrap cluster node. Intel cx line — 3.5x cheaper than cpx (AMD) for identical specs in fsn1. cx23 (4GB) also works; cx33 gives headroom for cert-manager + CAPI/CAPH controllers."
   type        = string
   default     = "cx33"
+
+  validation {
+    condition     = !startswith(var.bootstrap_server_type, "cax")
+    error_message = "bootstrap_server_type must be an x86 type: cloud-init.yaml.tftpl installs the amd64 k3s binary that k3s_sha256 pins."
+  }
 }
 
 variable "image" {
@@ -46,7 +51,7 @@ variable "k3s_channel" {
 }
 
 variable "k3s_version" {
-  description = "Pinned k3s release for the single-node management bootstrap (codex-security #27). Takes precedence over the channel — the installer installs exactly this version."
+  description = "Pinned k3s release for the single-node management bootstrap (codex-security #27). Takes precedence over the channel: cloud-init downloads the installer and the binary of exactly this version."
   type        = string
   default     = "v1.34.9+k3s1"
 }
@@ -55,6 +60,12 @@ variable "k3s_install_sha256" {
   description = "SHA-256 of install.sh at the exact k3s_version Git tag. Update this together with k3s_version; cloud-init verifies before root execution."
   type        = string
   default     = "40b487f0d8ef4f5d1bf422e7bb6228cc7789c40ecc66c5ab067d396bbee9816e"
+}
+
+variable "k3s_sha256" {
+  description = "SHA-256 of the amd64 k3s binary at the exact k3s_version release, from that release's sha256sum-amd64.txt. Update this together with k3s_version; cloud-init verifies before it installs the binary."
+  type        = string
+  default     = "80eebb578e36a04ca460575fab419a3336b32c84205a0ae954ff16636181d9f7"
 }
 
 variable "network_cidr" {

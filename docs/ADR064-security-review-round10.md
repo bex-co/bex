@@ -120,7 +120,7 @@ Unchanged repeat. Arbitrary DNS registry names can make kubelet perform blind OC
 ## 19 — privileged artifact integrity: fixed for the cited paths
 
 - CI verifies the pinned clusterctl binary against a repository-stored SHA-256 even on cache hits.
-- Cloud-init fetches k3s `install.sh` from the exact release tag, verifies its paired Terraform checksum, then executes it with an independently pinned `INSTALL_K3S_VERSION`.
+- Cloud-init fetches k3s `install.sh` and the `k3s` binary from the exact release, and runs the installer, which downloads nothing of its own, only when both match their paired Terraform checksums.
 - Both bex Dockerfile bases and all six native language runtime indexes are digest-pinned.
 - Paketo builder/build/run inputs and both Barman controller/sidecar images are digest-pinned.
 - Vendored kpack/Barman release manifests already have repository-enforced SHA-256 checks.
