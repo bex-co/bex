@@ -32,12 +32,6 @@ for render in base prod; do
         fail=1
       fi
     done
-    # Render's edge announces 256 streams on an HTTP/2 connection, where
-    # Traefik's default is 250.
-    if ! grep -qxF -- "--entryPoints.$ep.http2.maxConcurrentStreams=256" <<<"$traefik_args"; then
-      echo "FAIL: $render Traefik entrypoint $ep must allow 256 streams on an HTTP/2 connection (http2.maxConcurrentStreams), as Render's edge does" >&2
-      fail=1
-    fi
     if ! grep -qxF -- "--entryPoints.$ep.http.middlewares=traefik-bex-edge-headers@kubernetescrd,traefik-bex-client-ip-headers@kubernetescrd" <<<"$traefik_args"; then
       echo "FAIL: $render Traefik entrypoint $ep does not run traefik-bex-edge-headers@kubernetescrd then traefik-bex-client-ip-headers@kubernetescrd first" >&2
       fail=1
@@ -49,6 +43,12 @@ for render in base prod; do
       fail=1
     fi
   done
+  # Render's edge announces 256 streams on an HTTP/2 connection, where
+  # Traefik's default is 250. web speaks no HTTP/2.
+  if ! grep -qxF -- "--entryPoints.websecure.http2.maxConcurrentStreams=256" <<<"$traefik_args"; then
+    echo "FAIL: $render Traefik entrypoint websecure must allow 256 streams on an HTTP/2 connection (http2.maxConcurrentStreams), as Render's edge does" >&2
+    fail=1
+  fi
   # Render's edge answers an app that starts no answer within 100 minutes with
   # Cloudflare's 524 (w37/063): the default ServersTransport, which every
   # tenant route uses, waits that long, and bex's Traefik build answers the 524.

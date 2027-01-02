@@ -35,6 +35,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/net/http2"
 )
 
 // The pages Cloudflare's front, nginx, answers a request it cannot read
@@ -86,7 +88,8 @@ const (
 // target is read before its version. The bex.67 build fails those rows. A line
 // the front refuses is answered as it ends. The bex.68 build fails those rows. The
 // path of a target with a space in it is written again. The bex.69 build fails
-// those rows.
+// those rows. HTTP/2's client preface without TLS gets the 400 page at its "*".
+// The bex.74 build, which speaks HTTP/2 to it on web, fails those rows.
 // Opt-in: needs Docker.
 func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -179,6 +182,12 @@ func (e *unreadEdge) testPages(t *testing.T) {
 		// that it has none (w8-routine/589).
 		{"GET foo\r\n", "400 Bad Request", badRequestPage, false},
 		{"GET *\r\n", "400 Bad Request", badRequestPage, false},
+		// HTTP/2's client preface is such a line, for the front speaks no
+		// HTTP/2 that TLS did not agree on.
+		{"PRI *", "400 Bad Request", badRequestPage, false},
+		{"PRI * HTTP/2.0\r\n", "400 Bad Request", badRequestPage, false},
+		{unreadRequest("PRI * HTTP/2.0"), "400 Bad Request", badRequestPage, false},
+		{http2.ClientPreface, "400 Bad Request", badRequestPage, false},
 		{"GET http:/x\r\n", "400 Bad Request", badRequestPage, false},
 		{"GET http://probe.onbex.co#a\r\n", "400 Bad Request", badRequestPage, false},
 		{"GET /a\x00b\r\n", "400 Bad Request", badRequestPage, false},

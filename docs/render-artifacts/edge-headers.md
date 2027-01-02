@@ -449,7 +449,24 @@ On production (`bex.39`, the same minutes, `sbx-00000000000000000000--8080.onbex
 | `MAX_FRAME_SIZE` | 16,777,215 | 1,048,576 |
 | `MAX_HEADER_LIST_SIZE`, `HEADER_TABLE_SIZE`, `NO_RFC7540_PRIORITIES` | not sent | 1,048,896, 4,096 and 1 |
 
-So a client may have 256 requests open on one connection. **bex's edge** announces the same 256 on both entrypoints since `http2.maxConcurrentStreams` is set in `traefik.values.yaml`; `TestHTTP2StreamsOnTheDeployedTraefik` reads it with the flags that file passes, and `scripts/gitops-validate.sh` checks them as rendered. Production announced it on 2027-01-01 from 09:39 UTC, five minutes after the push (`4b69e13d51`), on 85 fresh connections over TLS and 5 to port 80, beside `httpbin.onrender.com`'s 256. The other values are how each server takes a request's bytes, and bex keeps Go's. On port 80 `httpbin.onrender.com` speaks no HTTP/2 (09:03 UTC): a client that opens it there by prior knowledge reads Cloudflare's `400` page, where bex's edge serves it.
+So a client may have 256 requests open on one connection. **bex's edge** announces the same 256 since `http2.maxConcurrentStreams` is set in `traefik.values.yaml`; `TestHTTP2StreamsOnTheDeployedTraefik` reads it with the flags that file passes, and `scripts/gitops-validate.sh` checks them as rendered. Production announced it on 2027-01-01 from 09:39 UTC, five minutes after the push (`4b69e13d51`), on 85 fresh connections over TLS and 5 to port 80, beside `httpbin.onrender.com`'s 256. The other values are how each server takes a request's bytes, and bex keeps Go's. Neither edge speaks HTTP/2 on port 80 (below).
+
+### HTTP/2 without TLS
+
+**Captured:** 2027-01-02 02:46–02:50 UTC on port 80 of `httpbin.onrender.com` and `go-httpbin.onrender.com` (web services), `wc3v.onrender.com` (a static site) and `www.autocentriromanord.com` (a custom domain), and 05:43 UTC on port 443 of `httpbin.onrender.com` and `wc3v.onrender.com`, by hand over a socket. Every host answered a row alike.
+
+| What came, where TLS agreed on no HTTP/2 | Render's edge |
+| --- | --- |
+| HTTP/2's client preface (`PRI * HTTP/2.0`, an empty line, `SM`, an empty line) and a `SETTINGS` frame, on port 80, as plain HTTP to port 443, or inside TLS that agreed on HTTP/1.1 or on nothing | over HTTP/1.1 the 155-byte `400` page of [§ A path that decodes to a NUL](#a-path-that-decodes-to-a-nul-w8-routine488), with `Server: cloudflare`, `Date`, `Content-Type: text/html`, `Content-Length: 155`, `Connection: close` and `CF-RAY: -`, in that order, and the end of the connection |
+| `PRI *` and no more, or the preface in pieces | the same at the `*`, as for any other `*` ([§ When the front answers](#when-the-front-answers-w8-routine592)). `PRI` or `PRI ` alone waits |
+| `PRI * HTTP/2.0` with a `Host`, or the preface after an answer on a kept connection | the same |
+| `Upgrade: h2c` with `HTTP2-Settings` on a `GET` to port 80 | the `301` a request without them gets ([§ What a request's `Connection` does](#what-a-requests-connection-does-w8-routine572)) |
+
+So `curl --http2-prior-knowledge` fails on every `http://` address of Render's. TLS that agreed on HTTP/2 reads the preface as ever.
+
+**bex answered** on production (`bex.74`, `sbx-00000000000000000000--8080.onbex.co`, the same minutes) the preface on port 80 with its `SETTINGS`, and a request on that connection with the `301` over HTTP/2. It waited for more after `PRI *`. On either port it waited after the preface's first line alone, and kept the connection after its `400` page where a `Host` came with that line. The rest of port 443's rows and the `h2c` upgrade read as Render's. `dashboard.bex.co`, behind Cloudflare, read as Render's.
+
+**bex answers** as Render's edge does since the build's `bex.75` index: patch `0058` refuses the preface's line at its `*`, and `traefik-patches/0032` has an entrypoint speak HTTP/2 over TLS alone ([ADR022 § The tenant edge's own Traefik build](../ADR022-tenant-isolation.md#the-tenant-edges-own-traefik-build-w8-routinem993-2026-12-24)). `TestUnreadRequestsOnTheDeployedTraefik` pins the rows, and `bex.74` fails them. Nothing of bex's spoke HTTP/2 there: the load balancer's health checks are plain TCP, and every tenant host sends port 80 on to HTTPS.
 
 ## Plain HTTP sent to port 443 (w8-routine/512)
 
