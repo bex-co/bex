@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -30,7 +31,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
-	"github.com/bex-co/bex/lego/operator/internal/identity"
 	"github.com/bex-co/bex/lego/operator/internal/publish"
 	"github.com/bex-co/bex/lego/types/k8sname"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -38,8 +38,10 @@ import (
 
 // Retained static publications (w4/m197; docs/ADR029-static-sites.md §The
 // shape). Every revision a static_site publishes stays in the object store
-// under its own immutable prefix until the App is deleted; its record is kept
-// while the workspace plan keeps its build (gcReleaseConfigSnapshots). A rollback
+// under its own immutable prefix until the App is deleted, but for one that has
+// lost its record when its workspace gets a publishing key (StaticMoves); its
+// record is kept while the workspace plan keeps its build
+// (gcReleaseConfigSnapshots). A rollback
 // restores the target's prefix by copying it into the new revision, so it neither
 // re-extracts the target's image through today's saved publish directory nor
 // rebuilds from today's build command. The per-generation record below is what
@@ -61,7 +63,7 @@ func staticRestoreSelection(app *appv1alpha1.App) *appv1alpha1.ReleaseConfigRefe
 func restoresServedPublication(app *appv1alpha1.App) bool {
 	ref := staticRestoreSelection(app)
 	return ref != nil && releaseHasServed(app) &&
-		ref.StaticPrefix == identity.ServedStaticPrefix(app.Status.StaticPrefix, app.Name, app.Status.ActiveRevision)
+		samePublication(app, ref.StaticPrefix, servedStaticPrefix(app))
 }
 
 // restoredPublicationAdopted reports that the adopted release restores a
@@ -150,9 +152,41 @@ func (r *AppReconciler) restoredBuild(ctx context.Context, app *appv1alpha1.App)
 }
 
 // recordsPublication reports whether rec is app's own record of the
-// publication at prefix, never a same-name predecessor's leftover.
+// publication at prefix, wherever it has been moved since, never a same-name
+// predecessor's leftover.
 func recordsPublication(rec *corev1.Secret, app *appv1alpha1.App, prefix string) bool {
-	return metav1.IsControlledBy(rec, app) && string(rec.Data[appv1alpha1.StaticPublicationPrefixKey]) == prefix
+	return metav1.IsControlledBy(rec, app) && samePublication(app, string(rec.Data[appv1alpha1.StaticPublicationPrefixKey]), prefix)
+}
+
+// errPublicationGone is a restore of a publication that no record names any more,
+// where only a recorded one is moved within reach of the key (StaticMoves).
+var errPublicationGone = errors.New("the deploy being restored is no longer retained, so there is nothing to restore")
+
+// restoreSource is the prefix a release that restores ref's publication copies:
+// where its record says it is now, which for one from before workspace keys may
+// no longer be where the selection found it (StaticMoves). Nothing is ever moved
+// out of the workspace's own root.
+func (r *AppReconciler) restoreSource(ctx context.Context, app *appv1alpha1.App, ref *appv1alpha1.ReleaseConfigReference) (string, error) {
+	keyed := r.StaticPublishKeys != nil
+	if appIdentity(app).InOwnStatic(ref.StaticPrefix) || !keyed && staticLayoutOf(app).state == staticLayoutShared {
+		return ref.StaticPrefix, nil
+	}
+	rec, err := r.restoredPublicationRecord(ctx, app)
+	switch {
+	case err != nil:
+		return "", err
+	case rec != nil:
+		return string(rec.Data[appv1alpha1.StaticPublicationPrefixKey]), nil
+	case keyed:
+		return "", errPublicationGone
+	}
+	return ref.StaticPrefix, nil
+}
+
+// staticAwaitsMove reports whether the revision of app at prefix lies where the
+// key its Jobs hold does not reach, until StaticMoves has moved it.
+func (r *AppReconciler) staticAwaitsMove(app *appv1alpha1.App, prefix string) bool {
+	return r.StaticPublishKeys != nil && !appIdentity(app).InOwnStatic(prefix)
 }
 
 // recordStaticPublications records where the just-published revision lives,
@@ -165,18 +199,29 @@ func recordsPublication(rec *corev1.Secret, app *appv1alpha1.App, prefix string)
 // publish Job without re-uploading.
 func (r *AppReconciler) recordStaticPublications(ctx context.Context, app *appv1alpha1.App, rev string) error {
 	if served, ok := appv1alpha1.RevisionGeneration(app.Status.ActiveRevision); ok && app.Status.ActiveRevision != rev {
-		prefix := identity.ServedStaticPrefix(app.Status.StaticPrefix, app.Name, app.Status.ActiveRevision)
+		prefix := servedStaticPrefix(app)
 		if err := r.writeStaticPublicationRecord(ctx, app, served, prefix, app.Status.ServedSettingsFingerprint, false); err != nil {
 			return err
 		}
 	}
-	return r.writeStaticPublicationRecord(ctx, app, releaseGeneration(app), appIdentity(app).StaticPrefix(rev), app.Status.ReleaseSettingsFingerprint, true)
+	return r.writeStaticPublicationRecord(ctx, app, releaseGeneration(app), r.publishedStaticPrefix(app, rev), app.Status.ReleaseSettingsFingerprint, true)
 }
 
 // staticPublicationsOf is the ReleaseSnapshotOfLabel value of app's publication
 // records.
 func staticPublicationsOf(app *appv1alpha1.App) string {
 	return k8sname.Fit(app.Name + "-static")
+}
+
+// staticPublicationRecords are app's own publication records, never a same-name
+// predecessor's.
+func staticPublicationRecords(ctx context.Context, cl client.Reader, app *appv1alpha1.App) ([]corev1.Secret, error) {
+	var records corev1.SecretList
+	if err := cl.List(ctx, &records, client.InNamespace(app.Namespace),
+		client.MatchingLabels{appv1alpha1.ReleaseSnapshotOfLabel: staticPublicationsOf(app)}); err != nil {
+		return nil, fmt.Errorf("list static publication records: %w", err)
+	}
+	return slices.DeleteFunc(records.Items, func(rec corev1.Secret) bool { return !metav1.IsControlledBy(&rec, app) }), nil
 }
 
 // writeStaticPublicationRecord stores prefix, and the settings it was released
@@ -251,12 +296,11 @@ func (r *AppReconciler) latchStaticPublishEvidence(ctx context.Context, app *app
 	if app.Spec.Type != appv1alpha1.TypeStaticSite || staticPublishRecorded(app) {
 		return nil
 	}
-	var records corev1.SecretList
-	if err := r.uncachedSecretClient().List(ctx, &records, client.InNamespace(app.Namespace),
-		client.MatchingLabels{appv1alpha1.ReleaseSnapshotOfLabel: staticPublicationsOf(app)}); err != nil {
-		return fmt.Errorf("list static publication records: %w", err)
+	records, err := staticPublicationRecords(ctx, r.uncachedSecretClient(), app)
+	if err != nil {
+		return err
 	}
-	traced := slices.ContainsFunc(records.Items, func(rec corev1.Secret) bool { return metav1.IsControlledBy(&rec, app) })
+	traced := len(records) > 0
 	if !traced {
 		selector := client.MatchingLabels{execution.LabelApp: app.Name, execution.LabelComponent: publish.Component}
 		if app.UID != "" {

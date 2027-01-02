@@ -4,14 +4,15 @@ metadata:
   name: bex-operator-backup-minter
   namespace: bex-system
 rules:
-  # The operator reads its two Wasabi key minters, each able only to mint
-  # keys of one kind: workspace backup keys, and workspace build-cache keys
-  # (scripts/build-cache-s3-credentials.sh provision minter). It also reads the
-  # private key of disk snapshots, to open the one a restore asks for: the
-  # restore Job gets that snapshot's own key, never this one (ADR082 D5).
+  # The operator reads its three Wasabi key minters, each able only to mint
+  # keys of one kind: workspace backup keys, workspace build-cache keys
+  # (scripts/build-cache-s3-credentials.sh provision minter) and workspace
+  # publishing keys (scripts/static-s3-credentials.sh provision minter). It also
+  # reads the private key of disk snapshots, to open the one a restore asks for:
+  # the restore Job gets that snapshot's own key, never this one (ADR082 D5).
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["bex-tenant-backup-minter", "bex-build-cache-minter", "bex-disk-snapshot-age"]
+    resourceNames: ["bex-tenant-backup-minter", "bex-build-cache-minter", "bex-static-publish-minter", "bex-disk-snapshot-age"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

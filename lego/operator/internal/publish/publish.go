@@ -147,9 +147,10 @@ const (
 // the name of a k8s Secret holding AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY
 // (BEX_STATIC_PUBLISH_S3_SECRET). All three unset => static_site is unavailable,
 // the way unset BEX_DB_BACKUP_* disables Postgres backups. The publish identity
-// is write/delete scoped to the dedicated static bucket and is deliberately
-// distinct from the static-server's read-only identity and every backup/tfstate
-// credential (docs/ADR029-static-sites.md).
+// is write/delete scoped to the dedicated static bucket, or to the App's
+// workspace in it (WorkspaceKey), and is deliberately distinct from the
+// static-server's read-only identity and every backup/tfstate credential
+// (docs/ADR029-static-sites.md).
 type Store struct {
 	// Bucket is the object-store bucket static content is published to (a bucket
 	// dedicated to static sites, e.g. "bex-static").
@@ -163,7 +164,28 @@ type Store struct {
 	// Secret is a Secret (in the publish Job's namespace) with AWS_ACCESS_KEY_ID
 	// and AWS_SECRET_ACCESS_KEY (optionally AWS_DEFAULT_REGION) keys.
 	Secret string
+	// WorkspaceKey says that Secret is the App's workspace's own key
+	// (docs/ADR029-static-sites.md § Workspace publishing keys). It reaches the
+	// workspace's own root alone, so everything published with it lies there,
+	// and it may be seconds old, so the store step waits for the store to know
+	// it (newKeyWait).
+	WorkspaceKey bool
 }
+
+// WorkspaceSecretName is the build-namespace Secret holding one workspace's own
+// publishing key, which reaches only identity.StaticPublishUser's prefix of the
+// store.
+func WorkspaceSecretName(workspace string) string { return "static-publish-" + workspace }
+
+// OfWorkspace is s with workspace's own key.
+func (s Store) OfWorkspace(workspace string) Store {
+	s.Secret, s.WorkspaceKey = WorkspaceSecretName(workspace), true
+	return s
+}
+
+// newKeyWait is how long a store step asks again when the store refuses a
+// workspace's own key. A new one is honored within seconds.
+const newKeyWait = "1m"
 
 // Configured reports whether every field needed to publish is set. Unset => the
 // static_site service type is unavailable (the reconciler fails such Apps with a
@@ -221,6 +243,11 @@ type Options struct {
 	// publication in the store (w37/m1138). Empty keeps the aws-cli uploader
 	// and skips the variants: such a file is then served identity.
 	HelperImage string
+	// OwnRoot says that Revision lies under the workspace's own root of the
+	// store (identity.Identity.OwnStatic), with whatever key: an image pass's
+	// does where workspaces have given their keys up since. One published with
+	// Store.WorkspaceKey always does.
+	OwnRoot bool
 	// PullSecret names an imagePullSecret (in Namespace) that authenticates the
 	// extract initContainer's pull of o.Image from an auth-enabled registry
 	// (w7/m8). The publish Job runs in the build namespace, so this Secret must
@@ -230,9 +257,14 @@ type Options struct {
 
 // Prefix is the object-key prefix a publish writes under. Unlabeled Apps keep
 // "<appID>/<revision>/"; labeled Apps use "<workspace>/<appID>/<revision>/"
-// (docs/ADR074). The static-server reads the same prefix from App status.
+// (docs/ADR074), or "st-<workspace>/<appID>/<revision>/" under the workspace's
+// own root. The static-server reads the same prefix from App status.
 func (o Options) Prefix() string {
-	return identity.ForApp(o.AppID, o.Workspace).StaticPrefix(o.Revision)
+	id := identity.ForApp(o.AppID, o.Workspace)
+	if o.OwnRoot || o.Store.WorkspaceKey {
+		id = id.OwnStatic()
+	}
+	return id.StaticPrefix(o.Revision)
 }
 
 // uri is the s3:// URI of prefix in the store's bucket.
@@ -270,24 +302,31 @@ const prefixFlag = "-prefix"
 // storeStep is the command of PublishBinary's mode over o's revision in the
 // store.
 func (o Options) storeStep(mode string, args ...string) []string {
-	return append([]string{PublishBinary, mode, "-endpoint", o.Store.Endpoint, "-bucket", o.Store.Bucket, prefixFlag, o.Prefix()}, args...)
+	step := []string{PublishBinary, mode, "-endpoint", o.Store.Endpoint, "-bucket", o.Store.Bucket, prefixFlag, o.Prefix()}
+	if o.Store.WorkspaceKey {
+		step = append(step, "-new-key-wait", newKeyWait)
+	}
+	return append(step, args...)
+}
+
+// StoresUnder is the prefix of the revision that job, a publish's or an image
+// pass's, stores under, "" for a Job that names none.
+func StoresUnder(job *batchv1.Job) string {
+	for _, c := range job.Spec.Template.Spec.Containers {
+		if i := slices.Index(c.Command, prefixFlag); i >= 0 && i+1 < len(c.Command) {
+			return c.Command[i+1]
+		}
+		if c.Name == uploadStep && len(c.Args) > 3 { // aws-cli's sync (destURI)
+			_, prefix, _ := strings.Cut(strings.TrimPrefix(c.Args[3], "s3://"), "/")
+			return prefix
+		}
+	}
+	return ""
 }
 
 // destURI is the s3:// sync target for this publish.
 func (o Options) destURI() string {
 	return o.Store.uri(o.Prefix())
-}
-
-// ownsPrefix reports whether prefix lies under this App's static root, or
-// under the bare "<name>/" root, which holds the revisions an App published
-// before it got its workspace label (docs/ADR074).
-func (o Options) ownsPrefix(prefix string) bool {
-	for _, workspace := range []string{o.Workspace, ""} {
-		if strings.HasPrefix(prefix, identity.ForApp(o.AppID, workspace).StaticAppPrefix()+"/rev-") {
-			return true
-		}
-	}
-	return false
 }
 
 // srcDir is the checkout-relative directory a direct publish copies:
@@ -423,13 +462,15 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 	if err != nil {
 		return Observation{}, err
 	}
-	if stageStep(cur) != stageStep(want) {
+	if under := StoresUnder(cur); stageStep(cur) != stageStep(want) || under != "" && under != o.Prefix() {
 		// The revision's name holds a Job that stages another way: the clone
 		// of a release handed over to the native build (w6/m786), whose
-		// publish now extracts the built image. Remove it, and the next pass
-		// creates this publish's own Job.
+		// publish now extracts the built image. Or it holds one that stores
+		// under another root, from before workspaces got keys of their own or
+		// after they gave them up. Remove it, and the next pass creates this
+		// publish's own Job.
 		if err := o.Client.Delete(ctx, cur, client.PropagationPolicy(metav1.DeletePropagationBackground)); client.IgnoreNotFound(err) != nil {
-			return Observation{}, fmt.Errorf("publish: delete job %s staged by %s: %w", cur.Name, stageStep(cur), err)
+			return Observation{}, fmt.Errorf("publish: delete job %s staged by %s under %s: %w", cur.Name, stageStep(cur), under, err)
 		}
 		return Observation{Phase: PhasePublishing}, nil
 	}
@@ -911,7 +952,7 @@ func validate(o Options) error {
 	if o.SourcePrefix != "" {
 		// A retained copy reads only this App's own earlier revisions, never
 		// another App's objects.
-		if !appv1alpha1.ValidStaticPublicationPrefix(o.SourcePrefix) || !o.ownsPrefix(o.SourcePrefix) {
+		if !appv1alpha1.ValidStaticPublicationPrefix(o.SourcePrefix) || !identity.ForApp(o.AppID, o.Workspace).OwnsStatic(o.SourcePrefix) {
 			return fmt.Errorf("publish: retained publication %q is not one of this App's revisions", o.SourcePrefix)
 		}
 		if o.SourcePrefix == o.Prefix() {

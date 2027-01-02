@@ -132,7 +132,7 @@ func (r *AppReconciler) followWithStaticImages(ctx context.Context, app *appv1al
 		again = settleRequeue
 	case seen.current != nil:
 		again, err = r.followStaticImagesPass(ctx, app, pass, seen)
-	case seen.taken(0):
+	case seen.taken(0) || r.staticAwaitsMove(app, app.Status.StaticPrefix):
 		again = staticImagesRequeue
 	default:
 		err = r.startStaticImages(ctx, app, rev, pass)
@@ -248,7 +248,8 @@ func (r *AppReconciler) stopOlderStaticImages(ctx context.Context, app *appv1alp
 func (r *AppReconciler) startStaticImages(ctx context.Context, app *appv1alpha1.App, rev string, pass int) error {
 	job, created, err := execution.EnsureOwnedJob(ctx, r.buildPlaneClient(), publish.ImagesJob(publish.Options{
 		AppID: app.Name, AppUID: string(app.UID), Revision: rev, Workspace: app.Labels[labelWorkspace], AppNamespace: app.Namespace,
-		Namespace: r.buildNamespace(app.Namespace), Store: r.StaticStore, HelperImage: r.BackupHelperImage,
+		Namespace: r.buildNamespace(app.Namespace), Store: r.staticStoreOf(app), HelperImage: r.BackupHelperImage,
+		OwnRoot: appIdentity(app).InOwnStatic(app.Status.StaticPrefix),
 	}, pass, time.Now()), artifactIdentity(app), "static images")
 	if err == nil && created {
 		logf.FromContext(ctx).Info("static site's image pass started", "name", app.Name, "revision", rev, "pass", pass, "job", job.Name)

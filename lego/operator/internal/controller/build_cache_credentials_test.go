@@ -244,16 +244,16 @@ func TestBuildCacheMinterMintsRotatesAndRetires(t *testing.T) {
 
 	// Rotation: a new key goes into the Secret, and the old stays valid for
 	// longer than a build runs.
-	rotation := start.Add(buildCacheRotation)
+	rotation := start.Add(workspaceKeyRotation)
 	pass(rotation, false)
 	if got := string(cacheKeySecret(t, cl, cacheKeyWorkspace).Data[backupAccessKey]); got != "test-key-2" || len(store.keys()) != 2 {
 		t.Fatalf("after rotation the Secret holds %s with %d IAM keys, want test-key-2 beside its predecessor", got, len(store.keys()))
 	}
-	pass(rotation.Add(buildCacheOverlap-time.Minute), true)
+	pass(rotation.Add(workspaceKeyOverlap-time.Minute), true)
 	if len(store.keys()) != 2 {
 		t.Fatal("the replaced key was deleted while a build may still hold it")
 	}
-	pass(rotation.Add(buildCacheOverlap), true)
+	pass(rotation.Add(workspaceKeyOverlap), true)
 	if keys := store.keys(); len(keys) != 1 || keys["test-key-2"].IsZero() {
 		t.Fatalf("after the overlap IAM holds %v, want test-key-2 alone", keys)
 	}
@@ -262,7 +262,7 @@ func TestBuildCacheMinterMintsRotatesAndRetires(t *testing.T) {
 	if err := cl.Delete(ctx, source); err != nil {
 		t.Fatal(err)
 	}
-	pass(rotation.Add(2*buildCacheOverlap), true)
+	pass(rotation.Add(2*workspaceKeyOverlap), true)
 	if _, ok := store.users[user]; ok || cacheKeySecret(t, cl, cacheKeyWorkspace) != nil {
 		t.Errorf("a workspace with no source-built App kept its build-cache key (user kept: %v)", ok)
 	}

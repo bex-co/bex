@@ -19,7 +19,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -53,8 +52,6 @@ const (
 	tenantBackupRotation = 90 * 24 * time.Hour
 	tenantBackupOverlap  = time.Hour
 )
-
-var backupWorkspaceName = regexp.MustCompile("^tea-[0-9a-v]{20}$")
 
 // backupKey is the credential a datastore's projected backup Secret holds.
 type backupKey int
@@ -221,7 +218,7 @@ func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, 
 		}
 	} else {
 		for workspace := range kicked {
-			if backupWorkspaceName.MatchString(workspace) {
+			if canonicalWorkspace.MatchString(workspace) {
 				desired[workspace] = []string{r.PostgresSecret, r.KeyValueSecret, r.DiskSecret}
 			}
 		}
@@ -277,7 +274,7 @@ func (r *TenantBackupCredentials) desiredNamespaces(ctx context.Context) (map[st
 	}
 	desired := make(map[string][]string)
 	add := func(namespace, name string) {
-		if !backupWorkspaceName.MatchString(namespace) {
+		if !canonicalWorkspace.MatchString(namespace) {
 			return
 		}
 		if _, ok := desired[namespace]; !ok {
@@ -577,7 +574,7 @@ func (r *TenantBackupCredentials) removeOrphanUsers(ctx context.Context, identit
 		}
 		for _, user := range page.Users {
 			workspace := aws.ToString(user.UserName)
-			if !backupWorkspaceName.MatchString(workspace) {
+			if !canonicalWorkspace.MatchString(workspace) {
 				continue
 			}
 			if _, exists := desired[workspace]; exists {

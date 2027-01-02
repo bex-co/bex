@@ -1,0 +1,66 @@
+# A workspace waiting more than minutes for its own publishing key pages, and so
+# does a minter that cannot mint. A key minted within the minute, or a minter
+# back within minutes, stays quiet.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  - name: a workspace waiting over five minutes for its key fires
+    interval: 1m
+    input_series:
+      # The leader reports the longest wait; a standby replica reports 0.
+      - series: bex_static_publish_key_pending_seconds{job="bex-operator",instance="leader"}
+        values: 0+60x15
+      - series: bex_static_publish_key_pending_seconds{job="bex-operator",instance="standby"}
+        values: 0x15
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: StaticPublishKeyPending
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: StaticPublishKeyPending
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "A workspace has waited over 5 minutes for its static publishing key (its static deploys wait)"
+              description: "bex_static_publish_key_pending_seconds is how long the workspace that has waited longest for its own publishing key has waited (BEX_STATIC_PUBLISH_KEYS=workspace). Its first static deploy and the deletion of its static sites wait meanwhile; its live sites serve. The operator mints the key from bex-system/bex-static-publish-minter: if StaticPublishMinterNotReady fires too, fix that first. Otherwise read the operator's static-publish-credentials errors (kubectl -n bex-system logs deploy/bex-controller-manager | grep static-publish-credentials) for the failing IAM or Secret call. Runbook: docs/runbooks/static-site-s3-rotation.md."
+  - name: a key minted within the minute never fires
+    interval: 1m
+    input_series:
+      - series: bex_static_publish_key_pending_seconds{job="bex-operator",instance="leader"}
+        values: 0 45 0 0 30 0 0x15
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: StaticPublishKeyPending
+        exp_alerts: []
+  - name: a minter that cannot mint fires after ten minutes
+    interval: 1m
+    input_series:
+      - series: bex_static_publish_minter_ready{job="bex-operator"}
+        values: 0x20
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: StaticPublishMinterNotReady
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: StaticPublishMinterNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: bex-operator
+            exp_annotations:
+              summary: "The workspace static publishing key minter cannot mint"
+              description: "bex-system/bex-static-publish-minter is missing, incomplete or unreadable, so the operator mints no workspace publishing keys: a workspace's first static deploy waits, and no key is rotated. Check it exists without printing it (kubectl -n bex-system get secret bex-static-publish-minter), then reinstall it with bash scripts/static-s3-credentials.sh provision minter and prove it with verify minter. Runbook: docs/runbooks/static-site-s3-rotation.md."
+  - name: a ready minter, or one back within minutes, stays quiet
+    interval: 1m
+    input_series:
+      - series: bex_static_publish_minter_ready{job="bex-operator"}
+        values: 1x10 0x5 1x10
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: StaticPublishMinterNotReady
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: StaticPublishMinterNotReady
+        exp_alerts: []

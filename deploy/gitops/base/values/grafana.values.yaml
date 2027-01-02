@@ -7476,6 +7476,68 @@ dashboards:
                  "legendFormat": "{{controller}}: {{reason}}"
                 }
               ]
+            },
+            {
+             "id": 18,
+             "type": "timeseries",
+             "title": "Workspace static publishing key pending",
+             "description": "How long the workspace that has waited longest for its own publishing key has waited (BEX_STATIC_PUBLISH_KEYS=workspace, docs/ADR029-static-sites.md, Workspace publishing keys). Its static deploys and deletions wait meanwhile; the operator normally mints a key within seconds of the workspace's first site. StaticPublishKeyPending fires past 5 minutes (red line). No data where sites are published with the shared key.",
+             "gridPos": { "h": 8, "w": 12, "x": 12, "y": 67 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "s",
+                 "min": 0,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 300 } ] }
+                },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max(bex_static_publish_key_pending_seconds)",
+                 "legendFormat": "longest wait"
+                }
+              ]
+            },
+            {
+             "id": 19,
+             "type": "timeseries",
+             "title": "Workspace static publishing key minter ready (must be 1)",
+             "description": "1 while bex-system/bex-static-publish-minter can mint workspace publishing keys. At 0 a workspace's first static deploy waits; StaticPublishMinterNotReady fires after 10 minutes. No data where sites are published with the shared key.",
+             "gridPos": { "h": 8, "w": 12, "x": 0, "y": 75 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "min": 0, "max": 1 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "min(bex_static_publish_minter_ready)",
+                 "legendFormat": "minter ready"
+                }
+              ]
+            },
+            {
+             "id": 20,
+             "type": "timeseries",
+             "title": "Static sites to move",
+             "description": "Static sites that may still have files under a root of the store from before workspace publishing keys. It goes to 0 an hour after the last one has moved (docs/ADR029-static-sites.md, Workspace publishing keys). No data where sites are published with the shared key.",
+             "gridPos": { "h": 8, "w": 12, "x": 12, "y": 75 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0, "decimals": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max(bex_static_sites_to_move)",
+                 "legendFormat": "sites"
+                }
+              ]
             }
           ]
         }

@@ -42,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -427,9 +428,9 @@ func main() {
 	}
 }
 
-// workspaceKeys is the mode of BEX_TENANT_BACKUP_KEYS, BEX_DISK_SNAPSHOT_KEYS
-// and BEX_BUILD_CACHE_KEYS in which each workspace holds keys of its own,
-// minted by the operator.
+// workspaceKeys is the mode of BEX_TENANT_BACKUP_KEYS, BEX_DISK_SNAPSHOT_KEYS,
+// BEX_BUILD_CACHE_KEYS and BEX_STATIC_PUBLISH_KEYS in which each workspace holds
+// keys of its own, minted by the operator.
 const workspaceKeys = "workspace"
 
 // buildCacheStore reads BEX_BUILD_CACHE=s3's object store (w9/m492). Any other
@@ -627,6 +628,7 @@ func setupAppReconciler(
 			"bucket", cacheStore.Bucket, "secret", cacheStore.Secret, "keys", cmp.Or(cacheKeys, "bucket-wide"))
 		appReconciler.BuildCacheKeys = setupBuildCacheMinter(mgr, uncachedClient, cacheKeys)
 	}
+	setupStaticPublishKeys(mgr, uncachedClient, appReconciler)
 	if cacheMode == "registry" {
 		var deadline time.Time
 		if raw := os.Getenv("BEX_BUILD_CACHE_TRIAL_DEADLINE"); raw != "" {
@@ -782,6 +784,52 @@ func backupHelperImage(c client.Client) string {
 	return image
 }
 
+// staticPublishKeys reads BEX_STATIC_PUBLISH_KEYS: unset, every static site is
+// published with the shared key store's Secret holds; "workspace", with its
+// workspace's own. The keys live in the build namespace alone, and the shared one
+// is still named: it moves and erases what was published with it.
+func staticPublishKeys(mode string, store publish.Store, buildNamespace string) (workspace bool, err error) {
+	switch {
+	case mode == "":
+		return false, nil
+	case mode != workspaceKeys:
+		return false, errors.New(`BEX_STATIC_PUBLISH_KEYS must be unset or "workspace"`)
+	case !store.Configured() || buildNamespace == "":
+		return false, errors.New("BEX_STATIC_PUBLISH_KEYS=workspace needs BEX_STATIC_S3_ENDPOINT, " +
+			"BEX_STATIC_S3_BUCKET, BEX_STATIC_PUBLISH_S3_SECRET and BEX_BUILD_NAMESPACE")
+	}
+	return true, nil
+}
+
+// setupStaticPublishKeys registers the minter of workspace publishing keys and
+// the mover of what was published before them, with their metrics, where
+// BEX_STATIC_PUBLISH_KEYS asks for such keys.
+func setupStaticPublishKeys(mgr ctrl.Manager, uncachedClient client.Client, r *controller.AppReconciler) {
+	namespace := os.Getenv("BEX_BUILD_NAMESPACE")
+	workspace, err := staticPublishKeys(os.Getenv("BEX_STATIC_PUBLISH_KEYS"), r.StaticStore, namespace)
+	if err != nil {
+		setupLog.Error(err, "Invalid static publishing key configuration")
+		os.Exit(1)
+	}
+	if !workspace {
+		return
+	}
+	r.StaticPublishKeys = &controller.StaticPublishCredentials{
+		Apps: mgr.GetClient(), Client: uncachedClient, Namespace: namespace,
+	}
+	r.StaticMoves = &controller.StaticMoves{
+		Apps: mgr.GetClient(), Client: uncachedClient, Store: r.StaticStore, Namespace: namespace,
+	}
+	for _, runnable := range []manager.Runnable{r.StaticPublishKeys, r.StaticMoves} {
+		if err := mgr.Add(runnable); err != nil {
+			setupLog.Error(err, "Failed to register the static publishing keys")
+			os.Exit(1)
+		}
+	}
+	controller.RegisterWorkspaceKeyMetrics(r.StaticPublishKeys)
+	controller.RegisterStaticMovesMetrics(r.StaticMoves)
+}
+
 // setupBuildCacheMinter registers the workspace build-cache key minter wherever
 // the S3 build cache is on. Without bex-system/bex-build-cache-minter it does
 // nothing; with it, every workspace with a source-built App holds a key before
@@ -802,7 +850,7 @@ func setupBuildCacheMinter(
 	if keys != workspaceKeys {
 		return nil
 	}
-	controller.RegisterBuildCacheMinterMetrics(minter)
+	controller.RegisterWorkspaceKeyMetrics(minter)
 	return minter
 }
 

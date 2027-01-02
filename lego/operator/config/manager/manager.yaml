@@ -271,6 +271,10 @@ spec:
             value: eu-central-2
           - name: BEX_STATIC_PUBLISH_S3_SECRET
             value: bex-static-publish-s3
+          # BEX_STATIC_PUBLISH_KEYS=workspace has each site published with its
+          # workspace's own key, minted from bex-system/bex-static-publish-minter
+          # (docs/ADR029-static-sites.md, Workspace publishing keys). Unset, as
+          # here, every site is published with the shared one above.
           # Rollout compatibility: an older manager can briefly run with this
           # newer manifest while Argo and the image write-back converge. Keep
           # the legacy input pointed at the same least-privilege publisher

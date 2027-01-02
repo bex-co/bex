@@ -226,7 +226,7 @@ func (r *AppReconciler) projectDiskSnapshotSecret(ctx context.Context, app *appv
 	if r.DiskSnapshotKeys == nil {
 		return backupKeyShared, projectSharedBackupCredential(ctx, cl, src, app.Namespace, name)
 	}
-	if !backupWorkspaceName.MatchString(app.Namespace) {
+	if !canonicalWorkspace.MatchString(app.Namespace) {
 		return backupKeyPending, fmt.Errorf("%w: %s", errNoWorkspaceDiskKey, app.Namespace)
 	}
 	return projectBackupCredentialScope(ctx, cl, src, app.Namespace, name, r.DiskSnapshotKeys)
@@ -245,7 +245,7 @@ func (r *AppReconciler) diskKeyWait(app *appv1alpha1.App) time.Duration {
 	}
 	disk := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionDiskReady)
 	if disk == nil || disk.Reason != appv1alpha1.DiskReasonSnapshotCredentialUnavailable ||
-		!backupWorkspaceName.MatchString(app.Namespace) {
+		!canonicalWorkspace.MatchString(app.Namespace) {
 		return 0
 	}
 	return childHealthRequeue
@@ -265,7 +265,7 @@ func (r *AppReconciler) diskCleanupRequeue(app *appv1alpha1.App) time.Duration {
 // credential stays, as it always has.
 func (r *AppReconciler) releaseDiskSnapshotKey(ctx context.Context, app *appv1alpha1.App) error {
 	replaced := app.Spec.Disk != nil && app.DeletionTimestamp.IsZero()
-	if r.DiskSnapshotKeys == nil || replaced || !backupWorkspaceName.MatchString(app.Namespace) {
+	if r.DiskSnapshotKeys == nil || replaced || !canonicalWorkspace.MatchString(app.Namespace) {
 		return nil
 	}
 	var apps appv1alpha1.AppList

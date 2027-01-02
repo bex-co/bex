@@ -136,7 +136,7 @@ func (t *ChallengeTurns) over(challenges []unstructured.Unstructured, now time.T
 				if now.Sub(deleted.Time) < challengeTurn {
 					leaving++
 				}
-			case !challengeFinal(challenge) && now.Sub(first) >= challengeTurn && backupWorkspaceName.MatchString(challenge.GetNamespace()):
+			case !challengeFinal(challenge) && now.Sub(first) >= challengeTurn && canonicalWorkspace.MatchString(challenge.GetNamespace()):
 				ended = append(ended, challenge)
 			}
 		case deleted == nil && !challengeFinal(challenge) && now.Sub(challenge.GetCreationTimestamp().Time) >= challengeTurnsInterval:

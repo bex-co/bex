@@ -34,9 +34,13 @@ import (
 // The resourceVersion that comes back then covers this change alone, and the
 // pass's status write still guards everything else.
 func (r *AppReconciler) patchAppMeta(ctx context.Context, app *appv1alpha1.App, mutate func(*metav1.ObjectMeta)) error {
+	return patchAppMeta(ctx, r.Client, app, mutate)
+}
+
+func patchAppMeta(ctx context.Context, cl client.Client, app *appv1alpha1.App, mutate func(*metav1.ObjectMeta)) error {
 	patched := app.DeepCopy()
 	mutate(&patched.ObjectMeta)
-	if err := r.Patch(ctx, patched, client.MergeFromWithOptions(app, client.MergeFromWithOptimisticLock{})); err != nil {
+	if err := cl.Patch(ctx, patched, client.MergeFromWithOptions(app, client.MergeFromWithOptimisticLock{})); err != nil {
 		return err
 	}
 	app.ObjectMeta = patched.ObjectMeta
@@ -49,10 +53,14 @@ func (r *AppReconciler) patchAppMeta(ctx context.Context, app *appv1alpha1.App, 
 // is never decoded into app, so status the pass has set but not yet written,
 // such as its release decision, survives (w5/121).
 func (r *AppReconciler) patchAppStatus(ctx context.Context, app *appv1alpha1.App, mutate func(*appv1alpha1.AppStatus)) error {
+	return patchAppStatus(ctx, r.Client, app, mutate)
+}
+
+func patchAppStatus(ctx context.Context, cl client.Client, app *appv1alpha1.App, mutate func(*appv1alpha1.AppStatus)) error {
 	patched := app.DeepCopy()
 	mutate(&patched.Status)
 	sent := patched.Status.DeepCopy()
-	if err := r.Status().Patch(ctx, patched, client.MergeFromWithOptions(app, client.MergeFromWithOptimisticLock{})); err != nil {
+	if err := cl.Status().Patch(ctx, patched, client.MergeFromWithOptions(app, client.MergeFromWithOptimisticLock{})); err != nil {
 		return err
 	}
 	app.Status = *sent

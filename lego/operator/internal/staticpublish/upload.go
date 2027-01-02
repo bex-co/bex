@@ -295,6 +295,9 @@ func (s *store) put(ctx context.Context, root *os.Root, f localFile, prefix stri
 // putObject stores the size bytes of body as key, in one request.
 func (s *store) putObject(ctx context.Context, key string, body io.ReadSeeker, size int64) error {
 	return s.request(ctx, func() error {
+		if _, err := body.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
 		_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket: aws.String(s.bucket), Key: aws.String(key), Body: body, ContentLength: aws.Int64(size),
 		})

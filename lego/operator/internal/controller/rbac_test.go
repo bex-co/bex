@@ -213,6 +213,7 @@ var _ = Describe("RBAC least-privilege invariants", func() {
 		Expect(grants(roles[0].Rules)).To(Equal([]string{
 			"secrets[bex-build-cache-minter]: get",
 			"secrets[bex-disk-snapshot-age]: get",
+			"secrets[bex-static-publish-minter]: get",
 			"secrets[bex-tenant-backup-minter]: get",
 		}))
 	})

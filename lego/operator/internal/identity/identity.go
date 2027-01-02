@@ -26,6 +26,7 @@ package identity
 import (
 	"crypto/sha256"
 	"fmt"
+	"path"
 	"strings"
 )
 
@@ -143,6 +144,41 @@ func (id Identity) StaticAppPrefix() string {
 		return id.Name
 	}
 	return id.Workspace + "/" + id.Name
+}
+
+// StaticPublishUser is the Wasabi IAM user whose key publishes one workspace's
+// static sites, "st-<workspace>", and so the top-level prefix those sites live
+// under: the user's policy reaches only "${aws:username}/" in the bucket
+// (infra/wasabi/static-publish-workspace-policy.json). Its "st-" keeps it apart
+// from the workspace's backup user, which IAM's one account-wide namespace
+// names after the bare workspace.
+func StaticPublishUser(workspace string) string { return "st-" + workspace }
+
+// OwnStatic is id with its static prefixes under its workspace's own root, the
+// only one the workspace's own key reaches: "st-<workspace>/<name>/<revision>/"
+// (docs/ADR029-static-sites.md § Workspace publishing keys). An unlabeled App
+// has no such root and stays as it is.
+func (id Identity) OwnStatic() Identity {
+	if !id.Scoped() {
+		return id
+	}
+	return ForApp(id.Name, StaticPublishUser(id.Workspace))
+}
+
+// InOwnStatic reports whether prefix lies under this App's own root
+// (OwnStatic).
+func (id Identity) InOwnStatic(prefix string) bool {
+	return id.Scoped() && strings.HasPrefix(prefix, id.OwnStatic().StaticAppPrefix()+"/")
+}
+
+// OwnsStatic reports whether revisionPrefix is a revision's under one of the
+// roots this App has or had: "<workspace>/<name>/", its own (OwnStatic), or the
+// bare "<name>/", which holds what it published before it got its workspace label
+// (docs/ADR074).
+func (id Identity) OwnsStatic(revisionPrefix string) bool {
+	revision := path.Base(revisionPrefix)
+	return revisionPrefix == id.StaticPrefix(revision) || revisionPrefix == id.OwnStatic().StaticPrefix(revision) ||
+		revisionPrefix == ForApp(id.Name, "").StaticPrefix(revision)
 }
 
 // StaticPrefix is the full object-key prefix a revision publishes under,

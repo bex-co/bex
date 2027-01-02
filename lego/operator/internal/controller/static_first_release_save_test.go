@@ -359,7 +359,7 @@ func TestStaticRollbackCarriesTheRestoredSettings(t *testing.T) {
 	waits := func(t *testing.T, app *appv1alpha1.App) bool {
 		t.Helper()
 		during := staticSaveWaits(app)
-		recordStaticRevision(app, "rev-4", true)
+		new(AppReconciler).recordStaticRevision(app, "rev-4", true)
 		if after := staticSaveWaits(app); after != during {
 			t.Fatalf("the save waits %v while the copy runs but %v once it serves", during, after)
 		}
@@ -412,7 +412,7 @@ func TestStaticRollbackCarriesTheRestoredSettings(t *testing.T) {
 		app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "5"
 		app.Spec.ReleaseConfig, app.Spec.RestartedAt = nil, "2026-11-20T05:50:00Z"
 		prepareAppReleaseDecision(app, nil)
-		recordStaticRevision(app, "rev-5", true)
+		new(AppReconciler).recordStaticRevision(app, "rev-5", true)
 		if staticSaveWaits(app) {
 			t.Fatal("a deploy that publishes the save must end the wait")
 		}
@@ -642,7 +642,7 @@ func TestStaticSaveAfterAnUnpublishedRelease(t *testing.T) {
 		if d := prepareAppReleaseDecision(app, nil); !d.releaseChanged || app.Status.ReleaseSettingsFingerprint != served {
 			t.Fatalf("decision = %+v, want the restart adopted with the served settings", d)
 		}
-		recordStaticRevision(app, "rev-4", true)
+		new(AppReconciler).recordStaticRevision(app, "rev-4", true)
 		app.Status.Phase = appv1alpha1.PhaseRunning
 		if app.Status.ServedSettingsFingerprint != served || !staticSaveWaits(app) {
 			t.Fatal("the restart serves the live settings; the saved branch still waits")
@@ -674,7 +674,7 @@ func TestRecordStaticRevisionRecordsServedSettings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			app := served.DeepCopy()
 			tc.edit(app)
-			recordStaticRevision(app, "rev-2", tc.published)
+			new(AppReconciler).recordStaticRevision(app, "rev-2", tc.published)
 			if got := app.Status.ServedSettingsFingerprint; got != tc.want {
 				t.Fatalf("servedSettingsFingerprint = %q, want %q", got, tc.want)
 			}

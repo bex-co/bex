@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/bex-co/bex/lego/operator/internal/controller"
+	"github.com/bex-co/bex/lego/operator/internal/publish"
 )
 
 // w6/m469: the manager hashes the proxy binary its image carries; one it
@@ -198,6 +199,32 @@ func TestBuildCacheStoreWithWorkspaceKeysHoldsNoBucketWideKey(t *testing.T) {
 	}
 	if _, err := buildCacheStore("s3", "shared", "bex-build"); err == nil {
 		t.Error(`BEX_BUILD_CACHE_KEYS other than unset or "workspace" was accepted`)
+	}
+}
+
+// BEX_STATIC_PUBLISH_KEYS turns workspace publishing keys on only as
+// "workspace", and only where there is a store to reach and a build namespace to
+// keep the keys in.
+func TestStaticPublishKeysNeedTheStoreAndABuildNamespace(t *testing.T) {
+	store := publish.Store{Endpoint: "https://s3.example", Bucket: "bex-static", Secret: "bex-static-publish-s3"}
+	for name, tc := range map[string]struct {
+		mode      string
+		store     publish.Store
+		namespace string
+		on        bool
+		wantErr   string
+	}{
+		"unset":                 {"", store, "bex-build", false, ""},
+		"unset, with no store":  {"", publish.Store{}, "", false, ""},
+		"on":                    {workspaceKeys, store, "bex-build", true, ""},
+		"on with no store":      {workspaceKeys, publish.Store{}, "bex-build", false, "BEX_STATIC_S3_ENDPOINT"},
+		"on with builds beside": {workspaceKeys, store, "", false, "BEX_BUILD_NAMESPACE"},
+		"another value":         {"shared", store, "bex-build", false, `must be unset or "workspace"`},
+	} {
+		on, err := staticPublishKeys(tc.mode, tc.store, tc.namespace)
+		if on != tc.on || (err == nil) != (tc.wantErr == "") || err != nil && !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("%s: on %t, %v; want %t and %q", name, on, err, tc.on, tc.wantErr)
+		}
 	}
 }
 

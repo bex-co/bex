@@ -136,18 +136,25 @@ func (s *store) copyTree(ctx context.Context, from, to string, objects map[strin
 	if err != nil {
 		return fmt.Errorf("list %s: %w", to, err)
 	}
+	if err := s.copyAll(ctx, from, to, objects); err != nil {
+		return err
+	}
 	keep := make(map[string]bool, len(objects))
+	for key := range objects {
+		keep[to+strings.TrimPrefix(key, from)] = true
+	}
+	return s.prune(ctx, stored, keep)
+}
+
+// copyAll copies each of objects from under from to the same name under to,
+// several at once.
+func (s *store) copyAll(ctx context.Context, from, to string, objects map[string]int64) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(workers)
 	for key, size := range objects {
-		name := strings.TrimPrefix(key, from)
-		keep[to+name] = true
-		g.Go(func() error { return s.copyObject(gctx, key, to+name, size) })
+		g.Go(func() error { return s.copyObject(gctx, key, to+strings.TrimPrefix(key, from), size) })
 	}
-	if err := g.Wait(); err != nil {
-		return err
-	}
-	return s.prune(ctx, stored, keep)
+	return g.Wait()
 }
 
 // copyObject copies src to dst: in one request below partSize, else in parts

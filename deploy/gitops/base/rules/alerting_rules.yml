@@ -1567,6 +1567,28 @@ groups:
           summary: "The workspace build-cache key minter cannot mint"
           description: "bex-system/bex-build-cache-minter is missing, incomplete or unreadable, so the operator mints no workspace build-cache keys: a workspace whose key is missing or due builds uncached. Check it exists without printing it (kubectl -n bex-system get secret bex-build-cache-minter), then reinstall it with bash scripts/build-cache-s3-credentials.sh provision minter and prove it with verify minter. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3."
 
+      # Workspace publishing keys (docs/ADR029-static-sites.md, Workspace
+      # publishing keys). With BEX_STATIC_PUBLISH_KEYS=workspace a static site
+      # is published with its workspace's own key, which the operator mints
+      # within seconds of the workspace's first site. A publish cannot go on
+      # without it, as a build can without its cache, so both page.
+      - alert: StaticPublishKeyPending
+        expr: max(bex_static_publish_key_pending_seconds) > 300
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A workspace has waited over 5 minutes for its static publishing key (its static deploys wait)"
+          description: "bex_static_publish_key_pending_seconds is how long the workspace that has waited longest for its own publishing key has waited (BEX_STATIC_PUBLISH_KEYS=workspace). Its first static deploy and the deletion of its static sites wait meanwhile; its live sites serve. The operator mints the key from bex-system/bex-static-publish-minter: if StaticPublishMinterNotReady fires too, fix that first. Otherwise read the operator's static-publish-credentials errors (kubectl -n bex-system logs deploy/bex-controller-manager | grep static-publish-credentials) for the failing IAM or Secret call. Runbook: docs/runbooks/static-site-s3-rotation.md."
+      - alert: StaticPublishMinterNotReady
+        expr: bex_static_publish_minter_ready == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The workspace static publishing key minter cannot mint"
+          description: "bex-system/bex-static-publish-minter is missing, incomplete or unreadable, so the operator mints no workspace publishing keys: a workspace's first static deploy waits, and no key is rotated. Check it exists without printing it (kubectl -n bex-system get secret bex-static-publish-minter), then reinstall it with bash scripts/static-s3-credentials.sh provision minter and prove it with verify minter. Runbook: docs/runbooks/static-site-s3-rotation.md."
+
       # Build-toolchain freshness (docs/ADR060 D7, w4/m86). Readiness
       # and age are distinct: a Ready builder can still be a stale
       # pin, and a recently reviewed pin can still be unready.

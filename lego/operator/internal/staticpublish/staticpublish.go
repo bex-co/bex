@@ -55,6 +55,11 @@ limitations under the License.
 // the images a publish left (late.go, w8-routine/m1003). A store-late that leaves
 // some to another pass says how many on -termination-log, as the copy does.
 //
+// With -new-key-wait a run that starts with a key the store does not know yet
+// asks again for that long: a workspace's own key may have been made seconds
+// before its first publish (docs/ADR029-static-sites.md § Workspace publishing
+// keys).
+//
 // Credentials come from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and
 // AWS_SESSION_TOKEN, and the region from AWS_DEFAULT_REGION, all from the
 // publish Secret. A file of partSize or more goes in parts of partSize, the sync's
@@ -68,14 +73,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 )
 
 const (
@@ -99,6 +107,7 @@ type config struct {
 	staged, variantsRunning  string // upload
 	source                   string // copy
 	terminationLog           string
+	newKeyWait               time.Duration
 }
 
 // run carries out one mode and returns the process's exit status: 0, 1 for a
@@ -137,6 +146,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	flags.StringVar(&c.variantsRunning, "variants-running", "", "upload: the file the variants step holds locked while it runs")
 	flags.StringVar(&c.source, "source", "", "copy: the retained publication's prefix, ending in /")
 	flags.StringVar(&c.terminationLog, "termination-log", "", "copy: where a failure's sentence, or the number of images left, is written; store-late: where that number is; upload: where the files left out are listed")
+	flags.DurationVar(&c.newKeyWait, "new-key-wait", 0, "how long after its start the run asks again when the store refuses its key")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1
 	}
@@ -144,7 +154,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		_, _ = fmt.Fprintf(stderr, "static-publish %s: missing or malformed arguments\n", name)
 		return 1
 	}
-	return mode.do(ctx, newStore(c.endpoint, c.bucket, getenv), c, stderr)
+	s := newStore(c.endpoint, c.bucket, getenv)
+	s.newKeyUntil = time.Now().Add(c.newKeyWait)
+	return mode.do(ctx, s, c, stderr)
 }
 
 // store is the static-site bucket, with a bound on the requests in flight.
@@ -152,6 +164,9 @@ type store struct {
 	client *s3.Client
 	bucket string
 	slots  chan struct{}
+	// newKeyUntil is until when a request is made again after the store refused
+	// its key (-new-key-wait). Zero is never.
+	newKeyUntil time.Time
 }
 
 func newStore(endpoint, bucket string, getenv func(string) string) *store {
@@ -181,7 +196,12 @@ func newStore(endpoint, bucket string, getenv func(string) string) *store {
 	return &store{client: client, bucket: bucket, slots: make(chan struct{}, workers)}
 }
 
-// request runs one store request in one of the run's slots.
+// newKeyRetry is the pause before a request whose key was refused is made again
+// (store.newKeyUntil).
+var newKeyRetry = 2 * time.Second
+
+// request runs one store request in one of the run's slots. do may run more
+// than once (store.newKeyUntil).
 func (s *store) request(ctx context.Context, do func() error) error {
 	select {
 	case s.slots <- struct{}{}:
@@ -189,12 +209,42 @@ func (s *store) request(ctx context.Context, do func() error) error {
 		return ctx.Err()
 	}
 	defer func() { <-s.slots }()
-	return do()
+	for {
+		err := do()
+		if !keyRefused(err) || !time.Now().Before(s.newKeyUntil) {
+			return err
+		}
+		select {
+		case <-time.After(newKeyRetry):
+		case <-ctx.Done():
+			return err
+		}
+	}
+}
+
+// keyRefused reports an answer a store gives a key it does not know yet, or
+// whose policy it does not.
+func keyRefused(err error) bool {
+	refusal, ok := errors.AsType[smithy.APIError](err)
+	return ok && (refusal.ErrorCode() == "InvalidAccessKeyId" || refusal.ErrorCode() == "AccessDenied")
 }
 
 // list returns the size of every object under prefix, by key.
 func (s *store) list(ctx context.Context, prefix string) (map[string]int64, error) {
 	objects := map[string]int64{}
+	err := s.eachPage(ctx, prefix, func(page map[string]int64) error {
+		maps.Copy(objects, page)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return objects, nil
+}
+
+// eachPage calls do with each page of the objects under prefix, their sizes by
+// key.
+func (s *store) eachPage(ctx context.Context, prefix string, do func(page map[string]int64) error) error {
 	pages := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{Bucket: aws.String(s.bucket), Prefix: aws.String(prefix)})
 	for pages.HasMorePages() {
 		var page *s3.ListObjectsV2Output
@@ -203,13 +253,17 @@ func (s *store) list(ctx context.Context, prefix string) (map[string]int64, erro
 			return err
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
+		objects := make(map[string]int64, len(page.Contents))
 		for _, o := range page.Contents {
 			objects[aws.ToString(o.Key)] = aws.ToInt64(o.Size)
 		}
+		if err := do(objects); err != nil {
+			return err
+		}
 	}
-	return objects, nil
+	return nil
 }
 
 // remove deletes key; a key the store does not hold deletes cleanly.

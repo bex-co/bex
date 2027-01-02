@@ -50,8 +50,8 @@ import (
 // that no rollback reads.
 //
 // A static site's rollback copies the files its target published, which stay in
-// the object store until the site is deleted, so its publication record is all
-// it reads. Its builds are counted here, by those records, as the registry
+// the object store for as long as their record does, so that record is all it
+// reads. Its builds are counted here, by those records, as the registry
 // counts another service's (publicationsPastPlan, w34-routine/654).
 const (
 	// releaseSnapshotRetention is how many recent release generations keep
@@ -317,7 +317,7 @@ func (r *AppReconciler) retainedForRollback(ctx context.Context, app *appv1alpha
 // live, and its build is not one of the App's own that the registry dropped
 // (as deploys.BuildStored refuses one). A prebuilt image and another service's
 // build count as held: nothing here sees them go. A static site's files are in
-// the object store for as long as the site is.
+// the object store for as long as their record is.
 func (r *AppReconciler) rollbackReaches(app *appv1alpha1.App, release releaseSnapshots) bool {
 	if release.record.Annotations[snapshotServedAnnotation] == "" {
 		return false

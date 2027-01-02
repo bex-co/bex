@@ -536,6 +536,13 @@ type AppReconciler struct {
 	// Unconfigured => static_site Apps are rejected with a clear status, the way
 	// unset backup vars disable backups.
 	StaticStore publish.Store
+	// StaticPublishKeys, when set (BEX_STATIC_PUBLISH_KEYS=workspace), makes
+	// every publish, image pass and purge hold its workspace's own key, minted
+	// by it, in place of StaticStore's shared one, and StaticMoves moves what
+	// was published before (docs/ADR029-static-sites.md § Workspace publishing
+	// keys). A publish whose workspace has no key yet waits for it.
+	StaticPublishKeys *StaticPublishCredentials
+	StaticMoves       *StaticMoves
 	// StaticServerService is the k8s Service name of the shared static-server that
 	// serves static_site content. A static-site host's Ingress backs onto an
 	// App-owned ExternalName alias when the shared Service is in another
@@ -871,6 +878,7 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return ctrl.Result{}, err
 	}
 	if releaseDecision.releaseChanged {
+		r.askForStaticPublishKey(ctx, &app)
 		if res, halted, err := r.stopReplacedFirstRelease(ctx, &app, failedRevision); halted {
 			return res, err
 		}
@@ -1920,7 +1928,7 @@ func (r *AppReconciler) buildCacheStore(ctx context.Context, app *appv1alpha1.Ap
 	}
 	store.Secret = ""
 	workspace := app.Labels[labelWorkspace]
-	if !buildCacheKeyed(workspace) {
+	if !canonicalWorkspace.MatchString(workspace) {
 		return store
 	}
 	var secret corev1.Secret
@@ -6062,19 +6070,25 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 // two slow tenant publishes must not occupy every App reconciler worker).
 func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alpha1.App, image, rev string) (ctrl.Result, error) {
 	publishNamespace := r.buildNamespace(app.Namespace)
-	if err := validateAWSCredentialSecret(ctx, r.buildPlaneClient(), publishNamespace, r.StaticStore.Secret); err != nil {
-		return r.retryPublish(ctx, app, fmt.Errorf("static publish %w", err))
-	}
 	const publishingMessage = "Publishing static output to object store"
 	restore := staticRestoreSelection(app)
 	direct := restore == nil && image == ""
+	store := r.staticStoreOf(app)
+	if store.WorkspaceKey && !canonicalWorkspace.MatchString(app.Labels[labelWorkspace]) {
+		return r.failPublish(ctx, app, errors.New("a static site is published with its workspace's own key, and this service belongs to no workspace"))
+	}
+	if err := r.staticPublishKey(ctx, app, r.buildPlaneClient(), publishNamespace); errors.Is(err, errStaticKeyPending) {
+		return r.holdPublish(ctx, app, direct, "Waiting for this workspace's storage credential for static sites")
+	} else if err != nil {
+		return r.retryPublish(ctx, app, fmt.Errorf("static publish %w", err))
+	}
 	opts := publish.Options{
 		Image:        image,
 		PublishPath:  app.Spec.PublishPath,
 		AppID:        app.Name,
 		AppUID:       string(app.UID),
 		Revision:     rev,
-		Store:        r.StaticStore,
+		Store:        store,
 		Namespace:    publishNamespace,
 		Workspace:    app.Labels[labelWorkspace],
 		AppNamespace: app.Namespace,
@@ -6093,8 +6107,18 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	if restore != nil {
 		// Rollback (w4/m197): copy the target's retained publication. Neither
 		// the target's image nor today's publish directory takes part.
+		source, err := r.restoreSource(ctx, app, restore)
+		if errors.Is(err, errPublicationGone) {
+			return r.failPublish(ctx, app, err)
+		} else if err != nil {
+			return r.retryPublish(ctx, app, fmt.Errorf("reading where the retained publication is: %w", err))
+		}
+		if r.staticAwaitsMove(app, source) {
+			r.StaticMoves.Kick(app)
+			return r.holdPublish(ctx, app, false, "Waiting for the files of the deploy being restored to be ready to copy")
+		}
 		opts = publish.Options{
-			SourcePrefix: restore.StaticPrefix, AppID: opts.AppID, AppUID: opts.AppUID, Revision: rev, Store: r.StaticStore,
+			SourcePrefix: source, AppID: opts.AppID, AppUID: opts.AppUID, Revision: rev, Store: store,
 			Namespace: publishNamespace, Workspace: opts.Workspace, AppNamespace: app.Namespace, Client: r.Client,
 			HelperImage: opts.HelperImage,
 		}
@@ -6123,6 +6147,10 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	// Persist the publish evidence BEFORE a Job can upload anything: deletion
 	// treats an App without it (and without any other publish trace) as
 	// having no object-store content to purge.
+	// So is the root the Job stores under, which the purge goes by too.
+	if err := setStaticLayout(ctx, r.Client, app, staticLayoutOf(app).afterPublish(store.WorkspaceKey, staticPublishRecorded(app))); err != nil {
+		return r.retryPublish(ctx, app, fmt.Errorf("recording where the site is published: %w", err))
+	}
 	if err := r.markStaticPublishDispatched(ctx, app); err != nil {
 		return r.retryPublish(ctx, app, fmt.Errorf("recording static publish dispatch: %w", err))
 	}
@@ -6278,6 +6306,25 @@ func (r *AppReconciler) retryPublish(ctx context.Context, app *appv1alpha1.App, 
 	return ctrl.Result{}, err
 }
 
+// holdPublish keeps a release open whose publish waits for something bex itself
+// is about to have ready, and looks again soon. Nothing of the site has run, so
+// a direct publish waits as one whose clone has not started does
+// (publish.PhaseWaiting).
+func (r *AppReconciler) holdPublish(ctx context.Context, app *appv1alpha1.App, direct bool, why string) (ctrl.Result, error) {
+	if direct {
+		r.setPhaseWith(ctx, app, appv1alpha1.PhaseBuilding, reasonBuildQueued, why, false)
+	} else {
+		r.setPhase(ctx, app, appv1alpha1.PhaseDeploying, appv1alpha1.ReasonPublishBlocked, why)
+	}
+	return ctrl.Result{RequeueAfter: settleRequeue}, nil
+}
+
+// publishedStaticPrefix is the prefix a publish of app's revision rev stores
+// under, as the publish itself has it.
+func (r *AppReconciler) publishedStaticPrefix(app *appv1alpha1.App, rev string) string {
+	return publish.Options{AppID: app.Name, Workspace: app.Labels[labelWorkspace], Revision: rev, Store: r.staticStoreOf(app)}.Prefix()
+}
+
 // recordStaticRevision makes rev the served revision. Only a pass that just
 // published it may write status.staticPrefix: an already-active App with an
 // empty prefix serves the bare one (identity.ServedStaticPrefix).
@@ -6287,10 +6334,10 @@ func (r *AppReconciler) retryPublish(ctx context.Context, app *appv1alpha1.App, 
 // A publication an older operator recorded takes them from its release while
 // that release is the one serving, unless a cancel left the canceled
 // release's settings there.
-func recordStaticRevision(app *appv1alpha1.App, rev string, published bool) {
+func (r *AppReconciler) recordStaticRevision(app *appv1alpha1.App, rev string, published bool) {
 	app.Status.ActiveRevision = rev
 	if published {
-		app.Status.StaticPrefix = appIdentity(app).StaticPrefix(rev)
+		app.Status.StaticPrefix = r.publishedStaticPrefix(app, rev)
 	}
 	if published || (app.Status.ServedSettingsFingerprint == "" && !latestRequestCanceled(app)) {
 		app.Status.ServedSettingsFingerprint = app.Status.ReleaseSettingsFingerprint
@@ -6388,7 +6435,7 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 		if reason, err := r.convergeStaticRouting(ctx, app, hosts); err != nil {
 			return r.fail(ctx, app, reason, err)
 		}
-		recordStaticRevision(app, rev, published)
+		r.recordStaticRevision(app, rev, published)
 		return r.hibernated(ctx, app, image, hosts, reasonSuspended,
 			"static site suspended (published content kept; host and certificate retained)")
 	}
@@ -6399,7 +6446,7 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 	// pass: the route never reaches the static-server before it can serve the
 	// site, where it would answer "no static site for host" (w4/m235).
 	if published && firstPublish && r.ActivatorService != "" {
-		recordStaticRevision(app, rev, published)
+		r.recordStaticRevision(app, rev, published)
 		setServingURLs(app, hosts)
 		if err := updateStatusIfChanged(ctx, r.Client, app); err != nil {
 			return ctrl.Result{}, err
@@ -6414,7 +6461,7 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 	app.Status.Phase = appv1alpha1.PhaseRunning
 	app.Status.Image = image
 	app.Status.RunningReplicas = nil
-	recordStaticRevision(app, rev, published)
+	r.recordStaticRevision(app, rev, published)
 	app.Status.ObservedGeneration = app.Generation
 	setServingURLs(app, hosts)
 	meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{
@@ -8987,7 +9034,8 @@ func (r *AppReconciler) writeAppStatus(ctx context.Context, app *appv1alpha1.App
 // independent saved-configuration controller owns UndeployedChanges and the
 // fields beside it (savedConfigurationStatus), and the app-image-check
 // controller owns imageCheck and the ImageAvailable condition
-// (imageCheckStatus); a retry retains both from the fresh object.
+// (imageCheckStatus); a retry retains both from the fresh object, and where
+// StaticMoves has moved the revision that serves.
 func (r *AppReconciler) updateStatusRetrying(ctx context.Context, app *appv1alpha1.App, site string) {
 	for range statusWriteAttempts {
 		if err := updateStatusIfChanged(ctx, r.Client, app); err == nil {
@@ -9017,8 +9065,9 @@ func (r *AppReconciler) updateStatusRetrying(ctx context.Context, app *appv1alph
 // keepIndependentStatus copies onto local, a runtime pass's status about to be
 // retried over fresh, the parts of fresh's status that other controllers own:
 // the saved configuration status (app-config-status) and the image check's
-// (app-image-check).
+// (app-image-check), and the prefix StaticMoves gave the revision both serve.
 func keepIndependentStatus(fresh, local *appv1alpha1.AppStatus) {
+	keepMovedStaticPrefix(fresh, local)
 	savedConfigurationStatusOf(fresh).applyTo(local)
 	imageCheckStatusOf(fresh).applyTo(local)
 }
@@ -10348,6 +10397,7 @@ func (r *AppReconciler) handleAppDeletion(ctx context.Context, app *appv1alpha1.
 		r.stoppedCanceledBuilds.Delete(app.UID)
 		r.suspendRouteMoved.Delete(app.UID)
 		r.snapshotsCollected.Delete(app.UID)
+		r.StaticMoves.Forget(app.UID)
 	}
 	return ctrl.Result{}, nil
 }
@@ -10468,7 +10518,7 @@ func (r *AppReconciler) reclaimAppExternalArtifacts(ctx context.Context, app *ap
 		var unavailable error
 		if !r.StaticStore.Configured() {
 			unavailable = fmt.Errorf("static purge configuration is unavailable")
-		} else if credentialErr := validateAWSCredentialSecret(ctx, r.buildPlaneClient(), namespace, r.StaticStore.Secret); credentialErr != nil {
+		} else if credentialErr := r.staticPurgeKeys(ctx, app, namespace); credentialErr != nil {
 			unavailable = fmt.Errorf("static publish %w", credentialErr)
 		}
 		if unavailable != nil {
@@ -10516,19 +10566,60 @@ func (r *AppReconciler) reclaimAppExternalArtifacts(ctx context.Context, app *ap
 	return pending, errors.Join(errs...)
 }
 
+// staticPurgeKeys returns nil once every key the purge of app's files needs is
+// there: the shared one, or, where workspaces have keys of their own, the
+// workspace's for its own root and the shared one, which the operator alone then
+// uses, for what has not been moved from the shared roots.
+func (r *AppReconciler) staticPurgeKeys(ctx context.Context, app *appv1alpha1.App, namespace string) error {
+	cl, layout := r.buildPlaneClient(), staticLayoutOf(app)
+	if r.StaticPublishKeys == nil {
+		return validateAWSCredentialSecret(ctx, cl, namespace, r.StaticStore.Secret)
+	}
+	if len(layout.ownRoots(app)) > 0 && app.Annotations[annotStaticPurgeComplete] != string(app.UID) {
+		if err := r.staticPublishKey(ctx, app, cl, namespace); err != nil {
+			return err
+		}
+	}
+	if len(layout.sharedRoots(app)) > 0 {
+		return validateAWSCredentialSecret(ctx, cl, namespace, r.StaticStore.Secret)
+	}
+	return nil
+}
+
 // reconcileStaticPurge drives the purge of the App's files in the static-site
 // store, and reports whether it is done. The purge Job lists the store once,
 // so it is created only when storeWriter is "": an object stored after that
 // would outlive the site (w8-routine/m1003). A purge that already runs, or is
 // done, goes on.
+//
+// The Job holds the key app's other Jobs do. Where that is the workspace's own,
+// it reaches the workspace's own root alone, and the operator itself erases what
+// is left under the shared ones first (purgeSharedStaticRoots).
 func (r *AppReconciler) reconcileStaticPurge(ctx context.Context, app *appv1alpha1.App, namespace string, cl client.Client, storeWriter string) (bool, error) {
-	job, err := publish.PurgeJob(app.Name, string(app.UID), app.Labels[labelWorkspace],
-		app.Namespace, r.StaticStore, namespace, "",
-		appIdentity(app).PurgePrefixes(app.Status.StaticPrefix)...)
+	purged := app.Annotations[annotStaticPurgeComplete] == string(app.UID)
+	if r.StaticPublishKeys != nil && !purged && staticLayoutOf(app).state != staticLayoutOwn {
+		if storeWriter != "" {
+			return false, nil
+		}
+		if done, err := r.purgeSharedStaticRoots(ctx, app); !done || err != nil {
+			return false, err
+		}
+		purged = app.Annotations[annotStaticPurgeComplete] == string(app.UID)
+	}
+	layout, store := staticLayoutOf(app), r.staticStoreOf(app)
+	roots := layout.ownRoots(app)
+	if !store.WorkspaceKey {
+		for _, root := range append(appIdentity(app).PurgePrefixes(app.Status.StaticPrefix), layout.sharedRoots(app)...) {
+			if !slices.Contains(roots, root) {
+				roots = append(roots, root)
+			}
+		}
+	}
+	job, err := publish.PurgeJob(app.Name, string(app.UID), app.Labels[labelWorkspace], app.Namespace, store, namespace, "", roots...)
 	if err != nil {
 		return false, err
 	}
-	if storeWriter != "" && app.Annotations[annotStaticPurgeComplete] != string(app.UID) {
+	if storeWriter != "" && !purged {
 		err := cl.Get(ctx, client.ObjectKeyFromObject(job), &batchv1.Job{})
 		if apierrors.IsNotFound(err) {
 			return false, nil
@@ -10538,6 +10629,22 @@ func (r *AppReconciler) reconcileStaticPurge(ctx context.Context, app *appv1alph
 		}
 	}
 	return reconcileCleanupJob(ctx, cl, app, job, annotStaticPurgeComplete)
+}
+
+// purgeSharedStaticRoots erases what app has under the shared roots, where no Job
+// may hold the key that reaches them, and records it: a site that had no files
+// elsewhere is purged, and another has the rest under its workspace's own root.
+func (r *AppReconciler) purgeSharedStaticRoots(ctx context.Context, app *appv1alpha1.App) (bool, error) {
+	done, err := r.StaticMoves.Purge(ctx, app)
+	if !done || err != nil {
+		return false, err
+	}
+	if staticLayoutOf(app).state != staticLayoutShared {
+		return true, setStaticLayout(ctx, r.Client, app, staticLayout{state: staticLayoutOwn})
+	}
+	return true, r.patchAppMeta(ctx, app, func(meta *metav1.ObjectMeta) {
+		metav1.SetMetaDataAnnotation(meta, annotStaticPurgeComplete, string(app.UID))
+	})
 }
 
 // reclaimBuildCache deletes the App lifetime's S3 build caches (w9/m492) once
@@ -10560,7 +10667,7 @@ func (r *AppReconciler) reclaimBuildCache(ctx context.Context, app *appv1alpha1.
 	store := r.BuildCacheStore
 	workspace := app.Labels[labelWorkspace]
 	if r.BuildCacheKeys != nil {
-		if !buildCacheKeyed(workspace) {
+		if !canonicalWorkspace.MatchString(workspace) {
 			return true, nil
 		}
 		store.Secret = BuildCacheSecretName(workspace)

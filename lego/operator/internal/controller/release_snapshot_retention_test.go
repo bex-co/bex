@@ -293,7 +293,7 @@ func (f staticRetention) publish(gen, copied int64) {
 	if err := f.r.recordStaticPublications(ctx, f.app, rev); err != nil {
 		f.t.Fatal(err)
 	}
-	recordStaticRevision(f.app, rev, true)
+	new(AppReconciler).recordStaticRevision(f.app, rev, true)
 	f.collect()
 }
 
