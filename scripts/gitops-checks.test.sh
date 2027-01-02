@@ -57,6 +57,7 @@ api_env="$api | .spec.template.spec.containers[] | select(.name == \"api\") | .e
 refuses $billing "must declare BEX_STRIPE_EPOCH once as an RFC 3339 time" \
   "($api_env | .[] | select(.name == \"BEX_STRIPE_EPOCH\")) = {\"name\": \"BEX_STRIPE_EPOCH\", \"valueFrom\": {\"secretKeyRef\": {\"name\": \"bex-stripe\", \"key\": \"BEX_STRIPE_EPOCH\"}}}"
 refuses $billing "got: '2026-12-16'" "($api_env | .[] | select(.name == \"BEX_STRIPE_EPOCH\") | .value) = \"2026-12-16\""
+refuses $billing "got: '1 all'" "($api_env) |= [{\"name\": \"BEX_REQUIRE_PAYMENT_METHOD\", \"value\": \"1\"}] + ."
 refuses $billing "must declare BEX_STRIPE_PORTAL_CONFIGURATION_ID once" "del($api_env | .[] | select(.name == \"BEX_STRIPE_PORTAL_CONFIGURATION_ID\"))"
 refuses $billing "must declare BEX_REQUIRE_PAYMENT_METHOD once as 1 or all" "($api_env | .[] | select(.name == \"BEX_REQUIRE_PAYMENT_METHOD\") | .value) = \"0\""
 refuses $billing "must declare BEX_STRIPE_TAX_BEHAVIOR once" "($api_env) += [{\"name\": \"BEX_STRIPE_TAX_CODE\", \"value\": \"txcd_10102000\"}]"

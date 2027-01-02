@@ -22,12 +22,10 @@ name: infra (terraform)
 
 on:
   pull_request:
-    paths:
-      ["infra/terraform/**", "infra/ops.conf", ".github/workflows/infra.yml"]
+    paths: ["infra/terraform/**", "infra/ops.conf", ".github/workflows/infra.yml"]
   push:
     branches: [main]
-    paths:
-      ["infra/terraform/**", "infra/ops.conf", ".github/workflows/infra.yml"]
+    paths: ["infra/terraform/**", "infra/ops.conf", ".github/workflows/infra.yml"]
   schedule:
     - cron: "17 6 * * *" # daily drift detection (plan only)
   workflow_dispatch: {}

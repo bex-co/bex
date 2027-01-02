@@ -10,9 +10,12 @@ cd "$(dirname "$0")/../.."
 # (scripts/stripe-billing-secret.sh) writes credentials alone.
 echo "==> prod bex-api declares its billing settings in Git"
 render="$(gitops_render bex-operator-prod)"
+# setting NAME: the value of each entry of that name, on one line, or nothing. jq
+# fills in the missing ones: yq 4.44's // gives its default with no entry as well.
 setting() {
-  NAME="$1" yq -N 'select(.kind == "Deployment" and .metadata.name == "bex-api") |
-    [.spec.template.spec.containers[].env[]? | select(.name == strenv(NAME)) | .value // "(no value)"] | join(" ")' "$render" | sed '/^$/d'
+  NAME="$1" yq -N -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "bex-api") |
+    [.spec.template.spec.containers[].env[]? | select(.name == strenv(NAME))]' "$render" |
+    jq -r 'select(length > 0) | map(.value // "(no value)") | join(" ")'
 }
 expect() { # NAME REGEX WHAT
   local got
