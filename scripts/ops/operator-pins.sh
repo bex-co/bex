@@ -3,24 +3,31 @@
 # (w6/m470, docs/ADR021-keyvalue-management.md § 10; w37/m1136), for
 # deploy.yml.
 #
-#   operator-pins.sh write <bex.yaml> <image> <digest>
-#       Pins controller= to <digest>, as every deploy did. Each held pin, the
-#       SNI proxies' (kv-sni-proxy=, pg-sni-proxy=), the static server's
+#   operator-pins.sh unchanged <bex.yaml> <image> <digest>
+#       Prints, on one line, `<pin>=<its digest in bex.yaml>` for each held pin
+#       whose binary is the same in <digest>. The held pins are the SNI
+#       proxies' (kv-sni-proxy=, pg-sni-proxy=), the static server's
 #       (static-server=), the control-plane hand-off agent's
 #       (apiserver-handoff=) and the shared-filesystems agent's (sfs-agent=),
-#       stays where it is while $PROXY_PIN (a built lego/operator/cmd/proxy-pin)
-#       finds its binary (/kv-sni-proxy, /pg-sni-proxy, /staticserver,
-#       /apiserver-handoff, /sfs-agent) byte-identical in <digest> for
-#       linux/amd64, production's platform, so a deploy that leaves its code
-#       alone rolls no pod that runs the pin: no proxy closes an external
-#       connection, the static server keeps its caches, and a deploy adds no
-#       image to the control-plane nodes (ADR134 D3). Any doubt moves the pin
-#       to <digest>, which every deploy did before: $PROXY_PIN unset, failing,
-#       or answering anything but one of the two digests. Only a pin line that
-#       is missing or repeated fails, since the write-back would target the
-#       wrong shape. Appends OPERATOR_IMAGE=, KV_SNI_PROXY_IMAGE=,
-#       PG_SNI_PROXY_IMAGE=, STATIC_SERVER_IMAGE=, APISERVER_HANDOFF_IMAGE=
-#       and SFS_AGENT_IMAGE= (image@digest) to $GITHUB_ENV when it is set.
+#       and their binaries /kv-sni-proxy, /pg-sni-proxy, /staticserver,
+#       /apiserver-handoff and /sfs-agent. $PROXY_PIN (a built
+#       lego/operator/cmd/proxy-pin) compares them for linux/amd64,
+#       production's platform. Any doubt leaves a pin out. deploy.yml runs this
+#       in a job without credentials, since it builds and runs code from lego/.
+#
+#   operator-pins.sh write <bex.yaml> <image> <digest>
+#       Pins controller= to <digest>, as every deploy did. A held pin stays
+#       where it is while $UNCHANGED_PINS, the line above, names it with the
+#       digest it has in <bex.yaml>, so a deploy that leaves its code alone
+#       rolls no pod that runs the pin: no proxy closes an external connection,
+#       the static server keeps its caches, and a deploy adds no image to the
+#       control-plane nodes (ADR134 D3). Every other held pin moves to
+#       <digest>, all of them when $UNCHANGED_PINS is empty. It fails on a
+#       $UNCHANGED_PINS of any other form, and on a pin line that is missing or
+#       repeated, since the write-back would target the wrong shape. Appends
+#       OPERATOR_IMAGE=, KV_SNI_PROXY_IMAGE=, PG_SNI_PROXY_IMAGE=,
+#       STATIC_SERVER_IMAGE=, APISERVER_HANDOFF_IMAGE= and SFS_AGENT_IMAGE=
+#       (image@digest) to $GITHUB_ENV when it is set.
 #
 #   operator-pins.sh operator | api | ssh-gateway | dashboard
 #       Waits until the Deployment's template carries the image the write-back
@@ -107,10 +114,46 @@ pin_lines() {
   grep -E "^[[:space:]]+- $2=${3//./\\.}@sha256:[0-9a-f]{64}\$" "$1" || true
 }
 
-write() {
-  local file="$1" image="$2" digest="$3"
+# The digest <name> is pinned to in <file>, or nothing and a failure unless
+# exactly one line pins it.
+pinned_digest() { # <file> <name> <image>
+  local lines
+  lines="$(pin_lines "$@")"
+  [ "$(printf '%s' "$lines" | grep -c .)" -eq 1 ] && printf '%s' "${lines##*@}"
+}
+
+# The held pins whose binary <digest> leaves unchanged. write takes no more from
+# this line than that a pin may stay where it already is.
+unchanged() {
+  local file="$1" image="$2" digest="$3" pin current answer kept=()
   [ -f "$file" ] || die "no $file"
   is_digest "$digest" || die "build emitted an invalid image digest"
+  for pin in "${held[@]}"; do
+    if ! current="$(pinned_digest "$file" "$pin" "$image")"; then
+      echo "${pin}: not compared: $file has no single ${pin}=${image}@sha256: pin" >&2
+    elif [ "$current" = "$digest" ]; then
+      echo "${pin}: already pinned to ${digest}" >&2
+    # proxy-pin prints its own kept/moved reason on stderr, into the log.
+    elif ! answer="$("${PROXY_PIN:?}" -image "$image" -current "$current" -candidate "$digest" \
+      -file "$(pin_binary "$pin")" -platform linux/amd64)"; then
+      echo "${pin}: proxy-pin failed" >&2
+    elif [ "$answer" = "$current" ]; then
+      kept+=("${pin}=${current}")
+    elif [ "$answer" != "$digest" ]; then
+      echo "${pin}: proxy-pin answered '${answer}', neither digest" >&2
+    fi
+  done
+  echo "${kept[*]-}"
+}
+
+write() {
+  local file="$1" image="$2" digest="$3" unchanged="${UNCHANGED_PINS:-}"
+  [ -f "$file" ] || die "no $file"
+  is_digest "$digest" || die "build emitted an invalid image digest"
+  local entry='[a-z-]+=sha256:[0-9a-f]{64}'
+  local form="^($entry( $entry)*)?\$"
+  [[ "$unchanged" =~ $form ]] ||
+    die "\$UNCHANGED_PINS is not one line of <pin>=sha256:<digest> entries"
   local quoted="${image//./\\.}"
   # The bootstrap value may still be a tag (w1/m7 t002), as before.
   rewrite "$file" "s#^([[:space:]]+- controller=${quoted})(:[^@[:space:]]+|@sha256:[0-9a-f]+)\$#\\1@${digest}#"
@@ -121,40 +164,24 @@ write() {
     echo "OPERATOR_IMAGE=${image}@${digest}" >>"$GITHUB_ENV"
   fi
 
-  local pin binary lines current answer
+  local pin current pinned
   for pin in "${held[@]}"; do
-    binary="$(pin_binary "$pin")"
-    lines="$(pin_lines "$file" "$pin" "$image")"
-    [ "$(printf '%s' "$lines" | grep -c .)" -eq 1 ] ||
+    current="$(pinned_digest "$file" "$pin" "$image")" ||
       die "expected exactly one ${pin}=${image}@sha256: pin in $file"
-    current="${lines##*@}"
-    answer=""
+    pinned="$digest"
     if [ "$current" = "$digest" ]; then
       echo "${pin}: already pinned to ${digest}"
-    elif [ -z "${PROXY_PIN:-}" ]; then
-      echo "${pin}: moved to ${digest}: no proxy-pin command to compare ${binary} with"
+    elif [[ " $unchanged " == *" ${pin}=${current} "* ]]; then
+      pinned="$current"
+      echo "${pin}: kept ${current}"
     else
-      # proxy-pin prints its own kept/moved reason on stderr, into the log.
-      if ! answer="$("$PROXY_PIN" -image "$image" -current "$current" -candidate "$digest" \
-        -file "$binary" -platform linux/amd64)"; then
-        echo "${pin}: moved to ${digest}: proxy-pin failed"
-        answer=""
-      elif [ "$answer" = "$current" ]; then
-        echo "${pin}: kept ${current}: ${binary} is byte-identical in ${digest}"
-      elif [ "$answer" = "$digest" ]; then
-        echo "${pin}: moved to ${digest}"
-      else
-        echo "${pin}: moved to ${digest}: proxy-pin answered '${answer}', neither digest"
-      fi
+      echo "${pin}: moved to ${digest}"
     fi
-    if [ "$answer" != "$current" ]; then
-      answer="$digest"
-    fi
-    rewrite "$file" "s#^([[:space:]]+- ${pin}=${quoted})@sha256:[0-9a-f]{64}\$#\\1@${answer}#"
-    grep -qF -- "- ${pin}=${image}@${answer}" "$file" ||
+    rewrite "$file" "s#^([[:space:]]+- ${pin}=${quoted})@sha256:[0-9a-f]{64}\$#\\1@${pinned}#"
+    grep -qF -- "- ${pin}=${image}@${pinned}" "$file" ||
       die "the ${pin} pin did not land in $file"
     if [ -n "${GITHUB_ENV:-}" ]; then
-      echo "$(image_var "$pin")=${image}@${answer}" >>"$GITHUB_ENV"
+      echo "$(image_var "$pin")=${image}@${pinned}" >>"$GITHUB_ENV"
     fi
   done
 }
@@ -315,8 +342,9 @@ roll_pinned() { # <namespace> <deployment> <container> <variable> <settle second
   fi
 }
 
-usage="usage: operator-pins.sh write <bex.yaml> <image> <digest> | wait | operator | api | ssh-gateway | dashboard | static-server"
+usage="usage: operator-pins.sh unchanged | write <bex.yaml> <image> <digest> | wait | operator | api | ssh-gateway | dashboard | static-server"
 case "${1:-} $#" in
+  "unchanged 4") unchanged "$2" "$3" "$4" ;;
   "write 4") write "$2" "$3" "$4" ;;
   "wait 1") wait_for_proxies ;;
   "operator 1") roll_pinned bex-system bex-controller-manager manager OPERATOR_IMAGE 180 ;;

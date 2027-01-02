@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Unit test for scripts/ops/operator-pins.sh (w6/m470): the write-back keeps an SNI
+# Unit test for scripts/ops/operator-pins.sh (w6/m470): `unchanged` names an SNI
 # proxy pin, the static server's (w37/m1136), the control-plane hand-off
 # agent's (ADR134 D3) and the shared-filesystems agent's (ADR104) only when
-# proxy-pin answers that its binary is byte-identical, moves it on every other
-# answer, and the wait expects each DaemonSet's own pinned image. The
+# proxy-pin answers that its binary is byte-identical, the write-back keeps
+# those pins, moves every other and refuses a line of any other form, and the
+# wait expects each DaemonSet's own pinned image. The
 # static-server mode waits for the Deployment's rollout only when its pin
 # moved. The operator mode (w5/196) waits for Argo's rollout of the
 # pinned digest and restarts the operator only when that rollout does not
@@ -79,14 +80,26 @@ chmod +x "$tmp/proxy-pin"
 # write_case <label> <kv answer> <pg answer> <static-server answer> <apiserver-handoff answer> <sfs-agent answer>
 #   <want kv digest> <want pg digest> <want static-server digest> <want apiserver-handoff digest> <want sfs-agent digest>
 #   [proxy-pin path]
-# Runs the write-back on a fresh bex.yaml pinned to OLD and checks the diff:
-# controller always moves; each held pin lands where it should, and nothing else.
+# Runs the comparison and the write-back on a fresh bex.yaml pinned to OLD and
+# checks the diff: the comparison changes nothing; controller always moves; each
+# held pin lands where it should, and nothing else.
 write_case() {
   local label="$1" kv="$2" pg="$3" ss="$4" ho="$5" sa="$6" want_kv="$7" want_pg="$8" want_ss="$9" want_ho="${10}" want_sa="${11}" pin="${12-$tmp/proxy-pin}"
   manifest "@$OLD" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml"
   manifest "@$NEW" "$want_kv" "$want_pg" "$want_ss" "$want_ho" "$want_sa" >"$tmp/want.yaml"
   : >"$tmp/env" && : >"$tmp/calls"
-  if ! FAKE_ANSWER_KV="$kv" FAKE_ANSWER_PG="$pg" FAKE_ANSWER_SS="$ss" FAKE_ANSWER_HO="$ho" FAKE_ANSWER_SA="$sa" FAKE_CALLS="$tmp/calls" PROXY_PIN="$pin" GITHUB_ENV="$tmp/env" \
+  cp "$tmp/bex.yaml" "$tmp/before.yaml"
+  local unchanged
+  if ! unchanged="$(FAKE_ANSWER_KV="$kv" FAKE_ANSWER_PG="$pg" FAKE_ANSWER_SS="$ss" FAKE_ANSWER_HO="$ho" FAKE_ANSWER_SA="$sa" FAKE_CALLS="$tmp/calls" PROXY_PIN="$pin" GITHUB_ENV="$tmp/env" \
+    "$SCRIPT" unchanged "$tmp/bex.yaml" "$IMAGE" "$NEW" 2>"$tmp/out")"; then
+    fail "$label: the comparison failed: $(cat "$tmp/out")"
+    return
+  fi
+  if ! cmp -s "$tmp/before.yaml" "$tmp/bex.yaml" || [ -s "$tmp/env" ]; then
+    fail "$label: the comparison wrote bex.yaml or GITHUB_ENV"
+    return
+  fi
+  if ! UNCHANGED_PINS="$unchanged" GITHUB_ENV="$tmp/env" \
     "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >"$tmp/out" 2>&1; then
     fail "$label: the write-back failed: $(cat "$tmp/out")"
     return
@@ -131,7 +144,7 @@ write_case "a proxy-pin path that does not exist: all six move" current current 
 # as lego/Dockerfile names it, not /static-server.
 manifest "@$OLD" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml" && : >"$tmp/calls"
 FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_ANSWER_HO=current FAKE_ANSWER_SA=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
-  "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1
+  "$SCRIPT" unchanged "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1
 want_calls="-image $IMAGE -current $OLD -candidate $NEW -file /kv-sni-proxy -platform linux/amd64
 -image $IMAGE -current $OLD -candidate $NEW -file /pg-sni-proxy -platform linux/amd64
 -image $IMAGE -current $OLD -candidate $NEW -file /staticserver -platform linux/amd64
@@ -145,7 +158,8 @@ fi
 
 # A re-run whose pins are already the new digest reads nothing.
 manifest "@$NEW" "$NEW" "$NEW" "$NEW" "$NEW" "$NEW" >"$tmp/bex.yaml" && cp "$tmp/bex.yaml" "$tmp/want.yaml" && : >"$tmp/calls"
-if FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1 &&
+if unchanged="$(FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" "$SCRIPT" unchanged "$tmp/bex.yaml" "$IMAGE" "$NEW" 2>/dev/null)" &&
+  UNCHANGED_PINS="$unchanged" "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1 &&
   diff -q "$tmp/want.yaml" "$tmp/bex.yaml" >/dev/null && [ ! -s "$tmp/calls" ]; then
   echo "ok: pins already on the new digest stay, with no comparison"
 else
@@ -155,17 +169,34 @@ fi
 # The bootstrap controller tag (w1/m7 t002) still pins.
 manifest ":latest" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml"
 manifest "@$NEW" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/want.yaml"
-if FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_ANSWER_HO=current FAKE_ANSWER_SA=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
+all_kept="kv-sni-proxy=$OLD pg-sni-proxy=$OLD static-server=$OLD apiserver-handoff=$OLD sfs-agent=$OLD"
+if UNCHANGED_PINS="$all_kept" \
   "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >/dev/null 2>&1 && diff -q "$tmp/want.yaml" "$tmp/bex.yaml" >/dev/null; then
   echo "ok: a bootstrap controller tag pins to the digest"
 else
   fail "a bootstrap controller tag did not pin"
 fi
 
-# Shapes the write-back cannot pin fail the step instead of pinning the wrong line.
-refuse() { # <label> <bex.yaml content> [digest]
+# The write-back keeps a pin only where it already is.
+written() { # <label> <$UNCHANGED_PINS> <want kv digest>: the other four move
+  manifest "@$OLD" "$OLD" "$OLD" "$OLD" "$OLD" "$OLD" >"$tmp/bex.yaml"
+  manifest "@$NEW" "$3" "$NEW" "$NEW" "$NEW" "$NEW" >"$tmp/want.yaml"
+  if UNCHANGED_PINS="$2" "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "$NEW" >"$tmp/out" 2>&1 &&
+    diff -u "$tmp/want.yaml" "$tmp/bex.yaml" >>"$tmp/out"; then
+    echo "ok: $1"
+  else
+    fail "$1: $(cat "$tmp/out")"
+  fi
+}
+written "a pin named with the digest it has stays" "kv-sni-proxy=$OLD" "$OLD"
+written "a pin named with a digest main no longer has moves" "kv-sni-proxy=$third" "$NEW"
+written "a name that is no held pin keeps nothing" "controller=$OLD other=$OLD" "$NEW"
+
+# What the write-back cannot read or pin fails the step instead of pinning the
+# wrong line.
+refuse() { # <label> <bex.yaml content> [digest] [$UNCHANGED_PINS]
   printf '%s\n' "$2" >"$tmp/bex.yaml"
-  if FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_ANSWER_HO=current FAKE_ANSWER_SA=current FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
+  if UNCHANGED_PINS="${4-$all_kept}" \
     "$SCRIPT" write "$tmp/bex.yaml" "$IMAGE" "${3:-$NEW}" >"$tmp/out" 2>&1; then
     fail "$1: the write-back succeeded"
   else
@@ -186,6 +217,21 @@ refuse "a missing apiserver-handoff pin" "$(grep -v apiserver-handoff= <<<"$pinn
 refuse "a missing sfs-agent pin" "$(grep -v sfs-agent= <<<"$pinned")"
 refuse "a missing controller pin" "$(grep -v controller= <<<"$pinned")"
 refuse "an invalid build digest" "$pinned" "sha256:abc"
+for malformed in "$OLD" "kv-sni-proxy=sha256:abc" "kv-sni-proxy=${OLD}0" "kv-sni-proxy=$OLD " " kv-sni-proxy=$OLD" \
+  "kv-sni-proxy=$OLD,pg-sni-proxy=$OLD" "kv-sni-proxy=$OLD"$'\n'"pg-sni-proxy=$OLD" "kv-sni-proxy=$OLD"$'\n' \
+  "kv-sni-proxy=$OLD x" "kv-sni-proxy=ghcr.io/bex-co/other@$OLD" "kv/sni=$OLD"; do
+  refuse "\$UNCHANGED_PINS of another form ($(printf '%q' "$malformed" | cut -c1-40)…)" "$pinned" "$NEW" "$malformed"
+done
+
+# The comparison leaves out a pin it finds no single line of, and compares the rest.
+grep -v pg-sni-proxy <<<"$pinned" >"$tmp/bex.yaml"
+got="$(FAKE_ANSWER_KV=current FAKE_ANSWER_PG=current FAKE_ANSWER_SS=current FAKE_ANSWER_HO=candidate FAKE_ANSWER_SA=fail FAKE_CALLS="$tmp/calls" PROXY_PIN="$tmp/proxy-pin" \
+  "$SCRIPT" unchanged "$tmp/bex.yaml" "$IMAGE" "$NEW" 2>/dev/null)"
+if [ "$got" = "kv-sni-proxy=$OLD static-server=$OLD" ]; then
+  echo "ok: the comparison answers one line, without a missing, a changed or a failed pin"
+else
+  fail "the comparison answered '$got'"
+fi
 
 # --- wait --------------------------------------------------------------------
 # A fake kubectl over $FAKE_K8S:

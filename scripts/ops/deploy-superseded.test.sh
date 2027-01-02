@@ -327,7 +327,7 @@ write_back_case() (
   mkdir -p scripts/ops
   cp -R "$SCRIPT" "$(dirname "$SCRIPT")"/{operator-pins.sh,push-main.sh,lib} scripts/ops/
   : >attempts
-  export GITHUB_SHA="$BASE" GITHUB_ENV="$PWD/env" RACE="$mode" PROXY_PIN=""
+  export GITHUB_SHA="$BASE" GITHUB_ENV="$PWD/env" RACE="$mode" UNCHANGED_PINS=""
   export IMAGE=ghcr.io/x DASHBOARD_IMAGE=ghcr.io/x AGENT_SANDBOX_IMAGE=ghcr.io/bex-co/bex-agent-sandbox
   export OPENSANDBOX_CONTROLLER_IMAGE=ghcr.io/x/controller OPENSANDBOX_CONTROLLER_TAG=v0.2.0-bex-snapjobns-terminalpod
   export OPENSANDBOX_IMAGE_COMMITTER_TAG=image-committer-v0.1.0-bex-freezefirst

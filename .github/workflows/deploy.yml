@@ -10,10 +10,11 @@ name: deploy (bex via Argo)
 # After this the operator is running; deploy a user App with `kubectl apply`
 # (that's the product runtime — NOT GitOps). CI-only, idempotent.
 #
-# Two jobs, two credential scopes (ADR080 F2, w2/m89): `build` pushes images
-# with only the auto GITHUB_TOKEN; `deploy` (environment: production-deploy)
-# holds every deploy credential (HCLOUD_TOKEN, BEX_SSH_PRIVATE_KEY, OpenBao,
-# auth secrets, …) and consumes the build's digests as job outputs.
+# Two credential scopes (ADR080 F2, w2/m89): `build` pushes images with only
+# the auto GITHUB_TOKEN; `deploy` (environment: production-deploy) holds every
+# deploy credential (HCLOUD_TOKEN, BEX_SSH_PRIVATE_KEY, OpenBao, auth secrets,
+# …), builds nothing, and consumes the build's digests and `unchanged-pins`'
+# comparison as job outputs.
 # ⚠ Make the GHCR packages public, or add an
 # imagePullSecret in bex-system / dashboard, so app-cluster nodes can pull the images.
 # ⚠ If this repo is private, give Argo CD repo credentials (else it can't read git).
@@ -821,13 +822,61 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL
 
+  # w6/m470: the write-back keeps each SNI proxy's pin, and since w37/m1136 the
+  # static server's, while its binary is byte-identical in the new image, which
+  # lego/operator/cmd/proxy-pin reads out of GHCR for linux/amd64. It is built
+  # from this run's commit and compares the pins main has now. This job holds no
+  # credential, because it builds and runs code from lego/; `deploy` takes one
+  # line from it and checks its form (scripts/ops/operator-pins.sh). No step can
+  # fail the deploy: without an answer every held pin moves to the new digest,
+  # as every deploy did before.
+  unchanged-pins:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04-arm
+    # Each of the five comparisons stops after 3 minutes by itself.
+    timeout-minutes: 30
+    outputs:
+      pins: ${{ steps.compare.outputs.pins }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        continue-on-error: true
+        with:
+          go-version-file: lego/operator/go.mod
+          cache: false
+      - name: compare each held pin's binary with the new image's
+        id: compare
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          GOWORK: "off"
+          OP_DIGEST: ${{ needs.build.outputs.operator_digest }}
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          git show FETCH_HEAD:deploy/gitops/base/bex.yaml > "$RUNNER_TEMP/bex.yaml"
+          (cd lego/operator && go build -o "$RUNNER_TEMP/proxy-pin" ./cmd/proxy-pin)
+          pins="$(PROXY_PIN="$RUNNER_TEMP/proxy-pin" bash scripts/ops/operator-pins.sh unchanged "$RUNNER_TEMP/bex.yaml" "$IMAGE" "$OP_DIGEST")"
+          echo "pins=$pins" >> "$GITHUB_OUTPUT"
+
   # --- deploy: credentialed rollout, environment-gated (ADR080 F2, w2/m89) ---
   # Every deploy credential (kubeconfig via HCLOUD+SSH, OpenBao root/unseal,
   # auth-substrate secrets, TLS material, Argo repo key, contents:write for the
   # digest write-back, packages:write for the chart mirror) lives only in this
   # job, behind the protected `production-deploy` environment (codex-security
   # round-19 #2 — same pattern as infra.yml/snapshot.yml/cli-release.yml). It
-  # never rebuilds anything: it pins and rolls out the exact digests the
+  # never builds anything: it pins and rolls out the exact digests the
   # secretless build job above emitted, handed over as job outputs.
   #
   # Ref guard (scan finding #2): this job must run ONLY from the reviewed
@@ -842,7 +891,7 @@ jobs:
       packages: write
       pull-requests: write # the write-back, when main requires a pull request
     # Every test suite must pass before a pin; the build no longer waits for them.
-    needs: [build, test-backend, test-operator, test-dashboard, test-opensandbox-controller, test-edge]
+    needs: [build, unchanged-pins, test-backend, test-operator, test-dashboard, test-opensandbox-controller, test-edge]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     environment: production-deploy
@@ -901,28 +950,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # w6/m470: the write-back keeps each SNI proxy's pin, and since
-      # w37/m1136 the static server's, while its binary is byte-identical in
-      # the new image, which lego/operator/cmd/proxy-pin reads out of GHCR for
-      # linux/amd64. Built from this run's commit, before the write-back
-      # rebases. A failure in either step only means every held pin moves to
-      # the new digest, as every deploy did before, so neither can fail the
-      # deploy (scripts/ops/operator-pins.sh treats a missing command as doubt).
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        continue-on-error: true
-        with:
-          go-version-file: lego/operator/go.mod
-          cache: false
-      - name: build the SNI proxy pin comparison
-        id: proxy_pin
-        continue-on-error: true
-        working-directory: lego/operator
-        env:
-          GOWORK: "off"
-        run: |
-          go build -o "$RUNNER_TEMP/proxy-pin" ./cmd/proxy-pin
-          echo "path=$RUNNER_TEMP/proxy-pin" >> "$GITHUB_OUTPUT"
-
       # --- 1g. GitOps write-back: pin deployed control-plane images ---
       # Argo syncs git, not image tags, so a mutable :latest override never rolls pods on
       # its own AND leaves the running Deployment pinned to a tag whose contents can change
@@ -940,7 +967,7 @@ jobs:
         env:
           # push-main.sh opens a pull request with it when main requires one.
           GH_TOKEN: ${{ github.token }}
-          PROXY_PIN: ${{ steps.proxy_pin.outputs.path }}
+          UNCHANGED_PINS: ${{ needs.unchanged-pins.outputs.pins }}
           OP_DIGEST: ${{ needs.build.outputs.operator_digest }}
           DASH_DIGEST: ${{ needs.build.outputs.dashboard_digest }}
           OPENSANDBOX_DIGEST: ${{ needs.build.outputs.opensandbox_digest }}
@@ -1026,9 +1053,9 @@ jobs:
                 exit 1
               fi
             done
-            # controller= moves to OP_DIGEST; each SNI proxy pin and the static
-            # server's move only when their binary changed, and record the image
-            # the wait steps expect.
+            # controller= moves to OP_DIGEST; each held pin moves unless
+            # $UNCHANGED_PINS names it, and records the image the wait steps
+            # expect.
             : >"$pin_env"
             GITHUB_ENV="$pin_env" bash scripts/ops/operator-pins.sh write deploy/gitops/base/bex.yaml "$IMAGE" "$OP_DIGEST"
             echo "DASHBOARD_PINNED_IMAGE=${DASHBOARD_IMAGE}@${DASH_DIGEST}" >>"$pin_env"
