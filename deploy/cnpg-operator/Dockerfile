@@ -53,6 +53,16 @@
 # database waited 18 minutes, until a person ended it (w1/m1202). Now it ends
 # in about 6 s.
 #
+# patches/0007-instance-give-up-a-lifecycle-request-nobody-receives.patch lets
+# an instance manager's request to its lifecycle manager (an in-place restart,
+# fencing, a fast shutdown) end with the reconciler's context. A Pod deleted
+# while its instance manager applied a lower max_worker_processes asked for an
+# in-place restart after the lifecycle manager had stopped; the request never
+# returned, the plugin connection it held kept the instance manager from
+# exiting, and a production database whose PostgreSQL had stopped in 12 s
+# stayed down until the 30-minute grace period ran out. Now the Pod is gone as
+# soon as PostgreSQL is down.
+#
 # Each patch comes out once an upstream release carries an equivalent fix.
 #
 # One binary is both the operator and the instance manager CloudNativePG copies

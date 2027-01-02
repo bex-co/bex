@@ -1,0 +1,231 @@
+From 5eaf2f0857f87c4f2fd1609d57f5cf001928feea Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 1 Jan 2027 22:47:04 -0800
+Subject: [PATCH] fix(instance-manager): give up a lifecycle request nobody
+ receives
+
+The instance reconciler hands the lifecycle manager its in-place
+restarts, fencing and fast shutdowns over an unbuffered channel, with a
+plain send. Once the lifecycle manager has shut PostgreSQL down for a
+termination signal it receives nothing more, so a send made from then on
+never returns.
+
+A Pod deleted while its instance manager applies a lower value of a
+parameter a hot standby must match (max_worker_processes,
+max_connections, max_replication_slots, ...) runs into it. The reload
+lands during the CHECKPOINT that comes before the smart shutdown, the
+reconciler asks for an in-place restart, and the lifecycle manager is
+already stopping. The parked reconciler keeps its connection to the WAL
+archiving plugin, and closing the plugin repository waits for every
+connection to be released, so the instance manager never exits. The Pod
+outlives its PostgreSQL until the kubelet kills it at the end of the
+termination grace period (stopDelay, 1800 s by default), and the
+instance's replacement waits all that time.
+
+Every request now goes through sendInstanceCommand, which gives up with
+an error once the caller's context ends. The controller manager cancels
+each reconciler's context as it stops, so the reconciler returns and the
+instance manager exits as soon as PostgreSQL is down. New specs make each
+request with nobody receiving and cancel it.
+---
+ .../controller/instance_controller.go         |  8 ++-
+ pkg/management/postgres/instance.go           | 49 ++++++++-----
+ .../postgres/instance_command_test.go         | 72 +++++++++++++++++++
+ 3 files changed, 109 insertions(+), 20 deletions(-)
+ create mode 100644 pkg/management/postgres/instance_command_test.go
+
+diff --git a/internal/management/controller/instance_controller.go b/internal/management/controller/instance_controller.go
+index 29058dc..8fba6c9 100644
+--- a/internal/management/controller/instance_controller.go
++++ b/internal/management/controller/instance_controller.go
+@@ -513,7 +513,9 @@ func (r *InstanceReconciler) reconcileFencing(ctx context.Context, cluster *apiv
+ 	switch {
+ 	case !isFenced && fencingRequired:
+ 		// fencing required and not enabled yet, request fencing and stop
+-		r.instance.RequestFencingOn()
++		if err := r.instance.RequestFencingOn(ctx); err != nil {
++			contextLogger.Error(err, "while requesting the instance to be fenced")
++		}
+ 		return &reconcile.Result{}
+ 	case isFenced && !fencingRequired:
+ 		// fencing enabled and not required anymore, request to disable fencing and continue
+@@ -680,7 +682,9 @@ func (r *InstanceReconciler) reconcileOldPrimary(
+ 	// Perform a fast shutdown on the instance and wait for the instance manager to stop.
+ 	// The fast shutdown process will be preceded by a CHECKPOINT.
+ 	// When the Pod restarts, it will be demoted to act as a replica of the new primary.
+-	r.Instance().RequestFastImmediateShutdown()
++	if err := r.Instance().RequestFastImmediateShutdown(ctx); err != nil {
++		return false, err
++	}
+ 
+ 	// We wait for the lifecycle manager to have received the shutdown request
+ 	// and, having processed it, to request the termination of the instance manager.
+diff --git a/pkg/management/postgres/instance.go b/pkg/management/postgres/instance.go
+index e3fe34b..57da86e 100644
+--- a/pkg/management/postgres/instance.go
++++ b/pkg/management/postgres/instance.go
+@@ -1481,8 +1481,27 @@ func (instance *Instance) GetArchitecture() string {
+ 
+ // RequestFastImmediateShutdown request the lifecycle manager to shut down
+ // PostgreSQL using the fast strategy and then the immediate strategy.
+-func (instance *Instance) RequestFastImmediateShutdown() {
+-	instance.instanceCommandChan <- shutDownFastImmediate
++// It gives up when ctx ends (sendInstanceCommand).
++func (instance *Instance) RequestFastImmediateShutdown(ctx context.Context) error {
++	return instance.sendInstanceCommand(ctx, shutDownFastImmediate)
++}
++
++// sendInstanceCommand hands req to the lifecycle manager, or gives up with
++// an error once ctx ends. The command channel is unbuffered, and the
++// lifecycle manager receives nothing more once it has shut PostgreSQL down
++// for a termination signal, so a plain send from then on never returned.
++// A reconciler parked so keeps its plugin connection, and closing the
++// plugin repository waits for every connection to be released: the
++// instance manager never exited, and its Pod outlived PostgreSQL until the
++// kubelet killed it at the end of the termination grace period (stopDelay).
++// The controller manager cancels every reconciler's context as it stops.
++func (instance *Instance) sendInstanceCommand(ctx context.Context, req InstanceCommand) error {
++	select {
++	case instance.instanceCommandChan <- req:
++		return nil
++	case <-ctx.Done():
++		return fmt.Errorf("while asking the lifecycle manager for %s: %w", req, context.Cause(ctx))
++	}
+ }
+ 
+ // TryRequestImmediateShutdown asks the lifecycle manager to run
+@@ -1515,7 +1534,9 @@ func (instance *Instance) RequestAndWaitRestartSmartFast(ctx context.Context, ti
+ 	defer cancel()
+ 
+ 	now := time.Now()
+-	instance.requestRestartSmartFast()
++	if err := instance.sendInstanceCommand(restartCtx, restartSmartFast); err != nil {
++		return err
++	}
+ 	if err := instance.waitForInstanceRestarted(restartCtx, now); err != nil {
+ 		return fmt.Errorf("while waiting for instance restart: %w", err)
+ 	}
+@@ -1523,15 +1544,10 @@ func (instance *Instance) RequestAndWaitRestartSmartFast(ctx context.Context, ti
+ 	return nil
+ }
+ 
+-// requestRestartSmartFast request the lifecycle manager to restart
+-// the postmaster
+-func (instance *Instance) requestRestartSmartFast() {
+-	instance.instanceCommandChan <- restartSmartFast
+-}
+-
+-// RequestFencingOn request the lifecycle manager to shut down postgres and enable fencing
+-func (instance *Instance) RequestFencingOn() {
+-	instance.instanceCommandChan <- fenceOn
++// RequestFencingOn request the lifecycle manager to shut down postgres and enable fencing.
++// It gives up when ctx ends (sendInstanceCommand).
++func (instance *Instance) RequestFencingOn(ctx context.Context) error {
++	return instance.sendInstanceCommand(ctx, fenceOn)
+ }
+ 
+ // RequestAndWaitFencingOff will request to remove the fencing
+@@ -1547,7 +1563,9 @@ func (instance *Instance) RequestAndWaitFencingOff(ctx context.Context, timeout
+ 
+ 		defer instance.SetMightBeUnavailable(false)
+ 		now := time.Now()
+-		instance.requestFencingOff()
++		if err := instance.sendInstanceCommand(ctxWithTimeout, fenceOff); err != nil {
++			return err
++		}
+ 		err := instance.waitForInstanceRestarted(ctxWithTimeout, now)
+ 		if err != nil {
+ 			return fmt.Errorf("while waiting for instance restart: %w", err)
+@@ -1567,11 +1585,6 @@ func (instance *Instance) RequestAndWaitFencingOff(ctx context.Context, timeout
+ 	return nil
+ }
+ 
+-// requestFencingOff request the lifecycle manager to remove the fencing and restart postgres if needed
+-func (instance *Instance) requestFencingOff() {
+-	instance.instanceCommandChan <- fenceOff
+-}
+-
+ // waitForInstanceRestarted waits until the instance reports being started
+ // after the given time
+ func (instance *Instance) waitForInstanceRestarted(ctx context.Context, after time.Time) error {
+diff --git a/pkg/management/postgres/instance_command_test.go b/pkg/management/postgres/instance_command_test.go
+new file mode 100644
+index 0000000..c6a2e2b
+--- /dev/null
++++ b/pkg/management/postgres/instance_command_test.go
+@@ -0,0 +1,72 @@
++/*
++Copyright © contributors to CloudNativePG, established as
++CloudNativePG a Series of LF Projects, LLC.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++
++SPDX-License-Identifier: Apache-2.0
++*/
++
++package postgres
++
++import (
++	"context"
++	"time"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++// A lifecycle manager that has shut PostgreSQL down for a termination signal
++// receives no more commands. Every request made after that must end with its
++// caller's context, or the caller holds what it holds (a plugin connection)
++// for good and the instance manager never exits.
++var _ = Describe("requests nobody receives", func() {
++	requests := map[string]func(ctx context.Context, instance *Instance) error{
++		"an in-place restart": func(ctx context.Context, instance *Instance) error {
++			return instance.RequestAndWaitRestartSmartFast(ctx, time.Hour)
++		},
++		"a fast then immediate shutdown": func(ctx context.Context, instance *Instance) error {
++			return instance.RequestFastImmediateShutdown(ctx)
++		},
++		"fencing": func(ctx context.Context, instance *Instance) error {
++			return instance.RequestFencingOn(ctx)
++		},
++		"lifting the fence": func(ctx context.Context, instance *Instance) error {
++			return instance.RequestAndWaitFencingOff(ctx, time.Hour)
++		},
++	}
++	for name, request := range requests {
++		It("give up "+name+" when the caller's context ends", func(specCtx SpecContext) {
++			instance := NewInstance()
++			ctx, cancel := context.WithCancel(specCtx)
++			defer cancel()
++			done := make(chan error, 1)
++			go func() { done <- request(ctx, instance) }()
++
++			Consistently(done).WithTimeout(200 * time.Millisecond).ShouldNot(Receive())
++			cancel()
++			Eventually(done).WithTimeout(5 * time.Second).Should(Receive(MatchError(context.Canceled)))
++			Expect(instance.MightBeUnavailable()).To(BeFalse())
++		})
++	}
++
++	It("still deliver a request the lifecycle manager receives", func(specCtx SpecContext) {
++		instance := NewInstance()
++		received := make(chan InstanceCommand, 1)
++		go func() { received <- <-instance.instanceCommandChan }()
++
++		Expect(instance.RequestFastImmediateShutdown(specCtx)).To(Succeed())
++		Expect(<-received).To(Equal(shutDownFastImmediate))
++	})
++})
+-- 
+2.54.0 (Apple Git-157)
+
