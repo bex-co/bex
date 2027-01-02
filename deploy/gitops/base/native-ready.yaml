@@ -18,7 +18,7 @@
 # reaches the nodes beside the pins production still builds on, and the deploy
 # that brings its operator moves nothing here. Nothing here is edited by hand.
 #
-# About 9 GB of a build node's disk (80 GB on bex-tenant-burst). A build that
+# About 10 GB of a build node's disk (80 GB on bex-tenant-burst). A build that
 # starts from the copy writes 4.5 to 7 GB less of its own.
 apiVersion: apps/v1
 kind: DaemonSet

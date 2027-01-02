@@ -252,6 +252,11 @@ func TestTheReadyCopyHoldsTheToolchainARealBuildRuns(t *testing.T) {
 		"python-3.13-uv": {web("python", "uv sync --frozen"), now, map[string]string{
 			".python-version": "3.13\n", "pyproject.toml": "[project]\nname = \"app\"", "uv.lock": "version = 1\nrequires-python = \">=3.13\"\n",
 		}},
+		// Its frontend's package.json names no Node version.
+		"python-3.12-uv": {web("python", "cd web/diagram && npm ci && npm run build && cd ../..\npip install --upgrade uv && uv sync --frozen\n"), now, map[string]string{
+			".python-version": "3.12\n", "pyproject.toml": "[project]\nname = \"app\"\nrequires-python = \">=3.12\"\n", "uv.lock": "version = 1\nrevision = 3\nrequires-python = \">=3.12\"\n",
+			"web/diagram/package.json": `{"name":"diagram","private":true,"type":"module"}`,
+		}},
 		"go":          {golang("https://github.com/acme/api", ""), now, goMod},
 		"go-previous": {golang("https://github.com/Example-Org/mono.repo.git", "services/api"), renderNodeDefault20261221.Add(-72 * time.Hour), goMod},
 		"ruby-3.3": {web("ruby", "bundle install"), now, map[string]string{

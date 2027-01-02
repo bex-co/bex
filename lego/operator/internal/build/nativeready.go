@@ -117,9 +117,9 @@ type nativeReadyShape struct {
 // shape costs the copy its runtime's tree alone: the base and the tools are
 // shared.
 //
-// Left out: Python 3.12 to 3.10, which split over patches, with and without uv;
-// Ruby's default, Node 18, Bun and Elixir, which few ask for; and Rust, 1.3 GB
-// that moves with each release.
+// Left out: Python 3.12 without a uv.lock, 3.11 and 3.10, which split over
+// patches; Ruby's default, Node 18, Bun and Elixir, which few ask for; and Rust,
+// 1.3 GB that moves with each release.
 func nativeReadyShapes() []nativeReadyShape {
 	node := Options{Runtime: nativeNodeRuntime}
 	// Any repository: its name is taken out (nativeGoSource).
@@ -133,6 +133,7 @@ func nativeReadyShapes() []nativeReadyShape {
 		{name: "node-20", options: node, files: map[string]string{nodeVersionFile: "20"}},
 		{name: "python", options: Options{Runtime: nativePythonRuntime}},
 		{name: "python-3.13-uv", options: Options{Runtime: nativePythonRuntime}, files: map[string]string{".python-version": "3.13", "uv.lock": ""}},
+		{name: "python-3.12-uv", options: Options{Runtime: nativePythonRuntime}, files: map[string]string{".python-version": "3.12", "uv.lock": ""}},
 		{name: "go", options: golang},
 		{name: "go-previous", options: golang, previousDefault: true},
 		{name: "ruby-3.3", options: Options{Runtime: nativeRubyRuntime}, files: map[string]string{".ruby-version": "3.3"}},
