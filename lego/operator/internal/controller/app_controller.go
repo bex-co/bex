@@ -503,7 +503,8 @@ type AppReconciler struct {
 	// disable the KeyValue backups.
 	DiskSnapshots DiskSnapshotStore
 	// DatastoreBackupSecrets names the Secrets the Postgres and Key Value
-	// backups write with (BEX_DB_BACKUP_S3_SECRET, BEX_KV_BACKUP_S3_SECRET).
+	// backups write with (BEX_DB_BACKUP_S3_SECRET, BEX_KV_BACKUP_S3_SECRET)
+	// and the one logical exports do (TenantExportSecretName).
 	// The datastore reconcilers use them; an App may not name them
 	// (rejectProtectedSecretRefs).
 	DatastoreBackupSecrets []string

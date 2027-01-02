@@ -62,7 +62,7 @@ func TestDatabaseDeletionWaitsForBackupPurgeCompletionAndJobAbsence(t *testing.T
 	if _, err := r.Reconcile(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
-	desired := r.dbBackupPurgeJob(db)
+	desired := r.dbBackupPurgeJob(db, nil)
 	var job batchv1.Job
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(desired), &job); err != nil {
 		t.Fatalf("purge Job not persisted: %v", err)
@@ -280,22 +280,24 @@ func TestDatabaseBackupPurgeJobCarriesTenantHardening(t *testing.T) {
 	}}
 	job := r.dbBackupPurgeJob(&appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{
 		Name: "purge-hardening", Namespace: "default", UID: "uid-purge-hardening",
-	}})
-	if len(job.Spec.Template.Spec.Containers) != 1 {
-		t.Fatalf("purge Job containers = %d, want 1", len(job.Spec.Template.Spec.Containers))
+	}}, &r.Backup)
+	if len(job.Spec.Template.Spec.Containers) != 2 {
+		t.Fatalf("purge Job containers = %d, want one for the archives and one for the exports", len(job.Spec.Template.Spec.Containers))
 	}
-	sc := job.Spec.Template.Spec.Containers[0].SecurityContext
-	if sc == nil {
-		t.Fatal("purge container carries no SecurityContext — admission would deny the Job")
-	}
-	if sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation {
-		t.Fatal("purge container must not allow privilege escalation")
-	}
-	if sc.Capabilities == nil || len(sc.Capabilities.Drop) == 0 || sc.Capabilities.Drop[0] != "ALL" {
-		t.Fatal("purge container must drop ALL capabilities")
-	}
-	if sc.SeccompProfile == nil || sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
-		t.Fatal("purge container must pin RuntimeDefault seccomp")
+	for _, container := range job.Spec.Template.Spec.Containers {
+		sc := container.SecurityContext
+		if sc == nil {
+			t.Fatal("purge container carries no SecurityContext — admission would deny the Job")
+		}
+		if sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation {
+			t.Fatal("purge container must not allow privilege escalation")
+		}
+		if sc.Capabilities == nil || len(sc.Capabilities.Drop) == 0 || sc.Capabilities.Drop[0] != "ALL" {
+			t.Fatal("purge container must drop ALL capabilities")
+		}
+		if sc.SeccompProfile == nil || sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+			t.Fatal("purge container must pin RuntimeDefault seccomp")
+		}
 	}
 	if job.Spec.Template.Spec.AutomountServiceAccountToken == nil || *job.Spec.Template.Spec.AutomountServiceAccountToken {
 		t.Fatal("purge pod must disable ServiceAccount token automount")
@@ -442,7 +444,7 @@ func TestDatabaseDeletionPurgesWhatADowngradeLeftBehind(t *testing.T) {
 			}}
 			nn := client.ObjectKeyFromObject(db)
 			req := reconcile.Request{NamespacedName: nn}
-			desired := r.dbBackupPurgeJob(db)
+			desired := r.dbBackupPurgeJob(db, nil)
 			credentialPresent := func() bool {
 				t.Helper()
 				err := cl.Get(ctx, client.ObjectKeyFromObject(credential), &corev1.Secret{})
@@ -469,8 +471,11 @@ func TestDatabaseDeletionPurgesWhatADowngradeLeftBehind(t *testing.T) {
 			if jobErr != nil {
 				t.Fatalf("no purge Job for a database whose archive outlived its backups: %v", jobErr)
 			}
-			prefixes := strings.Fields(purgeJobEnv(&job)["PREFIXES"])
-			wants := []string{tenant + "-dpg-gone", tenant + "-dpg-gone-pg17", "logical-exports/" + tenant + "-dpg-gone"}
+			prefixes := purgeJobPrefixes(&job)
+			wants := []string{tenant + "-dpg-gone", tenant + "-dpg-gone-pg17"}
+			if len(tc.status.Exports) > 0 {
+				wants = append(wants, "logical-exports/"+tenant+"-dpg-gone")
+			}
 			if tc.recovery != nil {
 				wants = append(wants, tc.recovery.SourceBackupServerName)
 			}

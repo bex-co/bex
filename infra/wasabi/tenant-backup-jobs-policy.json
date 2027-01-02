@@ -1,0 +1,55 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListOwnBackups",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": "arn:aws:s3:::__BUCKET__",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "postgres/logical-exports/t${aws:username}-*",
+            "keyvalue/t${aws:username}-*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "OwnBackupObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": [
+        "arn:aws:s3:::__BUCKET__/postgres/logical-exports/t${aws:username}-*",
+        "arn:aws:s3:::__BUCKET__/keyvalue/t${aws:username}-*"
+      ]
+    },
+    {
+      "Sid": "ListOwnDiskSnapshots",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": "arn:aws:s3:::bex-disk-snapshots",
+      "Condition": {
+        "StringLike": { "s3:prefix": ["disks/t${aws:username}/*"] }
+      }
+    },
+    {
+      "Sid": "OwnDiskSnapshotObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": ["arn:aws:s3:::bex-disk-snapshots/disks/t${aws:username}/*"]
+    }
+  ]
+}

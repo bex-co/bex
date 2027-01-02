@@ -24,11 +24,15 @@ import (
 )
 
 const (
-	workspacePolicyPath = "../../../../infra/wasabi/tenant-backup-policy.json"
-	policyWorkspace     = "tea-00000000000000000001"
-	policyOther         = "tea-00000000000000000002"
-	policyBucket        = "bex-disk-snapshots"
-	policyPrefix        = "disks"
+	jobsPolicyPath     = "../../../../infra/wasabi/tenant-backup-jobs-policy.json"
+	postgresPolicyPath = "../../../../infra/wasabi/tenant-backup-policy.json"
+	policyWorkspace    = "tea-00000000000000000001"
+	policyOther        = "tea-00000000000000000002"
+	// policyJobsUser is the IAM user of policyWorkspace's jobs key
+	// (backupJobsUser in internal/controller).
+	policyJobsUser = "ea-00000000000000000001"
+	policyBucket   = "bex-disk-snapshots"
+	policyPrefix   = "disks"
 )
 
 // stringOrList is an IAM policy element that is one string or a list.
@@ -50,14 +54,26 @@ type policyStatement struct {
 	Condition map[string]map[string]stringOrList
 }
 
-// policyAllows evaluates the workspace policy as IAM does for the user named
-// policyWorkspace. prefix is a ListBucket request's s3:prefix, nil when it has
-// none.
-func policyAllows(t *testing.T, statements []policyStatement, action, resource string, prefix *string) bool {
+func readPolicy(t *testing.T, path string) []policyStatement {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy struct{ Statement []policyStatement }
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		t.Fatal(err)
+	}
+	return policy.Statement
+}
+
+// policyAllows evaluates a workspace policy as IAM does for the named user.
+// prefix is a ListBucket request's s3:prefix, nil when it has none.
+func policyAllows(t *testing.T, statements []policyStatement, user, action, resource string, prefix *string) bool {
 	t.Helper()
 	matches := func(patterns stringOrList, value string) bool {
 		for _, pattern := range patterns {
-			if wildcard(strings.ReplaceAll(pattern, "${aws:username}", policyWorkspace), value) {
+			if wildcard(strings.ReplaceAll(pattern, "${aws:username}", user), value) {
 				return true
 			}
 		}
@@ -106,16 +122,17 @@ func wildcard(pattern, value string) bool {
 	return value == ""
 }
 
-// A workspace's own key does with its disks' snapshots everything their Jobs
-// need, and nothing with another workspace's.
+// A workspace's jobs key does with its disks' snapshots everything their Jobs
+// need, and nothing with another workspace's. Its Postgres key does nothing
+// with any.
 func TestWorkspacePolicyReachesItsOwnSnapshotsAlone(t *testing.T) {
-	raw, err := os.ReadFile(workspacePolicyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var policy struct{ Statement []policyStatement }
-	if err := json.Unmarshal(raw, &policy); err != nil {
-		t.Fatal(err)
+	jobs, postgres := readPolicy(t, jobsPolicyPath), readPolicy(t, postgresPolicyPath)
+	allows := func(action, resource string, prefix *string) bool {
+		t.Helper()
+		if policyAllows(t, postgres, policyWorkspace, action, resource, prefix) {
+			t.Errorf("the Postgres key is allowed %s of %s", action, resource)
+		}
+		return policyAllows(t, jobs, policyJobsUser, action, resource, prefix)
 	}
 	store := Store{Bucket: policyBucket, Prefix: policyPrefix}
 	bucket := "arn:aws:s3:::" + policyBucket
@@ -124,7 +141,7 @@ func TestWorkspacePolicyReachesItsOwnSnapshotsAlone(t *testing.T) {
 	}
 	objectActions := []string{"s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"}
 	for _, action := range objectActions {
-		if !policyAllows(t, policy.Statement, action, object(policyWorkspace), nil) {
+		if !allows(action, object(policyWorkspace), nil) {
 			t.Errorf("%s of the workspace's own snapshot is refused", action)
 		}
 		for what, resource := range map[string]string{
@@ -136,26 +153,26 @@ func TestWorkspacePolicyReachesItsOwnSnapshotsAlone(t *testing.T) {
 			"the bucket itself, as if an object":  bucket,
 			"every object of the bucket, by name": bucket + "/*",
 		} {
-			if policyAllows(t, policy.Statement, action, resource, nil) {
+			if allows(action, resource, nil) {
 				t.Errorf("%s of %s is allowed", action, what)
 			}
 		}
 	}
 
 	own, other := store.join(DiskPrefix(policyWorkspace, "web")), store.join(DiskPrefix(policyOther, "web"))
-	if !policyAllows(t, policy.Statement, "s3:ListBucket", bucket, &own) {
+	if !allows("s3:ListBucket", bucket, &own) {
 		t.Error("listing the workspace's own snapshots is refused")
 	}
 	empty, every := "", policyPrefix+"/"
 	for what, prefix := range map[string]*string{
 		"no prefix": nil, "an empty prefix": &empty, "every workspace's prefix": &every, "another workspace's prefix": &other,
 	} {
-		if policyAllows(t, policy.Statement, "s3:ListBucket", bucket, prefix) {
+		if allows("s3:ListBucket", bucket, prefix) {
 			t.Errorf("listing with %s is allowed", what)
 		}
 	}
 	for _, action := range []string{"s3:DeleteBucket", "s3:PutBucketPolicy", "s3:ListBucketVersions", "s3:GetObjectVersion", "s3:PutObjectAcl"} {
-		if policyAllows(t, policy.Statement, action, bucket, &own) || policyAllows(t, policy.Statement, action, object(policyWorkspace), nil) {
+		if allows(action, bucket, &own) || allows(action, object(policyWorkspace), nil) {
 			t.Errorf("%s is allowed", action)
 		}
 	}

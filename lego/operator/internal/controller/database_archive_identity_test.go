@@ -125,7 +125,7 @@ func TestBackupPurgeTargetsOnlyThisDatabasesPrefixes(t *testing.T) {
 	if slices.Contains(prefixes, "dpg-orders") {
 		t.Error("purge set contains the bare name — it would erase another workspace's live archive")
 	}
-	for _, want := range []string{"tea-ws1-dpg-orders", "tea-ws1-dpg-orders-pg17", "tea-ws1-dpg-orders-pg18", "logical-exports/tea-ws1-dpg-orders"} {
+	for _, want := range []string{"tea-ws1-dpg-orders", "tea-ws1-dpg-orders-pg17", "tea-ws1-dpg-orders-pg18"} {
 		if !slices.Contains(prefixes, want) {
 			t.Errorf("purge set missing %q: %v — a generation would be left behind", want, prefixes)
 		}
@@ -134,7 +134,7 @@ func TestBackupPurgeTargetsOnlyThisDatabasesPrefixes(t *testing.T) {
 		t.Errorf("purge set has duplicates: %v", prefixes)
 	}
 
-	env := purgeJobEnv(r.dbBackupPurgeJob(tenant))
+	env := purgeJobEnv(r.dbBackupPurgeJob(tenant, nil))
 	if !strings.Contains(env["PREFIXES"], "tea-ws1-dpg-orders") {
 		t.Errorf("purge Job PREFIXES = %q, want the scoped prefixes", env["PREFIXES"])
 	}
@@ -146,7 +146,7 @@ func TestBackupPurgeTargetsOnlyThisDatabasesPrefixes(t *testing.T) {
 	legacy := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{
 		Name: "dpg-orders", Namespace: defaultAppsNamespace, UID: "uid-2",
 	}}
-	got := strings.Fields(purgeJobEnv(r.dbBackupPurgeJob(legacy))["PREFIXES"])
+	got := purgeJobPrefixes(r.dbBackupPurgeJob(legacy, &r.Backup))
 	// One generation per major a database can ever have archived on, 19 among
 	// them since w3/m748.
 	// Its logical exports go too (w5/222).
@@ -159,10 +159,11 @@ func TestBackupPurgeTargetsOnlyThisDatabasesPrefixes(t *testing.T) {
 	// deletes, so the two cannot drift apart.
 	for _, db := range []*appv1alpha1.Database{tenant, legacy} {
 		key := logicalExportObjectKey(r.Backup.DestinationPath, db, "exp-c185th5c2rvvnhbfiltg", "2026-07-14T11_00Z.dir.tar.gz")
-		if !slices.ContainsFunc(databaseArchivePrefixes(db), func(p string) bool {
+		prefixes := purgeJobPrefixes(r.dbBackupPurgeJob(db, &r.Backup))
+		if !slices.ContainsFunc(prefixes, func(p string) bool {
 			return strings.HasPrefix(key, r.Backup.DestinationPath+"/"+p+"/")
 		}) {
-			t.Errorf("export %s of %s/%s is below no purge prefix %v", key, db.Namespace, db.Name, databaseArchivePrefixes(db))
+			t.Errorf("export %s of %s/%s is below no purge prefix %v", key, db.Namespace, db.Name, prefixes)
 		}
 	}
 }
@@ -278,7 +279,7 @@ func TestBackupPurgeScriptLeavesEveryOtherDatabasesObjects(t *testing.T) {
 		{name: "a point-in-time restore leaves its live source", db: restored, want: bucket[4:5]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			urls := purgedURLs(t, r.dbBackupPurgeJob(tc.db))
+			urls := purgedURLs(t, r.dbBackupPurgeJob(tc.db, &r.Backup))
 			var deleted []string
 			for _, key := range bucket {
 				if slices.ContainsFunc(urls, func(url string) bool { return strings.HasPrefix(store+"/"+key, url) }) {
@@ -292,7 +293,7 @@ func TestBackupPurgeScriptLeavesEveryOtherDatabasesObjects(t *testing.T) {
 	}
 }
 
-// purgedURLs runs the purge Job's container command with a stub aws and
+// purgedURLs runs the purge Job's container commands with a stub aws and
 // returns the URL of every `aws s3 rm --recursive` it makes.
 func purgedURLs(t *testing.T, job *batchv1.Job) []string {
 	t.Helper()
@@ -302,14 +303,15 @@ func purgedURLs(t *testing.T, job *batchv1.Job) []string {
 	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte(stub), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	container := job.Spec.Template.Spec.Containers[0]
-	cmd := exec.Command(container.Command[0], append(slices.Clone(container.Command[1:]), container.Args...)...)
-	cmd.Env = []string{"PATH=" + dir, "CALLS=" + calls}
-	for name, value := range purgeJobEnv(job) {
-		cmd.Env = append(cmd.Env, name+"="+value)
-	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("purge script: %v\n%s", err, out)
+	for _, container := range job.Spec.Template.Spec.Containers {
+		cmd := exec.Command(container.Command[0], append(slices.Clone(container.Command[1:]), container.Args...)...)
+		cmd.Env = []string{"PATH=" + dir, "CALLS=" + calls}
+		for _, e := range container.Env {
+			cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s script: %v\n%s", container.Name, err, out)
+		}
 	}
 	out, err := os.ReadFile(calls)
 	if err != nil {
@@ -330,6 +332,17 @@ func uniqueStrings(in []string) []string {
 	return out
 }
 
+// purgeJobPrefixes is every prefix the purge Job deletes below, in any of its
+// containers.
+func purgeJobPrefixes(job *batchv1.Job) []string {
+	prefixes := make([]string, 0, len(job.Spec.Template.Spec.Containers))
+	for _, container := range job.Spec.Template.Spec.Containers {
+		prefixes = append(prefixes, strings.Fields(envValue(container.Env, "PREFIXES"))...)
+	}
+	return prefixes
+}
+
+// purgeJobEnv is the environment of the container that deletes the archives.
 func purgeJobEnv(job *batchv1.Job) map[string]string {
 	env := map[string]string{}
 	for _, e := range job.Spec.Template.Spec.Containers[0].Env {

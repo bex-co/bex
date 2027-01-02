@@ -926,7 +926,7 @@ func (f *diskKeyFixture) mint() {
 	if err != nil || len(secrets) != 1 {
 		f.t.Fatalf("the minter finds %d Secrets to mint into (%v), want 1", len(secrets), err)
 	}
-	if err := f.r.DiskSnapshotKeys.projectKey(f.t.Context(), secrets, "own", "own-secret", "", false); err != nil {
+	if err := f.r.DiskSnapshotKeys.projectKey(f.t.Context(), backupIAMUser{name: backupJobsUser(f.app.Namespace), secrets: secrets}, "own", "own-secret", "", false); err != nil {
 		f.t.Fatal(err)
 	}
 }

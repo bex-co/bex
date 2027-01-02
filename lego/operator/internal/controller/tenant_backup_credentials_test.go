@@ -16,6 +16,8 @@ limitations under the License.
 package controller
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -44,10 +46,15 @@ import (
 const (
 	backupTestWorkspace = "tea-00000000000000000001"
 	backupTestPolicy    = "arn:aws:iam::123456789012:policy/bex-tenant-backup"
+	backupTestJobsUser  = "ea-00000000000000000001"
+	backupTestJobs      = "arn:aws:iam::123456789012:policy/bex-tenant-backup-jobs"
 )
 
+// backupTestIAM is one IAM user, by default the workspace's Postgres one.
 type backupTestIAM struct {
 	t       *testing.T
+	arn     string // the one policy it may hold; "" is backupTestPolicy
+	keyName string // what its key ids begin with; "" is test-key
 	now     time.Time
 	user    bool
 	created int
@@ -56,6 +63,36 @@ type backupTestIAM struct {
 	// The minter's own goroutine calls Do in TestMinterKickMintsImmediately.
 	mu      sync.Mutex
 	actions []string
+}
+
+// backupTestAccount is every IAM user of a workspace, by name.
+type backupTestAccount map[string]*backupTestIAM
+
+func (a backupTestAccount) Do(request *http.Request) (*http.Response, error) {
+	data, err := io.ReadAll(request.Body)
+	if err != nil {
+		return nil, err
+	}
+	query, err := url.ParseQuery(string(data))
+	if err != nil {
+		return nil, err
+	}
+	if query.Get("Action") == "ListUsers" {
+		var list strings.Builder
+		for name, user := range a {
+			if user.user {
+				fmt.Fprintf(&list, "<member><UserName>%s</UserName></member>", name)
+			}
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(
+			"<ListUsersResponse><ListUsersResult><Users>" + list.String() + "</Users></ListUsersResult></ListUsersResponse>"))}, nil
+	}
+	user := a[query.Get("UserName")]
+	if user == nil {
+		return nil, fmt.Errorf("%s of an unexpected IAM user %q", query.Get("Action"), query.Get("UserName"))
+	}
+	request.Body = io.NopCloser(bytes.NewReader(data))
+	return user.Do(request)
 }
 
 // called reports how many requests for action IAM has served.
@@ -82,6 +119,7 @@ func (s *backupTestIAM) Do(request *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	arn, keyName := cmp.Or(s.arn, backupTestPolicy), cmp.Or(s.keyName, "test-key")
 	action := query.Get("Action")
 	s.actions = append(s.actions, action)
 	result, status := "", http.StatusOK
@@ -100,10 +138,10 @@ func (s *backupTestIAM) Do(request *http.Request) (*http.Response, error) {
 		s.user = true
 	case "ListAttachedUserPolicies":
 		if s.policy {
-			result = "<AttachedPolicies><member><PolicyArn>" + backupTestPolicy + "</PolicyArn></member></AttachedPolicies>"
+			result = "<AttachedPolicies><member><PolicyArn>" + arn + "</PolicyArn></member></AttachedPolicies>"
 		}
 	case "AttachUserPolicy":
-		if query.Get("PolicyArn") != backupTestPolicy {
+		if query.Get("PolicyArn") != arn {
 			return nil, fmt.Errorf("unexpected attached policy %q", query.Get("PolicyArn"))
 		}
 		s.policy = true
@@ -112,7 +150,7 @@ func (s *backupTestIAM) Do(request *http.Request) (*http.Response, error) {
 			return nil, fmt.Errorf("attempted a third IAM access key")
 		}
 		s.created++
-		id := fmt.Sprintf("test-key-%d", s.created)
+		id := fmt.Sprintf("%s-%d", keyName, s.created)
 		s.keys[id] = s.now
 		result = "<AccessKey><AccessKeyId>" + id + "</AccessKeyId><SecretAccessKey>fixture-secret-" + id + "</SecretAccessKey></AccessKey>"
 	case "DeleteAccessKey":
@@ -161,7 +199,7 @@ func TestTenantBackupIAMMintRotateAndRetire(t *testing.T) {
 	reconcile := func(when time.Time) {
 		t.Helper()
 		store.now = when
-		if err := manager.reconcileWorkspace(ctx, identity, backupTestPolicy, backupTestWorkspace, names, when); err != nil {
+		if err := manager.reconcileWorkspace(ctx, identity, tenantBackupPolicies{postgres: backupTestPolicy}, backupTestWorkspace, names, when); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -222,7 +260,7 @@ func TestTenantBackupIAMMintRotateAndRetire(t *testing.T) {
 	}
 	reconcile(nextRotation.Add(time.Minute))
 	assertKeys("test-key-4", 1)
-	if err := manager.removeOrphanUsers(ctx, identity, backupTestPolicy, nil); err != nil {
+	if err := manager.removeOrphanUsers(ctx, identity, tenantBackupPolicies{postgres: backupTestPolicy}, nil); err != nil {
 		t.Fatal(err)
 	}
 	assertKeys("test-key-4", 1)
@@ -231,12 +269,162 @@ func TestTenantBackupIAMMintRotateAndRetire(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := manager.removeOrphanUsers(ctx, identity, backupTestPolicy, nil); err != nil {
+	if err := manager.removeOrphanUsers(ctx, identity, tenantBackupPolicies{postgres: backupTestPolicy}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if store.user || len(store.keys) != 0 {
 		t.Fatal("orphan workspace IAM identity still exists after its backup projections are gone")
 	}
+}
+
+// A user that no longer serves a workspace stays while a Secret still holds its
+// key: another user's that could not be minted must not end the backups.
+func TestMinterKeepsAUserWhoseKeyASecretHolds(t *testing.T) {
+	ctx := t.Context()
+	minter, cl, _ := diskMinter(t, diskMinterNamespace(), diskKeyApp("web", backupTestWorkspace))
+	postgres := &backupTestIAM{t: t, now: time.Now(), keys: make(map[string]time.Time)}
+	account := backupTestAccount{backupTestWorkspace: postgres} // it refuses every jobs user
+	minter.iamHTTP = account
+	if err := minter.reconcile(ctx, time.Now(), true, nil); err != nil {
+		t.Fatal(err)
+	}
+	identity, policies, err := minter.minterIdentity(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policies.jobs = backupTestJobs
+	desired := map[string][]string{backupTestWorkspace: {minter.DiskSecret}}
+	if err := minter.removeOrphanUsers(ctx, identity, policies, desired); err != nil {
+		t.Fatal(err)
+	}
+	if !postgres.user || len(postgres.keys) != 1 {
+		t.Fatal("the key a Secret still holds was deleted")
+	}
+	var secret corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: backupTestWorkspace, Name: minter.DiskSecret}, &secret); err != nil {
+		t.Fatal(err)
+	}
+	secret.Annotations[tenantBackupUser] = backupTestJobsUser + "/jobs-1"
+	if err := cl.Update(ctx, &secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := minter.removeOrphanUsers(ctx, identity, policies, desired); err != nil {
+		t.Fatal(err)
+	}
+	if postgres.user {
+		t.Fatal("a user that serves nothing and whose key nothing holds is still there")
+	}
+}
+
+// TestMinterKeepsThePostgresKeyOutOfTheJobsSecrets: once the minter Secret
+// names the jobs policy, only the Postgres Secret holds the key of the
+// workspace's Postgres user. Until then one key serves every Secret, and
+// without the policy again one does once more.
+func TestMinterKeepsThePostgresKeyOutOfTheJobsSecrets(t *testing.T) {
+	ctx := t.Context()
+	app := diskKeyApp("web", backupTestWorkspace)
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-a", Namespace: backupTestWorkspace}}
+	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-a", Namespace: backupTestWorkspace}}
+	namespace := diskMinterNamespace()
+	projected := func(name string) *corev1.Secret {
+		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: backupTestWorkspace, Name: name,
+			Labels: map[string]string{execution.LabelProtectedFromTenantMount: execution.ProtectedFromTenantMount}}}
+	}
+	minter, cl, _ := diskMinter(t, namespace, app, db, kv, projected("postgres-s3"), projected("keyvalue-s3"), projected(TenantExportSecretName))
+	minter.PostgresSecret, minter.KeyValueSecret = "postgres-s3", "keyvalue-s3"
+	postgres := &backupTestIAM{t: t, keyName: "postgres", keys: make(map[string]time.Time)}
+	jobs := &backupTestIAM{t: t, keyName: "jobs", arn: backupTestJobs, keys: make(map[string]time.Time)}
+	minter.iamHTTP = backupTestAccount{backupTestWorkspace: postgres, backupTestJobsUser: jobs}
+
+	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+	pass := func(after time.Duration, postgresKey, jobsUser, jobsKey string) {
+		t.Helper()
+		now = now.Add(after)
+		postgres.now, jobs.now = now, now
+		if err := minter.reconcile(ctx, now, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range minter.secretNames() {
+			user, key := jobsUser, jobsKey
+			if name == minter.PostgresSecret {
+				user, key = backupTestWorkspace, postgresKey
+			}
+			var secret corev1.Secret
+			if err := cl.Get(ctx, client.ObjectKey{Namespace: backupTestWorkspace, Name: name}, &secret); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(secret.Data[backupAccessKey]); got != key || secret.Annotations[tenantBackupUser] != user+"/"+key ||
+				secret.Annotations[tenantBackupOwner] != backupTestWorkspace {
+				t.Errorf("%s holds %s of %q, want %s of %q", name, got, secret.Annotations[tenantBackupUser], key, user)
+			}
+		}
+	}
+	setJobsPolicy := func(arn string) {
+		t.Helper()
+		var secret corev1.Secret
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: "bex-system", Name: tenantBackupMinterName}, &secret); err != nil {
+			t.Fatal(err)
+		}
+		if secret.Data[minterJobsPolicyKey] = []byte(arn); arn == "" {
+			delete(secret.Data, minterJobsPolicyKey)
+		}
+		if err := cl.Update(ctx, &secret); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keyCounts := func(wantPostgres, wantJobs int) {
+		t.Helper()
+		if len(postgres.keys) != wantPostgres || len(jobs.keys) != wantJobs {
+			t.Errorf("IAM has %d Postgres and %d jobs keys, want %d and %d", len(postgres.keys), len(jobs.keys), wantPostgres, wantJobs)
+		}
+	}
+
+	pass(0, "postgres-1", backupTestWorkspace, "postgres-1")
+	setJobsPolicy(backupTestJobs)
+	pass(time.Minute, "postgres-1", backupTestJobsUser, "jobs-1")
+	keyCounts(1, 1)
+
+	// Each user's key is rotated, and its predecessor deleted, on its own.
+	pass(tenantBackupRotation, "postgres-2", backupTestJobsUser, "jobs-2")
+	keyCounts(2, 2)
+	pass(tenantBackupOverlap, "postgres-2", backupTestJobsUser, "jobs-2")
+	keyCounts(1, 1)
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(namespace), namespace); err != nil {
+		t.Fatal(err)
+	}
+	namespace.Annotations = map[string]string{tenantBackupRotate: "fixture-request"}
+	if err := cl.Update(ctx, namespace); err != nil {
+		t.Fatal(err)
+	}
+	pass(time.Minute, "postgres-3", backupTestJobsUser, "jobs-3")
+	keyCounts(1, 1)
+
+	// The way back: one key for all, and a user the minter may no longer
+	// touch is left for the next split.
+	setJobsPolicy("")
+	pass(time.Minute, "postgres-3", backupTestWorkspace, "postgres-3")
+	setJobsPolicy(backupTestJobs)
+	pass(time.Minute, "postgres-3", backupTestJobsUser, "jobs-4")
+	keyCounts(1, 1)
+
+	// A user goes with the last thing it serves, the Postgres one while the
+	// workspace still has a Key Value and a disk.
+	retire := func(wantPostgres, wantJobs bool, objects ...client.Object) {
+		t.Helper()
+		for _, object := range objects {
+			if err := cl.Delete(ctx, object); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := minter.reconcile(ctx, now, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		if postgres.user != wantPostgres || jobs.user != wantJobs {
+			t.Errorf("the Postgres user is there: %t, want %t; the jobs user: %t, want %t", postgres.user, wantPostgres, jobs.user, wantJobs)
+		}
+	}
+	retire(false, true, db, projected("postgres-s3"), projected(TenantExportSecretName))
+	retire(false, false, app, kv, projected("disk-s3"), projected("keyvalue-s3"))
 }
 
 // within polls done every few milliseconds until it holds or timeout passes.
@@ -361,7 +549,7 @@ func TestMinterKeepsADiskWorkspacesKeyUntilItsSnapshotsAreGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	sweep()
-	if err := minter.removeOrphanUser(ctx, nil, backupTestPolicy, backupTestWorkspace); err != nil {
+	if err := minter.removeOrphanUser(ctx, nil, backupTestWorkspace, backupIAMUser{name: backupTestWorkspace, policy: backupTestPolicy}); err != nil {
 		t.Fatal(err)
 	}
 	if !store.user || len(store.keys) != 1 {

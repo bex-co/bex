@@ -103,11 +103,10 @@ Tenant namespaces carry an `allow-internet-egress` policy that permits `0.0.0.0/
 
 Every step is a command a person runs, in this order. The first three put each workspace's own S3 key in its disk Jobs; the rest replace the shared keys and remove their copies. Each command says what it did without printing a key, and `DRY_RUN=1` shows what `provision tenant-policy`, `rotate`, `rotate-finish`, `rotate-s3` and `retire-copies` would do.
 
-1. **Publish the policy**, and prove it on the live buckets. It is what lets a workspace's key into `bex-disk-snapshots`; before it, Wasabi refuses every backup made with one. The minter has to be installed too (ADR050 §3).
+1. **Give each workspace its jobs key**: the change-over in ADR050 §3, **Two keys for each workspace**. Its first command publishes the policy that lets a workspace's key into `bex-disk-snapshots`, proves it on the live buckets and names it to the minter; before it, Wasabi refuses every backup made with one.
 
    ```bash
-   scripts/backup-s3-credentials.sh provision tenant-policy
-   scripts/backup-s3-credentials.sh verify tenant-policy
+   scripts/backup-s3-credentials.sh provision tenant-minter
    ```
 
 2. **Turn it on**: set `BEX_DISK_SNAPSHOT_KEYS=workspace` beside `BEX_TENANT_BACKUP_KEYS` in `lego/operator/config/prod/kustomization.yaml`, and ship it. The operator replaces the shared credential in each disk's namespace with the workspace's key, within a minute or two.

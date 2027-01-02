@@ -427,14 +427,12 @@ func databaseRestoredCopy(db *appv1alpha1.Database) string {
 // delete-time purge clears its own history and nothing else's: every generation
 // of its archive base, the generation it is archiving into right now (the
 // status pin, which is authoritative even when it predates the current
-// derivation), the copy it was rebuilt from (databaseRestoredCopy), and its
-// logical exports (logicalExportObjectKey): on Render a deleted database's
-// backups and exports go with it (w5/222). Order is stable and the result is
-// deduplicated.
+// derivation), and the copy it was rebuilt from (databaseRestoredCopy). Order
+// is stable and the result is deduplicated. Its logical exports are below a
+// prefix of their own (databaseExportsPrefix).
 func databaseArchivePrefixes(db *appv1alpha1.Database) []string {
-	base := databaseArchiveBase(db.Namespace, db.Name)
-	prefixes := make([]string, 0, len(dbArchiveMajors)+4)
-	seen := make(map[string]bool, len(dbArchiveMajors)+4)
+	prefixes := make([]string, 0, len(dbArchiveMajors)+3)
+	seen := make(map[string]bool, len(dbArchiveMajors)+3)
 	add := func(p string) {
 		if p == "" || seen[p] {
 			return
@@ -447,9 +445,6 @@ func databaseArchivePrefixes(db *appv1alpha1.Database) []string {
 	}
 	add(db.Status.BackupServerName)
 	add(databaseRestoredCopy(db))
-	if base != "" { // an empty base would name every database's exports
-		add(logicalExportsPrefix + "/" + base)
-	}
 	return prefixes
 }
 
@@ -1660,8 +1655,8 @@ func (r *DatabaseReconciler) stampConnectionStatus(db *appv1alpha1.Database, hos
 		db.Status.BackupServerName = backups.currentServerName
 	}
 	if backups.storeConfigured {
+		// reconcileExports names the Secret beside it.
 		db.Status.BackupEndpointURL = r.Backup.EndpointURL
-		db.Status.BackupS3SecretName = r.Backup.S3Secret
 	} else {
 		db.Status.BackupEndpointURL = ""
 		db.Status.BackupS3SecretName = ""
@@ -2013,6 +2008,11 @@ func (r *DatabaseReconciler) reconcileTenantBackupStore(ctx context.Context, db 
 		return key, err
 	}
 	meta.SetStatusCondition(&db.Status.Conditions, backupCredentialCondition(key, db.Generation))
+	// Ahead of the first export, which has one try, so that the object store
+	// knows its key by then.
+	if _, err := r.exportStore(ctx, db); err != nil {
+		return key, err
+	}
 
 	// The ObjectStore, spec copied verbatim from the GitOps original.
 	source := &unstructured.Unstructured{}
@@ -2099,7 +2099,7 @@ func projectSharedBackupCredential(ctx context.Context, cl client.Client, srcNS,
 	projected := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: dstNS}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, cl, projected, func() error {
 		metav1.SetMetaDataLabel(&projected.ObjectMeta, execution.LabelProtectedFromTenantMount, execution.ProtectedFromTenantMount)
-		for _, annotation := range []string{tenantBackupOwner, tenantBackupRotate, tenantBackupEmergency} {
+		for _, annotation := range []string{tenantBackupOwner, tenantBackupUser, tenantBackupRotate, tenantBackupEmergency} {
 			delete(projected.Annotations, annotation)
 		}
 		projected.Type, projected.Data = credential.Type, credential.Data
@@ -3002,7 +3002,20 @@ func (r *DatabaseReconciler) handleDBDeletion(ctx context.Context, req ctrl.Requ
 		// Cluster is gone: run and observe the persisted S3 purge Job, before
 		// deleteLastTenantBackupStore removes the credential it runs with.
 		if databaseHasArchive(db) && r.Backup.Configured() {
-			job := r.dbBackupPurgeJob(db)
+			var exports *BackupStore
+			if databaseHasExports(db) && db.Annotations[annotDBBackupPurgeComplete] != string(db.UID) {
+				var err error
+				if exports, err = r.exportStore(ctx, db); err != nil {
+					if r.dbDeletionOverran(db) {
+						r.recordDBDeletionStalled(ctx, db, "reading the export credential returned errors")
+					}
+					return ctrl.Result{}, err
+				}
+				if exports == nil {
+					return r.dbDeletionPending(ctx, db, "waiting for the workspace's export credential", settleRequeue), nil
+				}
+			}
+			job := r.dbBackupPurgeJob(db, exports)
 			done, err := reconcileCleanupJob(ctx, r.Client, db, job, annotDBBackupPurgeComplete)
 			if err != nil {
 				if r.dbDeletionOverran(db) {
@@ -3049,6 +3062,9 @@ func (r *DatabaseReconciler) deleteLastTenantBackupStore(ctx context.Context, db
 		}
 	}
 	if err := deleteOwned(ctx, cl, db, barmanCloudObjectStoreGVK, tenantBackupObjectStoreName); err != nil {
+		return err
+	}
+	if err := deleteProjectedBackupCredential(ctx, cl, db.Namespace, TenantExportSecretName); err != nil {
 		return err
 	}
 	return deleteProjectedBackupCredential(ctx, cl, db.Namespace, r.Backup.S3Secret)
@@ -3110,19 +3126,24 @@ func (r *DatabaseReconciler) dbDeletionPending(ctx context.Context, db *appv1alp
 }
 
 // dbBackupPurgeJob constructs the durable terminal Job that recursively deletes
-// the database's own object-store prefixes (databaseArchivePrefixes): its
-// barman archive base, every per-major generation of it, the generation it is
-// currently archiving into, the copy it was rebuilt from, and its logical
-// exports.
-func (r *DatabaseReconciler) dbBackupPurgeJob(db *appv1alpha1.Database) *batchv1.Job {
+// the database's own object-store prefixes: on Render a deleted database's
+// backups and exports go with it (w5/222). One container deletes its Barman
+// archives (databaseArchivePrefixes) and, when exports is not nil, another its
+// logical exports with the key they were written with.
+func (r *DatabaseReconciler) dbBackupPurgeJob(db *appv1alpha1.Database, exports *BackupStore) *batchv1.Job {
 	deadline := int64((15 * time.Minute) / time.Second)
 	backoff := int32(3)
-	base := strings.TrimRight(r.Backup.DestinationPath, "/")
 	jobName := cleanupJobName(dbPurgeJobPrefix, db.Name, db.UID)
 	labels := map[string]string{
 		"app.bex.co/database":      db.Name,
 		execution.LabelDatabaseUID: string(db.UID),
 		execution.LabelComponent:   "database-backup-purge",
+	}
+	// Every generation this Database owns, and only those: a bare CR name would
+	// also match a same-named database in another workspace (w7/040).
+	containers := []corev1.Container{purgeContainer("purge", r.Backup, databaseArchivePrefixes(db))}
+	if prefix := databaseExportsPrefix(db); exports != nil && prefix != "" {
+		containers = append(containers, purgeContainer("purge-exports", *exports, []string{prefix}))
 	}
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -3144,41 +3165,41 @@ func (r *DatabaseReconciler) dbBackupPurgeJob(db *appv1alpha1.Database) *batchv1
 					AutomountServiceAccountToken: new(false),
 					// Not charged to the services' compute quota (datastore_priority.go).
 					PriorityClassName: appv1alpha1.DatastorePriorityClassName,
-					Containers: []corev1.Container{{
-						Name:  "purge",
-						Image: publish.DefaultAWSCLIImage,
-						// Hardened like every other operator-authored container
-						// that runs in a tenant hosting namespace (codex round-9
-						// #13): the extended workload-admission grammar denies
-						// added capabilities, privilege escalation, and non-
-						// RuntimeDefault seccomp outside the build boundary.
-						SecurityContext: execution.RestrictedContainerSecurityContext(),
-						Command:         []string{shellBinary, "-ec"},
-						Args: []string{
-							`for prefix in ${PREFIXES}; do
-  aws s3 rm "${DESTINATION}/${prefix}/" --recursive --endpoint-url "${ENDPOINT}"
-done`,
-						},
-						Env: []corev1.EnvVar{
-							{Name: "DESTINATION", Value: base},
-							// Every generation this Database owns, and only those:
-							// a bare CR name would also match a same-named database
-							// in another workspace (w7/040). Namespace and object
-							// names are DNS-1123, so the list is shell-word safe.
-							{Name: "PREFIXES", Value: strings.Join(databaseArchivePrefixes(db), " ")},
-							{Name: "ENDPOINT", Value: r.Backup.EndpointURL},
-						},
-						EnvFrom: []corev1.EnvFromSource{{
-							SecretRef: &corev1.SecretEnvSource{
-								LocalObjectReference: corev1.LocalObjectReference{Name: r.Backup.S3Secret},
-							},
-						}},
-					}},
+					Containers:        containers,
 				},
 			},
 		},
 	}
 	return job
+}
+
+// purgeContainer deletes everything below the prefixes of a backup store.
+// Namespace and object names are DNS-1123, so the list is shell-word safe.
+func purgeContainer(name string, store BackupStore, prefixes []string) corev1.Container {
+	return corev1.Container{
+		Name:  name,
+		Image: publish.DefaultAWSCLIImage,
+		// Hardened like every other operator-authored container
+		// that runs in a tenant hosting namespace (codex round-9
+		// #13): the extended workload-admission grammar denies
+		// added capabilities, privilege escalation, and non-
+		// RuntimeDefault seccomp outside the build boundary.
+		SecurityContext: execution.RestrictedContainerSecurityContext(),
+		Command:         []string{shellBinary, "-ec"},
+		Args: []string{
+			`for prefix in ${PREFIXES}; do
+  aws s3 rm "${DESTINATION}/${prefix}/" --recursive --endpoint-url "${ENDPOINT}"
+done`,
+		},
+		Env: []corev1.EnvVar{
+			{Name: "DESTINATION", Value: strings.TrimRight(store.DestinationPath, "/")},
+			{Name: "PREFIXES", Value: strings.Join(prefixes, " ")},
+			{Name: "ENDPOINT", Value: store.EndpointURL},
+		},
+		EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: store.S3Secret},
+		}}},
+	}
 }
 
 // firstReadyHeldForExtensions reports whether a database that has never

@@ -29,8 +29,9 @@ spec:
     wal:
       compression: gzip
       # SSE-S3 at rest (ADR050 Tier B). See bex-db.yaml for the rationale and the
-      # weaker-than-Tier-A caveat; the write-only per-store credential is the real
-      # confidentiality control here.
+      # weaker-than-Tier-A caveat. The key also reads (GetObject): Barman applies
+      # retention and restores with it. Its scope, one workspace's Postgres
+      # archives, is the real confidentiality control here (ADR050 §3).
       encryption: AES256
     data:
       compression: gzip

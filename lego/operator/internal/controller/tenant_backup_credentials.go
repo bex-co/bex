@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,12 +47,72 @@ const (
 	tenantBackupOwner      = "app.bex.co/backup-credential-workspace"
 	tenantBackupRotate     = "app.bex.co/rotate-backup-credential"
 	tenantBackupEmergency  = "app.bex.co/emergency-backup-credential"
-	backupAccessKey        = "AWS_ACCESS_KEY_ID"
-	backupSecretKey        = "AWS_SECRET_ACCESS_KEY"
+	// tenantBackupUser names the IAM user whose key a projected Secret holds, and
+	// that key's id, so that it goes stale when anything else writes the key.
+	// scripts/backup-s3-credentials.sh reads it before it narrows a policy.
+	tenantBackupUser = "app.bex.co/backup-credential-user"
+	backupAccessKey  = "AWS_ACCESS_KEY_ID"
+	backupSecretKey  = "AWS_SECRET_ACCESS_KEY"
 
 	tenantBackupRotation = 90 * 24 * time.Hour
 	tenantBackupOverlap  = time.Hour
 )
+
+// TenantExportSecretName is the Secret a workspace's logical exports sign with
+// where each workspace has its own keys. The Secret its ObjectStore names is
+// Barman's alone, and its key reaches the Postgres archives alone.
+const TenantExportSecretName = "bex-db-export-s3"
+
+// tenantBackupPolicies are the managed policies of a workspace's two keys.
+type tenantBackupPolicies struct {
+	// postgres is the policy of the key Barman archives with.
+	postgres string
+	// jobs is the policy of the key that Key Value backups, disk snapshots and
+	// logical exports sign with. While the minter Secret names none, one key,
+	// with the postgres policy, serves them all.
+	jobs string
+}
+
+// backupJobsUser is the IAM user of a workspace's jobs key: its id without the
+// first letter. The user's name is the only variable Wasabi puts in a policy,
+// so this name lets infra/wasabi/tenant-backup-jobs-policy.json spell the
+// workspace's prefixes as t${aws:username}, and no object has to move.
+func backupJobsUser(workspace string) string { return strings.TrimPrefix(workspace, "t") }
+
+// backupUserOf is the workspace an IAM user belongs to and the policy it holds,
+// "" for a jobs user while there is no jobs policy. ok is false for a user that
+// is no workspace's.
+func (p tenantBackupPolicies) backupUserOf(name string) (workspace string, user backupIAMUser, ok bool) {
+	if workspace = "t" + name; canonicalWorkspace.MatchString(workspace) {
+		return workspace, backupIAMUser{name: name, policy: p.jobs}, true
+	}
+	return name, backupIAMUser{name: name, policy: p.postgres}, canonicalWorkspace.MatchString(name)
+}
+
+// backupIAMUser is one IAM user of a workspace: its name, the policy it holds,
+// and the projected Secrets its key goes into.
+type backupIAMUser struct {
+	name, policy string
+	secrets      []corev1.Secret
+}
+
+// workspaceUsers splits a workspace's projected Secrets between its users.
+func (r *TenantBackupCredentials) workspaceUsers(workspace string, secrets []corev1.Secret, policies tenantBackupPolicies) []backupIAMUser {
+	postgres := backupIAMUser{name: workspace, policy: policies.postgres}
+	if policies.jobs == "" {
+		postgres.secrets = secrets
+		return []backupIAMUser{postgres}
+	}
+	jobs := backupIAMUser{name: backupJobsUser(workspace), policy: policies.jobs}
+	for _, secret := range secrets {
+		if secret.Name == r.PostgresSecret {
+			postgres.secrets = append(postgres.secrets, secret)
+		} else {
+			jobs.secrets = append(jobs.secrets, secret)
+		}
+	}
+	return []backupIAMUser{postgres, jobs}
+}
 
 // backupKey is the credential a datastore's projected backup Secret holds.
 type backupKey int
@@ -101,7 +162,9 @@ func backupCredentialCondition(key backupKey, generation int64) metav1.Condition
 // datastore or disk waiting for its key kicks it. Without the named minter
 // Secret it does nothing. IAM requests are kept out of datastore provisioning.
 type TenantBackupCredentials struct {
-	Client         client.Client
+	Client client.Client
+	// PostgresSecret and KeyValueSecret are the datastores' Secrets. Logical
+	// exports have TenantExportSecretName beside them.
 	PostgresSecret string
 	KeyValueSecret string
 	// DiskSecret is the disk snapshot credential, or "" where disk Jobs hold
@@ -172,31 +235,53 @@ var errNoMinter = errors.New("minter Secret not found")
 
 // minterIdentity reads the minter Secret: errNoMinter when it does not
 // exist, another error when it cannot be read or cannot mint.
-func (r *TenantBackupCredentials) minterIdentity(ctx context.Context) (*iam.Client, string, error) {
-	return wasabiMinter(ctx, r.Client, tenantBackupMinterName, r.iamHTTP)
+func (r *TenantBackupCredentials) minterIdentity(ctx context.Context) (*iam.Client, tenantBackupPolicies, error) {
+	identity, secret, err := readWasabiMinter(ctx, r.Client, tenantBackupMinterName, r.iamHTTP)
+	if err != nil {
+		return nil, tenantBackupPolicies{}, err
+	}
+	return identity, tenantBackupPolicies{
+		postgres: string(secret.Data[minterPolicyKey]), jobs: string(secret.Data[minterJobsPolicyKey]),
+	}, nil
 }
+
+const (
+	// minterPolicyKey is the managed policy every minter Secret names.
+	minterPolicyKey = "POLICY_ARN"
+	// minterJobsPolicyKey is the jobs policy the tenant backup minter's names.
+	minterJobsPolicyKey = "JOBS_POLICY_ARN"
+)
 
 // wasabiMinter reads the bex-system minter Secret called name: an IAM client
 // holding its key and the one managed policy it attaches. errNoMinter when the
 // Secret does not exist, another error when it cannot be read or cannot mint.
 func wasabiMinter(ctx context.Context, cl client.Client, name string, httpClient iam.HTTPClient) (*iam.Client, string, error) {
-	var minter corev1.Secret
-	err := cl.Get(ctx, client.ObjectKey{Namespace: "bex-system", Name: name}, &minter)
-	if apierrors.IsNotFound(err) {
-		return nil, "", errNoMinter
-	}
+	identity, secret, err := readWasabiMinter(ctx, cl, name, httpClient)
 	if err != nil {
 		return nil, "", err
 	}
-	endpoint, arn := string(minter.Data["IAM_ENDPOINT"]), string(minter.Data["POLICY_ARN"])
+	return identity, string(secret.Data[minterPolicyKey]), nil
+}
+
+// readWasabiMinter is wasabiMinter for a Secret that names more than one policy.
+func readWasabiMinter(ctx context.Context, cl client.Client, name string, httpClient iam.HTTPClient) (*iam.Client, *corev1.Secret, error) {
+	var minter corev1.Secret
+	err := cl.Get(ctx, client.ObjectKey{Namespace: "bex-system", Name: name}, &minter)
+	if apierrors.IsNotFound(err) {
+		return nil, nil, errNoMinter
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	endpoint, arn := string(minter.Data["IAM_ENDPOINT"]), string(minter.Data[minterPolicyKey])
 	access, key := string(minter.Data[backupAccessKey]), string(minter.Data[backupSecretKey])
 	if endpoint != "https://iam.wasabisys.com" || arn == "" || access == "" || key == "" {
-		return nil, "", fmt.Errorf("%s Secret is incomplete or uses an unexpected IAM endpoint", name)
+		return nil, nil, fmt.Errorf("%s Secret is incomplete or uses an unexpected IAM endpoint", name)
 	}
 	return iam.New(iam.Options{
 		Region: "us-east-1", BaseEndpoint: &endpoint, HTTPClient: httpClient,
 		Credentials: credentials.NewStaticCredentialsProvider(access, key, ""),
-	}), arn, nil
+	}), &minter, nil
 }
 
 // reconcile passes over every workspace, or only the kicked ones when kicked
@@ -204,7 +289,7 @@ func wasabiMinter(ctx context.Context, cl client.Client, name string, httpClient
 // a datastore's or a disk's credential, and reconcileWorkspace mints only into the
 // projected Secrets it finds. Start never sweeps on one: its census is partial.
 func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, sweep bool, kicked map[string]bool) error {
-	identity, arn, err := r.minterIdentity(ctx)
+	identity, policies, err := r.minterIdentity(ctx)
 	if errors.Is(err, errNoMinter) {
 		return nil
 	}
@@ -219,7 +304,7 @@ func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, 
 	} else {
 		for workspace := range kicked {
 			if canonicalWorkspace.MatchString(workspace) {
-				desired[workspace] = []string{r.PostgresSecret, r.KeyValueSecret, r.DiskSecret}
+				desired[workspace] = r.secretNames()
 			}
 		}
 	}
@@ -227,7 +312,7 @@ func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, 
 	var failures []error
 	for workspace, names := range desired {
 		workspaceCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := r.reconcileWorkspace(workspaceCtx, identity, arn, workspace, names, now)
+		err := r.reconcileWorkspace(workspaceCtx, identity, policies, workspace, names, now)
 		cancel()
 		if err != nil {
 			failures = append(failures, fmt.Errorf("workspace backup key: %w", err))
@@ -237,9 +322,15 @@ func (r *TenantBackupCredentials) reconcile(ctx context.Context, now time.Time, 
 		failures = append(failures, r.recordDiskWaits(ctx, desired, now))
 	}
 	if sweep {
-		failures = append(failures, r.removeOrphanUsers(ctx, identity, arn, desired))
+		failures = append(failures, r.removeOrphanUsers(ctx, identity, policies, desired))
 	}
 	return errors.Join(failures...)
+}
+
+// secretNames are the Secrets a workspace's keys go into, "" for one this
+// minter does not serve.
+func (r *TenantBackupCredentials) secretNames() []string {
+	return []string{r.PostgresSecret, TenantExportSecretName, r.KeyValueSecret, r.DiskSecret}
 }
 
 // recordDiskWaits notes, after a pass over every workspace, those with a disk
@@ -286,6 +377,7 @@ func (r *TenantBackupCredentials) desiredNamespaces(ctx context.Context) (map[st
 	}
 	for _, db := range databases.Items {
 		add(db.Namespace, r.PostgresSecret)
+		add(db.Namespace, TenantExportSecretName)
 	}
 	for _, kv := range keyvalues.Items {
 		add(kv.Namespace, r.KeyValueSecret)
@@ -313,7 +405,7 @@ func needsDiskSnapshotKey(app *appv1alpha1.App) bool {
 }
 
 func (r *TenantBackupCredentials) reconcileWorkspace(
-	ctx context.Context, identity *iam.Client, arn, workspace string, names []string, now time.Time,
+	ctx context.Context, identity *iam.Client, policies tenantBackupPolicies, workspace string, names []string, now time.Time,
 ) error {
 	secrets, err := r.projectedSecrets(ctx, workspace, names)
 	if err != nil || len(secrets) == 0 {
@@ -326,10 +418,22 @@ func (r *TenantBackupCredentials) reconcileWorkspace(
 	if !namespace.DeletionTimestamp.IsZero() {
 		return nil
 	}
-	rotation := namespace.Annotations[tenantBackupRotate]
+	var failures []error
+	for _, user := range r.workspaceUsers(workspace, secrets, policies) {
+		if len(user.secrets) > 0 {
+			failures = append(failures, r.reconcileUser(ctx, identity, user, workspace, namespace.Annotations[tenantBackupRotate], now))
+		}
+	}
+	return errors.Join(failures...)
+}
 
-	user := aws.String(workspace)
-	keys, err := ensureWorkspaceIAMUser(ctx, identity, user, arn)
+// reconcileUser makes the user's Secrets hold one active key of its own, and
+// rotates that key.
+func (r *TenantBackupCredentials) reconcileUser(
+	ctx context.Context, identity *iam.Client, iamUser backupIAMUser, workspace, rotation string, now time.Time,
+) error {
+	user, secrets := aws.String(iamUser.name), iamUser.secrets
+	keys, err := ensureWorkspaceIAMUser(ctx, identity, user, iamUser.policy)
 	if err != nil {
 		return err
 	}
@@ -342,7 +446,7 @@ func (r *TenantBackupCredentials) reconcileWorkspace(
 		emergency := slices.ContainsFunc(secrets, func(secret corev1.Secret) bool {
 			return string(secret.Data[backupAccessKey]) == id && secret.Annotations[tenantBackupEmergency] == id
 		})
-		if err := r.projectKey(ctx, secrets, id, material, rotation, emergency); err != nil {
+		if err := r.projectKey(ctx, iamUser, id, material, rotation, emergency); err != nil {
 			return err
 		}
 		if len(keys) == 2 && emergency {
@@ -366,7 +470,7 @@ func (r *TenantBackupCredentials) reconcileWorkspace(
 		// place. If the copies disagree, repair them on a fresh observation first.
 		keep, material := existingBackupKey(keys, secrets, "")
 		if keep != nil {
-			if err := r.projectKey(ctx, secrets, aws.ToString(keep.AccessKeyId), material, "", false); err != nil {
+			if err := r.projectKey(ctx, iamUser, aws.ToString(keep.AccessKeyId), material, "", false); err != nil {
 				return err
 			}
 		}
@@ -387,7 +491,7 @@ func (r *TenantBackupCredentials) reconcileWorkspace(
 		return errors.New("IAM did not return an access key")
 	}
 	emergency := current == nil && len(keys) > 0
-	if err := r.projectKey(ctx, secrets, aws.ToString(created.AccessKey.AccessKeyId),
+	if err := r.projectKey(ctx, iamUser, aws.ToString(created.AccessKey.AccessKeyId),
 		aws.ToString(created.AccessKey.SecretAccessKey), rotation, emergency); err != nil {
 		// A timeout can hide a successful Secret update. Leave both IAM keys
 		// valid; the next pass compares the published copy against the IAM list.
@@ -457,17 +561,18 @@ func existingBackupKey(keys []iamtypes.AccessKeyMetadata, secrets []corev1.Secre
 	return current, material
 }
 
-func (r *TenantBackupCredentials) projectKey(ctx context.Context, secrets []corev1.Secret, id, material, rotation string, emergency bool) error {
+func (r *TenantBackupCredentials) projectKey(ctx context.Context, user backupIAMUser, id, material, rotation string, emergency bool) error {
 	if id == "" || material == "" {
 		return errors.New("cannot project an incomplete backup credential")
 	}
-	var emergencyKey string
+	holder, emergencyKey := user.name+"/"+id, ""
 	if emergency {
 		emergencyKey = id
 	}
-	for i := range secrets {
-		secret := &secrets[i]
+	for i := range user.secrets {
+		secret := &user.secrets[i]
 		if secret.Annotations[tenantBackupOwner] == secret.Namespace &&
+			secret.Annotations[tenantBackupUser] == holder &&
 			secret.Annotations[tenantBackupRotate] == rotation &&
 			secret.Annotations[tenantBackupEmergency] == emergencyKey &&
 			string(secret.Data[backupAccessKey]) == id && string(secret.Data[backupSecretKey]) == material {
@@ -477,6 +582,7 @@ func (r *TenantBackupCredentials) projectKey(ctx context.Context, secrets []core
 			secret.Annotations = make(map[string]string)
 		}
 		secret.Annotations[tenantBackupOwner] = secret.Namespace
+		secret.Annotations[tenantBackupUser] = holder
 		secret.Annotations[tenantBackupRotate] = rotation
 		secret.Annotations[tenantBackupEmergency] = emergencyKey
 		delete(secret.Annotations, "kubectl.kubernetes.io/last-applied-configuration")
@@ -565,7 +671,9 @@ func (r *TenantBackupCredentials) postgresBackupInFlight(ctx context.Context, na
 	return false, nil
 }
 
-func (r *TenantBackupCredentials) removeOrphanUsers(ctx context.Context, identity *iam.Client, arn string, desired map[string][]string) error {
+func (r *TenantBackupCredentials) removeOrphanUsers(
+	ctx context.Context, identity *iam.Client, policies tenantBackupPolicies, desired map[string][]string,
+) error {
 	users := iam.NewListUsersPaginator(identity, &iam.ListUsersInput{})
 	for users.HasMorePages() {
 		page, err := users.NextPage(ctx)
@@ -573,14 +681,24 @@ func (r *TenantBackupCredentials) removeOrphanUsers(ctx context.Context, identit
 			return err
 		}
 		for _, user := range page.Users {
-			workspace := aws.ToString(user.UserName)
-			if !canonicalWorkspace.MatchString(workspace) {
+			// Without a jobs policy the minter may not touch a jobs user.
+			workspace, orphan, ok := policies.backupUserOf(aws.ToString(user.UserName))
+			if !ok || orphan.policy == "" {
 				continue
 			}
-			if _, exists := desired[workspace]; exists {
+			if names, exists := desired[workspace]; exists {
+				idle, err := r.userIdle(ctx, workspace, names, orphan, policies)
+				if err != nil {
+					return err
+				}
+				if idle {
+					if err := deleteWorkspaceIAMUser(ctx, identity, user.UserName, orphan.policy); err != nil {
+						return err
+					}
+				}
 				continue
 			}
-			if err := r.removeOrphanUser(ctx, identity, arn, workspace); err != nil {
+			if err := r.removeOrphanUser(ctx, identity, workspace, orphan); err != nil {
 				return err
 			}
 		}
@@ -588,7 +706,31 @@ func (r *TenantBackupCredentials) removeOrphanUsers(ctx context.Context, identit
 	return nil
 }
 
-func (r *TenantBackupCredentials) removeOrphanUser(ctx context.Context, identity *iam.Client, arn, workspace string) error {
+// userIdle reports whether the workspace's other user alone serves it: no
+// Secret there takes this user's key or still holds it, as in a workspace whose
+// last Database is gone, or that had none when its keys were split.
+func (r *TenantBackupCredentials) userIdle(
+	ctx context.Context, workspace string, names []string, user backupIAMUser, policies tenantBackupPolicies,
+) (bool, error) {
+	secrets, err := r.projectedSecrets(ctx, workspace, names)
+	if err != nil || len(secrets) == 0 {
+		return false, err
+	}
+	for _, serving := range r.workspaceUsers(workspace, secrets, policies) {
+		if serving.name == user.name && len(serving.secrets) > 0 {
+			return false, nil
+		}
+	}
+	if slices.ContainsFunc(secrets, func(secret corev1.Secret) bool {
+		return strings.HasPrefix(secret.Annotations[tenantBackupUser], user.name+"/")
+	}) {
+		return false, nil
+	}
+	inFlight, err := r.backupInFlight(ctx, workspace)
+	return !inFlight, err
+}
+
+func (r *TenantBackupCredentials) removeOrphanUser(ctx context.Context, identity *iam.Client, workspace string, user backupIAMUser) error {
 	// Recheck the namespace immediately before deleting. The initial census may
 	// be minutes old and datastore finalizers may have created cleanup jobs.
 	var databases appv1alpha1.DatabaseList
@@ -611,11 +753,11 @@ func (r *TenantBackupCredentials) removeOrphanUser(ctx context.Context, identity
 			return nil
 		}
 	}
-	secrets, err := r.projectedSecrets(ctx, workspace, []string{r.PostgresSecret, r.KeyValueSecret, r.DiskSecret})
+	secrets, err := r.projectedSecrets(ctx, workspace, r.secretNames())
 	if err != nil || len(secrets) > 0 {
 		return err
 	}
-	return deleteWorkspaceIAMUser(ctx, identity, aws.String(workspace), arn)
+	return deleteWorkspaceIAMUser(ctx, identity, aws.String(user.name), user.policy)
 }
 
 // deleteWorkspaceIAMUser deletes a minted workspace user: its keys, its one

@@ -198,7 +198,7 @@ func TestDatastoreMaintenanceJobsCarryTheDatastorePriorityClass(t *testing.T) {
 	for name, pod := range map[string]corev1.PodSpec{
 		"postgres export":        exportJob(db, db.Spec.Exports[0], testStore).Spec.Template.Spec,
 		"postgres export expiry": exportCleanupJob(db, appv1alpha1.DatabaseExportStatus{ID: db.Spec.Exports[0].ID, ObjectKey: "s3://b/k"}, testStore).Spec.Template.Spec,
-		"postgres backup purge":  dbs.dbBackupPurgeJob(db).Spec.Template.Spec,
+		"postgres backup purge":  dbs.dbBackupPurgeJob(db, &dbs.Backup).Spec.Template.Spec,
 		"key value backup":       kvs.keyValueBackupCronJobSpec(kv, starterValkeyTier(), "red-paid-kv-platform").JobTemplate.Spec.Template.Spec,
 		"key value backup purge": kvs.keyValueBackupPurgeJob(kv).Spec.Template.Spec,
 	} {

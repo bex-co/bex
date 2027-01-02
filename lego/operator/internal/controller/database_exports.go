@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,9 +124,26 @@ func (r *DatabaseReconciler) reconcileExports(ctx context.Context, db *appv1alph
 		statusByID[status.ID] = status
 	}
 
+	var store *BackupStore
+	live := slices.ContainsFunc(db.Spec.Exports, func(request appv1alpha1.DatabaseExportRequest) bool {
+		phase := statusByID[request.ID].Phase
+		return phase != appv1alpha1.DatabaseExportFailed && phase != appv1alpha1.DatabaseExportExpired
+	})
+	if live {
+		var err error
+		if store, err = r.exportStore(ctx, db); err != nil {
+			return 0, err
+		}
+	}
 	now := r.exportNow()
 	statuses := make([]appv1alpha1.DatabaseExportStatus, 0, len(db.Spec.Exports))
 	var nextRequeue time.Duration
+	switch {
+	case live && store == nil:
+		nextRequeue = backupKeyRequeue
+	case live && storeConfigured:
+		db.Status.BackupS3SecretName = store.S3Secret
+	}
 	for _, request := range db.Spec.Exports {
 		status, exists := statusByID[request.ID]
 		if !exists {
@@ -140,7 +158,7 @@ func (r *DatabaseReconciler) reconcileExports(ctx context.Context, db *appv1alph
 				status.FailureReason = "logical exports require a configured backup store"
 				break
 			}
-			if err := r.reconcileExportJob(ctx, db, request, &status, now); err != nil {
+			if err := r.reconcileExportJob(ctx, db, request, &status, now, store); err != nil {
 				return 0, err
 			}
 
@@ -155,7 +173,7 @@ func (r *DatabaseReconciler) reconcileExports(ctx context.Context, db *appv1alph
 			}
 
 		case appv1alpha1.DatabaseExportExpiring:
-			if err := r.reconcileExportCleanupJob(ctx, db, &status); err != nil {
+			if err := r.reconcileExportCleanupJob(ctx, db, &status, store); err != nil {
 				return 0, err
 			}
 		}
@@ -175,18 +193,57 @@ func (r *DatabaseReconciler) reconcileExports(ctx context.Context, db *appv1alph
 	return nextRequeue, nil
 }
 
+// exportStore is the backup store with the credential a Database's logical
+// exports are written, read and deleted with, and nil while that credential
+// holds no key yet. Where each workspace has its own keys, exports have one
+// apart from Barman's (TenantExportSecretName).
+func (r *DatabaseReconciler) exportStore(ctx context.Context, db *appv1alpha1.Database) (*BackupStore, error) {
+	store, src := r.Backup, r.BackupSourceNamespace
+	if r.WorkspaceBackupKeys == nil || src == "" || src == db.Namespace {
+		return &store, nil
+	}
+	store.S3Secret = TenantExportSecretName
+	key, err := projectBackupCredentialScope(ctx, r.secretClient(), src, db.Namespace, store.S3Secret, r.WorkspaceBackupKeys)
+	if err != nil || key == backupKeyPending {
+		return nil, err
+	}
+	return &store, nil
+}
+
+// databaseHasExports reports whether the store may hold an export of this
+// Database's.
+func databaseHasExports(db *appv1alpha1.Database) bool {
+	return len(db.Spec.Exports) > 0 || len(db.Status.Exports) > 0
+}
+
+// databaseExportsPrefix is where this Database's exports live below the backup
+// destination (logicalExportObjectKey), or "" when it cannot be told: a bare
+// logicalExportsPrefix would name every database's.
+func databaseExportsPrefix(db *appv1alpha1.Database) string {
+	base := databaseArchiveBase(db.Namespace, db.Name)
+	if base == "" {
+		return ""
+	}
+	return logicalExportsPrefix + "/" + base
+}
+
+// reconcileExportJob observes the request's Job, and creates it once the
+// exports' credential holds a key: store is nil until then.
 func (r *DatabaseReconciler) reconcileExportJob(
 	ctx context.Context,
 	db *appv1alpha1.Database,
 	request appv1alpha1.DatabaseExportRequest,
 	status *appv1alpha1.DatabaseExportStatus,
 	now time.Time,
+	store *BackupStore,
 ) error {
-	job := exportJob(db, request, r.Backup)
-	key := client.ObjectKeyFromObject(job)
-	if err := r.Get(ctx, key, job); err != nil {
+	job := &batchv1.Job{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: exportJobName(request.ID)}, job); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return err
+		}
+		if store == nil {
+			return nil
 		}
 		// An unversioned existing database must report its running major
 		// before a new export chooses a runtime/helper. Keep observing any
@@ -204,7 +261,7 @@ func (r *DatabaseReconciler) reconcileExportJob(
 		if active >= maxConcurrentExportsPerDB {
 			return nil
 		}
-		job = exportJob(db, request, r.Backup)
+		job = exportJob(db, request, *store)
 		// Status can already exist for an export queued before the prefix
 		// migration. The upload must use the same key as its download.
 		for i, variable := range job.Spec.Template.Spec.Containers[0].Env {
@@ -267,14 +324,17 @@ func (r *DatabaseReconciler) reconcileExportCleanupJob(
 	ctx context.Context,
 	db *appv1alpha1.Database,
 	status *appv1alpha1.DatabaseExportStatus,
+	store *BackupStore,
 ) error {
-	job := exportCleanupJob(db, *status, r.Backup)
-	key := client.ObjectKeyFromObject(job)
-	if err := r.Get(ctx, key, job); err != nil {
+	job := &batchv1.Job{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: exportCleanupJobName(status.ID)}, job); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return err
 		}
-		job = exportCleanupJob(db, *status, r.Backup)
+		if store == nil {
+			return nil
+		}
+		job = exportCleanupJob(db, *status, *store)
 		if err := controllerutil.SetControllerReference(db, job, r.Scheme); err != nil {
 			return err
 		}
@@ -338,8 +398,7 @@ func exportFilename(created time.Time) string {
 }
 
 func logicalExportObjectKey(destination string, db *appv1alpha1.Database, exportID, filename string) string {
-	return strings.TrimRight(destination, "/") + "/" + logicalExportsPrefix + "/" +
-		databaseArchiveBase(db.Namespace, db.Name) + "/" + exportID + "/" + filename
+	return strings.TrimRight(destination, "/") + "/" + databaseExportsPrefix(db) + "/" + exportID + "/" + filename
 }
 
 func exportJobName(exportID string) string { return "postgres-export-" + exportID }

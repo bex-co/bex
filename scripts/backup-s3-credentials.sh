@@ -51,8 +51,8 @@
 # Usage:
 #   scripts/backup-s3-credentials.sh provision      [store...]   # default: all
 #   scripts/backup-s3-credentials.sh provision-reader [store...] # a reader alone; default: all that have one
-#   scripts/backup-s3-credentials.sh provision      tenant-policy  # what a workspace's own key may do
-#   scripts/backup-s3-credentials.sh provision      tenant-minter  # the key the operator mints those with
+#   scripts/backup-s3-credentials.sh provision      tenant-minter  # the key the operator mints workspace keys with
+#   scripts/backup-s3-credentials.sh provision      tenant-policy  # what a workspace's own keys may do
 #   scripts/backup-s3-credentials.sh verify         [store...]
 #   scripts/backup-s3-credentials.sh verify         tenant-policy
 #   scripts/backup-s3-credentials.sh revoke-legacy               # all stores
@@ -66,9 +66,10 @@
 # `provision-reader` mints a reader and leaves the writer and the cluster as they
 # are: for Key Value, and for a checkout whose .env lacks a store's reader.
 # `verify` proves the positive/negative access matrix per store with a random
-# probe. `verify tenant-policy` does the same for a workspace's own key, with an
-# IAM user it makes and deletes: its datastores' backups and its disks'
-# snapshots, and nothing of another workspace's. `revoke-legacy` refuses until
+# probe. `verify tenant-policy` does the same for a workspace's own two keys, with
+# IAM users it makes and deletes: one reaches its Postgres archives, the other
+# its Key Value backups, disk snapshots and logical exports, and neither the
+# other's or another workspace's. `revoke-legacy` refuses until
 # every backup Secret carries a per-store writer credential rather than the
 # shared TF_STATE_* key. `retire-shared` refuses until nothing on the cluster
 # uses the two tenant stores' shared keys, and leaves Wasabi alone: revoking the
@@ -81,6 +82,9 @@
 # A changed tenant policy is published only from the cluster whose operator mints
 # the workspace keys that follow it. CONFIRM_CONTEXT=<its kubectl context>
 # publishes from one that has no minter yet, such as a rebuilt cluster.
+# tenant-minter comes first: it makes the policies that are missing and leaves
+# the installed Postgres one as it is, which tenant-policy replaces once the
+# operator has given each workspace its second key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/ops/lib/require-bash.sh
@@ -286,7 +290,7 @@ install_writer_secret() {
   doc="$(printf '%s\n%s\n' "$access" "$secret" | jq -cRn \
     --arg ns "$namespace" --arg name "$name" --arg shape "$shape" \
     --arg endpoint "$S3_ENDPOINT" --arg bucket "$BUCKET" --arg region "$S3_REGION" \
-    --arg iamEndpoint "$IAM_ENDPOINT" --arg policyArn "${6:-}" --arg protected "$PROTECTED_LABEL" \
+    --arg iamEndpoint "$IAM_ENDPOINT" --arg policyArn "${6:-}" --arg jobsPolicyArn "${7:-}" --arg protected "$PROTECTED_LABEL" \
     '[inputs] as [$access, $secret] |
     {apiVersion:"v1",kind:"Secret",type:"Opaque",
       metadata:{namespace:$ns,name:$name,labels:{"app.kubernetes.io/managed-by":"backup-s3-credentials",($protected):"true"}},
@@ -294,7 +298,7 @@ install_writer_secret() {
         + if $shape == "endpoint" then
             {S3_ENDPOINT:$endpoint,S3_BUCKET:$bucket,AWS_DEFAULT_REGION:$region}
           elif $shape == "minter" then
-            {IAM_ENDPOINT:$iamEndpoint,POLICY_ARN:$policyArn}
+            {IAM_ENDPOINT:$iamEndpoint,POLICY_ARN:$policyArn,JOBS_POLICY_ARN:$jobsPolicyArn}
           else {} end)}')"
   if [ -n "$existing" ]; then
     printf '%s' "$doc" | jq -c '{stringData, metadata: {labels: .metadata.labels,
@@ -366,9 +370,13 @@ ensure_writer() {
   fi
 }
 
+# Each workspace has two keys: one Barman archives its Postgres databases with,
+# and one its Key Value backups, disk snapshots and logical exports sign with.
+# A policy's file is infra/wasabi/<its name without bex->-policy.json.
 TENANT_POLICY=bex-tenant-backup
+TENANT_JOBS_POLICY=bex-tenant-backup-jobs
 TENANT_MINTER=bex-tenant-backup-minter # the IAM user, and its Secret in bex-system
-# tenant-backup-policy.json names this bucket and prefix literally.
+# tenant-backup-jobs-policy.json names this bucket and prefix literally.
 DISK_BUCKET=bex-disk-snapshots
 DISK_PREFIX=disks
 
@@ -413,49 +421,129 @@ require_archives_tested() {
   echo "the $(jq length <<<"$clusters") archiving Postgres Clusters of $context need no whole-bucket listing" >&2
 }
 
+# jobs_user is the IAM user of workspace $1's second key. Wasabi puts only the
+# user's name in a policy, so the name leaves out the workspace id's first
+# letter and tenant-backup-jobs-policy.json spells its prefixes t${aws:username}.
+# The operator's backupJobsUser makes the same name.
+jobs_user() { printf '%s' "${1#t}"; }
+
+# tenant_policy prints what Wasabi lists of the managed policy $1, or nothing,
+# and tenant_policy_arn its ARN.
+tenant_policy() {
+  root_iam_nofile list-policies --scope Local | jq -c --arg name "$1" '.Policies[] | select(.PolicyName == $name)'
+}
+tenant_policy_arn() { tenant_policy "$1" | jq -r .Arn; }
+
 # require_minting_context refuses a kubectl context whose operator does not mint
-# keys with the policy $1. That policy is the Wasabi account's, and
-# require_archives_tested reads this one cluster: in another it finds no Cluster
-# to refuse for, whatever the keys' own cluster holds.
+# keys with the policy $1, whose ARN is $2. That policy is the Wasabi account's,
+# and the other checks read this one cluster: in another they find nothing to
+# refuse for, whatever the keys' own cluster holds.
 require_minting_context() {
-  local context minted
+  local context minted field=POLICY_ARN
+  [ "$1" != "$TENANT_JOBS_POLICY" ] || field=JOBS_POLICY_ARN
   context="$(kubectl config current-context)" || return
   [ "${CONFIRM_CONTEXT:-}" != "$context" ] || return 0
   minted="$(kubectl -n bex-system get secret "$TENANT_MINTER" --ignore-not-found -o json |
-    jq -r '.data.POLICY_ARN // "" | @base64d')" || {
-    echo "error: could not read bex-system/$TENANT_MINTER of $context, so $TENANT_POLICY stays as it is" >&2
+    jq -r --arg field "$field" '.data[$field] // "" | @base64d')" || {
+    echo "error: could not read bex-system/$TENANT_MINTER of $context, so the policies stay as they are" >&2
     return 1
   }
-  [ "$minted" = "$1" ] || {
-    echo "error: refusing to publish $TENANT_POLICY: the keys that follow it are not minted in $context, whose bex-system/$TENANT_MINTER is missing or names another policy" >&2
-    echo "Select the cluster that mints them. If this is it, rebuilt and without its minter yet, set CONFIRM_CONTEXT=$context." >&2
+  [ "$minted" = "$2" ] || {
+    echo "error: refusing to publish: the keys of $1 are not minted in $context, whose bex-system/$TENANT_MINTER is missing or names another policy" >&2
+    echo "Select the cluster that mints them. If this is it, and its minter is not there or names no such policy yet, set CONFIRM_CONTEXT=$context." >&2
     return 1
   }
 }
 
-# ensure_tenant_backup_policy makes the managed policy of every workspace's key
-# the reviewed one and prints its ARN. A changed policy is published as a new
-# default version, which every key already minted follows, one in use after about
-# 12 minutes (ADR050 §3); the difference goes to stderr, and
-# require_minting_context and require_archives_tested have to pass first. IAM
-# keeps five versions, so the oldest one makes room. Every step checks itself:
-# errexit is off in the command substitution it runs in.
-ensure_tenant_backup_policy() (
-  local tmp policy arn version versions oldest
+# require_workspace_keys refuses an operator that gives exports no Secret of
+# their own: they would sign with the key that follows $TENANT_POLICY.
+require_workspace_keys() {
+  local context operator
+  context="$(kubectl config current-context)" || return
+  operator="$(operator_deployment)" || {
+    echo "error: could not read the operator of $context, so $TENANT_POLICY stays as it is" >&2
+    return 1
+  }
+  if [ -n "$operator" ] && ! jq -e "$WORKSPACE_KEYS" <<<"$operator" >/dev/null; then
+    echo "error: refusing to publish $TENANT_POLICY: the operator of $context does not have BEX_TENANT_BACKUP_KEYS=workspace, so logical exports would sign with the Postgres key" >&2
+    return 1
+  fi
+}
+
+# require_split_keys refuses while anything of a workspace but Barman may still
+# sign with the key that follows $TENANT_POLICY, which reaches its Postgres
+# archives alone. Once the minter Secret names $TENANT_JOBS_POLICY, the operator
+# moves the rest to the second key, and marks each Secret with the IAM user whose
+# key it holds. A running Job may hold the key it started with.
+require_split_keys() {
+  local context minted left jobs_arn postgres="${STORE_SECRET_NAME[tenant-postgres]}"
+  jobs_arn="$(tenant_policy_arn "$TENANT_JOBS_POLICY")" || return
+  [ -n "$jobs_arn" ] || {
+    echo "error: refusing to publish $TENANT_POLICY: there is no $TENANT_JOBS_POLICY yet; run provision tenant-minter first" >&2
+    return 1
+  }
+  context="$(kubectl config current-context)" || return
+  # A rebuilt cluster has no minter and no workspace's key yet.
+  minted="$(kubectl -n bex-system get secret "$TENANT_MINTER" --ignore-not-found -o json |
+    jq -r 'if .data.JOBS_POLICY_ARN then .data.JOBS_POLICY_ARN | @base64d else "none" end')" || {
+    echo "error: could not read bex-system/$TENANT_MINTER of $context, so $TENANT_POLICY stays as it is" >&2
+    return 1
+  }
+  [ -z "$minted" ] || [ "$minted" = "$jobs_arn" ] || {
+    echo "error: refusing to publish $TENANT_POLICY: bex-system/$TENANT_MINTER of $context does not name $TENANT_JOBS_POLICY; run provision tenant-minter first" >&2
+    return 1
+  }
+  # Only names leave jq: no key reaches a variable.
+  left="$(
+    kubectl get secrets -A -l "$PROTECTED_LABEL=true" -o json | jq -r --arg postgres "$postgres" '.items[] | .metadata as $m
+      | select(($m.namespace | startswith("tea-")) and (.data.AWS_ACCESS_KEY_ID // "") != ""
+          and $m.annotations["app.bex.co/backup-credential-workspace"] == $m.namespace
+          and $m.annotations["app.bex.co/backup-credential-user"] !=
+            ((if $m.name == $postgres then $m.namespace else $m.namespace[1:] end) + "/" + (.data.AWS_ACCESS_KEY_ID | @base64d)))
+      | "  \($m.namespace)/Secret/\($m.name)"' &&
+    kubectl get databases.app.bex.co -A -o json | jq -r --arg postgres "$postgres" '.items[]
+      | select((.metadata.namespace | startswith("tea-")) and .status.backupS3SecretName == $postgres
+          and any(.status.exports[]?; .phase != "failed" and .phase != "expired"))
+      | "  \(.metadata.namespace)/Database/\(.metadata.name)"' &&
+    kubectl get jobs.batch -A -o json | jq -r '.items[]
+      | select((.metadata.namespace | startswith("tea-"))
+          and all(.status.conditions[]?; (.type != "Complete" and .type != "Failed") or .status != "True")
+          and any(.spec.template.spec.containers[].envFrom[]?.secretRef.name // ""; test("^bex-(db|kv|disk)-")))
+      | "  \(.metadata.namespace)/Job/\(.metadata.name)"'
+  )" || {
+    echo "error: could not read which keys the workspaces of $context hold, so $TENANT_POLICY stays as it is" >&2
+    return 1
+  }
+  [ -z "$left" ] || {
+    echo "error: refusing to publish $TENANT_POLICY: these of $context may still sign with the Postgres key:" >&2
+    printf '%s\n' "$left" >&2
+    echo "The operator gives each its own key within a minute or two of provision tenant-minter, and a running Job ends by itself. Run this again then." >&2
+    return 1
+  }
+}
+
+# ensure_tenant_policy makes the managed policy $1 the reviewed one and prints
+# its ARN. A changed policy is published as a new default version, which every
+# key already minted follows, one in use after about 12 minutes (ADR050 §3); the
+# difference goes to stderr, and the checks above have to pass first. IAM keeps
+# five versions, so the oldest one makes room. Every step checks itself: errexit
+# is off in the command substitution it runs in.
+ensure_tenant_policy() (
+  local name="$1" file="infra/wasabi/${1#bex-}-policy.json" tmp policy arn version versions oldest
   tmp="$(mktemp -d)" || return
   trap 'rm -rf -- "$tmp"' EXIT
-  render_policy infra/wasabi/tenant-backup-policy.json "" >"$tmp/policy.json" || return
-  policy="$(root_iam_nofile list-policies --scope Local |
-    jq -c --arg name "$TENANT_POLICY" '.Policies[] | select(.PolicyName == $name)')" || return
+  render_policy "$file" "" >"$tmp/policy.json" || return
+  policy="$(tenant_policy "$name")" || return
   if [ -z "$policy" ]; then
-    require_archives_tested || return
-  fi
-  if [ -z "$policy" ] && [ "${DRY_RUN:-}" = "1" ]; then
-    echo "DRY_RUN: would create $TENANT_POLICY" >&2
-    return
-  fi
-  if [ -z "$policy" ]; then
-    root_iam "$tmp/policy.json" create-policy --policy-name "$TENANT_POLICY" --policy-document file:///policy.json |
+    if [ "$name" = "$TENANT_POLICY" ]; then
+      require_archives_tested || return
+      require_workspace_keys || return
+    fi
+    if [ "${DRY_RUN:-}" = "1" ]; then
+      echo "DRY_RUN: would create $name" >&2
+      return
+    fi
+    root_iam "$tmp/policy.json" create-policy --policy-name "$name" --policy-document file:///policy.json |
       jq -er '.Policy.Arn'
     return
   fi
@@ -464,10 +552,14 @@ ensure_tenant_backup_policy() (
   policy_document "$arn" "$version" >"$tmp/installed" || return
   bex_policy_form <"$tmp/policy.json" >"$tmp/reviewed" || return
   if ! cmp -s "$tmp/installed" "$tmp/reviewed"; then
-    echo "publishing a new version of $TENANT_POLICY in place of $version:" >&2
-    diff -u -L "installed ($version)" -L "infra/wasabi/tenant-backup-policy.json" "$tmp/installed" "$tmp/reviewed" >&2 || true
-    require_minting_context "$arn" || return
-    require_archives_tested || return
+    echo "publishing a new version of $name in place of $version:" >&2
+    diff -u -L "installed ($version)" -L "$file" "$tmp/installed" "$tmp/reviewed" >&2 || true
+    require_minting_context "$name" "$arn" || return
+    if [ "$name" = "$TENANT_POLICY" ]; then
+      require_archives_tested || return
+      require_workspace_keys || return
+      require_split_keys || return
+    fi
     if [ "${DRY_RUN:-}" = "1" ]; then
       echo "DRY_RUN: published nothing" >&2
       printf '%s\n' "$arn"
@@ -483,108 +575,144 @@ ensure_tenant_backup_policy() (
     version="$(root_iam "$tmp/policy.json" create-policy-version --policy-arn "$arn" \
       --policy-document file:///policy.json --set-as-default | jq -er '.PolicyVersion.VersionId')" || return
     policy_document "$arn" "$version" | cmp -s - "$tmp/reviewed" || {
-      echo "error: $version of $TENANT_POLICY is not the reviewed policy" >&2
+      echo "error: $version of $name is not the reviewed policy" >&2
       return 1
     }
-    echo "$version is the default version of $TENANT_POLICY" >&2
+    echo "$version is the default version of $name" >&2
     echo "a key already in use follows it after about 12 minutes, so what one can reach before then proves nothing" >&2
   fi
   printf '%s\n' "$arn"
 )
 
-# verify_tenant_policy proves what a workspace's own key can do, with a user of
-# its own that holds the policy as the operator's minter attaches it. The user
-# is tea-zprobe*, outside the operator's ^tea-[0-9a-v]{20}$, so a running
-# operator neither adopts nor sweeps it.
-verify_tenant_policy() (
-  local arn mine other key_json access="" secret="" name bucket own theirs prefix
-  arn="$(root_iam_nofile list-policies --scope Local |
-    jq -er --arg name "$TENANT_POLICY" '.Policies[] | select(.PolicyName == $name) | .Arn')" || {
-    echo "error: there is no $TENANT_POLICY policy; run provision tenant-policy" >&2
-    return 1
-  }
+# tenant_prefix prints the bucket and the prefix that hold workspace $2's
+# backups of kind $1.
+tenant_prefix() {
+  case "$1" in
+    "Postgres backup") echo "$BUCKET postgres/$2-probe/" ;;
+    "logical export") echo "$BUCKET postgres/logical-exports/$2-probe/" ;;
+    "Key Value backup") echo "$BUCKET keyvalue/$2-probe/" ;;
+    "disk snapshot") echo "$DISK_BUCKET $DISK_PREFIX/$2/probe/" ;;
+  esac
+}
+TENANT_KINDS=("Postgres backup" "logical export" "Key Value backup" "disk snapshot")
+
+# prove_tenant_key proves what a workspace's key that follows the policy $1 can
+# do: it is the key $2 $3 of workspace $4, and $5 is another workspace.
+prove_tenant_key() {
+  local key="jobs key" access="$2" secret="$3" mine="$4" other="$5" kind bucket prefix workspace whose target targets=()
+  local reach=("${TENANT_KINDS[@]:1}") beyond=("${TENANT_KINDS[0]}")
+  if [ "$1" = "$TENANT_POLICY" ]; then
+    key="Postgres key" reach=("${TENANT_KINDS[0]}") beyond=("${TENANT_KINDS[@]:1}")
+  fi
+  printf '%s matrix (%s)\n' "$key" "$1"
+  for kind in "${reach[@]}"; do
+    read -r bucket prefix <<<"$(tenant_prefix "$kind" "$mine")"
+    expect_allowed_eventually "$key writes its workspace's $kind" put_probe "$access" "$secret" "$bucket" "${prefix}x" || return
+    expect_allowed "$key reads its workspace's $kind" credential_s3 "$access" "$secret" s3 cp "s3://$bucket/${prefix}x" - || return
+    expect_allowed "$key lists its workspace's ${kind}s" credential_s3 "$access" "$secret" \
+      s3api list-objects-v2 --bucket "$bucket" --prefix "$prefix" --max-keys 1 || return
+  done
+  # Each object it must not reach exists, written with the root key.
+  for kind in "${beyond[@]}"; do targets+=("$mine:its workspace's:$kind"); done
+  for kind in "${TENANT_KINDS[@]}"; do targets+=("$other:another workspace's:$kind"); done
+  for target in "${targets[@]}"; do
+    IFS=: read -r workspace whose kind <<<"$target"
+    read -r bucket prefix <<<"$(tenant_prefix "$kind" "$workspace")"
+    put_probe "$ROOT_ACCESS" "$ROOT_SECRET" "$bucket" "${prefix}x" >/dev/null || {
+      echo "error: could not write $whose $kind with the root key" >&2
+      return 1
+    }
+    expect_denied "$key reads $whose $kind" credential_s3 "$access" "$secret" s3api head-object --bucket "$bucket" --key "${prefix}x" || return
+    expect_denied "$key overwrites $whose $kind" put_probe "$access" "$secret" "$bucket" "${prefix}x" || return
+    expect_denied "$key deletes $whose $kind" credential_s3 "$access" "$secret" s3api delete-object --bucket "$bucket" --key "${prefix}x" || return
+    expect_denied "$key lists $whose ${kind}s" credential_s3 "$access" "$secret" \
+      s3api list-objects-v2 --bucket "$bucket" --prefix "$prefix" --max-keys 1 || return
+  done
+  for kind in "${TENANT_KINDS[@]}"; do
+    read -r bucket prefix <<<"$(tenant_prefix "$kind" "$mine")"
+    expect_denied "$key lists every workspace's ${kind}s" credential_s3 "$access" "$secret" \
+      s3api list-objects-v2 --bucket "$bucket" --prefix "${prefix%"$mine"*}" --max-keys 1 || return
+  done
+  for bucket in "$BUCKET" "$DISK_BUCKET"; do
+    expect_denied "$key lists the bucket $bucket" credential_s3 "$access" "$secret" \
+      s3api list-objects-v2 --bucket "$bucket" --max-keys 1 || return
+    expect_denied "$key asks for the bucket $bucket (HeadBucket)" credential_s3 "$access" "$secret" \
+      s3api head-bucket --bucket "$bucket" || return
+  done
+  expect_denied "$key administers IAM" credential_aws "$access" "$secret" "$IAM_ENDPOINT" us-east-1 \
+    iam list-users --max-items 1 || return
+  for kind in "${reach[@]}"; do
+    read -r bucket prefix <<<"$(tenant_prefix "$kind" "$mine")"
+    expect_allowed "$key deletes its workspace's $kind" credential_s3 "$access" "$secret" s3 rm "s3://$bucket/${prefix}x" || return
+  done
+}
+
+# verify_tenant_keys proves the named tenant policies, each with a user that
+# holds it as the operator's minter attaches it. The users are tea-zprobe* and
+# ea-zprobe*, outside the operator's ^t?ea-[0-9a-v]{20}$, so a running operator
+# neither adopts nor sweeps them.
+verify_tenant_keys() (
+  local mine other policy arn user credentials
   mine="tea-zprobe$(openssl rand -hex 6)"
   other="tea-zprobe$(openssl rand -hex 6)"
   # shellcheck disable=SC2329 # the EXIT trap below runs it
   cleanup() {
-    local user id
-    for user in "$mine" "$other"; do
-      credential_s3 "$ROOT_ACCESS" "$ROOT_SECRET" s3 rm "s3://$DISK_BUCKET/$DISK_PREFIX/$user/" --recursive >/dev/null 2>&1 || true
-      credential_s3 "$ROOT_ACCESS" "$ROOT_SECRET" s3 rm "s3://$BUCKET/postgres/$user-probe" >/dev/null 2>&1 || true
+    local workspace kind bucket prefix user id attached
+    for workspace in "$mine" "$other"; do
+      for kind in "${TENANT_KINDS[@]}"; do
+        read -r bucket prefix <<<"$(tenant_prefix "$kind" "$workspace")"
+        credential_s3 "$ROOT_ACCESS" "$ROOT_SECRET" s3 rm "s3://$bucket/$prefix" --recursive >/dev/null 2>&1 || true
+      done
     done
-    for id in $(root_iam_nofile list-access-keys --user-name "$mine" 2>/dev/null | jq -r '.AccessKeyMetadata[].AccessKeyId'); do
-      root_iam_nofile delete-access-key --user-name "$mine" --access-key-id "$id" >/dev/null 2>&1 || true
+    for user in "$mine" "$(jobs_user "$mine")"; do
+      for id in $(root_iam_nofile list-access-keys --user-name "$user" 2>/dev/null | jq -r '.AccessKeyMetadata[].AccessKeyId'); do
+        root_iam_nofile delete-access-key --user-name "$user" --access-key-id "$id" >/dev/null 2>&1 || true
+      done
+      for attached in $(root_iam_nofile list-attached-user-policies --user-name "$user" 2>/dev/null | jq -r '.AttachedPolicies[].PolicyArn'); do
+        root_iam_nofile detach-user-policy --user-name "$user" --policy-arn "$attached" >/dev/null 2>&1 || true
+      done
+      root_iam_nofile delete-user --user-name "$user" >/dev/null 2>&1 || true
     done
-    root_iam_nofile detach-user-policy --user-name "$mine" --policy-arn "$arn" >/dev/null 2>&1 || true
-    root_iam_nofile delete-user --user-name "$mine" >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  root_iam_nofile create-user --user-name "$mine" >/dev/null || return
-  root_iam_nofile attach-user-policy --user-name "$mine" --policy-arn "$arn" >/dev/null || return
-  key_json="$(root_iam_nofile create-access-key --user-name "$mine")" || return
-  access="$(jq -er '.AccessKey.AccessKeyId' <<<"$key_json")" || return
-  secret="$(jq -er '.AccessKey.SecretAccessKey' <<<"$key_json")" || return
-  unset key_json
-
-  printf 'workspace key matrix (%s)\n' "$TENANT_POLICY"
-  for name in "disk snapshot" "Postgres backup"; do
-    case "$name" in
-      disk*) bucket="$DISK_BUCKET" own="$DISK_PREFIX/$mine/web/probe" theirs="$DISK_PREFIX/$other/web/probe" ;;
-      *) bucket="$BUCKET" own="postgres/$mine-probe" theirs="postgres/$other-probe" ;;
-    esac
-    # Another workspace's object, written with the root key, for the denials.
-    printf 'probe\n' | credential_s3 "$ROOT_ACCESS" "$ROOT_SECRET" s3 cp - "s3://$bucket/$theirs" >/dev/null || {
-      echo "error: could not write the other workspace's $name with the root key" >&2
+  for policy in "$@"; do
+    arn="$(tenant_policy_arn "$policy")" || return
+    [ -n "$arn" ] || {
+      echo "error: there is no $policy policy; run provision tenant-minter" >&2
       return 1
     }
-    expect_allowed_eventually "workspace key writes its own $name" put_probe "$access" "$secret" "$bucket" "$own" || return
-    expect_allowed "workspace key reads its own $name" credential_s3 "$access" "$secret" s3 cp "s3://$bucket/$own" - || return
-    expect_denied "workspace key reads another workspace's $name" \
-      credential_s3 "$access" "$secret" s3api head-object --bucket "$bucket" --key "$theirs" || return
-    expect_denied "workspace key overwrites another workspace's $name" put_probe "$access" "$secret" "$bucket" "$theirs" || return
-    expect_denied "workspace key deletes another workspace's $name" \
-      credential_s3 "$access" "$secret" s3api delete-object --bucket "$bucket" --key "$theirs" || return
+    user="$mine"
+    [ "$policy" != "$TENANT_JOBS_POLICY" ] || user="$(jobs_user "$mine")"
+    root_iam_nofile create-user --user-name "$user" >/dev/null || return
+    root_iam_nofile attach-user-policy --user-name "$user" --policy-arn "$arn" >/dev/null || return
+    credentials="$(mint_access_key "$user")" || return
+    prove_tenant_key "$policy" "${credentials%% *}" "${credentials#* }" "$mine" "$other" || return
   done
-  expect_allowed "workspace key lists its own disk snapshots" credential_s3 "$access" "$secret" \
-    s3api list-objects-v2 --bucket "$DISK_BUCKET" --prefix "$DISK_PREFIX/$mine/web/" --max-keys 1 || return
-  expect_denied "workspace key lists another workspace's disk snapshots" credential_s3 "$access" "$secret" \
-    s3api list-objects-v2 --bucket "$DISK_BUCKET" --prefix "$DISK_PREFIX/$other/" --max-keys 1 || return
-  expect_denied "workspace key lists every workspace's disk snapshots" credential_s3 "$access" "$secret" \
-    s3api list-objects-v2 --bucket "$DISK_BUCKET" --prefix "$DISK_PREFIX/" --max-keys 1 || return
-  expect_denied "workspace key lists the disk snapshot bucket" credential_s3 "$access" "$secret" \
-    s3api list-objects-v2 --bucket "$DISK_BUCKET" --max-keys 1 || return
-  for prefix in postgres postgres/logical-exports keyvalue; do
-    expect_allowed "workspace key lists its own $prefix/" credential_s3 "$access" "$secret" \
-      s3api list-objects-v2 --bucket "$BUCKET" --prefix "$prefix/$mine-probe/" --max-keys 1 || return
-    expect_denied "workspace key lists another workspace's $prefix/" credential_s3 "$access" "$secret" \
-      s3api list-objects-v2 --bucket "$BUCKET" --prefix "$prefix/$other-" --max-keys 1 || return
-    expect_denied "workspace key lists every workspace's $prefix/" credential_s3 "$access" "$secret" \
-      s3api list-objects-v2 --bucket "$BUCKET" --prefix "$prefix/" --max-keys 1 || return
-  done
-  expect_denied "workspace key lists the backup bucket" credential_s3 "$access" "$secret" \
-    s3api list-objects-v2 --bucket "$BUCKET" --max-keys 1 || return
-  expect_denied "workspace key asks for the backup bucket (HeadBucket)" credential_s3 "$access" "$secret" \
-    s3api head-bucket --bucket "$BUCKET" || return
-  expect_denied "workspace key administers IAM" credential_aws "$access" "$secret" "$IAM_ENDPOINT" us-east-1 \
-    iam list-users --max-items 1 || return
-  expect_allowed "workspace key deletes its own disk snapshot" credential_s3 "$access" "$secret" \
-    s3 rm "s3://$DISK_BUCKET/$DISK_PREFIX/$mine/web/probe" || return
 )
 
 put_probe() { printf 'probe\n' | credential_s3 "$1" "$2" s3 cp - "s3://$3/$4" --only-show-errors; }
 
 provision_tenant_minter() (
-  local user="$TENANT_MINTER" ns=bex-system arn account tmp current prior credentials access secret
-  arn="$(ensure_tenant_backup_policy)"
-  if [[ ! "$arn" =~ ^arn:aws:iam::([0-9]{12}):policy/bex-tenant-backup$ ]]; then
+  local user="$TENANT_MINTER" ns=bex-system arn jobs_arn account tmp current prior credentials access secret
+  # The installed Postgres policy stays until every other Secret holds a jobs
+  # key (require_split_keys), which the operator mints once this is done.
+  arn="$(tenant_policy_arn "$TENANT_POLICY")"
+  [ -n "$arn" ] || arn="$(ensure_tenant_policy "$TENANT_POLICY")"
+  jobs_arn="$(ensure_tenant_policy "$TENANT_JOBS_POLICY")"
+  [ "${DRY_RUN:-}" != "1" ] || { echo "DRY_RUN: minted nothing"; return 0; }
+  if [[ ! "$arn $jobs_arn" =~ ^arn:aws:iam::([0-9]{12}):policy/$TENANT_POLICY\ arn:aws:iam::[0-9]{12}:policy/$TENANT_JOBS_POLICY$ ]]; then
     echo "error: unexpected Wasabi tenant backup policy ARN" >&2
     return 1
   fi
   account="${BASH_REMATCH[1]}"
+  # Before the operator hands out keys that follow it.
+  verify_tenant_keys "$TENANT_JOBS_POLICY"
   tmp="$(mktemp "${TMPDIR:-/tmp}/bex-backup-minter.XXXXXX")"
   trap 'rm -f -- "$tmp"' EXIT
   sed -e "s|__USER_ARN__|arn:aws:iam::$account:user/tea-*|g" \
-    -e "s|__POLICY_ARN__|$arn|g" infra/wasabi/tenant-backup-minter-policy.json >"$tmp"
+    -e "s|__POLICY_ARN__|$arn|g" \
+    -e "s|__JOBS_USER_ARN__|arn:aws:iam::$account:user/$(jobs_user tea-)*|g" \
+    -e "s|__JOBS_POLICY_ARN__|$jobs_arn|g" infra/wasabi/tenant-backup-minter-policy.json >"$tmp"
 
   if ! root_iam_nofile get-user --user-name "$user" >/dev/null 2>&1; then
     root_iam_nofile create-user --user-name "$user" >/dev/null
@@ -613,11 +741,12 @@ provision_tenant_minter() (
     root_iam_nofile delete-access-key --user-name "$user" --access-key-id "$access" >/dev/null
     return 1
   fi
-  install_writer_secret "$ns" "$user" minter "$access" "$secret" "$arn"
+  install_writer_secret "$ns" "$user" minter "$access" "$secret" "$arn" "$jobs_arn"
   if [ -n "$prior" ] && [ "$prior" != "$access" ]; then
     root_iam_nofile delete-access-key --user-name "$user" --access-key-id "$prior" >/dev/null
   fi
   echo "installed and verified the tenant backup minter"
+  echo "next: once the operator has given each workspace its jobs key, provision tenant-policy, then verify tenant-policy"
 )
 
 read_writer_secret() {
@@ -875,8 +1004,9 @@ case "$COMMAND" in
     require_nonempty TF_STATE_REGION "$S3_REGION"
     umask 077
     if [ "$#" = 1 ] && [ "$1" = tenant-policy ]; then
-      arn="$(ensure_tenant_backup_policy)"
-      [ "${DRY_RUN:-}" = "1" ] || echo "workspace keys hold the reviewed policy: $arn"
+      jobs_arn="$(ensure_tenant_policy "$TENANT_JOBS_POLICY")"
+      arn="$(ensure_tenant_policy "$TENANT_POLICY")"
+      [ "${DRY_RUN:-}" = "1" ] || printf 'workspace keys hold the reviewed policies: %s %s\n' "$arn" "$jobs_arn"
       exit
     fi
     if [ "$#" = 1 ] && [ "$1" = tenant-minter ]; then
@@ -923,7 +1053,7 @@ case "$COMMAND" in
     require_nonempty TF_STATE_REGION "$S3_REGION"
     if [ "$#" = 1 ] && [ "$1" = tenant-policy ]; then
       bex_prove_wasabi_root
-      verify_tenant_policy
+      verify_tenant_keys "$TENANT_POLICY" "$TENANT_JOBS_POLICY"
       exit
     fi
     stores="$(selected_stores "$@")"

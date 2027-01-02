@@ -1552,7 +1552,7 @@ func admissionPlatformWorkloads(namespace string) []client.Object {
 	Expect(controllerutil.SetControllerReference(db, export, cl.Scheme())).To(Succeed())
 	expiry := exportCleanupJob(db, appv1alpha1.DatabaseExportStatus{ID: db.Spec.Exports[0].ID, ObjectKey: "s3://backups/export"}, testStore)
 	Expect(controllerutil.SetControllerReference(db, expiry, cl.Scheme())).To(Succeed())
-	dbPurge := (&DatabaseReconciler{Backup: testStore}).dbBackupPurgeJob(db)
+	dbPurge := (&DatabaseReconciler{Backup: testStore}).dbBackupPurgeJob(db, &testStore)
 	staticOptions := publish.Options{
 		AppID: "strict-static", AppUID: "strict-static-uid", Namespace: namespace, AppNamespace: namespace,
 		Image: "busybox:latest", PublishPath: "/site", Revision: "rev-1",

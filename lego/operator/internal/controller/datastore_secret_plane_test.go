@@ -382,7 +382,8 @@ func TestLastTenantDatastoreRemovesOnlyItsProjectedBackupResources(t *testing.T)
 	const dbSecretName, kvSecretName = "bex-db-backup-s3", "bex-kv-backup-s3"
 	dbSecret := &corev1.Secret{ObjectMeta: objectMeta(dbSecretName)}
 	kvSecret := &corev1.Secret{ObjectMeta: objectMeta(kvSecretName)}
-	for _, secret := range []*corev1.Secret{dbSecret, kvSecret} {
+	exportSecret := &corev1.Secret{ObjectMeta: objectMeta(TenantExportSecretName)}
+	for _, secret := range []*corev1.Secret{dbSecret, kvSecret, exportSecret} {
 		secret.Labels[appv1alpha1.LabelProtectedFromTenantMount] = appv1alpha1.ProtectedFromTenantMount
 	}
 	store := &unstructured.Unstructured{}
@@ -392,7 +393,7 @@ func TestLastTenantDatastoreRemovesOnlyItsProjectedBackupResources(t *testing.T)
 	// The sources carry the label too and outlive every projected copy.
 	dbSource, kvSource := dbSecret.DeepCopy(), kvSecret.DeepCopy()
 	dbSource.Namespace, kvSource.Namespace = "default", "default"
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, sibling, kv, dbSecret, kvSecret, dbSource, kvSource, store).Build()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, sibling, kv, dbSecret, kvSecret, exportSecret, dbSource, kvSource, store).Build()
 	databases := &DatabaseReconciler{Client: cl, BackupSourceNamespace: "default",
 		Backup: BackupStore{DestinationPath: "s3://example/postgres", EndpointURL: "https://s3.example.test", S3Secret: dbSecretName}}
 	keyValues := &KeyValueReconciler{Client: cl, BackupSourceNamespace: "default",
@@ -409,6 +410,7 @@ func TestLastTenantDatastoreRemovesOnlyItsProjectedBackupResources(t *testing.T)
 		t.Fatal(err)
 	}
 	assertPresent(dbSecret, true)
+	assertPresent(exportSecret, true)
 	assertPresent(store, true)
 	if err := cl.Delete(ctx, db); err != nil {
 		t.Fatal(err)
@@ -417,6 +419,7 @@ func TestLastTenantDatastoreRemovesOnlyItsProjectedBackupResources(t *testing.T)
 		t.Fatal(err)
 	}
 	assertPresent(dbSecret, false)
+	assertPresent(exportSecret, false)
 	assertPresent(store, false)
 	assertPresent(kvSecret, true)
 	if err := keyValues.deleteLastTenantKeyValueBackupCredential(ctx, kv); err != nil {
@@ -438,16 +441,19 @@ func mintWorkspaceKey(t *testing.T, cl client.Client, namespace, name string) {
 		t.Fatal(err)
 	}
 	if err := (&TenantBackupCredentials{Client: cl}).projectKey(context.Background(),
-		[]corev1.Secret{secret}, "workspace-key", "workspace-secret", "", false); err != nil {
+		backupIAMUser{name: namespace, secrets: []corev1.Secret{secret}}, "workspace-key", "workspace-secret", "", false); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// kicked drains the minter's kick queue.
+// kicked drains the minter's kick queue: each workspace once, as the minter
+// takes it, however many of its Secrets wait.
 func kicked(minter *TenantBackupCredentials) []string {
 	var workspaces []string
 	for queue := minter.kickQueue(); len(queue) > 0; {
-		workspaces = append(workspaces, <-queue)
+		if workspace := <-queue; !slices.Contains(workspaces, workspace) {
+			workspaces = append(workspaces, workspace)
+		}
 	}
 	return workspaces
 }
@@ -534,6 +540,10 @@ func TestProjectionNeverCopiesSharedBytes(t *testing.T) {
 			}
 
 			mintWorkspaceKey(t, cl, tenant, name)
+			if kind == datastoreKindDatabase {
+				// The exports' Secret waits beside it, ahead of the first export.
+				mintWorkspaceKey(t, cl, tenant, TenantExportSecretName)
+			}
 			if key := project(); key != backupKeyWorkspace {
 				t.Fatalf("after minting: %v, want backupKeyWorkspace", key)
 			}

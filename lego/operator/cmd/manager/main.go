@@ -569,10 +569,12 @@ func setupAppReconciler(
 		ManagedOIDCInstanceTokens: os.Getenv("BEX_MANAGED_OIDC_INSTANCE_TOKENS") == "true",
 		DiskSnapshots:             diskSnapshotStore(appsNamespace),
 		DiskSnapshotKeys:          diskKeys,
-		DatastoreBackupSecrets:    []string{os.Getenv("BEX_DB_BACKUP_S3_SECRET"), os.Getenv("BEX_KV_BACKUP_S3_SECRET")},
-		MaxConcurrentBuilds:       envInt("BEX_MAX_CONCURRENT_BUILDS", 0),
-		MaxActiveBuilds:           envInt("BEX_MAX_ACTIVE_BUILDS", 0),
-		MaxConcurrentReconciles:   positiveEnvInt("BEX_APP_RECONCILE_WORKERS", 1),
+		DatastoreBackupSecrets: []string{
+			os.Getenv("BEX_DB_BACKUP_S3_SECRET"), os.Getenv("BEX_KV_BACKUP_S3_SECRET"), controller.TenantExportSecretName,
+		},
+		MaxConcurrentBuilds:     envInt("BEX_MAX_CONCURRENT_BUILDS", 0),
+		MaxActiveBuilds:         envInt("BEX_MAX_ACTIVE_BUILDS", 0),
+		MaxConcurrentReconciles: positiveEnvInt("BEX_APP_RECONCILE_WORKERS", 1),
 		StaticStore: publish.Store{
 			Bucket:   env.Or("BEX_STATIC_S3_BUCKET", ""),
 			Endpoint: env.Or("BEX_STATIC_S3_ENDPOINT", ""),

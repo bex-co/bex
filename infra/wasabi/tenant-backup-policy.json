@@ -2,22 +2,16 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ListOwnBackups",
+      "Sid": "ListOwnArchives",
       "Effect": "Allow",
       "Action": ["s3:ListBucket"],
       "Resource": "arn:aws:s3:::__BUCKET__",
       "Condition": {
-        "StringLike": {
-          "s3:prefix": [
-            "postgres/${aws:username}-*",
-            "postgres/logical-exports/${aws:username}-*",
-            "keyvalue/${aws:username}-*"
-          ]
-        }
+        "StringLike": { "s3:prefix": ["postgres/${aws:username}-*"] }
       }
     },
     {
-      "Sid": "WorkspaceBackupObjects",
+      "Sid": "OwnArchiveObjects",
       "Effect": "Allow",
       "Action": [
         "s3:GetObject",
@@ -26,32 +20,7 @@
         "s3:AbortMultipartUpload",
         "s3:ListMultipartUploadParts"
       ],
-      "Resource": [
-        "arn:aws:s3:::__BUCKET__/postgres/${aws:username}-*",
-        "arn:aws:s3:::__BUCKET__/postgres/logical-exports/${aws:username}-*",
-        "arn:aws:s3:::__BUCKET__/keyvalue/${aws:username}-*"
-      ]
-    },
-    {
-      "Sid": "ListOwnDiskSnapshots",
-      "Effect": "Allow",
-      "Action": ["s3:ListBucket"],
-      "Resource": "arn:aws:s3:::bex-disk-snapshots",
-      "Condition": {
-        "StringLike": { "s3:prefix": ["disks/${aws:username}/*"] }
-      }
-    },
-    {
-      "Sid": "WorkspaceDiskSnapshotObjects",
-      "Effect": "Allow",
-      "Action": [
-        "s3:GetObject",
-        "s3:PutObject",
-        "s3:DeleteObject",
-        "s3:AbortMultipartUpload",
-        "s3:ListMultipartUploadParts"
-      ],
-      "Resource": ["arn:aws:s3:::bex-disk-snapshots/disks/${aws:username}/*"]
+      "Resource": ["arn:aws:s3:::__BUCKET__/postgres/${aws:username}-*"]
     }
   ]
 }

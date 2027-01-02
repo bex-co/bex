@@ -18,14 +18,18 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -369,4 +373,128 @@ func TestLogicalExportFastCompletionAndFailureCodeProjection(t *testing.T) {
 			})
 		}
 	})
+}
+
+// exportKeyReconciler is a reconciler of a workspace's Database where each
+// workspace has its own backup keys, and the minter that waits for kicks.
+func exportKeyReconciler(t *testing.T, now *time.Time) (*DatabaseReconciler, *appv1alpha1.Database) {
+	t.Helper()
+	const tenant = "tea-00000000000000000003"
+	db := exportTestDatabase(*now)
+	db.Namespace, db.Labels = tenant, map[string]string{labelWorkspace: tenant}
+	r := newExportReconciler(t, now, db)
+	r.BackupSourceNamespace = "default"
+	r.WorkspaceBackupKeys = &TenantBackupCredentials{Client: r.Client}
+	return r, db
+}
+
+func secretRefs(job *batchv1.Job) map[string]string {
+	refs := make(map[string]string)
+	for _, container := range job.Spec.Template.Spec.Containers {
+		refs[container.Name] = container.EnvFrom[0].SecretRef.Name
+	}
+	return refs
+}
+
+// Where each workspace has its own backup keys, an export is written, expired
+// and signed with a Secret of its own, never Barman's, and it waits until that
+// Secret holds a key.
+func TestLogicalExportHasACredentialOfItsOwn(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	r, db := exportKeyReconciler(t, &now)
+	db.Status.BackupS3SecretName = testStore.S3Secret
+	pass := func() time.Duration {
+		t.Helper()
+		requeue, err := r.reconcileExports(ctx, db, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return requeue
+	}
+	job := func(name string) (*batchv1.Job, error) {
+		var job batchv1.Job
+		return &job, r.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: name}, &job)
+	}
+
+	id := db.Spec.Exports[0].ID
+	if requeue := pass(); requeue == 0 || requeue > backupKeyRequeue {
+		t.Errorf("an export that waits for its key is looked at again after %s", requeue)
+	}
+	if _, err := job(exportJobName(id)); !apierrors.IsNotFound(err) {
+		t.Fatalf("an export started with no key of its own: %v", err)
+	}
+	if got := kicked(r.WorkspaceBackupKeys); len(got) == 0 || got[0] != db.Namespace {
+		t.Fatalf("the minter was asked for the keys of %v", got)
+	}
+	if db.Status.Exports[0].Phase != appv1alpha1.DatabaseExportCreated || db.Status.BackupS3SecretName != testStore.S3Secret {
+		t.Fatalf("a waiting export is %s and signed with %s", db.Status.Exports[0].Phase, db.Status.BackupS3SecretName)
+	}
+
+	mintWorkspaceKey(t, r.Client, db.Namespace, TenantExportSecretName)
+	pass()
+	export, err := job(exportJobName(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := secretRefs(export)["upload"]; got != TenantExportSecretName || db.Status.BackupS3SecretName != TenantExportSecretName {
+		t.Errorf("the export is uploaded with %s and signed with %s", got, db.Status.BackupS3SecretName)
+	}
+
+	db.Status.Exports[0].Phase = appv1alpha1.DatabaseExportExpiring
+	pass()
+	expiry, err := job(exportCleanupJobName(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := secretRefs(expiry)["expire"]; got != TenantExportSecretName {
+		t.Errorf("the export is expired with %s", got)
+	}
+}
+
+// A deleted database's exports are deleted with the exports' key, and its
+// archives with Barman's, which reaches no export. The purge waits for the
+// exports' key, also for a database that was deleted before it had one.
+func TestDeletedDatabasesExportsArePurgedWithTheirOwnKey(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	r, db := exportKeyReconciler(t, &now)
+	r.Scheme.AddKnownTypeWithName(cnpgClusterGVK, &unstructured.Unstructured{})
+	db.Finalizers = []string{dbFinalizer}
+	db.Status.Exports = []appv1alpha1.DatabaseExportStatus{{ID: db.Spec.Exports[0].ID, Phase: appv1alpha1.DatabaseExportAvailable}}
+	if err := r.Update(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Delete(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	purge := func() (*batchv1.Job, error) {
+		t.Helper()
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(db)}); err != nil {
+			t.Fatal(err)
+		}
+		job := r.dbBackupPurgeJob(db, nil)
+		return job, r.Get(ctx, client.ObjectKeyFromObject(job), job)
+	}
+
+	if _, err := purge(); !apierrors.IsNotFound(err) {
+		t.Fatalf("the purge started with no key for the exports: %v", err)
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(db), &appv1alpha1.Database{}); err != nil {
+		t.Fatalf("the Database went before its exports: %v", err)
+	}
+	mintWorkspaceKey(t, r.Client, db.Namespace, TenantExportSecretName)
+	job, err := purge()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := secretRefs(job); len(got) != 2 || got["purge"] != testStore.S3Secret || got["purge-exports"] != TenantExportSecretName {
+		t.Errorf("the purge signs with %v", got)
+	}
+	if prefixes := purgeJobEnv(job)["PREFIXES"]; strings.Contains(prefixes, logicalExportsPrefix) {
+		t.Errorf("the archives' key is asked to delete exports: %s", prefixes)
+	}
+	if prefixes := purgeJobPrefixes(job); !slices.Contains(prefixes, databaseExportsPrefix(db)) {
+		t.Errorf("the purge leaves the exports: %v", prefixes)
+	}
 }

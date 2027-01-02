@@ -20,7 +20,7 @@
         "iam:ListAttachedUserPolicies",
         "iam:DetachUserPolicy"
       ],
-      "Resource": "__USER_ARN__"
+      "Resource": ["__USER_ARN__", "__JOBS_USER_ARN__"]
     },
     {
       "Sid": "AttachWorkspaceBackupPolicy",
@@ -29,6 +29,15 @@
       "Resource": "__USER_ARN__",
       "Condition": {
         "ArnEquals": { "iam:PolicyArn": "__POLICY_ARN__" }
+      }
+    },
+    {
+      "Sid": "AttachWorkspaceJobsPolicy",
+      "Effect": "Allow",
+      "Action": "iam:AttachUserPolicy",
+      "Resource": "__JOBS_USER_ARN__",
+      "Condition": {
+        "ArnEquals": { "iam:PolicyArn": "__JOBS_POLICY_ARN__" }
       }
     }
   ]
