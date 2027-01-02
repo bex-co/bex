@@ -1,19 +1,19 @@
 # w8-routine · m1009 — A plan's CPU does the work Render's does: an app that starts in 31 s on Render's Free plan takes 91 to 214 s on bex's
 
-**Worker:** worker8 **Goal:** a service that moves from Render to bex on the same plan starts, wakes and answers in about the same time. **Status:** todo
+**Worker:** worker8 **Goal:** a service that moves from Render to bex on the same plan starts, wakes and answers in about the same time. **Status:** blocked on production's pin (t001 to t004, t007 and t008 done; t006's records wait for the walk's times)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | What a plan's CPU is worth on each tenant node, and the rule that evens it out | 1h | — |
-| [t002](t002.md) | The operator gives a service its CPU limit by that rule | 1h30m | t001 |
-| [t003](t003.md) | Metrics, autoscaling and every plan figure still read the plan's CPU | 1h | t002 |
-| [t004](t004.md) | A busy neighbor on a higher limit takes nothing from a paid service | 45m | t002 |
+| [t001](done/t001.md) — **DONE** | What a plan's CPU is worth on each tenant node, and the rule that evens it out | 1h | — |
+| [t002](done/t002.md) — **DONE** | The operator gives a service its CPU limit by that rule | 1h30m | t001 |
+| [t003](done/t003.md) — **DONE** | Metrics, autoscaling and every plan figure still read the plan's CPU | 1h | t002 |
+| [t004](done/t004.md) — **DONE** | A busy neighbor on a higher limit takes nothing from a paid service | 45m | t002 |
 | [t005](t005.md) | Production is walked with the same app | 45m | t003, t004 |
 | [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t007](done/t007.md) — **DONE** | Simplify | 15m | t006 |
+| [t008](done/t008.md) — **DONE** | Test coverage | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 ## Definition of done
@@ -50,8 +50,15 @@ A second public app says the same about Render from the other side. It is a larg
 ## Cause
 
 - A plan's CPU is a share of whatever processor the node has: `resourcesForTier` (`lego/operator/internal/controller/app_controller.go:2801`) sets requests and limits to the catalog's figure (`lego/types/tiers/tiers.yaml`), and the kernel stops the service for the rest of each 100 ms.
-- The general tenant pool is eight shared-vCPU `cx43` servers ([ADR053](../../../docs/ADR053-node-instance-types.md)). Hetzner puts that type on more than one processor. ADR053 knows it for the platform's pool, where a pod on Skylake spends about twice the CPU of its twin on EPYC Rome, and the user accepted that there on 2026-12-28 ([w22/134](../../w22/done/134.md)). Nothing records what it means for a customer's service.
+- The general tenant pool is eight shared-vCPU `cx43` servers ([ADR053](../../../../docs/ADR053-node-instance-types.md)). Hetzner puts that type on more than one processor. ADR053 knows it for the platform's pool, where a pod on Skylake spends about twice the CPU of its twin on EPYC Rome, and the user accepted that there on 2026-12-28 ([w22/134](../../../w22/done/134.md)). Nothing records what it means for a customer's service.
 - **The CPU is there.** Since they booted 5.4 days earlier, the two nodes this sweep read had been busy 5% (EPYC Rome) and 15% (Skylake) of the time. Requests fill the pool, not work.
+
+## What was built
+
+`0b06725ad2`, 2027-01-01, in [ADR053](../../../../docs/ADR053-node-instance-types.md#what-a-plans-cpu-is-worth-2027-01-01-w8-routinem1009):
+
+- A Free service may use 0.4 CPU, keeps its request and every figure at 0.1, and falls back to 0.1 on a node with less than one CPU unrequested.
+- The repro's second cause was the health check. Started once a second in the customer's container, it took 88 ms of CPU on EPYC Rome and 142 ms on Skylake a time. That is probably why the second deploy took 196 s where the same app, started by hand, took 91 to 97 on Rome. It now starts one process in ten seconds.
 
 ## Not covered
 
@@ -62,6 +69,6 @@ A second public app says the same about Render from the other side. It is a larg
 ## Source + Goal linkage
 
 - **Source:** routine `cli-qa` sweep `c4d8`, 2027-01-01, settling the lead sweep `b5e2` left: a Spring Boot service with no port open after 97 s.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): the same plan gives the same experience. Render parity is a task because deploy times, wakes and CPU metrics are customer-facing.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): the same plan gives the same experience. Render parity is a task because deploy times, wakes and CPU metrics are customer-facing.
 - **Expected outcome:** a JVM or other CPU-heavy service deploys and wakes on bex Free in about the time it does on Render, on whichever node it lands.
 - **Why now:** every deploy, restart and wake of a Free service pays for this, and Free is where a customer first compares bex with Render.
