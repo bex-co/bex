@@ -42,10 +42,11 @@ import (
 // major upgrades (0002, w3/m724) and carries pg_ivm's views across them
 // (0003, w8/m110) and reads a new instance manager binary under a deadline of
 // its own (0005, w22/m1205) and puts keepalives in every primary_conninfo
-// (0006, w1/m1202), and whose Cluster reconcile reads its RoleBinding
-// and primary Lease before creating them (0004, w22/m1199). It must equal
-// deploy/gitops/base/cnpg-operator.yaml's pin.
-const qualificationCNPGImage = "ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.11-60af2b43df66d124d7a62db23dcb7d09df5f7d12@sha256:119fdad645afcbf9747f262ae174eb0b887ae4932c974c56430a8374b896777d"
+// (0006, w1/m1202) and exits once PostgreSQL is down, whatever it had
+// asked its lifecycle manager for (0007), and whose Cluster reconcile reads
+// its RoleBinding and primary Lease before creating them (0004, w22/m1199).
+// It must equal deploy/gitops/base/cnpg-operator.yaml's pin.
+const qualificationCNPGImage = "ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.12-178db3ab7d04fa8ec12d49258e9d30ddcd0cae22@sha256:3aa512998be5b5b66e8397486b0058f2766b972d7252621b2cfa243636851ab5"
 
 // upstreamCNPGImage is the release that build patches, its runtime base. The
 // matrix accepts it only to show what the patch changes: on it, the owner's

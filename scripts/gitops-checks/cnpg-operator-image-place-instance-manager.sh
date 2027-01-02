@@ -15,9 +15,10 @@ scalar cnpg_image "$cnpg_image"
 # updates installed extensions with ALTER EXTENSION ... UPDATE after major
 # upgrades, patch 0003 restores pg_ivm's views after them, patch 0004 reads
 # each Cluster's RoleBinding and primary Lease before creating them, and patch
-# 0006 ends a standby's WAL receiver whose primary's node is gone. The operator
+# 0006 ends a standby's WAL receiver whose primary's node is gone, and patch
+# 0007 lets an instance manager exit once PostgreSQL is down. The operator
 # image also runs in every Postgres pod, so the env var that names it must match.
-cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.11-60af2b43df66d124d7a62db23dcb7d09df5f7d12@sha256:119fdad645afcbf9747f262ae174eb0b887ae4932c974c56430a8374b896777d'
+cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.12-178db3ab7d04fa8ec12d49258e9d30ddcd0cae22@sha256:3aa512998be5b5b66e8397486b0058f2766b972d7252621b2cfa243636851ab5'
 [ "$cnpg_image" = "$cnpg_bex_image" ] \
   || { echo "FAIL: the rendered CNPG Deployment runs $cnpg_image, not bex's build $cnpg_bex_image (w21/m606)" >&2; fail=1; }
 cnpg_operator_image_name=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "OPERATOR_IMAGE_NAME") | .value' "$tmp/cnpg-render.yaml")

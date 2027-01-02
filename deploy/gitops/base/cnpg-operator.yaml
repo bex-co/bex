@@ -30,7 +30,9 @@ spec:
         # new instance manager binary under a 10-minute deadline of its own, not
         # the status server's 20 s (0005), and puts TCP keepalives in every
         # primary_conninfo, so a failover never waits for a WAL receiver whose
-        # primary's node is gone (0006), and whose Cluster reconcile reads its
+        # primary's node is gone (0006), gives up a request to its lifecycle
+        # manager once that has stopped, so a deleted instance's Pod is gone as
+        # soon as PostgreSQL is down (0007), and whose Cluster reconcile reads its
         # RoleBinding and primary Lease before creating them, so it stops
         # sending creates the API server refuses with 409 (0004).
         # Published by cnpg-operator-image.yml, qualified by
@@ -38,7 +40,7 @@ spec:
         # release carries the fix (docs/ADR092 § The CloudNativePG build).
         image:
           repository: ghcr.io/bex-co/bex-operator
-          tag: cnpg-1.30.1-bex.11-60af2b43df66d124d7a62db23dcb7d09df5f7d12@sha256:119fdad645afcbf9747f262ae174eb0b887ae4932c974c56430a8374b896777d
+          tag: cnpg-1.30.1-bex.12-178db3ab7d04fa8ec12d49258e9d30ddcd0cae22@sha256:3aa512998be5b5b66e8397486b0058f2766b972d7252621b2cfa243636851ab5
         # Operator upgrades must preserve running single-instance tenant databases.
         config:
           data:
