@@ -154,9 +154,9 @@ func TestSSRFGuard(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	addr, host, lit, err := guard.ResolveAndCheck(ctx, "PUBLIC.Example.COM", 443)
-	if err != nil || lit || host != "public.example.com" || addr != netip.MustParseAddrPort("93.184.216.34:443") {
-		t.Fatalf("public resolve = (%v, %q, %v, %v)", addr, host, lit, err)
+	addrs, host, lit, err := guard.ResolveAndCheckAll(ctx, "PUBLIC.Example.COM", 443)
+	if err != nil || lit || host != "public.example.com" || len(addrs) != 1 || addrs[0] != netip.MustParseAddrPort("93.184.216.34:443") {
+		t.Fatalf("public resolve = (%v, %q, %v, %v)", addrs, host, lit, err)
 	}
 
 	blockedHosts := []string{
@@ -179,16 +179,16 @@ func TestSSRFGuard(t *testing.T) {
 		"metadata.google.internal",
 	}
 	for _, h := range blockedHosts {
-		if _, _, _, err := guard.ResolveAndCheck(ctx, h, 443); !errors.Is(err, ErrSSRFBlocked) {
-			t.Errorf("ResolveAndCheck(%q) err = %v, want ErrSSRFBlocked", h, err)
+		if _, _, _, err := guard.ResolveAndCheckAll(ctx, h, 443); !errors.Is(err, ErrSSRFBlocked) {
+			t.Errorf("ResolveAndCheckAll(%q) err = %v, want ErrSSRFBlocked", h, err)
 		}
 	}
 	// ADR123 F1: zoned IPv6 addresses (e.g. ::1%lo, fe80::1%eth0) must NEVER
 	// bypass BlockedEgressAddr / SSRFGuard (netip.Prefix.Contains returns false
 	// for any zoned address).
 	for _, zoned := range []string{"::1%lo", "fe80::1%eth0", "[::1%lo]", "[fe80::1%eth0]"} {
-		if _, _, _, err := guard.ResolveAndCheck(ctx, zoned, 443); !errors.Is(err, ErrSSRFBlocked) {
-			t.Errorf("ResolveAndCheck(%q) err = %v, want ErrSSRFBlocked", zoned, err)
+		if _, _, _, err := guard.ResolveAndCheckAll(ctx, zoned, 443); !errors.Is(err, ErrSSRFBlocked) {
+			t.Errorf("ResolveAndCheckAll(%q) err = %v, want ErrSSRFBlocked", zoned, err)
 		}
 	}
 	for _, zoned := range []string{"::1%lo", "fe80::1%eth0", "2001:4860:4860::8888%eth0"} {
@@ -197,8 +197,73 @@ func TestSSRFGuard(t *testing.T) {
 			t.Errorf("BlockedEgressAddr(%q) = false, want true", zoned)
 		}
 	}
-	if _, _, _, err := guard.ResolveAndCheck(ctx, "missing.example.com", 443); !errors.Is(err, ErrDNSLookupFailed) {
+	if _, _, _, err := guard.ResolveAndCheckAll(ctx, "missing.example.com", 443); !errors.Is(err, ErrDNSLookupFailed) {
 		t.Fatalf("missing host err = %v, want ErrDNSLookupFailed", err)
+	}
+}
+
+// TestSSRFGuardResolveAllDialOrder: ResolveAndCheckAll returns every checked
+// address, IPv4 answers first in resolver order, so a dial refused on the
+// first falls through to the next checked address (#779). One blocked answer
+// still refuses the whole name.
+func TestSSRFGuardResolveAllDialOrder(t *testing.T) {
+	guard := SSRFGuard{Resolver: staticResolver{
+		"dual.example.com": {
+			netip.MustParseAddr("2606:4700::6812:273"),
+			netip.MustParseAddr("93.184.216.34"),
+			netip.MustParseAddr("93.184.216.35"),
+		},
+		"mixed.example.com": {
+			netip.MustParseAddr("93.184.216.34"),
+			netip.MustParseAddr("127.0.0.1"),
+		},
+	}}
+	addrs, host, lit, err := guard.ResolveAndCheckAll(context.Background(), "dual.example.com", 443)
+	if err != nil || lit || host != "dual.example.com" {
+		t.Fatalf("ResolveAndCheckAll = (%v, %q, %v, %v)", addrs, host, lit, err)
+	}
+	want := []netip.AddrPort{
+		netip.MustParseAddrPort("93.184.216.34:443"),
+		netip.MustParseAddrPort("93.184.216.35:443"),
+		netip.MustParseAddrPort("[2606:4700::6812:273]:443"),
+	}
+	if len(addrs) != len(want) {
+		t.Fatalf("ResolveAndCheckAll = %v, want %v", addrs, want)
+	}
+	for i := range want {
+		if addrs[i] != want[i] {
+			t.Fatalf("ResolveAndCheckAll = %v, want %v", addrs, want)
+		}
+	}
+	if _, _, _, err := guard.ResolveAndCheckAll(context.Background(), "mixed.example.com", 443); !errors.Is(err, ErrSSRFBlocked) {
+		t.Fatalf("mixed answer err = %v, want ErrSSRFBlocked", err)
+	}
+}
+
+// TestBrokerDialFallsThroughToNextCheckedAddress: the broker's dial tries the
+// next checked address when the first refuses, within its one dial timeout
+// (#779).
+func TestBrokerDialFallsThroughToNextCheckedAddress(t *testing.T) {
+	var attempts []string
+	broker := &Broker{Dial: func(_ context.Context, _, address string) (net.Conn, error) {
+		attempts = append(attempts, address)
+		if address == "93.184.216.34:443" {
+			return nil, errors.New("connection refused")
+		}
+		client, _ := net.Pipe()
+		return client, nil
+	}}
+	conn, err := broker.dial(context.Background(), sshgateway.RelayOwner{Workspace: "ws", Sandbox: "sb"}, []netip.AddrPort{
+		netip.MustParseAddrPort("93.184.216.34:443"),
+		netip.MustParseAddrPort("[2606:4700::6812:273]:443"),
+	})
+	if err != nil {
+		t.Fatalf("dial: %v; want the second checked address to connect", err)
+	}
+	_ = conn.Close()
+	want := []string{"93.184.216.34:443", "[2606:4700::6812:273]:443"}
+	if len(attempts) != len(want) || attempts[0] != want[0] || attempts[1] != want[1] {
+		t.Fatalf("attempts %v, want %v", attempts, want)
 	}
 }
 
