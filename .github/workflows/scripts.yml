@@ -148,7 +148,8 @@ jobs:
       - name: .env.example covers workflow secrets
         run: bash scripts/env-example-validate.sh
       # A job that holds a production credential runs scripts only from
-      # scripts/ops/, so one CODEOWNERS line covers them all (2026-12-15).
+      # scripts/ops/, so one CODEOWNERS line covers them all (2026-12-15). It
+      # sources no other file and builds no Go package.
       - name: Credential-holding jobs run scripts only from scripts/ops/
         run: python3 -B scripts/ops_boundary_guard.py
       - name: Retired platform paths remain absent

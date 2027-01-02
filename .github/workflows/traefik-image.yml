@@ -55,7 +55,8 @@ jobs:
           persist-credentials: false
       - id: recipe
         run: |
-          . deploy/traefik/UPSTREAM
+          . scripts/ops/lib/release-values.sh
+          read_values deploy/traefik/UPSTREAM TRAEFIK_VERSION GO_VERSION BEX_REVISION
           # The runtime image is the release UPSTREAM builds, and the builder
           # is UPSTREAM's Go.
           grep -Eq "^FROM traefik:v${TRAEFIK_VERSION//./\\.}@sha256:[0-9a-f]{64}$" deploy/traefik/Dockerfile \

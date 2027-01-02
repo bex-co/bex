@@ -37,6 +37,11 @@ an environment variable, a Go file built or run, and a Python import of a
 module beside the importer, in its lib/, or one directory up count too. A path
 built at run time from other words is not resolved.
 
+Nor may such a job source (`.`, `source`) any other file, whatever its name:
+read its values with scripts/ops/lib/release-values.sh. And it builds, runs or
+tests no Go package: a job without credentials does that and hands over the
+result, which the job checks before it uses it. EXEMPT names the files that may.
+
 PINNED files keep a path outside scripts/ops/ that others depend on.
 
 .github/CODEOWNERS lists scripts/ops/, .github/ and each PINNED file, and no
@@ -44,14 +49,14 @@ other path, because the last line that matches a file decides its owners. Each
 line names a team or at least two people: GitHub waives the review of a change
 whose author is its only owner.
 
-Not covered: other code such a job runs (Go packages it builds or tests,
-terraform and packer configurations, npm packages), data files it reads, and
-what the GITHUB_TOKEN's own write permissions allow.
+Not covered: other code such a job runs (terraform and packer configurations,
+npm packages, what an image build runs), data files it reads, and what the
+GITHUB_TOKEN's own write permissions allow.
 
   python3 scripts/ops_boundary_guard.py [--repo DIR]          # check
   python3 scripts/ops_boundary_guard.py [--repo DIR] --list   # what credential jobs run
 
-Exit 0 clean, 1 a script outside scripts/ops/ or a gap in CODEOWNERS (each
+Exit 0 clean, 1 code from outside scripts/ops/ or a gap in CODEOWNERS (each
 printed), 2 unusable.
 """
 
@@ -63,6 +68,7 @@ import pathlib
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_test_inputs as cti  # noqa: E402
@@ -73,6 +79,12 @@ ALLOWED = (OPS, ".github/")
 PINNED = {
     "scripts/install-bex.sh": "every released CLI and the install docs fetch it from "
                               "raw.githubusercontent.com/bex-co/bex/main/scripts/install-bex.sh",
+}
+# File -> why it may source a file, or build a Go package, outside scripts/ops/.
+EXEMPT = {
+    "scripts/ops/lib/env-file.sh": "loads an operator's .env, which no job has",
+    "scripts/ops/bex-cli-build.sh": "builds the CLI that cli-release.yml signs, and never runs it",
+    "scripts/ops/bex-cli-auth-e2e.sh": "no such job runs it: bex-cli-release-notes.sh names it",
 }
 CODEOWNERS = ".github/CODEOWNERS"
 REVIEWED = (OPS, ".github/", *PINNED)
@@ -95,6 +107,12 @@ _MESSAGE = re.compile(r"""(?:^|[\s;&|({])(?:echo|printf)\b(?:"(?:\\.|(?!\$\()[^"
 # A Go file the job builds or runs: verify-sandbox-isolation.sh builds
 # m35-netprobe.go and runs the binary in production Pods.
 _GO = re.compile(r"(?:^|[\s;&|(])go\s+(?:run|build)\b[^;&|]*?\s[\"']?(\0?/?[\w.@/-]+\.go)\b")
+# Any Go command that compiles; without a file of _GO's it names a package.
+_GO_PACKAGE = re.compile(r"(?:^|[\s;&|(])(go\s+(?:run|build|install|test|generate)\b[^;&|)]*)")
+# What `.` or `source` reads, in command position. In a jq program `.` is
+# followed by an operator or one of its words.
+_SOURCED = re.compile(r"""(?:^|[;&|({!]|\b(?:then|do|else|run:))\s*(?:\.|source)\s+["']?"""
+                      r"""(?!(?:as|and|or|end|then|else|elif)\b)(?=[^\s"';&|)]*\w)([\w.$\0~][^\s"';&|)]*)""")
 _IMPORT = re.compile(r"^\s*(?:from\s+(\.*[\w.]*)\s+import\s+\(?([\w, ]+)|import\s+([\w., ]+))", re.M)
 # `${VAR:-path}`: the default is what runs when VAR is unset.
 _DEFAULT = re.compile(r"\$\{\w+:?[-=]([^}\s]*)\}")
@@ -222,12 +240,31 @@ def runs(source: str, text: str, tracked: set[str]) -> set[str]:
     return found
 
 
-def credential_runs(repo: pathlib.Path, tracked: set[str]) -> dict[str, list[tuple[str, str, list[str]]]]:
-    """Every script a credential-holding job runs, transitively:
-    {path: [(workflow, job, credentials), …]}."""
-    found: dict[str, list[tuple[str, str, list[str]]]] = {}
-    workflows = sorted(p for p in tracked if p.startswith(WORKFLOWS) and p.endswith((".yml", ".yaml")))
-    for workflow in workflows:
+def loads(source: str, text: str, tracked: set[str]) -> set[str]:
+    """What text, from source, does to code outside ALLOWED: the files it
+    sources and the Go packages it builds or runs."""
+    if source in EXEMPT or not source.endswith((".yml", ".yaml", ".sh", ".bash")):
+        return set()
+    found = set()
+    for line in text.replace("\\\n", " ").splitlines():
+        if _COMMENT.match(line):
+            continue
+        line = _MESSAGE.sub(" ", cti._SHELL_HOLE.sub(cti.HOLE, cti._SHELL_COMMENT.sub("", line)))
+        for match in _SOURCED.finditer(line):
+            name = re.sub(r"^(?:\.\./)+", "", match[1])
+            paths = cti.shell_paths(name, source, tracked) or _run_paths(name, source, tracked)
+            if not paths or not all(path.startswith(ALLOWED) for path in paths):
+                found.add(f"sources {match[1].replace(cti.HOLE, '…')}")
+        for match in _GO_PACKAGE.finditer(line):
+            if not _GO.search(match[1]):
+                found.add(f"runs `{' '.join(match[1].replace(cti.HOLE, '…').split())}`")
+    return found
+
+
+def credential_code(repo: pathlib.Path, tracked: set[str]) -> Iterator[tuple[str, str, list[str], str, str]]:
+    """What each credential-holding job runs: its own steps and, transitively,
+    every script, as (workflow, job, credentials, source, text)."""
+    for workflow in sorted(p for p in tracked if p.startswith(WORKFLOWS) and p.endswith((".yml", ".yaml"))):
         top, jobs = split((repo / workflow).read_text(encoding="utf-8", errors="replace"))
         for job, body in jobs.items():
             held = credentials(top, body)
@@ -237,21 +274,25 @@ def credential_runs(repo: pathlib.Path, tracked: set[str]) -> dict[str, list[tup
             queue = [(workflow, body)]
             while queue:
                 source, text = queue.pop()
+                yield workflow, job, held, source, text
                 for path in sorted(runs(source, text, tracked) - seen):
                     seen.add(path)
-                    found.setdefault(path, []).append((workflow, job, held))
                     queue.append((path, (repo / path).read_text(encoding="utf-8", errors="replace")))
-    return found
 
 
 def check(repo: pathlib.Path, tracked: set[str]) -> list[str]:
+    found: dict[str, list[tuple[str, str, list[str]]]] = {}
+    for workflow, job, held, source, text in credential_code(repo, tracked):
+        bad = [f"{source} {command}" for command in loads(source, text, tracked)]
+        if not source.startswith(ALLOWED) and source not in PINNED:
+            bad.append(f"{source} runs")
+        for what in bad:
+            found.setdefault(what, []).append((workflow, job, held))
     problems = []
-    for path, users in sorted(credential_runs(repo, tracked).items()):
-        if path.startswith(ALLOWED) or path in PINNED:
-            continue
+    for what, users in sorted(found.items()):
         workflow, job, held = users[0]
         more = f" (+{len(users) - 1} more)" if len(users) > 1 else ""
-        problems.append(f"{path} runs in {os.path.basename(workflow)} job {job}{more}, "
+        problems.append(f"{what} in {os.path.basename(workflow)} job {job}{more}, "
                         f"which holds {', '.join(held[:3])}{' …' if len(held) > 3 else ''}")
     return problems
 
@@ -291,9 +332,12 @@ def main(argv: list[str]) -> int:
     try:
         tracked = _tracked(repo)
         if args.list:
-            for path, users in sorted(credential_runs(repo, tracked).items()):
-                jobs = sorted({f"{os.path.basename(w)}:{j}" for w, j, _ in users})
-                print(f"{path}\t{' '.join(jobs)}")
+            users: dict[str, set[str]] = {}
+            for workflow, job, _, source, _ in credential_code(repo, tracked):
+                if source != workflow:
+                    users.setdefault(source, set()).add(f"{os.path.basename(workflow)}:{job}")
+            for path, jobs in sorted(users.items()):
+                print(f"{path}\t{' '.join(sorted(jobs))}")
             return 0
         problems = check(repo, tracked)
         gaps = check_owners(repo)
@@ -305,7 +349,9 @@ def main(argv: list[str]) -> int:
     if problems:
         print("ops-boundary: a job that holds a credential runs only scripts under scripts/ops/: move each "
               "script above there with its tests (git mv), and point its callers at the new path; a path that is "
-              "only named belongs in a comment, an echo or a printf", file=sys.stderr)
+              "only named belongs in a comment, an echo or a printf. It sources no other file: read values with "
+              "scripts/ops/lib/release-values.sh. It builds no Go package: a job without credentials does, and "
+              "hands over the result", file=sys.stderr)
     for gap in gaps:
         print(f"FAIL: {CODEOWNERS}: {gap} (docs/runbooks/main-owner-review.md)", file=sys.stderr)
     if problems or gaps:

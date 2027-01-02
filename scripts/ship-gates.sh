@@ -127,7 +127,8 @@
 #      (scripts/docs-links-validate.sh). Check every push since moving any
 #      target can break a link in an unchanged document.
 #  20. At HEAD, a workflow job that holds a credential (a secret other than
-#      GITHUB_TOKEN, or id-token: write) runs a script outside scripts/ops/
+#      GITHUB_TOKEN, or id-token: write) runs a script outside scripts/ops/,
+#      sources any other file or builds a Go package
 #      (scripts/ops_boundary_guard.py). Blocks: on 2026-12-15 a stolen token
 #      changed scripts such jobs run, and one CODEOWNERS line on scripts/ops/
 #      can name who approves a change to them. It also fails when CODEOWNERS

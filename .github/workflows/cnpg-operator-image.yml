@@ -52,7 +52,8 @@ jobs:
           persist-credentials: false
       - id: recipe
         run: |
-          . deploy/cnpg-operator/UPSTREAM
+          . scripts/ops/lib/release-values.sh
+          read_values deploy/cnpg-operator/UPSTREAM CNPG_VERSION CNPG_COMMIT BEX_REVISION
           # The runtime image is the same release UPSTREAM patches.
           grep -Eq "^FROM ghcr\.io/cloudnative-pg/cloudnative-pg:${CNPG_VERSION//./\\.}@sha256:[0-9a-f]{64}$" deploy/cnpg-operator/Dockerfile \
             || { echo "Dockerfile's runtime image is not CloudNativePG $CNPG_VERSION by digest" >&2; exit 1; }

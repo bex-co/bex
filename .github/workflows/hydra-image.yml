@@ -52,10 +52,12 @@ jobs:
         with:
           sparse-checkout: |
             deploy/hydra
+            scripts
           persist-credentials: false
       - id: recipe
         run: |
-          . deploy/hydra/UPSTREAM
+          . scripts/ops/lib/release-values.sh
+          read_values deploy/hydra/UPSTREAM HYDRA_VERSION HYDRA_COMMIT BEX_REVISION
           # The runtime image is the same release UPSTREAM patches.
           grep -Eq "^FROM oryd/hydra:v${HYDRA_VERSION//./\\.}@sha256:[0-9a-f]{64}$" deploy/hydra/Dockerfile \
             || { echo "Dockerfile's runtime image is not Hydra v$HYDRA_VERSION by digest" >&2; exit 1; }
@@ -111,10 +113,12 @@ jobs:
         with:
           sparse-checkout: |
             deploy/hydra
+            scripts
           persist-credentials: false
       - id: recipe
         run: |
-          . deploy/hydra/UPSTREAM
+          . scripts/ops/lib/release-values.sh
+          read_values deploy/hydra/UPSTREAM HYDRA_VERSION HYDRA_COMMIT BEX_REVISION
           # The runtime image is the same release UPSTREAM patches.
           grep -Eq "^FROM oryd/hydra:v${HYDRA_VERSION//./\\.}@sha256:[0-9a-f]{64}$" deploy/hydra/Dockerfile \
             || { echo "Dockerfile's runtime image is not Hydra v$HYDRA_VERSION by digest" >&2; exit 1; }
@@ -175,7 +179,8 @@ jobs:
           persist-credentials: false
       - id: recipe
         run: |
-          . deploy/hydra/UPSTREAM
+          . scripts/ops/lib/release-values.sh
+          read_values deploy/hydra/UPSTREAM HYDRA_VERSION BEX_REVISION
           echo "tag=hydra-$HYDRA_VERSION-bex.$BEX_REVISION-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:

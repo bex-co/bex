@@ -258,6 +258,62 @@ class Runs(Repo):
         self.assert_clean()
 
 
+class Loads(Repo):
+    def assert_flagged(self, *lines, says):
+        self.write(".github/workflows/w.yml", secret_job(*lines))
+        problems = self.problems()
+        self.assertEqual([p.split(" in w.yml ")[0] for p in problems], [says], problems)
+
+    def test_a_credential_job_sources_only_ops_scripts(self):
+        self.write("deploy/x/UPSTREAM", "X_VERSION=1\n")
+        self.write("scripts/ops/lib/x.sh", "x() { :; }\n")
+        for line, name in ((". deploy/x/UPSTREAM", "deploy/x/UPSTREAM"), ("source deploy/x/UPSTREAM", "deploy/x/UPSTREAM"),
+                           ('. "$RUNNER_TEMP/recipe.env"', "…/recipe.env"), ("set -a; . ./values", "./values"),
+                           ("if true; then . ../x.env; fi", "../x.env"), ('. "$file"', "$file")):
+            with self.subTest(line=line):
+                self.assert_flagged(line, says=f".github/workflows/w.yml sources {name}")
+        self.write(".github/workflows/w.yml", secret_job("true").replace("run: |\n          true", "run: . deploy/x/UPSTREAM"))
+        self.assertEqual(len(self.problems()), 1)
+        for line in (". scripts/ops/lib/x.sh", '. "$GITHUB_WORKSPACE/scripts/ops/lib/x.sh"', ". ../../scripts/ops/lib/x.sh",
+                     "# . deploy/x/UPSTREAM", "echo 'then . deploy/x/UPSTREAM'", "jq 'if . == null then empty else . end' x.json",
+                     "jq -r '.a | . + 1' x.json", "cat deploy/x/UPSTREAM"):
+            with self.subTest(line=line):
+                self.write(".github/workflows/w.yml", secret_job(line))
+                self.assert_clean()
+        self.write(".github/workflows/w.yml", secret_job(". deploy/x/UPSTREAM").replace("secrets.HCLOUD_TOKEN", "secrets.GITHUB_TOKEN"))
+        self.assert_clean()
+
+    def test_what_an_ops_script_sources_is_judged_too(self):
+        self.write("deploy/x/UPSTREAM", "X_VERSION=1\n")
+        self.write("scripts/ops/lib/x.sh", "x() { :; }\n")
+        self.write("scripts/ops/a.sh", 'lib="$(cd "$(dirname "$0")" && pwd)/lib"\n. "$lib/x.sh"\n')
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/a.sh"))
+        self.assert_clean()
+        self.write("scripts/ops/lib/x.sh", ". deploy/x/UPSTREAM\n")
+        self.assert_flagged("bash scripts/ops/a.sh", says="scripts/ops/lib/x.sh sources deploy/x/UPSTREAM")
+
+    def test_a_credential_job_builds_no_go_package(self):
+        self.write("scripts/ops/probe.go", "package main\n")
+        for line, command in (("go build -o x ./cmd/x", "go build -o x ./cmd/x"),
+                              ("(cd lego/cli && go run ./hack/x -out y)", "go run ./hack/x -out y"),
+                              ("GOWORK=off go install ./...", "go install ./..."), ("go test ./...", "go test ./..."),
+                              ("go generate ./...", "go generate ./...")):
+            with self.subTest(line=line):
+                self.assert_flagged(line, says=f".github/workflows/w.yml runs `{command}`")
+        self.write("scripts/ops/a.sh", "(cd lego/cli && go build \\\n  -o x .)\n")
+        self.assert_flagged("bash scripts/ops/a.sh", says="scripts/ops/a.sh runs `go build -o x .`")
+        for line in ("go build -trimpath -o x scripts/ops/probe.go", "go version", "echo 'run go build ./cmd/x'",
+                     "# go build ./cmd/x"):
+            with self.subTest(line=line):
+                self.write(".github/workflows/w.yml", secret_job(line))
+                self.assert_clean()
+
+    def test_an_exempt_file_may(self):
+        self.write("scripts/ops/bex-cli-build.sh", "(cd lego/cli && go build -o x .)\n")
+        self.write(".github/workflows/w.yml", secret_job("bash scripts/ops/bex-cli-build.sh"))
+        self.assert_clean()
+
+
 class Owners(Repo):
     def owners(self, *lines):
         self.write(".github/CODEOWNERS", "\n".join(lines) + "\n")
@@ -300,6 +356,14 @@ class RealTree(unittest.TestCase):
         root = HERE.parent
         self.assertEqual(guard.check(root, guard._tracked(root)), [])
         self.assertEqual(guard.check_owners(root), [])
+
+    def test_every_exemption_is_needed(self):
+        root = HERE.parent
+        tracked = guard._tracked(root)
+        exempt, guard.EXEMPT = guard.EXEMPT, {}
+        self.addCleanup(setattr, guard, "EXEMPT", exempt)
+        flagged = {source for _, _, _, source, text in guard.credential_code(root, tracked) if guard.loads(source, text, tracked)}
+        self.assertEqual(flagged, set(exempt))
 
 
 if __name__ == "__main__":
