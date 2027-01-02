@@ -1,0 +1,176 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1010" viewBox="0 0 1240 1010" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>ADR033 — Workflows: a run is a row in a journal, a fair scheduler starts one Pod per attempt, and Render's own SDK replays the finished steps</title>
+  <desc>Draft architecture. A caller starts a run through bex-api, which writes a run row to the journal, the Postgres cluster workflows-db. The scheduler in the new bex-workflows component picks the next run, fairly by workspace, and writes a TaskAttempt resource. The operator turns it into one Pod in the workspace's namespace. In the Pod, the customer's container runs Render's SDK and talks over a Unix socket to a bex supervisor. The supervisor calls the attempt gateway with a token that is good for this attempt only, and the gateway records each step in the journal and puts large payloads in object storage. Below, one flow runs as three attempts with no Pod in between.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <style>
+      .h { font-size: 15px; font-weight: 600; fill: #111827; text-anchor: middle; }
+      .s { font-size: 12px; fill: #4b5563; text-anchor: middle; }
+      .g { font-size: 13px; font-weight: 700; fill: #475569; }
+      .flow { stroke: #334155; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .both { stroke: #334155; stroke-width: 1.6; fill: none; marker-start: url(#arrow); marker-end: url(#arrow); }
+      .out { stroke: #64748b; stroke-width: 1.4; stroke-dasharray: 5 4; fill: none; marker-end: url(#arrow); }
+      .lbl { font-size: 12.5px; fill: #1f2937; paint-order: stroke; stroke: #ffffff; stroke-width: 5px; stroke-linejoin: round; }
+      .mid { text-anchor: middle; }
+      .num circle { fill: #1f2937; }
+      .num text { font-size: 12px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+      .group { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.2; }
+      .inner { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.2; stroke-dasharray: 5 4; }
+      .client { fill: #f5f3ff; stroke: #7c3aed; stroke-width: 1.6; }
+      .control { fill: #eff6ff; stroke: #2563eb; stroke-width: 1.6; }
+      .reconcile { fill: #fffbeb; stroke: #d97706; stroke-width: 1.6; }
+      .runtime { fill: #ecfdf5; stroke: #059669; stroke-width: 1.6; }
+      .store { fill: #f3f4f6; stroke: #6b7280; stroke-width: 1.6; }
+      .gone { fill: none; stroke: #94a3b8; stroke-width: 1.4; stroke-dasharray: 5 4; }
+      .lt { font-size: 12px; fill: #374151; }
+    </style>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1239" height="1009" rx="14" fill="#ffffff" stroke="#e5e7eb"/>
+
+  <text x="40" y="46" font-size="22" font-weight="700" fill="#111827">Workflows: one journal, one Pod per attempt</text>
+  <text x="40" y="70" font-size="13" fill="#4b5563">Draft design, not built. Render's unmodified SDK replays finished steps inside the customer's container, so bex only records steps, schedules runs and starts Pods.</text>
+
+  <!-- Groups -->
+  <rect class="group" x="290" y="100" width="560" height="330" rx="12"/>
+  <text class="g" x="310" y="125">bex-system</text>
+  <rect class="inner" x="315" y="262" width="510" height="146" rx="10"/>
+  <text class="g" x="335" y="285">bex-workflows (new)</text>
+
+  <rect class="group" x="900" y="100" width="300" height="330" rx="12"/>
+  <text class="g" x="920" y="125">Workflow data</text>
+
+  <rect class="group" x="640" y="476" width="560" height="244" rx="12"/>
+  <text class="g" x="790" y="500">Workspace namespace, tea-…</text>
+  <rect class="inner" x="665" y="514" width="510" height="186" rx="10"/>
+  <text class="g" x="790" y="538">Attempt Pod, deleted when the attempt ends</text>
+
+  <!-- Boxes -->
+  <rect class="client" x="40" y="120" width="200" height="86" rx="10"/>
+  <text class="h" x="140" y="149">Callers</text>
+  <text class="s" x="140" y="170">Render SDK and CLI, API,</text>
+  <text class="s" x="140" y="187">dashboard, MCP</text>
+
+  <rect class="control" x="315" y="140" width="200" height="76" rx="10"/>
+  <text class="h" x="415" y="170">bex-api</text>
+  <text class="s" x="415" y="191">checks access and rate limits</text>
+
+  <rect class="control" x="335" y="300" width="220" height="86" rx="10"/>
+  <text class="h" x="445" y="330">Scheduler</text>
+  <text class="s" x="445" y="351">fair by workspace, capped,</text>
+  <text class="s" x="445" y="368">wakes paused flows</text>
+
+  <rect class="control" x="585" y="300" width="220" height="86" rx="10"/>
+  <text class="h" x="695" y="330">Attempt gateway</text>
+  <text class="s" x="695" y="351">checks the attempt token,</text>
+  <text class="s" x="695" y="368">refuses an old attempt</text>
+
+  <rect class="store" x="925" y="140" width="250" height="124" rx="10"/>
+  <text class="h" x="1050" y="176">workflows-db</text>
+  <text class="s" x="1050" y="198">the journal, its own Postgres:</text>
+  <text class="s" x="1050" y="215">versions, runs, attempts,</text>
+  <text class="s" x="1050" y="232">steps, signals, timers</text>
+
+  <rect class="store" x="925" y="312" width="250" height="76" rx="10"/>
+  <text class="h" x="1050" y="342">Object storage</text>
+  <text class="s" x="1050" y="363">large inputs and results, 30 days</text>
+
+  <rect class="reconcile" x="335" y="490" width="220" height="86" rx="10"/>
+  <text class="h" x="445" y="520">bex operator</text>
+  <text class="s" x="445" y="541">the only author of tenant Pods;</text>
+  <text class="s" x="445" y="558">reports exit, OOM, node loss</text>
+
+  <rect class="control" x="685" y="560" width="190" height="116" rx="10"/>
+  <text class="h" x="780" y="594">Supervisor</text>
+  <text class="s" x="780" y="616">bex code, holds the token,</text>
+  <text class="s" x="780" y="633">no Kubernetes or database</text>
+  <text class="s" x="780" y="650">credential</text>
+
+  <rect class="runtime" x="965" y="560" width="190" height="116" rx="10"/>
+  <text class="h" x="1060" y="594">Customer's container</text>
+  <text class="s" x="1060" y="616">the version's image and</text>
+  <text class="s" x="1060" y="633">variables, Render's SDK;</text>
+  <text class="s" x="1060" y="650">never sees the token</text>
+
+  <rect class="store" x="925" y="754" width="270" height="44" rx="10"/>
+  <text class="s" x="1060" y="781">workspace services, datastores, internet</text>
+
+  <!-- Arrows -->
+  <path class="flow" d="M240,172 H313"/>
+  <path class="flow" d="M515,170 H923"/>
+  <path class="flow" d="M925,232 H520 V298"/>
+  <path class="flow" d="M445,386 V488"/>
+  <path class="flow" d="M555,533 H663"/>
+  <path class="both" d="M877,618 H963"/>
+  <path class="flow" d="M760,560 V388"/>
+  <path class="flow" d="M805,324 H872 V251 H923"/>
+  <path class="flow" d="M805,360 H923"/>
+  <path class="out" d="M1060,676 V752"/>
+
+  <!-- Numbers and labels -->
+  <g class="num"><circle cx="266" cy="172" r="11"/><text x="266" y="176">1</text></g>
+  <text class="lbl mid" x="266" y="152">start</text>
+
+  <g class="num"><circle cx="560" cy="170" r="11"/><text x="560" y="174">2</text></g>
+  <text class="lbl" x="579" y="160">a run row, once per idempotency key</text>
+
+  <g class="num"><circle cx="560" cy="232" r="11"/><text x="560" y="236">3</text></g>
+  <text class="lbl" x="579" y="222">the next run that is ready</text>
+
+  <g class="num"><circle cx="445" cy="452" r="11"/><text x="445" y="456">4</text></g>
+  <text class="lbl" x="464" y="450">TaskAttempt: ids, image</text>
+  <text class="lbl" x="464" y="466">digest, plan, deadline</text>
+
+  <g class="num"><circle cx="600" cy="533" r="11"/><text x="600" y="537">5</text></g>
+  <text class="lbl mid" x="600" y="513">one Pod</text>
+
+  <g class="num"><circle cx="920" cy="618" r="11"/><text x="920" y="622">6</text></g>
+  <text class="lbl mid" x="920" y="596">Unix socket</text>
+  <text class="lbl mid" x="920" y="650">11 routes</text>
+
+  <g class="num"><circle cx="760" cy="452" r="11"/><text x="760" y="456">7</text></g>
+  <text class="lbl" x="779" y="456">journal calls, with a token for this attempt only</text>
+
+  <g class="num"><circle cx="872" cy="288" r="11"/><text x="872" y="292">8</text></g>
+  <text class="lbl" x="844" y="253" text-anchor="end">each step</text>
+
+  <text class="lbl" x="1072" y="741">outbound only</text>
+
+  <!-- Legend -->
+  <text class="g" x="40" y="250">Colors</text>
+  <rect class="client" x="40" y="264" width="18" height="14" rx="3"/><text class="lt" x="68" y="276">caller</text>
+  <rect class="control" x="40" y="288" width="18" height="14" rx="3"/><text class="lt" x="68" y="300">bex's own code</text>
+  <rect class="reconcile" x="40" y="312" width="18" height="14" rx="3"/><text class="lt" x="68" y="324">Kubernetes operator</text>
+  <rect class="runtime" x="40" y="336" width="18" height="14" rx="3"/><text class="lt" x="68" y="348">the customer's code</text>
+  <rect class="store" x="40" y="360" width="18" height="14" rx="3"/><text class="lt" x="68" y="372">data, or outside the Pod</text>
+
+  <!-- One flow -->
+  <line x1="40" y1="826" x2="1200" y2="826" stroke="#e5e7eb"/>
+  <text x="40" y="856" font-size="16" font-weight="700" fill="#111827">One flow, three attempts</text>
+  <text x="40" y="876" font-size="12.5" fill="#4b5563">A paused flow is rows in the journal. Each wake starts a new Pod, which runs the function from the top and takes the finished steps from the journal.</text>
+
+  <rect class="runtime" x="40" y="896" width="270" height="78" rx="10"/>
+  <text class="h" x="175" y="922">Attempt 0</text>
+  <text class="s" x="175" y="943">runs step “reserve”,</text>
+  <text class="s" x="175" y="960">starts task “square”, waits</text>
+
+  <rect class="gone" x="326" y="896" width="172" height="78" rx="10"/>
+  <text class="s" x="412" y="931">no Pod for the flow</text>
+  <text class="s" x="412" y="948">until the task ends</text>
+
+  <rect class="runtime" x="514" y="896" width="226" height="78" rx="10"/>
+  <text class="h" x="627" y="922">Attempt 1</text>
+  <text class="s" x="627" y="943">reads both results back,</text>
+  <text class="s" x="627" y="960">then sleeps</text>
+
+  <rect class="gone" x="756" y="896" width="172" height="78" rx="10"/>
+  <text class="s" x="842" y="931">no Pod while it sleeps,</text>
+  <text class="s" x="842" y="948">up to 30 days</text>
+
+  <rect class="runtime" x="944" y="896" width="256" height="78" rx="10"/>
+  <text class="h" x="1072" y="922">Attempt 2</text>
+  <text class="s" x="1072" y="943">reads all three back,</text>
+  <text class="s" x="1072" y="960">runs step “finish”, returns</text>
+</svg>

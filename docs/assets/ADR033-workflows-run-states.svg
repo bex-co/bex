@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="560" viewBox="0 0 1120 560" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>ADR033 — the states of a workflow run: pending, running, paused, and the three ends succeeded, failed and canceled</title>
+  <desc>A run is created as pending. The scheduler starts a Pod and the run is running. From running, a failed task with retries left goes back to pending after its backoff, an interrupted flow goes back to pending and replays, and a suspended flow is paused until a child ends, a signal arrives or its wake time passes, which makes it pending again. A running run ends as succeeded, failed or canceled. A pending or paused run can be canceled too.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <style>
+      .h { font-size: 15px; font-weight: 600; fill: #111827; text-anchor: middle; }
+      .s { font-size: 12px; fill: #4b5563; text-anchor: middle; }
+      .flow { stroke: #334155; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .lbl { font-size: 12.5px; fill: #1f2937; text-anchor: middle; paint-order: stroke; stroke: #ffffff; stroke-width: 5px; stroke-linejoin: round; }
+      .left { text-anchor: start; }
+      .control { fill: #eff6ff; stroke: #2563eb; stroke-width: 1.6; }
+      .runtime { fill: #ecfdf5; stroke: #059669; stroke-width: 1.6; }
+      .store { fill: #f3f4f6; stroke: #6b7280; stroke-width: 1.6; }
+      .foot { font-size: 12px; fill: #4b5563; }
+    </style>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1119" height="559" rx="14" fill="#ffffff" stroke="#e5e7eb"/>
+
+  <text x="40" y="46" font-size="22" font-weight="700" fill="#111827">The states of a run</text>
+  <text x="40" y="70" font-size="13" fill="#4b5563">Only a running run has a Pod. A pending or paused run is rows in the journal.</text>
+
+  <!-- States -->
+  <rect class="control" x="130" y="220" width="200" height="76" rx="10"/>
+  <text class="h" x="230" y="252">pending</text>
+  <text class="s" x="230" y="274">queued, no Pod</text>
+
+  <rect class="runtime" x="500" y="220" width="200" height="76" rx="10"/>
+  <text class="h" x="600" y="252">running</text>
+  <text class="s" x="600" y="274">one Pod, one live attempt</text>
+
+  <rect class="control" x="500" y="410" width="200" height="76" rx="10"/>
+  <text class="h" x="600" y="442">paused</text>
+  <text class="s" x="600" y="464">flows only, no Pod</text>
+
+  <rect class="store" x="830" y="124" width="250" height="68" rx="10"/>
+  <text class="h" x="955" y="153">succeeded</text>
+  <text class="s" x="955" y="174">returned a result</text>
+
+  <rect class="store" x="830" y="224" width="250" height="68" rx="10"/>
+  <text class="h" x="955" y="253">failed</text>
+  <text class="s" x="955" y="274">nothing left to retry or replay</text>
+
+  <rect class="store" x="830" y="324" width="250" height="68" rx="10"/>
+  <text class="h" x="955" y="353">canceled</text>
+  <text class="s" x="955" y="374">also from pending and paused</text>
+
+  <!-- Transitions -->
+  <path class="flow" d="M44,258 H128"/>
+  <text class="lbl" x="84" y="246">created</text>
+
+  <path class="flow" d="M330,258 H498"/>
+  <text class="lbl" x="414" y="246">its turn: a Pod starts</text>
+
+  <path class="flow" d="M560,220 V170 H270 V218"/>
+  <text class="lbl" x="415" y="188">task failed, retries left: after the backoff</text>
+
+  <path class="flow" d="M640,220 V122 H190 V218"/>
+  <text class="lbl" x="415" y="112">flow interrupted: replays</text>
+
+  <path class="flow" d="M600,296 V408"/>
+  <text class="lbl left" x="612" y="348">flow suspended:</text>
+  <text class="lbl left" x="612" y="365">its Pod is deleted</text>
+
+  <path class="flow" d="M500,448 H230 V298"/>
+  <text class="lbl" x="365" y="419">wakes: a child ended, a signal</text>
+  <text class="lbl" x="365" y="436">arrived, or the wake time passed</text>
+
+  <path class="flow" d="M700,258 H828"/>
+  <path class="flow" d="M765,258 V158 H828"/>
+  <path class="flow" d="M765,258 V358 H828"/>
+
+  <text class="foot" x="40" y="528">A queued child can also fail without starting, when waiting parents hold every Pod its workspace may have (D8).</text>
+</svg>
