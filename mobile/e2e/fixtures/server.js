@@ -49,6 +49,8 @@ const allowed = (actions) =>
     precondition: null,
   }));
 
+const dataCenter = { id: "fsn1", name: "Falkenstein, Germany" };
+
 const service = () => ({
   id: SERVICE,
   ownerId: WORKSPACE,
@@ -63,7 +65,7 @@ const service = () => ({
   runningInstances: 1,
   runningPlan: "starter",
   revision: "rev-fixture",
-  region: "oregon",
+  dataCenter,
   autoDeploy: true,
   updatedAt: ago(5),
 });
@@ -76,7 +78,7 @@ const database = () => ({
   suspended: "not_suspended",
   version: "18",
   plan: "basic-256mb",
-  region: "oregon",
+  dataCenter,
   projectId: null,
   updatedAt: ago(6),
 });
@@ -90,7 +92,7 @@ const keyValue = () => ({
   version: "8",
   plan: "starter",
   inMemory: false,
-  region: "oregon",
+  dataCenter,
   projectId: null,
   updatedAt: ago(7),
 });

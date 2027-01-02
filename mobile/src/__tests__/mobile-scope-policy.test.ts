@@ -116,7 +116,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileKeyValueInsights:
     "query|id|datastoreMetrics,field,labels,time,unit,value,values",
   MobileKeyValueLifecycle:
-    "query|id|id,inMemory,keyValue,name,ownerId,plan,region,status,suspended,updatedAt,version",
+    "query|id|dataCenter,id,inMemory,keyValue,name,ownerId,plan,status,suspended,updatedAt,version",
   // The plans' names alone: their sizes and prices are the dashboard's.
   MobileKeyValuePlans: "query||id,keyValueInstanceTypes,name",
   MobileMarkPushNotificationRead:
@@ -130,7 +130,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobilePostgresCapacity:
     "query|id|datastoreMetrics,field,labels,time,unit,value,values",
   MobilePostgresLifecycle:
-    "query|id|database,id,name,ownerId,plan,region,status,suspended,updatedAt,version",
+    "query|id|dataCenter,database,id,name,ownerId,plan,status,suspended,updatedAt,version",
   MobilePostgresPlans: "query||databaseInstanceTypes,id,name",
   MobilePostgresSizes:
     "query|id|database,databaseSizes,name,schema,sizePretty,tables",
@@ -159,7 +159,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileServiceEvents:
     "query|cursor,limit,serviceId|actor,branchFrom,branchTo,code,commitId,commitMessage,commitUrl,cursor,deployId,deployStatus,details,evictionReason,exitCode,failureReason,failureReasonTemplate,finishedAt,fromCount,id,image,instanceId,memoryLimit,name,params,parts,preDeployStatus,reasonCode,remainder,serviceEvents,startedAt,status,text,timestamp,toCount,triggeredByUser,type,unhealthy,value",
   MobileServiceSupervision:
-    "query|id|autoDeploy,displayName,id,name,ownerId,phase,region,replicas,revision,runningInstances,runningPlan,runtime,service,suspended,type,updatedAt",
+    "query|id|autoDeploy,dataCenter,displayName,id,name,ownerId,phase,replicas,revision,runningInstances,runningPlan,runtime,service,suspended,type,updatedAt",
   MobileSuspendKeyValue:
     "mutation|confirm,id|id,status,suspendKeyValue,suspended,updatedAt",
   MobileSuspendPostgres:

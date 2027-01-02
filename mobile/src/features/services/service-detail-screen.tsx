@@ -21,6 +21,7 @@ import {
   useForegroundPollInterval,
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
+import { dataCenterName } from "@/common/data-center";
 import { shownName } from "@/common/shown-name";
 import { tokenLabel, type Translate } from "@/common/vocabulary";
 import { fonts, fontSizes, fontWeights, space, useTheme } from "@/common/theme";
@@ -307,7 +308,10 @@ function ServiceIdentityCard({
       title={t("service.overview")}
       status={serviceStatus(service, t("resources.unknownStatus"))}
       details={[
-        { label: t("service.region"), value: service.region },
+        {
+          label: t("dataCenter.label"),
+          value: dataCenterName(t, service.dataCenter),
+        },
         ...(hasInstances(service.type)
           ? [{ label: t("service.replicas"), value: instancesFact(service, t) }]
           : []),

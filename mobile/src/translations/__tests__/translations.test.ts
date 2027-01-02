@@ -129,6 +129,13 @@ describe("translations", () => {
       );
     });
 
+    it(`names the data center as the dashboard does in ${language}`, () => {
+      const file = `../dashboard/src/common/locales/${language}.ts`;
+      const { label, names } = catalog.dataCenter;
+      expect(label).toBe(dashboardMessage(file, "common.dataCenterLabel"));
+      expect(names.fsn1).toBe(dashboardMessage(file, "common.dataCenterFsn1"));
+    });
+
     it(`calls a session's pull request, and the way to more sessions, what the dashboard does in ${language}`, () => {
       const file = `../dashboard/src/features/agent-sessions/locales/${language}.ts`;
       for (const [state, word] of Object.entries(catalog.vocabulary.prState))

@@ -14,6 +14,7 @@ import {
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { dataCenterName } from "@/common/data-center";
 import { shownName } from "@/common/shown-name";
 import {
   MobilePostgresLifecycleDocument,
@@ -265,7 +266,10 @@ function PostgresDetail({
       status={status}
       details={[
         { label: t("datastores.plan"), value: plan },
-        { label: t("datastores.region"), value: database?.region },
+        {
+          label: t("dataCenter.label"),
+          value: dataCenterName(t, database?.dataCenter),
+        },
         { label: t("datastores.id"), value: database?.id, mono: true },
       ]}
       loading={query.loading && !error && !database}

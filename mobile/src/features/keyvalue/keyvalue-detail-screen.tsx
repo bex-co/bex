@@ -14,6 +14,7 @@ import {
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { dataCenterName } from "@/common/data-center";
 import { shownName } from "@/common/shown-name";
 import {
   MobileKeyValueLifecycleDocument,
@@ -254,7 +255,10 @@ function KeyValueDetail({
       status={status}
       details={[
         { label: t("datastores.plan"), value: plan },
-        { label: t("datastores.region"), value: keyValue?.region },
+        {
+          label: t("dataCenter.label"),
+          value: dataCenterName(t, keyValue?.dataCenter),
+        },
         { label: t("datastores.id"), value: keyValue?.id, mono: true },
       ]}
       loading={query.loading && !error && !keyValue}

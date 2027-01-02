@@ -179,7 +179,6 @@ export const de = {
   service: {
     title: "Service",
     overview: "Aktueller Zustand",
-    region: "Region",
     replicas: "Instanzen",
     instancesSuspended: "0 (%{n} nach Fortsetzen)",
     instancesSleeping: "0 (%{n} im aktiven Zustand)",
@@ -673,13 +672,16 @@ export const de = {
     postgres: "Postgres",
     keyValue: "Key Value",
     plan: "Tarif",
-    region: "Region",
     id: "Ressourcen-ID",
     loadError:
       "Dieser Datastore konnte nicht aktualisiert werden. Der angezeigte Zustand ist möglicherweise veraltet; zieh nach unten, um es erneut zu versuchen.",
     notFoundTitle: "Datastore nicht gefunden",
     notFoundBody:
       "Dieser Datastore existiert in diesem Workspace nicht oder du hast keinen Zugriff darauf.",
+  },
+  dataCenter: {
+    label: "Rechenzentrum",
+    names: { fsn1: "Falkenstein, Deutschland" },
   },
   postgresInsights: {
     title: "Postgres-Einblicke",

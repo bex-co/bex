@@ -174,7 +174,6 @@ export const ru = {
   service: {
     title: "Сервис",
     overview: "Текущее состояние",
-    region: "Регион",
     replicas: "Инстансы",
     instancesSuspended: "0 (%{n} после возобновления)",
     instancesSleeping: "0 (%{n} после пробуждения)",
@@ -657,13 +656,16 @@ export const ru = {
     postgres: "Postgres",
     keyValue: "Key Value",
     plan: "Тариф",
-    region: "Регион",
     id: "ID ресурса",
     loadError:
       "Не удалось обновить это хранилище данных. Показанное состояние может быть устаревшим; потяните вниз, чтобы повторить.",
     notFoundTitle: "Хранилище данных не найдено",
     notFoundBody:
       "Это хранилище данных не существует в этом рабочем пространстве, или у вас нет к нему доступа.",
+  },
+  dataCenter: {
+    label: "Дата-центр",
+    names: { fsn1: "Фалькенштайн, Германия" },
   },
   postgresInsights: {
     title: "Аналитика Postgres",

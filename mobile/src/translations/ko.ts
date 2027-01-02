@@ -170,7 +170,6 @@ export const ko = {
   service: {
     title: "서비스",
     overview: "현재 상태",
-    region: "리전",
     replicas: "인스턴스",
     instancesSuspended: "0 (재개 시 %{n})",
     instancesSleeping: "0 (깨어나면 %{n})",
@@ -649,13 +648,16 @@ export const ko = {
     postgres: "Postgres",
     keyValue: "Key Value",
     plan: "요금제",
-    region: "리전",
     id: "리소스 ID",
     loadError:
       "이 데이터스토어를 새로 고치지 못했습니다. 표시된 상태가 오래되었을 수 있습니다. 아래로 당겨 다시 시도하세요.",
     notFoundTitle: "데이터스토어를 찾을 수 없습니다",
     notFoundBody:
       "이 데이터스토어가 이 워크스페이스에 존재하지 않거나 접근 권한이 없습니다.",
+  },
+  dataCenter: {
+    label: "데이터 센터",
+    names: { fsn1: "팔켄슈타인, 독일" },
   },
   postgresInsights: {
     title: "Postgres 인사이트",

@@ -177,7 +177,6 @@ export const pt = {
   service: {
     title: "Serviço",
     overview: "Estado atual",
-    region: "Região",
     replicas: "Instâncias",
     instancesSuspended: "0 (%{n} ao retomar)",
     instancesSleeping: "0 (%{n} ao despertar)",
@@ -661,13 +660,16 @@ export const pt = {
     postgres: "Postgres",
     keyValue: "Key Value",
     plan: "Plano",
-    region: "Região",
     id: "ID do recurso",
     loadError:
       "Este datastore não pôde ser atualizado. O estado exibido pode estar desatualizado; puxe para baixo para tentar novamente.",
     notFoundTitle: "Datastore não encontrado",
     notFoundBody:
       "Este datastore não existe neste workspace ou você não tem acesso a ele.",
+  },
+  dataCenter: {
+    label: "Centro de dados",
+    names: { fsn1: "Falkenstein, Alemanha" },
   },
   postgresInsights: {
     title: "Insights do Postgres",

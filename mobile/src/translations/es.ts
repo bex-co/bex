@@ -179,7 +179,6 @@ export const es = {
   service: {
     title: "Servicio",
     overview: "Estado actual",
-    region: "Región",
     replicas: "Instancias",
     instancesSuspended: "0 (%{n} al reanudar)",
     instancesSleeping: "0 (%{n} al despertar)",
@@ -670,13 +669,16 @@ export const es = {
     postgres: "Postgres",
     keyValue: "Key Value",
     plan: "Plan",
-    region: "Región",
     id: "ID del recurso",
     loadError:
       "No se pudo actualizar este almacén de datos. El estado visible puede estar desactualizado; desliza hacia abajo para intentarlo de nuevo.",
     notFoundTitle: "Almacén de datos no encontrado",
     notFoundBody:
       "Este almacén de datos no existe en este espacio de trabajo o no tienes acceso a él.",
+  },
+  dataCenter: {
+    label: "Centro de datos",
+    names: { fsn1: "Falkenstein, Alemania" },
   },
   postgresInsights: {
     title: "Información de Postgres",

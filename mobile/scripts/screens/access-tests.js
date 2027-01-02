@@ -1,6 +1,7 @@
 // Access checks: membership, the grants of the open workspace, and the polls that check them again.
 const {
   world,
+  FALKENSTEIN,
   accessData,
   accessTitle,
   announcements,
@@ -804,7 +805,7 @@ test("a Billing member reads no events, deploys, cron runs or metrics, and still
         runningInstances: 1,
         runningPlan: "starter",
         revision: "rev-1",
-        region: "fsn1",
+        dataCenter: FALKENSTEIN,
         latestDeployId: "dep-a",
         updatedAt: "2026-11-24T00:00:00Z",
       },

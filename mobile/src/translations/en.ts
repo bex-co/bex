@@ -175,7 +175,6 @@ export const en = {
   service: {
     title: "Service",
     overview: "Current state",
-    region: "Region",
     replicas: "Instances",
     instancesSuspended: "0 (%{n} when resumed)",
     instancesSleeping: "0 (%{n} when awake)",
@@ -653,13 +652,16 @@ export const en = {
     postgres: "Postgres",
     keyValue: "Key Value",
     plan: "Plan",
-    region: "Region",
     id: "Resource ID",
     loadError:
       "This datastore could not refresh. Visible state may be stale; pull down to try again.",
     notFoundTitle: "Datastore not found",
     notFoundBody:
       "This datastore does not exist in this workspace, or you do not have access to it.",
+  },
+  dataCenter: {
+    label: "Data center",
+    names: { fsn1: "Falkenstein, Germany" },
   },
   postgresInsights: {
     title: "Postgres insights",

@@ -615,6 +615,12 @@ const deployRows = (active = false, rollback = false) =>
     cancel_deploy: active ? "" : "no_active_deploy",
     rollback: rollback ? "" : "no_eligible_rollback_target",
   });
+/** Where every resource runs (lego/types/datacenters). */
+const FALKENSTEIN = {
+  __typename: "DataCenter",
+  id: "fsn1",
+  name: "Falkenstein, Germany",
+};
 const serviceRow = (changes = {}) => ({
   service: {
     __typename: "Service",
@@ -630,7 +636,7 @@ const serviceRow = (changes = {}) => ({
     runningInstances: 1,
     runningPlan: "starter",
     revision: "rev-1",
-    region: "fsn1",
+    dataCenter: FALKENSTEIN,
     updatedAt: "2026-12-21T00:00:00Z",
     autoDeploy: false,
     ...changes,
@@ -960,7 +966,7 @@ const datastoreAnswers = (series = []) => {
     suspended: "not_suspended",
     version: "17",
     plan: "starter",
-    region: "fsn1",
+    dataCenter: FALKENSTEIN,
     updatedAt: "2026-12-21T00:00:00Z",
   });
   return {
@@ -1341,7 +1347,7 @@ const itemRow = (typename, id, ownerId) => ({
   suspended: "not_suspended",
   version: "17",
   plan: "starter",
-  region: "fsn1",
+  dataCenter: FALKENSTEIN,
   updatedAt: "2026-12-21T00:00:00Z",
   createdAt: "2026-12-21T00:00:00Z",
   canceledAt: null,
@@ -1864,6 +1870,7 @@ resetToLoaded(
 module.exports = {
   world,
   ADA,
+  FALKENSTEIN,
   LISTS,
   TURNED,
   UPRIGHT,

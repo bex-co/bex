@@ -66,7 +66,7 @@ const journeys = {
   service: async () => {
     await tapAt(await reach(SERVICE_ROW));
     await see("Current state");
-    await see("oregon");
+    await see("Falkenstein, Germany");
     await reach("Restart service");
     await reach(/^CPU, current /);
     await reach("Serve the fixture page");

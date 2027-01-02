@@ -175,7 +175,6 @@ export const ja = {
   service: {
     title: "サービス",
     overview: "現在の状態",
-    region: "リージョン",
     replicas: "インスタンス",
     instancesSuspended: "0（再開すると %{n}）",
     instancesSleeping: "0（復帰すると %{n}）",
@@ -658,13 +657,16 @@ export const ja = {
     postgres: "Postgres",
     keyValue: "Key Value",
     plan: "プラン",
-    region: "リージョン",
     id: "リソース ID",
     loadError:
       "このデータストアを更新できませんでした。表示中の状態は古い可能性があります。下に引っ張って、もう一度お試しください。",
     notFoundTitle: "データストアが見つかりません",
     notFoundBody:
       "このデータストアはこのワークスペースに存在しないか、アクセス権がありません。",
+  },
+  dataCenter: {
+    label: "データセンター",
+    names: { fsn1: "ファルケンシュタイン（ドイツ）" },
   },
   postgresInsights: {
     title: "Postgres のインサイト",

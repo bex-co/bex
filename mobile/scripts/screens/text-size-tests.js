@@ -1,6 +1,7 @@
 // Large text, long names and the keyboard: what every page keeps whole and in view.
 const {
   world,
+  FALKENSTEIN,
   TURNED,
   UPRIGHT,
   accessData,
@@ -895,7 +896,7 @@ test("a label and its value share a row at the normal text size", async (t) => {
       .at(-1);
     const rows = textsBeside(page).map((beside) => beside.join(": "));
     assert.ok(
-      rows.includes(`${translate("service.region")}: fsn1`),
+      rows.includes(`${translate("dataCenter.label")}: ${FALKENSTEIN.name}`),
       rows.join("\n"),
     );
   } finally {

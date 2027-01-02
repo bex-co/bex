@@ -1,6 +1,7 @@
 // Safe actions on an open page: their dialogs, results and refusals.
 const {
   world,
+  FALKENSTEIN,
   accessData,
   action,
   button,
@@ -321,7 +322,7 @@ test("a datastore action's result survives the options changing under it", async
       suspended: "not_suspended",
       version: "17",
       plan: "starter",
-      region: "fsn1",
+      dataCenter: FALKENSTEIN,
       updatedAt: "2026-12-21T00:00:00Z",
       ...changes,
     });
@@ -402,7 +403,7 @@ test("a suspended datastore's suspend row says it already is, in every language"
             suspended: "suspended",
             version: "17",
             plan: "free",
-            region: "fsn1",
+            dataCenter: FALKENSTEIN,
             updatedAt: "2026-12-21T00:00:00Z",
           },
         });
@@ -674,7 +675,7 @@ test("a page keeps its item and the result of an action when it cannot be read a
     });
     const { f, answers } = app;
     const read = answers[name];
-    const ofItem = page === "session" ? "acme/web" : "fsn1";
+    const ofItem = page === "session" ? "acme/web" : FALKENSTEIN.name;
     const shown = () => ({
       item: treeText(f.root).includes(ofItem),
       result: treeText(f.root).includes(timeoutUnknown),

@@ -113,7 +113,7 @@
     suspended: "not_suspended",
     replicas: 1,
     revision: 1,
-    region: "test",
+    dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
     latestDeployId: null,
     projectId: null,
     updatedAt: timestamp,

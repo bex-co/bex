@@ -1,6 +1,7 @@
 // A database's and a Key Value store's page: insights, capacity, and one that is missing or suspended.
 const {
   world,
+  FALKENSTEIN,
   LISTS,
   adapters,
   capabilityData,
@@ -74,7 +75,7 @@ test("a missing database opens one not-found screen in every language; an outage
       suspended: "not_suspended",
       version: "17",
       plan: "starter",
-      region: "fsn1",
+      dataCenter: FALKENSTEIN,
       updatedAt: "2026-12-21T00:00:00Z",
     };
     const gone = {
@@ -141,7 +142,7 @@ test("a suspended database's insights say so, and recover once it answers", asyn
     suspended,
     version: "17",
     plan: "free",
-    region: "fsn1",
+    dataCenter: FALKENSTEIN,
     updatedAt: "2026-12-21T00:00:00Z",
   });
   const reads = [
@@ -302,7 +303,7 @@ test("an unreachable server is still a connection error, also for a suspended da
           suspended,
           version: "17",
           plan: "free",
-          region: "fsn1",
+          dataCenter: FALKENSTEIN,
           updatedAt: "2026-12-21T00:00:00Z",
         },
       });

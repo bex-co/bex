@@ -8,7 +8,10 @@ query MobileKeyValueLifecycle($id: String!) {
     version
     plan
     inMemory
-    region
+    dataCenter {
+      id
+      name
+    }
     updatedAt
   }
 }

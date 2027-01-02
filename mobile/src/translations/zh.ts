@@ -170,7 +170,6 @@ export const zh = {
   service: {
     title: "服务",
     overview: "当前状态",
-    region: "区域",
     replicas: "实例",
     instancesSuspended: "0（恢复后 %{n}）",
     instancesSleeping: "0（唤醒后 %{n}）",
@@ -617,11 +616,14 @@ export const zh = {
     postgres: "Postgres",
     keyValue: "键值存储",
     plan: "套餐",
-    region: "区域",
     id: "资源 ID",
     loadError: "无法刷新此数据存储。当前状态可能已过期；请下拉重试。",
     notFoundTitle: "未找到数据存储",
     notFoundBody: "此数据存储在当前工作区中不存在，或者你没有访问权限。",
+  },
+  dataCenter: {
+    label: "数据中心",
+    names: { fsn1: "法尔肯施泰因（德国）" },
   },
   postgresInsights: {
     title: "Postgres 洞察",

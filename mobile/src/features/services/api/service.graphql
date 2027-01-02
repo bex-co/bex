@@ -12,7 +12,10 @@ query MobileServiceSupervision($id: String!) {
     runningInstances
     runningPlan
     revision
-    region
+    dataCenter {
+      id
+      name
+    }
     autoDeploy
     updatedAt
   }

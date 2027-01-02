@@ -1,6 +1,7 @@
 // A service's page: its type, status and metrics, and a read that fails or finds nothing.
 const {
   world,
+  FALKENSTEIN,
   accessData,
   accessTitle,
   action,
@@ -16,6 +17,7 @@ const {
   itemRow,
   label,
   leaveAndReturn,
+  lines,
   lost,
   metricAnswer,
   mockPollClock,
@@ -45,6 +47,34 @@ const {
   AccessBoundary,
 } = require("../../src/features/capabilities/access-required-screen");
 
+test("the page of a service, a database and a store says the data center in the app's language, and the server's name of one the app does not know", async (t) => {
+  const stores = datastoreAnswers();
+  for (const [page, name, known] of [
+    ["service", "MobileServiceSupervision", serviceRow()],
+    ["database", "MobilePostgresLifecycle", stores.MobilePostgresLifecycle()],
+    ["keyValue", "MobileKeyValueLifecycle", stores.MobileKeyValueLifecycle()],
+  ]) {
+    const [[field, row]] = Object.entries(known);
+    const ashburn = { ...FALKENSTEIN, id: "ash", name: "Ashburn, Virginia" };
+    for (const [locale, dataCenter, title, place] of [
+      ["en", FALKENSTEIN, "Data center", "Falkenstein, Germany"],
+      ["de", FALKENSTEIN, "Rechenzentrum", "Falkenstein, Deutschland"],
+      ["de", ashburn, "Rechenzentrum", "Ashburn, Virginia"],
+    ]) {
+      const answer = () => ({ [field]: { ...row, dataCenter } });
+      const app = await openApp(t, { changes: { ...stores, [name]: answer } });
+      try {
+        world.locale = locale;
+        await app.push(page);
+        await app.run(1);
+        const shown = lines(app.f.root.container);
+        assert.equal(shown[shown.lastIndexOf(title) + 1], place, page);
+      } finally {
+        await app.close();
+      }
+    }
+  }
+});
 test("metric numbers on every card follow the chosen language", async () => {
   const {
     MetricSnapshots,
