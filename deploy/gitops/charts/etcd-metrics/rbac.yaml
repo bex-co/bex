@@ -1,7 +1,7 @@
 # kube-rbac-proxy authenticates each scrape's bearer token (TokenReview) and
 # authorizes `get` on the non-resource URL /metrics (SubjectAccessReview) —
-# the grant prometheus-server's ClusterRole already carries. The proxy itself
-# holds no etcd credential: it forwards to etcd's plaintext loopback metrics
+# which deploy/gitops/base/prometheus-rbac.yaml grants Prometheus. The proxy
+# itself holds no etcd credential: it forwards to etcd's plaintext loopback metrics
 # listener (--listen-metrics-urls=http://127.0.0.1:2381), which serves nothing
 # but /metrics and /health.
 apiVersion: v1

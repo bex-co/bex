@@ -485,6 +485,9 @@ refuses $accounts "Deployment traefik/traefik may run on a tenant, build or sand
 refuses $accounts "extra:   cluster-wide /configmaps: list" "$(grant bex-log-shipper "" configmaps list)" prod-apps
 refuses $accounts "extra:   cluster-wide /services: list" "$(grant bex-prometheus "" services list)" prod-apps
 refuses $accounts "extra:   cluster-wide /configmaps: get" "$(grant loki-clusterrole "" configmaps get)" registry-charts
+# etcd's metrics answer 403 without it.
+refuses $accounts "missing: cluster-wide //metrics: get" \
+  'del(select(.kind == "ClusterRole" and .metadata.name == "bex-prometheus") | .rules[] | select(.nonResourceURLs))' prod-apps
 # chart_values NAME EDIT MESSAGE: the check refuses the registry charts rendered
 # with NAME's values changed by EDIT.
 chart_values() {

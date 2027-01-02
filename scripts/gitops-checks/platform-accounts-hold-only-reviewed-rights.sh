@@ -126,13 +126,14 @@ cnpg-system coordination.k8s.io/leases: create,delete,get,list,patch,update,watc
 RIGHTS
 
 # The log shipper lists pods and reads the logs of some, and a scrape finds its
-# targets and reads each node's metrics: deploy/gitops/base/log-shipper-rbac.yaml
+# targets, reads each node's metrics and is let in to etcd's: deploy/gitops/base/log-shipper-rbac.yaml
 # and prometheus-rbac.yaml, in place of the charts' own roles. Loki calls nothing.
 holds monitoring log-shipper <<'RIGHTS'
 cluster-wide /pods/log: get
 cluster-wide /pods: get,list,watch
 RIGHTS
 holds monitoring prometheus-server <<'RIGHTS'
+cluster-wide //metrics: get
 cluster-wide /nodes/proxy: get
 cluster-wide /nodes: get,list,watch
 cluster-wide /pods: get,list,watch
