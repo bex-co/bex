@@ -15,6 +15,8 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/lib/ssh-edge.sh
 source "$repo_root/scripts/lib/ssh-edge.sh"
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+source "$repo_root/scripts/ops/lib/curl-auth.sh"
 
 fail() {
   echo "FAIL $*" >&2
@@ -59,16 +61,14 @@ cleanup() {
     wait "$session_pid" >/dev/null 2>&1 || true
   fi
   if [[ -n "$viewer_key_id" && -n "${BEX_SSH_VERIFY_VIEWER_TOKEN:-}" ]]; then
-    curl -fsS -X DELETE -H "Authorization: Bearer $BEX_SSH_VERIFY_VIEWER_TOKEN" \
+    bex_curl_bearer BEX_SSH_VERIFY_VIEWER_TOKEN -fsS -X DELETE \
       "$api/v1/ssh-keys/$viewer_key_id" >/dev/null 2>&1 || true
   fi
   if [[ -n "$key_id" ]]; then
-    curl -fsS -X DELETE -H "Authorization: Bearer $BEX_API_TOKEN" \
-      "$api/v1/ssh-keys/$key_id" >/dev/null 2>&1 || true
+    api_json DELETE "/v1/ssh-keys/$key_id" >/dev/null 2>&1 || true
   fi
   if [[ "$service_created" == "1" && -n "$service_id" ]]; then
-    curl -fsS -X DELETE -H "Authorization: Bearer $BEX_API_TOKEN" \
-      "$api/v1/services/$service_id" >/dev/null 2>&1 || true
+    api_json DELETE "/v1/services/$service_id" >/dev/null 2>&1 || true
   fi
   if [[ "$agent_started" == "1" ]]; then
     ssh-agent -k >/dev/null 2>&1 || true
@@ -77,14 +77,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-auth=(-H "Authorization: Bearer $BEX_API_TOKEN")
-
 api_json() {
   local method="$1" path="$2" body="${3:-}"
   if [[ -n "$body" ]]; then
-    curl -fsS -X "$method" "${auth[@]}" -H 'Content-Type: application/json' -d "$body" "$api$path"
+    bex_curl_bearer BEX_API_TOKEN -fsS -X "$method" -H 'Content-Type: application/json' -d "$body" "$api$path"
   else
-    curl -fsS -X "$method" "${auth[@]}" "$api$path"
+    bex_curl_bearer BEX_API_TOKEN -fsS -X "$method" "$api$path"
   fi
 }
 
@@ -247,8 +245,13 @@ if [[ "${BEX_RENDER_CLI_VERIFY:-0}" == "1" ]]; then
     "RENDER_API_KEY=$BEX_API_TOKEN"
     "RENDER_WORKSPACE=$workspace_id"
   )
+  # Exported in a subshell, because env would take the token as an argument.
+  render_ssh() (
+    export "${cli_env[@]}"
+    exec "$render_cli" ssh --output interactive "$@"
+  )
 
-  env "${cli_env[@]}" "$render_cli" ssh --output interactive "$service_name" -- \
+  render_ssh "$service_name" -- \
     'test "$BEX_SSH_SMOKE_VALUE" = "w2-m39-runtime"'
   [[ -f "$cli_target_log" ]] || fail "Render CLI service-name path did not invoke OpenSSH"
   [[ "$(<"$cli_target_log")" == "$ssh_address" ]] || fail "Render CLI service-name path selected an unexpected destination"
@@ -256,14 +259,14 @@ if [[ "${BEX_RENDER_CLI_VERIFY:-0}" == "1" ]]; then
 
   rm -f "$cli_target_log"
   echo 'CLI CHECK: keep "Any instance" selected and press Enter; after the command returns to the picker, press q'
-  env "${cli_env[@]}" "$render_cli" ssh --output interactive "$service_id" -- \
+  render_ssh "$service_id" -- \
     'test "$BEX_SSH_SMOKE_VALUE" = "w2-m39-runtime"'
   [[ -f "$cli_target_log" ]] || fail "Render CLI service-id path did not invoke OpenSSH"
   [[ "$(<"$cli_target_log")" == "$ssh_address" ]] || fail "Render CLI service-id path selected an unexpected destination"
   echo "PASS official Render CLI by service id (Any instance) and runtime environment"
 
   rm -f "$cli_target_log"
-  env "${cli_env[@]}" "$render_cli" ssh --output interactive "$instance_id" -- 'test "$BEX_SSH_SMOKE_VALUE" = "w2-m39-runtime"'
+  render_ssh "$instance_id" -- 'test "$BEX_SSH_SMOKE_VALUE" = "w2-m39-runtime"'
   [[ -f "$cli_target_log" ]] || fail "Render CLI instance-id path did not invoke OpenSSH"
   [[ "$(<"$cli_target_log")" == "$specific_address" ]] || fail "Render CLI instance-id path selected an unexpected destination"
   echo "PASS official Render CLI exact instance and runtime environment"
@@ -356,7 +359,7 @@ if [[ "${BEX_SSH_VERIFY_FULL_MATRIX:-0}" == "1" ]]; then
 
   viewer_public_key="$(ssh-keygen -y -f "$BEX_SSH_VERIFY_VIEWER_PRIVATE_KEY_FILE")"
   viewer_payload="$(jq -n --arg name "w2-m39-viewer-denial" --arg publicKey "$viewer_public_key" '{name:$name,publicKey:$publicKey}')"
-  viewer_created="$(curl -fsS -H "Authorization: Bearer $BEX_SSH_VERIFY_VIEWER_TOKEN" -H 'Content-Type: application/json' \
+  viewer_created="$(bex_curl_bearer BEX_SSH_VERIFY_VIEWER_TOKEN -fsS -H 'Content-Type: application/json' \
     -d "$viewer_payload" "$api/v1/ssh-keys")"
   viewer_key_id="$(jq -er '.id' <<<"$viewer_created")"
   assert_rejected "$service_id@$host" "$BEX_SSH_VERIFY_VIEWER_PRIVATE_KEY_FILE" "viewer authenticated"

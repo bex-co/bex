@@ -32,7 +32,7 @@ git -C "$repo" config user.email test@example.invalid
 git -C "$repo" config user.name test
 # Listed names that are not secrets, and user and local-stack tokens.
 public_names=(BEX_SSH_PUBLIC_KEY BEX_SSH_KNOWN_HOSTS)
-user_names=(RENDER_API_KEY BEX_API_TOKEN CP_TOKEN)
+user_names=(RENDER_API_KEY CP_TOKEN)
 # A list without the operator-held names: the gate covers them whether or not
 # they are listed.
 {
@@ -325,7 +325,7 @@ expect_doc_hit "a Secret value as a literal flag in a document" \
   "$(printf '```sh\nkubectl create secret generic s %s=k="$v"\n```' "$fl")" 4
 
 # The operator-held names no table lists, and the names that are not secrets.
-for name in HCLOUD CLOUDFLARE_API BEX_CP BAO BEX_GITHUB; do
+for name in HCLOUD CLOUDFLARE_API BEX_API BEX_CP BAO BEX_GITHUB; do
   expect_hit "${name}_TOKEN, though no table lists it" "$(printf 'curl -H "Authorization: Bearer $%s_TOKEN" "$url"' "$name")"
 done
 for name in BEX_STRIPE_SECRET_KEY BEX_STRIPE_WEBHOOK_SECRET BEX_CP_DB_URI BEX_CP_ADMIN_URI \

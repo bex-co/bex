@@ -2,6 +2,8 @@
 set -euo pipefail
 # shellcheck source=scripts/lib/mcp-session.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/mcp-session.sh"
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+source "$(dirname "${BASH_SOURCE[0]}")/ops/lib/curl-auth.sh"
 
 # Durable-logs acceptance for the unmodified Render CLI (render-oss/cli) against
 # a Loki-backed bex (docs/ADR010-observability.md; docs/cli-compatibility-checklist.md
@@ -93,8 +95,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-auth=(-H "Authorization: Bearer $BEX_API_TOKEN")
-
 request_timeout() {
   local remaining=30
   if [[ -n "${request_deadline:-}" ]]; then
@@ -108,7 +108,7 @@ request_timeout() {
 api_curl() {
   local seconds
   seconds="$(request_timeout)" || return 124
-  curl --connect-timeout 10 --max-time "$seconds" "${auth[@]}" "$@"
+  bex_curl_bearer BEX_API_TOKEN --connect-timeout 10 --max-time "$seconds" "$@"
 }
 
 api_json() {

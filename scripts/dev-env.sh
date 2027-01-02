@@ -45,6 +45,8 @@ isolate_docker
 . scripts/lib/helm-pinned.sh
 # shellcheck source=lib/private-file.sh
 . scripts/lib/private-file.sh
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+. scripts/ops/lib/curl-auth.sh
 
 AGENT_TEMPLATES="scripts/dev-env/agent"
 
@@ -910,8 +912,13 @@ start_api() {
 
   local api_started=0 attempt
   for attempt in $(seq 1 5); do
-    nohup env "${env_args[@]}" \
-      "./$ENVDIR/bin/bex-api" >>"$ENVDIR/logs/bex-api.log" 2>&1 &
+    # Exported in the process that becomes bex-api, because env would take the
+    # secrets among them as arguments.
+    (
+      # shellcheck disable=SC2163 # NAME=value words
+      export "${env_args[@]}"
+      exec nohup "./$ENVDIR/bin/bex-api"
+    ) >>"$ENVDIR/logs/bex-api.log" 2>&1 &
     echo $! >"$ENVDIR/.pids/bex-api.pid"
     sleep 3
     if kill -0 "$(cat "$ENVDIR/.pids/bex-api.pid")" 2>/dev/null; then
@@ -1332,7 +1339,7 @@ cmd_status() {
       if [ -n "${BEX_VERIFY_OWNER_ID:-}" ]; then
         caps_url="$caps_url?ownerId=$BEX_VERIFY_OWNER_ID"
       fi
-      caps_body="$(curl -fsS -H "Authorization: Bearer $BEX_API_TOKEN" "$caps_url" 2>/dev/null || true)"
+      caps_body="$(bex_curl_bearer BEX_API_TOKEN -fsS "$caps_url" 2>/dev/null || true)"
       if printf '%s' "$caps_body" | tr -d '[:space:]' | grep -q '"enabled":true'; then
         ok "agent-session capabilities.enabled=true"
       else

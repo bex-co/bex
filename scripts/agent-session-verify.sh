@@ -93,8 +93,7 @@ ok()   { echo "PASS: $*"; }
 cleanup() {
   for sid in "${created_sessions[@]:-}"; do
     [ -n "$sid" ] || continue
-    curl -sS -X POST -H "Authorization: Bearer ${BEX_API_TOKEN}" \
-      "${api_url}/v1/agent-sessions/${sid}/cancel" >/dev/null 2>&1 || true
+    api POST "/v1/agent-sessions/${sid}/cancel" >/dev/null 2>&1 || true
   done
   rm -f "$stream_output" "$api_log_file" "$gateway_log_file"
 }
@@ -104,10 +103,10 @@ api() {
   # api METHOD PATH [json-body]
   local method="$1" path="$2" body="${3:-}"
   if [ -n "$body" ]; then
-    curl -sS -X "$method" -H "Authorization: Bearer ${BEX_API_TOKEN}" \
+    bex_curl_bearer BEX_API_TOKEN -sS -X "$method" \
       -H "Content-Type: application/json" -d "$body" "${api_url}${path}"
   else
-    curl -sS -X "$method" -H "Authorization: Bearer ${BEX_API_TOKEN}" "${api_url}${path}"
+    bex_curl_bearer BEX_API_TOKEN -sS -X "$method" "${api_url}${path}"
   fi
 }
 

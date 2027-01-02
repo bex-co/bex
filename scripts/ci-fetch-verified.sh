@@ -29,10 +29,17 @@ if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 25
 verified() { [ -f "$out" ] && [ "$("${sum[@]}" "$out" | cut -d' ' -f1)" = "$want" ]; }
 
 token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
-auth=()
-[ -n "$token" ] && auth=(-H "Authorization: Bearer $token")
 fetch() { curl -fsSL --connect-timeout 30 --max-time 300 "$@"; }
-api() { fetch ${auth[@]+"${auth[@]}"} "$@"; }
+# curl reads the header on stdin, so the token is never one of its arguments.
+# Written out here, not taken from ops/lib/curl-auth.sh: a job's sparse checkout
+# holds this script alone.
+api() {
+  if [ -n "$token" ]; then
+    fetch --config - "$@" <<< "header = \"Authorization: Bearer $token\""
+  else
+    fetch "$@"
+  fi
+}
 # api_asset_url prints the api.github.com URL of URL's release asset, or fails.
 api_asset_url() {
   [[ "$url" =~ ^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/([^/]+)$ ]] || return 1

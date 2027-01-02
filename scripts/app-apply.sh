@@ -10,6 +10,8 @@
 # have the same compiler, authorization, action plan, and sync rules as every
 # other public surface.
 set -euo pipefail
+# shellcheck source=scripts/ops/lib/curl-auth.sh
+source "$(dirname "${BASH_SOURCE[0]}")/ops/lib/curl-auth.sh"
 
 input_path="${1:?usage: scripts/app-apply.sh <render.yaml | project-dir>}"
 if [ -d "$input_path" ]; then
@@ -36,21 +38,24 @@ fi
 api_url="${BEX_API_URL%/}"
 owner_id="${BEX_OWNER_ID:-}"
 confirm="${BEX_CONFIRM:-}"
-# BEX_REPO and BEX_BRANCH are null, left out, when unset. One that is set and
-# empty is sent as it is, which the API refuses rather than deploy the file's own.
-payload=$(jq -n --rawfile manifest "$input_path" \
-  --arg ownerId "$owner_id" --arg confirm "$confirm" \
-  '{ownerId: $ownerId, repo: env.BEX_REPO, branch: env.BEX_BRANCH, confirm: $confirm, bexYaml: $manifest}')
+# The request goes to curl as a file (mktemp makes it mode 0600): one argument
+# holds at most 128 KiB on Linux, and arguments are not private.
+payload="$(mktemp)"
+trap 'rm -f -- "$payload"' EXIT
 
 if [ "${DRY_RUN:-}" = "1" ]; then
   endpoint="/v1/blueprints/validate"
-  payload=$(jq -n --rawfile manifest "$input_path" --arg ownerId "$owner_id" '{ownerId: $ownerId, bexYaml: $manifest}')
+  jq -n --rawfile manifest "$input_path" --arg ownerId "$owner_id" '{ownerId: $ownerId, bexYaml: $manifest}' > "$payload"
 else
   endpoint="/v1/blueprints/deploy"
+  # BEX_REPO and BEX_BRANCH are null, left out, when unset. One that is set and
+  # empty is sent as it is, which the API refuses rather than deploy the file's own.
+  jq -n --rawfile manifest "$input_path" \
+    --arg ownerId "$owner_id" --arg confirm "$confirm" \
+    '{ownerId: $ownerId, repo: env.BEX_REPO, branch: env.BEX_BRANCH, confirm: $confirm, bexYaml: $manifest}' > "$payload"
 fi
 
-curl --fail-with-body --silent --show-error \
+bex_curl_bearer BEX_API_TOKEN --fail-with-body --silent --show-error \
   --request POST "$api_url$endpoint" \
-  --header "Authorization: Bearer $BEX_API_TOKEN" \
   --header "Content-Type: application/json" \
-  --data "$payload"
+  --data-binary "@$payload"

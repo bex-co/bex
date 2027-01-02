@@ -51,11 +51,12 @@
 #     runs as the job's user with the secret in its environment, so argv adds
 #     no exposure. (Moving infra.yml's calls would also start a production
 #     Terraform apply.)
-#   * user and local-stack tokens (RENDER_API_KEY, BEX_API_TOKEN, CP_TOKEN, ...)
-#     are not production-class names and stay out of scope (w3/m472 t003).
+#   * user and local-stack tokens (RENDER_API_KEY, CP_TOKEN, ...) are not
+#     production-class names and stay out of scope (w3/m472 t003). BEX_API_TOKEN
+#     is in scope: the verifiers that read it run against production.
 #   * the check is lexical. It does not follow a function defined in another
 #     file, a secret read from any other file, or a Python script, and it reads a
-#     string or a $( ) that goes on over a line end one line at a time.
+#     string, an array or a $( ) that goes on over a line end one line at a time.
 #
 # It also fails on any `--from-literal`, whatever its argument looks like, outside
 # a ConfigMap: `kubectl create secret ... --from-literal=KEY=VALUE` puts the value
@@ -83,7 +84,7 @@ self=scripts/secret-argv-validate.sh
 # Live secrets that an operator or a production run holds, checked whether or not
 # the table lists them.
 operator_held=(
-  HCLOUD_TOKEN CLOUDFLARE_API_TOKEN
+  HCLOUD_TOKEN CLOUDFLARE_API_TOKEN BEX_API_TOKEN
   BEX_STRIPE_SECRET_KEY BEX_STRIPE_WEBHOOK_SECRET
   BEX_CP_DB_URI BEX_CP_ADMIN_URI BEX_CP_TOKEN
   BAO_TOKEN WASABI_ROOT_SECRET_KEY BEX_REGISTRY_BUILDER_PASSWORD

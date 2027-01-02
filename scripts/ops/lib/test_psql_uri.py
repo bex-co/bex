@@ -91,6 +91,20 @@ class RunPsqlTest(unittest.TestCase):
         self.assertIn("DB_URI is empty or not exported", result.stderr)
         self.assertFalse(self.record.exists())
 
+    def test_a_password_outside_a_uri_is_refused(self):
+        for value in ("host=x password=y", "password = 'y' host=x", "host=x password=postgres://y",
+                      "host=x sslpassword=y"):
+            with self.subTest(value):
+                result = self.run_with_stubs(sys.executable, str(SCRIPT), "DB_URI", sql="", DB_URI=value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("DB_URI holds a password but is no postgres:// URI", result.stderr)
+                self.assertNotIn(value, result.stderr)
+                self.assertFalse(self.record.exists())
+
+    def test_a_connection_string_without_a_password_reaches_psql(self):
+        self.run_with_stubs(sys.executable, str(SCRIPT), "DB_URI", sql="", DB_URI="host=x dbname=bex", PGPASSWORD="mine")
+        self.assertEqual(self.psql_runs(), [[["host=x dbname=bex"], "mine", ""]])
+
     def assert_no_password_in_the_arguments(self):
         runs = self.psql_runs()
         self.assertTrue(runs)

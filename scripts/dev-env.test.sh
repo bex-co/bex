@@ -106,8 +106,16 @@ assert "bex-api trusts the same clients of bex's own as in production" \
 
 echo "==> what start_api gives bex-api, in each shape of a dev-N"
 # The real start_api, with the process it starts replaced by a stand-in that
-# notes its environment. The staged GitHub App is synthetic.
-api_env() { # AGENT(on|off) STAGED(yes|no) [NAME=value...] -> the environment in $tmp/api-env, the output in $tmp/api-out
+# notes its environment and its arguments. The staged GitHub App is synthetic.
+mkdir "$tmp/api-bin"
+cat >"$tmp/api-bin/nohup" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$API_NOTES/api-argv"
+env >"$API_NOTES/api-env"
+sleep 1
+SH
+chmod +x "$tmp/api-bin/nohup"
+api_env() { # AGENT(on|off) STAGED(yes|no) [NAME=value...] -> the environment in $tmp/api-env, the arguments in $tmp/api-argv, the output in $tmp/api-out
   local leg="$1" staged="$2"
   shift 2
   rm -rf "$tmp/api"
@@ -123,6 +131,7 @@ api_env() { # AGENT(on|off) STAGED(yes|no) [NAME=value...] -> the environment in
     . "$envs/10"
     # shellcheck disable=SC2034 # read by start_api
     N=10 ENVDIR="$tmp/api" AGENTDIR="$tmp/api/.agent"
+    export PATH="$tmp/api-bin:$PATH" API_NOTES="$tmp"
     # shellcheck disable=SC2163 # NAME=value words
     [ $# -eq 0 ] || export "$@"
     eval "$(sed -n '/^agent_enabled()/p; /^start_api()/,/^}/p' scripts/dev-env.sh)"
@@ -134,7 +143,6 @@ api_env() { # AGENT(on|off) STAGED(yes|no) [NAME=value...] -> the environment in
       sleep() { :; }
       hostDsn() { echo postgres://stub; }
       agent_secret() { echo "secret-$1"; }
-      nohup() { printf '%s\n' "$@" >"$tmp/api-env"; command sleep 1; }
     }
     start_api
     wait
@@ -144,14 +152,16 @@ for shape in "off no" "off no DEV_OPENFGA_URL=http://localhost:1" "on no"; do
   # shellcheck disable=SC2086 # the words of a shape are api_env's arguments
   api_env $shape
   assert "both listeners answer this machine only ($shape)" \
-    "[ \"\$(grep -E '^BEX_(API|CP)_ADDR=' '$tmp/api-env')\" = \"\$(printf 'BEX_%s_ADDR=127.0.0.1:%s\n' API $(value_of 10 BEX_API_PORT) CP $(value_of 10 BEX_CP_PORT))\" ]"
+    "[ \"\$(grep -E '^BEX_(API|CP)_ADDR=' '$tmp/api-env' | sort)\" = \"\$(printf 'BEX_%s_ADDR=127.0.0.1:%s\n' API $(value_of 10 BEX_API_PORT) CP $(value_of 10 BEX_CP_PORT))\" ]"
 done
-app_of() { sed -nE 's/^BEX_GITHUB_APP_(ID|SLUG|PRIVATE_KEY)=//p' "$tmp/api-env" | tr '\n' ' '; }
+app_of() { local name; for name in ID SLUG PRIVATE_KEY; do sed -n "s/^BEX_GITHUB_APP_$name=//p" "$tmp/api-env"; done | tr '\n' ' '; }
 api_env off yes
 assert "a staged GitHub App is not loaded while the agent leg is off" "[ '$(app_of)' = '1 dev-local local-key ' ]"
 assert "  and start_api says so" "grep -q 'is not used: the agent leg is off' '$tmp/api-out'"
 api_env on yes
 assert "the agent leg loads the staged GitHub App" "[ '$(app_of)' = '4242 staged staged-key ' ]"
+assert "bex-api is started with no argument, so no credential is one" \
+  "[ \"\$(cat '$tmp/api-argv')\" = './$tmp/api/bin/bex-api' ]"
 api_env off no
 assert "nothing is said when no App is staged" "! grep -q 'is not used' '$tmp/api-out'"
 
@@ -419,8 +429,9 @@ assert "the usage names the range that is accepted" \
 # A throwaway copy of the harness for the subcommands that delete, never this
 # checkout's own dev-N: that one is often a live stack.
 fake_repo="$tmp/repo"
-mkdir -p "$fake_repo/scripts" "$fake_repo/bin"
+mkdir -p "$fake_repo/scripts/ops/lib" "$fake_repo/bin"
 cp -R scripts/dev-env.sh scripts/lib "$fake_repo/scripts/"
+cp scripts/ops/lib/curl-auth.sh "$fake_repo/scripts/ops/lib/"
 fake_devenv() { PATH="$fake_repo/bin:$PATH" FAKE="$fake_repo" bash "$fake_repo/scripts/dev-env.sh" "$@"; }
 
 echo "==> down takes its own stack's namespaces and no other's"

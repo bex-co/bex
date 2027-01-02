@@ -5,8 +5,9 @@
 
 <VAR_NAME> is the environment variable that holds the URI. psql leaves a URI in
 its arguments, which ps shows to every local user, so this passes the URI
-without its password and hands the password over as PGPASSWORD. It becomes
-psql, whose stdin, output and exit status are the caller's.
+without its password and hands the password over as PGPASSWORD. It refuses
+libpq's other form, `host=... password=...`, when that holds a password. It
+becomes psql, whose stdin, output and exit status are the caller's.
 """
 import os
 import sys
@@ -43,7 +44,11 @@ def main():
         sys.exit("usage: psql_uri.py <VAR_NAME> <psql args...>")
     if not os.environ.get(sys.argv[1]):
         sys.exit(f"error: {sys.argv[1]} is empty or not exported")
-    uri, password = split_password(os.environ[sys.argv[1]])
+    value = os.environ[sys.argv[1]]
+    # What libpq reads as a URI, and so what split_password can take one out of.
+    if "password" in value and not value.startswith(("postgres://", "postgresql://")):
+        sys.exit(f"error: {sys.argv[1]} holds a password but is no postgres:// URI; write it as one")
+    uri, password = split_password(value)
     if password:
         os.environ["PGPASSWORD"] = password
     try:

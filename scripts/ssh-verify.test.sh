@@ -61,6 +61,8 @@ done
 mkdir "$tmp/edge"
 cat >"$tmp/edge/curl" <<'SH'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >>"$TEST_CURL_ARGS"
+[[ "$*" == *"--config -"* && "$(cat)" == "header = \"Authorization: Bearer $BEX_API_TOKEN\"" ]] || exit 99
 case "${!#}" in
   */v1/services\?name=*) echo '[{"service":{"id":"srv-test","name":"fixture"}}]' ;;
   */v1/services/srv-test) echo '{"phase":"Running","ownerId":"tea-test","imagePath":"busybox","serviceDetails":{"plan":"starter","sshAddress":"srv-test@ssh.example.test"}}' ;;
@@ -76,7 +78,7 @@ chmod +x "$tmp/edge"/*
 # login_case <passes|fails> <ssh's exit status> <what ssh says>
 login_case() {
   local want="$1" output got=fails
-  output="$(PATH="$tmp/edge:$tmp/bin:$PATH" TEST_KNOWN_HOSTS="$tmp/pinned_only" TEST_SSH_EXIT="$2" TEST_SSH_SAYS="$3" \
+  output="$(PATH="$tmp/edge:$tmp/bin:$PATH" TEST_CURL_ARGS="$tmp/curl.args" TEST_KNOWN_HOSTS="$tmp/pinned_only" TEST_SSH_EXIT="$2" TEST_SSH_SAYS="$3" \
     BEX_API_URL=https://api.example.test BEX_API_TOKEN=test-token BEX_SSH_VERIFY_SERVICE=fixture \
     BEX_SSH_VERIFY_PRIVATE_KEY_FILE="$tmp/other" BEX_SSH_EXPECTED_HOST_FINGERPRINT="$pin" \
     bash "$verify" 2>&1)" || true
@@ -91,6 +93,11 @@ login_case fails 255 'ssh: connect to host ssh.example.test port 22: Connection 
 login_case fails 255 'Connection closed by 192.0.2.1 port 22'
 login_case fails 126 'sh: exit: Permission denied'
 login_case fails 0 ''
+# The stub answers only a request whose bearer came on stdin.
+if grep -qF test-token "$tmp/curl.args"; then
+  echo "the API token is one of curl's arguments" >&2
+  exit 1
+fi
 
 mock_ssh="$tmp/ssh"
 printf '%s\n' \
@@ -125,4 +132,4 @@ for expected in \
   }
 done
 
-echo 'PASS SSH verifier host-key pin, refused logins, CLI pinning and OpenSSH shim'
+echo 'PASS SSH verifier host-key pin, bearer on stdin, refused logins, CLI pinning and OpenSSH shim'
