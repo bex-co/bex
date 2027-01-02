@@ -10,9 +10,9 @@ import { writeServerLog, type ServerLogWriter } from "@/common/lib/server-log";
  * Anyone can post here, signed in or not, so nothing sent is trusted: every
  * field must match a narrow pattern, a report that does not is dropped, the
  * body is capped, and a pod writes at most `MAX_LINES` a minute of each type,
- * `MAX_CLIENT_LINES` of them for one client. The line says no more than the
- * report may: no message, no address with an id in it, and nothing about who
- * sent it.
+ * `MAX_CLIENT_LINES` of them for one client, and as many again of those no
+ * alert counts. The line says no more than the report may: no message, no
+ * address with an id in it, and nothing about who sent it.
  */
 const MAX_BODY_BYTES = 8 * 1024;
 const MAX_LINES = 30;
@@ -20,8 +20,8 @@ const MAX_LINES = 30;
 const MAX_CLIENT_LINES = 10;
 const WINDOW_MS = 60_000;
 
-/** A minute's reports of one type, and the lines written for them: in all, and
- * by client. Only a written line adds a client, so there are at most
+/** A minute's reports under one limit, and the lines written for them: in all,
+ * and by client. Only a written line adds a client, so there are at most
  * `MAX_LINES` of them. */
 const freshMinute = () => ({
   reports: 0,
@@ -29,14 +29,14 @@ const freshMinute = () => ({
   clientLines: new Map<string, number>(),
 });
 
-// Each type has a limit of its own, so a page that reports many policy refusals
-// leaves the crashes theirs.
-const minutes = { client_error: freshMinute(), csp_refused: freshMinute() };
+// The minutes that have begun, by limit. Each type has a limit of its own, so a
+// page that reports many policy refusals leaves the crashes theirs, and within a
+// type the reports that an alert counts have one apart from the rest.
+const minutes = new Map<string, ReturnType<typeof freshMinute>>();
 
 /** Test seam: start a fresh minute. */
 export function resetClientErrorLimitForTests(): void {
-  minutes.client_error = freshMinute();
-  minutes.csp_refused = freshMinute();
+  minutes.clear();
 }
 
 const NAME = /^\w{1,60}$/;
@@ -82,6 +82,8 @@ function crashLine(report: Fields) {
   ];
   return {
     type: "client_error" as const,
+    // ClientErrorsReported leaves `chunk` out: such a page reloads itself.
+    counted: kind !== "chunk",
     msg: msg.filter(Boolean).join(" "),
     path,
   };
@@ -195,6 +197,7 @@ function policyLine(report: Fields) {
   return {
     type: "csp_refused" as const,
     // log-shipper.yaml counts the lines that end in `in <source>`.
+    counted: from !== undefined,
     msg: `csp_refused ${directive} ${blocked}${from ? ` in ${from}` : ""}`,
     path: page ? routeTemplate(page) : undefined,
   };
@@ -238,19 +241,22 @@ function clientKey(request: Request): string {
     .join(":");
 }
 
-/** Write a line within its type's limit and its client's. A type's minute
- * starts at its first report, and says at its end how many were dropped. */
+/** Write a line within its limit and its client's. A limit's minute starts at
+ * its first report, and says at its end how many were dropped. */
 function writeLimited(
-  { type, ...line }: Line,
+  { type, counted, ...line }: Line,
   client: string,
   out?: ServerLogWriter,
 ): void {
-  const minute = minutes[type];
+  const limit = `${type} ${counted}`;
+  const minute = minutes.get(limit) ?? freshMinute();
   if (minute.reports++ === 0) {
+    minutes.set(limit, minute);
     setTimeout(() => {
-      minutes[type] = freshMinute();
+      minutes.delete(limit);
       const dropped = minute.reports - minute.lines;
       if (dropped === 0) return;
+      // A kind after the type would make log-shipper.yaml count this as a crash.
       const msg = `${type} reports over the limit dropped: ${dropped}`;
       writeServerLog({ level: "warn", msg }, out);
     }, WINDOW_MS).unref();

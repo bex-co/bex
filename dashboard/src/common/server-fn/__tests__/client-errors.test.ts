@@ -327,6 +327,53 @@ it("still logs a crash in a minute full of policy refusals, and the reverse", as
   expect(lines().at(-1).msg).toBe("csp_refused script-src eval");
 });
 
+const chunkError = { ...crash, kind: "chunk" };
+const ownRefusal = {
+  "csp-report": {
+    ...refusal["csp-report"],
+    "document-uri": "https://d.test/",
+    "source-file": "https://d.test/_assets/index-1a2b3c4d.js",
+  },
+};
+
+const at = "at logs-1a2b3c4d.js:1:234";
+const byBrowser = "csp_refused script-src eval";
+const byDashboard = `${byBrowser} in index-1a2b3c4d.js:0:0`;
+
+// An alert counts the crashes but not the chunk errors, and the dashboard's own
+// refusals but not the others.
+it.each([
+  [
+    "a crash",
+    "chunk errors",
+    crash,
+    chunkError,
+    `client_error route TypeError ${at}`,
+  ],
+  [
+    "a chunk error",
+    "crashes",
+    chunkError,
+    crash,
+    `client_error chunk TypeError ${at}`,
+  ],
+  ["a refusal of its own", "other refusals", ownRefusal, refusal, byDashboard],
+  ["another refusal", "refusals of its own", refusal, ownRefusal, byBrowser],
+])("still logs %s in a minute full of %s", async (...row) => {
+  const [, , report, flood, msg] = row;
+  for (const client of ["192.0.2.1", "192.0.2.2", "192.0.2.3"]) {
+    for (let i = 0; i < 40; i++) await post(flood, client);
+  }
+  expect(written).toHaveLength(30);
+  await post(report, "192.0.2.4");
+  expect(written).toHaveLength(31);
+  expect(lines().at(-1).msg).toBe(msg);
+  vi.advanceTimersByTime(60_000);
+  expect(lines().at(-1).msg).toBe(
+    `${msg.split(" ")[0]} reports over the limit dropped: 90`,
+  );
+});
+
 it("writes ten lines a minute of each type for one client, and leaves the rest to others", async () => {
   for (let i = 0; i < 200; i++) await post(crash, "192.0.2.1");
   expect(written).toHaveLength(10);
