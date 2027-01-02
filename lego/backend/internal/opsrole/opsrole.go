@@ -18,7 +18,10 @@ limitations under the License.
 // S's role in the pinned ops workspace, signed in this way" — the ADR024 role
 // tuples read from OpenFGA, the workspace's own sign-in requirements
 // (docs/ADR012-auth.md §9a-§9c) and a Kratos admin identity lookup, guarded by a
-// static bearer.
+// static bearer. The role OpenFGA gives counts only once OpenFGA has taken the
+// member's role, as on every other surface (core.Base.holds, ADR024 "A queued
+// role decides beside OpenFGA"): while a role change is still being applied,
+// in either direction, the verb answers 503.
 //
 // It mounts ONLY on bex-api's cluster-internal listener (the :8091 mux beside
 // the control-plane API), never the public :8090 mux: api.bex.co routes the
@@ -68,6 +71,12 @@ type Handler struct {
 	// ride a ≤PositiveTTL cached allow (the destructive-verb pattern, round-5
 	// finding 4). nil (OpenFGA unwired) fails closed with 503.
 	Authz core.Checker
+	// QueuedRole answers whether OpenFGA is still owed subject's role in the
+	// ops workspace, and the role their membership has (core.Base.QueuedRole),
+	// read exactly, never through a glance that may miss a role just queued
+	// (settled). nil fails closed with 503 for members; a non-member answer
+	// never needs it.
+	QueuedRole func(ctx context.Context, workspaceID, subject string) (role string, queued bool, err error)
 	// TwoFactor is the sign-in gate every other surface asks (Base.TwoFactor): a
 	// member the ops workspace's own requirements refuse gets no role here
 	// either. nil fails closed with 503 for members.
@@ -183,7 +192,8 @@ func (h *Handler) admit(ctx context.Context, subject, signIn string) error {
 
 // highestRole walks the ladder and returns the first role subject holds in the
 // ops workspace, "" for a non-member. An error means the authorization backend
-// could not answer — the caller maps it to 503.
+// could not answer, or the role it gave is not yet the membership's (settled)
+// — the caller maps it to 503.
 func (h *Handler) highestRole(ctx context.Context, subject string) (string, error) {
 	if h.Authz == nil {
 		return "", core.Err("authorization checker not configured")
@@ -198,9 +208,32 @@ func (h *Handler) highestRole(ctx context.Context, subject string) (string, erro
 		if err != nil {
 			return "", err
 		}
-		if held {
-			return role, nil
+		if !held {
+			continue
 		}
+		if err := h.settled(ctx, subject, role); err != nil {
+			return "", err
+		}
+		return role, nil
 	}
 	return "", nil
+}
+
+// settled is nil when role, which OpenFGA gave subject, is the role their
+// membership has: no role is queued for them, or the one queued is role. A
+// different queued role means OpenFGA still answers from the role before, and
+// no ordering of the roles says which of the two the sign-in may use, so the
+// answer is neither.
+func (h *Handler) settled(ctx context.Context, subject, role string) error {
+	if h.QueuedRole == nil {
+		return core.Err("role queue not configured")
+	}
+	queuedRole, queued, err := h.QueuedRole(ctx, h.Workspace, subject)
+	switch {
+	case err != nil:
+		return err
+	case queued && queuedRole != role:
+		return core.Err("workspace role change is still being applied")
+	}
+	return nil
 }

@@ -80,9 +80,13 @@ func identityFixture(email, name string) IdentityLookup {
 	}
 }
 
-// handlerWith is a handler whose workspace requires nothing of a sign-in.
+// nothingQueued is a role queue that OpenFGA owes no role.
+func nothingQueued(context.Context, string, string) (string, bool, error) { return "", false, nil }
+
+// handlerWith is a handler whose workspace requires nothing of a sign-in and
+// owes OpenFGA no role.
 func handlerWith(authz core.Checker, id IdentityLookup) *Handler {
-	return &Handler{Workspace: testWorkspace, Token: testToken, Authz: authz, TwoFactor: gateOver(&opsWorkspace{}), Identity: id}
+	return &Handler{Workspace: testWorkspace, Token: testToken, Authz: authz, QueuedRole: nothingQueued, TwoFactor: gateOver(&opsWorkspace{}), Identity: id}
 }
 
 // opsWorkspace is what the real gate reads: the ops workspace's requirements
@@ -288,24 +292,67 @@ func TestNonMemberAnswerIsExactlyMemberFalse(t *testing.T) {
 }
 
 // TestFailClosed503: an unreachable OpenFGA, an unreachable Kratos (member
-// path), a nil identity reader, a nil checker and a nil sign-in gate all answer
-// 503 — never a false non-member. The gate's own failures are in
-// ops-role-vectors.json.
+// path), a nil identity reader, a nil checker, a nil role queue and a nil
+// sign-in gate all answer 503 — never a false non-member. The gate's own
+// failures are in ops-role-vectors.json, the queue's in
+// TestARoleOpenFGAIsStillOwedSignsNobodyIn.
 func TestFailClosed503(t *testing.T) {
+	noQueue := handlerWith(&fakeChecker{tuples: map[string]bool{tuple("sub-1", "admin"): true}}, identityFixture("a@b", ""))
+	noQueue.QueuedRole = nil
 	cases := map[string]*Handler{
 		"openfga error": handlerWith(&fakeChecker{err: errors.New("dial tcp: refused")}, identityFixture("a@b", "")),
 		"kratos miss": handlerWith(&fakeChecker{tuples: map[string]bool{tuple("sub-1", "admin"): true}},
 			func(context.Context, string) (string, string, bool) { return "", "", false }),
 		"nil identity reader": handlerWith(&fakeChecker{tuples: map[string]bool{tuple("sub-1", "admin"): true}}, nil),
 		"nil checker":         handlerWith(nil, identityFixture("a@b", "")),
+		"nil role queue":      noQueue,
 		"nil sign-in gate": {Workspace: testWorkspace, Token: testToken,
-			Authz:    &fakeChecker{tuples: map[string]bool{tuple("sub-1", "admin"): true}},
-			Identity: identityFixture("a@b", "")},
+			Authz:      &fakeChecker{tuples: map[string]bool{tuple("sub-1", "admin"): true}},
+			QueuedRole: nothingQueued,
+			Identity:   identityFixture("a@b", "")},
 	}
 	for name, h := range cases {
 		if rr := get(t, h, "Bearer "+testToken, "sub-1"); rr.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s: status = %d, want 503 (body %s)", name, rr.Code, rr.Body)
 		}
+	}
+}
+
+// TestARoleOpenFGAIsStillOwedSignsNobodyIn: the role OpenFGA gives answers only
+// when the membership's row has that role too. While another role is queued for
+// OpenFGA, in either direction, the verb answers 503, which consent denies; so
+// does a queue that cannot be read. A queued role equal to OpenFGA's answers.
+func TestARoleOpenFGAIsStillOwedSignsNobodyIn(t *testing.T) {
+	for _, tc := range []struct {
+		name, held, row string
+		queued          bool
+		err             error
+		status          int
+		body            string
+	}{
+		{"nothing queued", "admin", "", false, nil, http.StatusOK, `"role":"admin"`},
+		{"admin to billing", "admin", "billing", true, nil, http.StatusServiceUnavailable, ""},
+		{"admin to viewer", "admin", "viewer", true, nil, http.StatusServiceUnavailable, ""},
+		{"viewer to contributor", "viewer", "contributor", true, nil, http.StatusServiceUnavailable, ""},
+		{"viewer to admin", "viewer", "admin", true, nil, http.StatusServiceUnavailable, ""},
+		{"queued and already OpenFGA's", "viewer", "viewer", true, nil, http.StatusOK, `"role":"viewer"`},
+		{"queue unreadable", "admin", "", false, errDown, http.StatusServiceUnavailable, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := handlerWith(&fakeChecker{tuples: map[string]bool{tuple("sub-1", tc.held): true}}, identityFixture("a@b", "A"))
+			var askedWorkspace, askedSubject string
+			h.QueuedRole = func(_ context.Context, workspaceID, subject string) (string, bool, error) {
+				askedWorkspace, askedSubject = workspaceID, subject
+				return tc.row, tc.queued, tc.err
+			}
+			rr := get(t, h, "Bearer "+testToken, "sub-1")
+			if rr.Code != tc.status || !strings.Contains(rr.Body.String(), tc.body) {
+				t.Errorf("%d %s, want %d %s", rr.Code, strings.TrimSpace(rr.Body.String()), tc.status, tc.body)
+			}
+			if askedWorkspace != testWorkspace || askedSubject != "sub-1" {
+				t.Errorf("asked the queue about %q in %q, want sub-1 in %s", askedSubject, askedWorkspace, testWorkspace)
+			}
+		})
 	}
 }
 

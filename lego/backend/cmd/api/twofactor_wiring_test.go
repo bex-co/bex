@@ -110,8 +110,36 @@ func TestWireTwoFactorCapsAPIKeysAtTheirCreator(t *testing.T) {
 func TestOpsRoleHandlerAsksTheTwoFactorGate(t *testing.T) {
 	base := &core.Base{}
 	gate := wireTwoFactor(&api.Deps{}, base, nil, prometheus.NewRegistry())
-	h := opsRoleHandler(&Config{OpsWorkspace: "tea-ops", OpsRoleToken: "s3cret"}, nil, gate, nil)
+	h := opsRoleHandler(&Config{OpsWorkspace: "tea-ops", OpsRoleToken: "s3cret"}, nil, nil, gate, nil)
 	if h == nil || h.TwoFactor == nil || h.TwoFactor != base.TwoFactor {
 		t.Fatalf("the ops-role handler's gate = %+v, want Base.TwoFactor", h)
+	}
+}
+
+// oneQueuedRole is a role queue holding one member's role, whose look at the
+// whole queue says nothing is queued, as a replica's last glance may.
+type oneQueuedRole struct{ workspace, subject string }
+
+func (q *oneQueuedRole) QueuedRole(_ context.Context, workspaceID, subject string) (string, bool, error) {
+	q.workspace, q.subject = workspaceID, subject
+	return "billing", true, nil
+}
+
+func (*oneQueuedRole) AnyRoleQueued(context.Context) (bool, error) { return false, nil }
+
+// The ops portals' sign-in asks the role queue as the API does, and reads the
+// member's row itself, so a role queued since a glance at the queue counts.
+func TestOpsRoleHandlerAsksTheRoleQueue(t *testing.T) {
+	queue := &oneQueuedRole{}
+	h := opsRoleHandler(&Config{OpsWorkspace: "tea-ops", OpsRoleToken: "s3cret"}, nil, queue, nil, nil)
+	if h == nil || h.QueuedRole == nil {
+		t.Fatalf("the ops-role handler's role queue = %+v, want the store's", h)
+	}
+	role, queued, err := h.QueuedRole(context.Background(), "tea-ops", "sub-1")
+	if err != nil || !queued || role != "billing" {
+		t.Fatalf("QueuedRole = %q, %v, %v, want the member's row: billing, queued", role, queued, err)
+	}
+	if queue.workspace != "tea-ops" || queue.subject != "sub-1" {
+		t.Fatalf("asked the queue about %q in %q, want sub-1 in tea-ops", queue.subject, queue.workspace)
 	}
 }

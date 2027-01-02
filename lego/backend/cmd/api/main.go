@@ -404,7 +404,7 @@ func main() {
 	// the first reconcile pass (w2/m11).
 	granter := wireControlPlaneFeatures(cfg, &deps, base, st, rec, authzChecker)
 	twoFactorGate := wireTwoFactor(&deps, base, st, metricRegistry)
-	opsRole := opsRoleHandler(cfg, authzChecker, twoFactorGate, deps.Identities)
+	opsRole := opsRoleHandler(cfg, authzChecker, st, twoFactorGate, deps.Identities)
 
 	// Usage metering (w8/m1) + retention (m4): the loop rolls usage_hourly
 	// rows up every hour (needs Prometheus; skipped without it) and compacts
@@ -1891,15 +1891,20 @@ func serveAuxiliary(ctx context.Context, name string, srv *http.Server, ready *s
 // opsRoleHandler builds the ADR088 §4 ops-role verb when BOTH
 // BEX_OPS_WORKSPACE and BEX_OPS_ROLE_TOKEN are configured; nil otherwise, so
 // the route is never mounted and answers the internal mux's normal 404. The
-// verb reads roles from OpenFGA, the workspace's sign-in requirements through
-// the gate every other surface asks, and identity traits from the same Kratos
-// admin reader the owners/members surface uses; the handler fails closed (503)
-// when any of them is unwired or cannot answer.
-func opsRoleHandler(cfg *Config, authzChecker core.Checker, twoFactor core.TwoFactorGate, identities workspaces.IdentityReader) *opsrole.Handler {
+// verb reads roles from OpenFGA, the member's queued role from roles (its exact
+// read, never core.QueuedRoleAfterGlance, which may miss a role just queued),
+// the workspace's sign-in requirements through the gate every other surface
+// asks, and identity traits from the same Kratos admin reader the
+// owners/members surface uses; the handler fails closed (503) when any of them
+// is unwired or cannot answer.
+func opsRoleHandler(cfg *Config, authzChecker core.Checker, roles core.RoleQueue, twoFactor core.TwoFactorGate, identities workspaces.IdentityReader) *opsrole.Handler {
 	if cfg.OpsWorkspace == "" || cfg.OpsRoleToken == "" {
 		return nil
 	}
 	h := &opsrole.Handler{Workspace: cfg.OpsWorkspace, Token: cfg.OpsRoleToken, Authz: authzChecker, TwoFactor: twoFactor}
+	if roles != nil {
+		h.QueuedRole = roles.QueuedRole
+	}
 	if identities != nil {
 		h.Identity = func(ctx context.Context, subject string) (string, string, bool) {
 			attrs, ok := identities.Lookup(ctx, subject)
