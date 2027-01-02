@@ -320,6 +320,12 @@ func SafeDialContextFunc(timeout time.Duration, unsafe func(net.IP) bool) func(c
 	}
 }
 
+// maxDialAddresses bounds the addresses one dial tries. The name's owner picks
+// its answer, and one of 3,000 addresses that refuse at once would turn a
+// single delivery or CONNECT into 3,000 connections from the platform. Names
+// served from several addresses answer with 8 or fewer per family.
+const maxDialAddresses = 16
+
 // dialAddressesForNetwork renders the resolved addresses a network may dial:
 // tcp4 keeps IPv4 answers (an IPv4-mapped IPv6 answer counts as IPv4), tcp6
 // keeps the rest, and any other network keeps every answer, as the dialer
@@ -353,13 +359,16 @@ func dialAddressesForNetwork(addrs []net.IPAddr, network, port string) []string 
 // context's deadline when that is earlier, and each attempt gets the share
 // partialDeadline computes, so several silent addresses together take no
 // longer than one timeout and a silent first address leaves time for a live
-// second. When every attempt fails the first attempt's error is returned, so
-// the error does not grow with the answer count. timeout <= 0 relies on the
-// context alone, exactly as a zero net.Dialer timeout does.
+// second. Once that time is spent no further address is tried, and no dial
+// tries more than maxDialAddresses. When every attempt fails the first
+// attempt's error is returned, so the error does not grow with the answer
+// count. timeout <= 0 relies on the context alone, exactly as a zero
+// net.Dialer timeout does.
 func DialAddresses(ctx context.Context, network string, addresses []string, timeout time.Duration, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
 	if len(addresses) == 0 {
 		return nil, errors.New("host did not resolve")
 	}
+	addresses = addresses[:min(len(addresses), maxDialAddresses)]
 	deadline := time.Time{}
 	if timeout > 0 {
 		deadline = time.Now().Add(timeout)
@@ -383,6 +392,9 @@ func DialAddresses(ctx context.Context, network string, addresses []string, time
 		}
 		if firstErr == nil {
 			firstErr = err
+		}
+		if ctx.Err() != nil || (!deadline.IsZero() && !time.Now().Before(deadline)) {
+			break
 		}
 	}
 	return nil, firstErr

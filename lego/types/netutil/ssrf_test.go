@@ -497,3 +497,43 @@ func TestDialAddressesContextDeadlineWins(t *testing.T) {
 		t.Fatalf("took %v; want the 500ms context deadline to bound the dial", elapsed)
 	}
 }
+
+// TestDialAddressesBoundsTheAddressesTried: the name's owner picks how many
+// addresses it answers with, so one dial tries a bounded number of them, and
+// none once the dial's time is spent or its context is canceled.
+func TestDialAddressesBoundsTheAddressesTried(t *testing.T) {
+	addresses := make([]string, 3000)
+	for i := range addresses {
+		addresses[i] = fmt.Sprintf("93.184.%d.%d:443", i/250, i%250)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		timeout time.Duration
+		dial    func(context.Context, string, string) (net.Conn, error)
+		want    int
+	}{
+		"every address refuses": {context.Background(), 10 * time.Second, refusedDial, 16},
+		"time spent":            {context.Background(), 50 * time.Millisecond, silentDial, 1},
+		"context canceled": {canceled, 10 * time.Second, func(ctx context.Context, network, address string) (net.Conn, error) {
+			cancel()
+			return silentDial(ctx, network, address)
+		}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tried := 0
+			_, err := netutil.DialAddresses(tc.ctx, "tcp", addresses, tc.timeout,
+				func(ctx context.Context, network, address string) (net.Conn, error) {
+					tried++
+					return tc.dial(ctx, network, address)
+				})
+			if err == nil || !strings.Contains(err.Error(), addresses[0]) {
+				t.Fatalf("error %v; want the first address's error", err)
+			}
+			if tried != tc.want {
+				t.Fatalf("tried %d addresses, want %d", tried, tc.want)
+			}
+		})
+	}
+}
