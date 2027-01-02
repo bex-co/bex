@@ -563,7 +563,7 @@ A native build's BuildKit starts empty in every pod. Before the build command it
 - **An App's own cache does not displace it.** BuildKit uses the newest result it has for a step, and a cache saved by a build without the copy holds the same steps with a later date. Its layers would be unpacked again on every later build. So the copy's steps are dated a hundred years after it was made, which also puts a later copy ahead of an earlier one. Only BuildKit's cache carries those dates, never an image.
 - **Isolation.** The copy holds public, digest-pinned platform images and no tenant's bytes. No build can write to it: containerd gives each pod its own overlay over the node's layers, and the mount is read-only. It is not the `hostPath` cache that [§ Alternatives rejected](#alternatives-rejected) rules out, which stays rejected for tenant data ([ADR034 § 6](ADR034-scalable-build-pipeline.md#6-prefer-remote-tenant-scoped-cache-over-node-local-cache)).
 - **Admission.** `bex-build-job-shape` admits one image volume more: that public package by digest, read-only, in the `buildkit` container alone.
-- **Disk.** 2.98 GB compressed and 6.58 GB unpacked since Python 3.12 came in on 2027-01-01, so 9.6 GB of a build node (80 GB on `bex-tenant-burst`, 160 GB on `bex-tenant-lg`). With ten toolchains it was 2.81 and 6.16 GB, and with five 2.27 and 4.83 GB. A native build that starts from it writes 4.5 to 7 GB less of its own. A Dockerfile build saves nothing. Image cleanup still starts at 70%, so the copy displaces other cached images before it raises the peak. What fills a node is the copies before it: they stay until that cleanup, each at its own size. On 2027-01-01 the two `bex-tenant-burst` nodes held three and five copies, at 45% and 64% used. The new copy took each build node 1m52 to 1m57 to pull, 9.2 GB. The cleanup then took the five old ones off the fuller node, which came to 14.7 GB, 23% used.
+- **Disk.** 2.98 GB compressed and 6.58 GB unpacked since Python 3.12 came in on 2027-01-01, so 9.6 GB of a build node (80 GB on `bex-tenant-burst`, 160 GB on `bex-tenant-lg`). With ten toolchains it was 2.81 and 6.16 GB, and with five 2.27 and 4.83 GB. A native build that starts from it writes 4.5 to 7 GB less of its own. A Dockerfile build saves nothing. Image cleanup still starts at 70%, so the copy displaces other cached images before it raises the peak. What fills a node is the copies before it: they stay until that cleanup, each at its own size. On 2027-01-01 the two `bex-tenant-burst` nodes held three and five copies, at 45% and 64% used. The new copy took each build node 1m52 to 1m57 to pull, 9.2 GB. The cleanup then took the five old ones off the fuller node, which came to 14.7 GB, 23% used. The copy with Python 3.12 took 2m06 to 2m09. It brought the other `bex-tenant-burst` node, the fuller one by then, to 73%, and the cleanup left it the new copy alone, at 23%.
 
 **Measured (2026-12-28)** with the operator's own Job and all its phases, in a virtual machine with production's kernel (6.8.0-155), containerd (2.3.3), runc (1.5.1) and Kubernetes (1.35.12). It is arm64, so the amd64 `RUN` steps ran under QEMU, which inflates Python's first build without the copy. BuildKit chose `overlayfs` in every run. Seconds from `Checking out commit` to `Running build command`, with the buildkit phase's own in brackets:
 
@@ -621,6 +621,16 @@ The cached rows measure this amendment and the next one together. Node's slowest
 | Python 3.13 with uv (`fastapi-uv`) | 6.7 | 8.5 | 2.1, 3.1 | not measured | 20 |
 
 A second deploy takes 2 to 3 s more because it fetches the service's own cache first, 2 to 22 MB here. These repositories are small. Node's rows above build from the whole bex checkout, 345 MB, so the two tables do not compare runtimes. [w33/049](../.pm/w33/done/049.md) has each build.
+
+**Python 3.12 with a `uv.lock` meets it from the second build on a node (2027-01-02, pin `c711b4595f5b`).** Three deploys of `sf-pulse-python`, another of those repositories, in `bex-canary`, all on `bex-tenant-lg`'s node and on the held toolchain: nothing pulled or unpacked for it, and no layer cache stored.
+
+| Build | seconds | of them in the buildkit phase | budget |
+| --- | --- | --- | --- |
+| first | 26.4 | 2.1 | 20, missed |
+| second, same commit, 185 MB of its own cache | 12.8 | 6.3 | 20 |
+| `--clear-cache` | 9.3 | 2.2 | 20 |
+
+18 s of the first were the pull of the operator's image, 0.5 GB, which the resolve phase runs in. A deploy had replaced it 14 minutes before, and the node did not have the new one yet. So the first native build on each build node after a deploy waits for it, whatever its runtime. The copy has no part in that.
 
 #### D3 amendment (w33/m1200) — a build the ready copy serves keeps no layer cache
 
