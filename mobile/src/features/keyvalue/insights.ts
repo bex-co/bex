@@ -31,7 +31,10 @@ export type KeyValueInsightSnapshot = {
   diskCapacity: MetricSnapshot;
   memory: MetricSnapshot;
   connections: MetricSnapshot;
-  /** Newest real scrape sample across the card; null is never treated as now. */
+  /**
+   * Newest real scrape sample across the card; null is never treated as now.
+   * Not the capacity's: it is a setting, which the server dates at each read.
+   */
   latestAt: string | null;
   /** Null when either side is absent/invalid, rather than a fabricated zero. */
   diskUsedPercent: number | null;
@@ -79,7 +82,7 @@ export function buildKeyValueInsightSnapshot(
     diskCapacity,
     memory,
     connections,
-    latestAt: newestMetricTimestamp([disk, diskCapacity, memory, connections]),
+    latestAt: newestMetricTimestamp([disk, memory, connections]),
     diskUsedPercent,
   };
 }
@@ -87,8 +90,7 @@ export function buildKeyValueInsightSnapshot(
 /**
  * The store is suspended and the window holds no sample of it, so none comes
  * before it is resumed. Each metric must have been answered: one that could not
- * be read may have samples. The capacity does not count, because it is a
- * setting, which the server dates at the time of the read.
+ * be read may have samples. The capacity does not count, as for `latestAt`.
  */
 export function keyValueAwaitsResume(
   suspended: boolean | string | null | undefined,

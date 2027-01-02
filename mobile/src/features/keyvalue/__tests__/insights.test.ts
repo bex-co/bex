@@ -83,7 +83,7 @@ describe("Key Value mobile read-only insights", () => {
   it("keeps real latest samples and never invents capacity or freshness", () => {
     const snapshot = buildKeyValueInsightSnapshot({
       disk: [series("bytes", [["2026-08-02T10:00:00Z", 25]])],
-      diskCapacity: [series("bytes", [["2026-08-02T10:00:01Z", 100]])],
+      diskCapacity: [series("bytes", [["2026-08-02T10:20:00Z", 100]])],
       memory: [series("bytes", [["2026-08-02T10:00:02Z", 42]])],
       connections: [series("count", [["2026-08-02T10:00:03Z", 3]])],
     });

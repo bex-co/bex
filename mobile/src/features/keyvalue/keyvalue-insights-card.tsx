@@ -161,10 +161,7 @@ export const KeyValueInsightsCard = forwardRef<
               snapshot={snapshot.disk}
               failure={failureOf("disk", "diskCapacity")}
               value={storageValue(snapshot, t, language)}
-              freshnessAt={newestMetricTimestamp([
-                snapshot.disk,
-                snapshot.diskCapacity,
-              ])}
+              freshnessAt={newestMetricTimestamp([snapshot.disk])}
               partial={snapshot.disk.partial || snapshot.diskCapacity.partial}
               loading={initialLoading}
               awaitsResume={awaitsResume}

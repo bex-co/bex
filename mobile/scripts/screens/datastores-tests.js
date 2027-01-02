@@ -662,6 +662,149 @@ test("a part of the capacity that was never read is missing, not old", async (t)
     await app.close();
   }
 });
+/** One sample of `value` that is `minutes` old, or none for null. */
+const sampled = (value, minutes) =>
+  minutes === null
+    ? []
+    : oneSample(value, new Date(Date.now() - minutes * 60_000).toISOString());
+test("a store's storage is as old as the last sample of its disk, not as the read", async (t) => {
+  const store = datastoreAnswers().MobileKeyValueLifecycle().keyValue;
+  // The age of the disk's last sample, and of the other two. The capacity is
+  // the plan's: the server dates it at each read.
+  let disk;
+  let others;
+  const app = await openApp(t, {
+    changes: {
+      ...datastoreAnswers(),
+      MobileKeyValueLifecycle: () => ({
+        keyValue: { ...store, inMemory: false },
+      }),
+      MobileKeyValueInsights: () => ({
+        disk: sampled(4321, disk),
+        diskCapacity: sampled(8642, 0),
+        memory: sampled(1234, others),
+        connections: sampled(5, others),
+      }),
+    },
+  });
+  const line = (state) =>
+    `${translate("keyValueInsights.window")} · ${translate(`freshness.${state}`)}`;
+  const shown = () => ({
+    line: ["notLoaded", "current", "stale"].filter((state) =>
+      pageText(app).includes(line(state)),
+    ),
+    storage: app.f.root.container
+      .queryAll(({ props }) =>
+        props.accessibilityLabel?.startsWith(
+          translate("keyValueInsights.storage"),
+        ),
+      )
+      .map(({ props }) => props.accessibilityLabel.split(", ").at(-1)),
+    used: pageText(app).includes("4,321 / 8,642 (50.0%)"),
+    unmeasured: pageText(app).includes("— / 8,642"),
+  });
+  const stale = translate("freshness.stale");
+  const measured = { used: true, unmeasured: false };
+  const samples = translate("metrics.samples", { points: 1 });
+  try {
+    await app.push("keyValue");
+    for (const [about, ages, expected] of [
+      ["fresh", [0, 0], { line: ["current"], storage: [samples], ...measured }],
+      ["all old", [20, 20], { line: ["stale"], storage: [stale], ...measured }],
+      // The line is about the card, which has newer numbers.
+      [
+        "disk old",
+        [20, 0],
+        { line: ["current"], storage: [stale], ...measured },
+      ],
+      [
+        "never measured",
+        [null, null],
+        {
+          line: ["notLoaded"],
+          storage: [translate("metrics.noData")],
+          used: false,
+          unmeasured: true,
+        },
+      ],
+    ]) {
+      [disk, others] = ages;
+      await app.run(31);
+      assert.deepEqual(shown(), expected, about);
+    }
+
+    // Suspended within the hour, it has the same old samples.
+    [disk, others] = [20, 20];
+    app.answers.MobileKeyValueLifecycle = () => ({
+      keyValue: {
+        ...store,
+        inMemory: false,
+        status: "suspended",
+        suspended: "suspended",
+      },
+    });
+    await app.run(31);
+    const old = { line: ["stale"], storage: [stale], ...measured };
+    assert.deepEqual(shown(), old, "suspended");
+  } finally {
+    await app.close();
+  }
+});
+test("a database's capacity is as old as the last sample of its disk, and partial without one", async (t) => {
+  let disk = 0;
+  let connections = 0;
+  const measured = () => ({
+    disk: sampled(4321, disk),
+    capacity: sampled(8642, 0),
+    connections: sampled(1234, connections),
+  });
+  const app = await openInsights(t, { MobilePostgresCapacity: measured });
+  const { f, answers, shown } = app;
+  /** What the section says between its heading and its first row. */
+  const state = () => {
+    const text = treeText(f.root);
+    const title = text.indexOf(translate("postgresInsights.title"));
+    const from = text.indexOf(translate("postgresInsights.capacity"), title);
+    const to = text.indexOf(translate("postgresInsights.logicalSize"), from);
+    return text
+      .slice(from, to)
+      .replace(translate("postgresInsights.capacity"), "")
+      .trim();
+  };
+  const [lastSample] = translate("metrics.lastSample", { time: "|" }).split(
+    "|",
+  );
+  const values = () => shown("4321", "8642", "1234", lastSample);
+  try {
+    for (const [about, ages, label, expected] of [
+      ["fresh", [0, 0], "current", ["4321", "8642", "1234"]],
+      ["all old", [20, 20], "stale", ["4321", "8642", lastSample]],
+      ["disk old", [20, 0], "stale", ["4321", "8642", "1234"]],
+      // The connections say their own age.
+      ["connections old", [0, 20], "current", ["4321", "8642", lastSample]],
+      ["no disk", [null, 0], "degraded", ["8642", "1234"]],
+      ["never measured", [null, null], "degraded", ["8642"]],
+    ]) {
+      [disk, connections] = ages;
+      await app.run(31);
+      const copy = translate(`postgresInsights.state.${label}`);
+      assert.equal(state(), copy, about);
+      assert.deepEqual(values(), expected, about);
+      await untilRead(t, f, "MobilePostgresCapacity");
+      assert.equal(state(), copy, `${about}, reading`);
+      await app.answer();
+    }
+
+    // The capacity was read, and could not be read again.
+    answers.MobilePostgresCapacity = lost;
+    await app.run(31);
+    assert.deepEqual(values(), ["8642"]);
+    const old = ["postgresInsights.state.stale", "metrics.refreshError"];
+    assert.equal(state(), old.map((key) => translate(key)).join(" "));
+  } finally {
+    await app.close();
+  }
+});
 test("the Key Value card is not current on values that could not be read again", async (t) => {
   const list = LISTS.find(({ read }) => read === "MobileKeyValueInsights");
   const measured = () => {
@@ -743,7 +886,7 @@ test("a suspended Key Value store asks to be resumed once its last hour holds no
       failed: false,
       resume: 0,
     };
-    const unmeasured = { ...nothing, waiting: inMemory, noData: true };
+    const unmeasured = { ...nothing, waiting: true, noData: true };
     const resume = { ...nothing, window: false, resume: 1 };
     const about = (state) => `${state}, inMemory ${inMemory}`;
     try {

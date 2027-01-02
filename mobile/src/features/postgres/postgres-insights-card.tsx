@@ -113,11 +113,6 @@ export const PostgresInsightsCard = forwardRef<
     wasBlocked.current = pageBlock !== null;
   }, [pageBlock]);
 
-  const capacityHasData = Boolean(
-    capacity.data?.disk ||
-    capacity.data?.capacity ||
-    capacity.data?.connections,
-  );
   const sizesState = usePostgresInsightState(
     sizes,
     sizes.data?.databaseSizes != null,
@@ -145,15 +140,22 @@ export const PostgresInsightsCard = forwardRef<
   );
   // A suspended database keeps its disk, and no connection.
   const connected = useCurrentMetric(connections, capacity.stale);
-  const sampledAt = timestampMilliseconds(
-    newestMetricTimestamp([disk, diskCapacity, connections]),
+  // Connections says its own age, and the server dates the capacity, which is a
+  // setting, at each read: the section is as old as the disk's last sample.
+  const diskSampledAt = timestampMilliseconds(newestMetricTimestamp([disk]));
+  const capacityHasValue = [disk, diskCapacity, connections].some(
+    ({ points }) => points.length > 0,
   );
+  // Series without a single sample are nothing to show beside a failure.
+  const capacityHasData = capacity.error
+    ? capacityHasValue
+    : capacity.data !== undefined;
   const capacityState = usePostgresInsightState(
     capacity,
     capacityHasData,
     capacityQuery.networkStatus,
     sizesBlock,
-    sampledAt,
+    diskSampledAt,
   );
   const tables = useMemo(
     () =>
@@ -184,7 +186,7 @@ export const PostgresInsightsCard = forwardRef<
       <InsightSection
         title={t("postgresInsights.capacity")}
         state={capacitySectionState}
-        stale={sizes.stale || (capacity.stale && sampledAt !== null)}
+        stale={sizes.stale || (capacity.stale && capacityHasValue)}
       >
         <InsightRow
           label={t("postgresInsights.logicalSize")}
@@ -395,18 +397,11 @@ function usePostgresInsightState(
   const freshness = useFreshness(observedAt, {
     staleAfterMs: POSTGRES_INSIGHT_STALE_AFTER_MS,
   });
-  if (
-    sourceObservedAt === null &&
-    hasData &&
-    !failure &&
-    !block &&
-    networkStatus === NetworkStatus.ready
-  ) {
+  if (sourceObservedAt === null && hasData && !failure && !block) {
     return "empty";
   }
   return postgresInsightState({
-    // Series without a single sample are nothing to show beside a failure.
-    hasData: hasData && !(failure && sourceObservedAt === null),
+    hasData,
     stale,
     failure,
     block,
