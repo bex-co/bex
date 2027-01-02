@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -30,6 +31,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -364,6 +366,269 @@ func TestAppDeletionQuiescesIngressAndCertificateBeforeTLSSecret(t *testing.T) {
 	}
 	if err := cl.Get(context.Background(), nn, &appv1alpha1.App{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("App survived ordered TLS teardown: %v", err)
+	}
+}
+
+// ingressOwnershipFixture is a reconciler over a fake API server that gives
+// each new object a UID, as a real one does: the same name with another UID is
+// another object.
+func ingressOwnershipFixture(t *testing.T, issuer string, apps ...*appv1alpha1.App) (*AppReconciler, client.Client) {
+	t.Helper()
+	scheme := newHostRedirectScheme()
+	scheme.AddKnownTypeWithName(certManagerCertificateGVK, &unstructured.Unstructured{})
+	scheme.AddKnownTypeWithName(certManagerCertificateGVK.GroupVersion().WithKind("CertificateList"), &unstructured.UnstructuredList{})
+	created := 0
+	builder := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&appv1alpha1.App{}).
+		WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			created++
+			obj.SetUID(types.UID(fmt.Sprintf("created-%d", created)))
+			return c.Create(ctx, obj, opts...)
+		}})
+	for _, app := range apps {
+		builder = builder.WithObjects(app)
+	}
+	cl := builder.Build()
+	return &AppReconciler{Client: cl, Scheme: scheme, Mode: ModeKubernetes, BaseDomain: "onbex.co",
+		HTTPSRedirect: true, ClusterIssuer: issuer, WildcardClusterIssuer: issuer}, cl
+}
+
+// pairedSpec serves example.com and redirects www.example.com to it, unless
+// change says otherwise.
+func pairedSpec(change ...func(*appv1alpha1.AppSpec)) appv1alpha1.AppSpec {
+	spec := appv1alpha1.AppSpec{
+		Hosts:         []string{"example.com", "www.example.com"},
+		HostRedirects: map[string]string{"www.example.com": "example.com"},
+	}
+	for _, c := range change {
+		c(&spec)
+	}
+	return spec
+}
+
+func exposedApp(name string, spec appv1alpha1.AppSpec) *appv1alpha1.App {
+	app := deletionApp(name)
+	app.DeletionTimestamp = nil
+	app.Spec = spec
+	app.Spec.Expose = true
+	return app
+}
+
+// writeIngresses brings app's Ingresses to what its spec asks for.
+func writeIngresses(t *testing.T, r *AppReconciler, app *appv1alpha1.App) {
+	t.Helper()
+	ctx := context.Background()
+	if err := r.recordTLSSecretHistory(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcileIngress(ctx, app, app.Spec.EffectiveHosts(app.Name, r.BaseDomain), app.Name, 3000, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// issueForIngresses does what cert-manager's ingress-shim does between two
+// passes of the operator: every TLS entry of every live Ingress that names an
+// issuer has its Certificate, made again when it was deleted, and its Secret.
+func issueForIngresses(t *testing.T, cl client.Client) {
+	t.Helper()
+	ctx := context.Background()
+	var ingresses networkingv1.IngressList
+	if err := cl.List(ctx, &ingresses); err != nil {
+		t.Fatal(err)
+	}
+	for i := range ingresses.Items {
+		ing := &ingresses.Items[i]
+		if ing.Annotations[certManagerClusterIssuerAnnotation] == "" || !ing.DeletionTimestamp.IsZero() {
+			continue
+		}
+		for name := range ingressTLSSecretNames(ing) {
+			certificate := &unstructured.Unstructured{}
+			certificate.SetGroupVersionKind(certManagerCertificateGVK)
+			certificate.SetName(name)
+			certificate.SetNamespace(ing.Namespace)
+			if err := controllerutil.SetControllerReference(ing, certificate, cl.Scheme()); err != nil {
+				t.Fatal(err)
+			}
+			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ing.Namespace}}
+			for _, obj := range []client.Object{certificate, secret} {
+				if err := cl.Create(ctx, obj); err != nil && !apierrors.IsAlreadyExists(err) {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
+// deleteToCompletion deletes app and runs finalizer passes, cert-manager acting
+// after each, until the App is gone. Ten is well above what its stages need.
+func deleteToCompletion(t *testing.T, r *AppReconciler, cl client.Client, app *appv1alpha1.App) {
+	t.Helper()
+	ctx := context.Background()
+	if err := cl.Delete(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	nn := client.ObjectKeyFromObject(app)
+	for range 10 {
+		if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: nn}); err != nil {
+			t.Fatal(err)
+		}
+		issueForIngresses(t, cl)
+		if err := cl.Get(ctx, nn, &appv1alpha1.App{}); apierrors.IsNotFound(err) {
+			return
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Fatalf("App %s still has its finalizer after ten passes", app.Name)
+}
+
+// ingressAndTLSObjects names every Ingress, Certificate and Secret there is.
+func ingressAndTLSObjects(t *testing.T, cl client.Client) []string {
+	t.Helper()
+	names := make([]string, 0, 8)
+	for _, gvk := range []schema.GroupVersionKind{
+		networkingv1.SchemeGroupVersion.WithKind("Ingress"), certManagerCertificateGVK, corev1.SchemeGroupVersion.WithKind("Secret"),
+	} {
+		list := &metav1.PartialObjectMetadataList{}
+		list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+		if err := cl.List(context.Background(), list); err != nil {
+			t.Fatal(err)
+		}
+		for i := range list.Items {
+			names = append(names, gvk.Kind+"/"+list.Items[i].Name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// A deleted App takes every Ingress it owns with it, and so every Certificate
+// and TLS Secret, whatever custom domains it had.
+func TestAppDeletionRemovesEveryIngressTheAppOwns(t *testing.T) {
+	const issuer = "letsencrypt-prod"
+	for _, tc := range []struct {
+		name     string
+		spec     appv1alpha1.AppSpec
+		noIssuer bool
+		// before changes the cluster after the Ingresses were written and
+		// before the App is deleted.
+		before func(*testing.T, client.Client, *appv1alpha1.App)
+		want   []string // the Ingresses the App had
+	}{
+		{name: "web service with a www/apex pair", spec: pairedSpec(), want: []string{"web", "web-host-redirects"}},
+		{
+			name: "static site with a www/apex pair",
+			spec: pairedSpec(func(s *appv1alpha1.AppSpec) { s.Type = appv1alpha1.TypeStaticSite }),
+			want: []string{"web", "web-host-redirects"},
+		},
+		{
+			name: "only the redirecting half is verified",
+			spec: pairedSpec(func(s *appv1alpha1.AppSpec) { s.Hosts = []string{"www.example.com"} }),
+			want: []string{"web", "web-host-redirects"},
+		},
+		{
+			name: "a pair and a wildcard",
+			spec: pairedSpec(func(s *appv1alpha1.AppSpec) { s.Hosts = append(s.Hosts, "*.example.com") }),
+			want: []string{"web", "web-host-redirects", "web.wildcard"},
+		},
+		{
+			name: "the domain is removed and no reconcile follows",
+			spec: pairedSpec(),
+			before: func(t *testing.T, cl client.Client, app *appv1alpha1.App) {
+				app.Spec.Hosts, app.Spec.HostRedirects = nil, nil
+				if err := cl.Update(context.Background(), app); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: []string{"web", "web-host-redirects"},
+		},
+		{
+			name: "the serving Ingress is already gone",
+			spec: pairedSpec(),
+			before: func(t *testing.T, cl client.Client, app *appv1alpha1.App) {
+				if err := cl.Delete(context.Background(), &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: []string{"web", "web-host-redirects"},
+		},
+		{name: "no cluster issuer", spec: pairedSpec(), noIssuer: true, want: []string{"web", "web-host-redirects"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := exposedApp("web", tc.spec)
+			clusterIssuer := issuer
+			if tc.noIssuer {
+				clusterIssuer = ""
+			}
+			r, cl := ingressOwnershipFixture(t, clusterIssuer, app)
+			writeIngresses(t, r, app)
+			issueForIngresses(t, cl)
+			var had []string
+			for _, name := range ingressAndTLSObjects(t, cl) {
+				if ingress, ok := strings.CutPrefix(name, "Ingress/"); ok {
+					had = append(had, ingress)
+				}
+			}
+			if !slices.Equal(had, tc.want) {
+				t.Fatalf("Ingresses before the deletion = %v, want %v", had, tc.want)
+			}
+			if tc.before != nil {
+				tc.before(t, cl, app)
+			}
+
+			deleteToCompletion(t, r, cl, app)
+			if left := ingressAndTLSObjects(t, cl); len(left) > 0 {
+				t.Errorf("the deleted App left %v", left)
+			}
+		})
+	}
+}
+
+// A service may be called "<app>-host-redirects", the name of <app>'s redirect
+// Ingress. Neither deleting nor reconciling one of the two touches the Ingress
+// the other controls.
+func TestAppKeepsTheIngressAnotherAppControls(t *testing.T) {
+	const shared = "web-host-redirects"
+	for _, tc := range []struct {
+		name      string
+		web       appv1alpha1.AppSpec
+		holder    string // the App that controls the Ingress named shared
+		reconcile bool   // reconcile the other App instead of deleting it
+	}{
+		{name: "deleting web", holder: shared},
+		{name: "deleting the service called web-host-redirects", web: pairedSpec(), holder: "web"},
+		{name: "reconciling web", holder: shared, reconcile: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			apps := map[string]*appv1alpha1.App{"web": exposedApp("web", tc.web), shared: exposedApp(shared, appv1alpha1.AppSpec{})}
+			r, cl := ingressOwnershipFixture(t, "letsencrypt-prod", apps["web"], apps[shared])
+			writeIngresses(t, r, apps[tc.holder])
+			key := client.ObjectKey{Namespace: "default", Name: shared}
+			var before, after networkingv1.Ingress
+			if err := cl.Get(ctx, key, &before); err != nil {
+				t.Fatal(err)
+			}
+			if before.UID == "" || !metav1.IsControlledBy(&before, apps[tc.holder]) {
+				t.Fatalf("the Ingress is not %s's own: %+v", tc.holder, before.ObjectMeta)
+			}
+
+			other := apps["web"]
+			if tc.holder == "web" {
+				other = apps[shared]
+			}
+			if tc.reconcile {
+				writeIngresses(t, r, other)
+			} else {
+				deleteToCompletion(t, r, cl, other)
+			}
+
+			if err := cl.Get(ctx, key, &after); err != nil {
+				t.Fatalf("%s lost its Ingress: %v", tc.holder, err)
+			}
+			if after.UID != before.UID {
+				t.Errorf("%s's Ingress was replaced: UID %s, was %s", tc.holder, after.UID, before.UID)
+			}
+		})
 	}
 }
 

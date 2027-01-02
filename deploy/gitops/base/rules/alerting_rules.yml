@@ -807,6 +807,26 @@ groups:
         annotations:
           summary: "App placement observation is failing"
           description: "The operator could not list App CRs for bex_app_placement_outside_workspace, so AppOutsideWorkspace cannot be trusted. Check the operator's RBAC for apps.app.bex.co and its API connectivity."
+      # An App, Database or KeyValue finalizes within seconds, a static
+      # site's purge within minutes, and the operator stamps DeletionStalled
+      # after 15 minutes. Tenant reads answer 404 from the delete on, so
+      # nobody else reports one that hangs.
+      - alert: ResourceDeletionStalled
+        expr: time() - bex_resource_deletion_started_seconds > 1800
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.kind }} {{ $labels.namespace }}/{{ $labels.name }} is still terminating over 45 minutes after its deletion"
+          description: "Its finalizer has not finished, so what it owns may still run, hold its domains and count against the workspace's quota. Its DeletionStalled condition names the step that waits: kubectl -n {{ $labels.namespace }} get {{ $labels.kind }} {{ $labels.name }} -o yaml; an error is in the operator's log. Fix what that step waits for, and a later pass finishes the deletion by itself. Do not remove the finalizer: it would leave behind what the step cleans up (docs/ADR029-static-sites.md, Deletion and finalizer bound)."
+      - alert: ResourceDeletionObservationFailing
+        expr: increase(bex_resource_deletion_observe_errors_total[15m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Resource deletion observation is failing"
+          description: "The operator could not list Apps, Databases or KeyValues for bex_resource_deletion_started_seconds, so ResourceDeletionStalled cannot be trusted. Check the operator's RBAC for apps, databases and keyvalues in app.bex.co and its API connectivity."
       # w4/m357: a public datastore is Ready and serving while it waits
       # for its publicly trusted certificate, so readiness never sees a
       # stall. A Postgres keeps its private CA (the copied URL carries

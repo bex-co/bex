@@ -1,0 +1,85 @@
+# A deletion that hangs is reported after 45 minutes, one that ends or that
+# never was stays quiet, and a failing listing says the guard is blind.
+# The series' value is the Unix time of the deletion: 0 is the start of a test.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  - name: an App still terminating fires after 45 minutes
+    interval: 1m
+    input_series:
+      - series: bex_resource_deletion_started_seconds{job="bex-operator",kind="App",namespace="tea-ws1",name="web"}
+        values: 0x60
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ResourceDeletionStalled
+        exp_alerts: []
+      - eval_time: 46m
+        alertname: ResourceDeletionStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bex-operator
+              kind: App
+              namespace: tea-ws1
+              name: web
+            exp_annotations:
+              summary: "App tea-ws1/web is still terminating over 45 minutes after its deletion"
+              description: "Its finalizer has not finished, so what it owns may still run, hold its domains and count against the workspace's quota. Its DeletionStalled condition names the step that waits: kubectl -n tea-ws1 get App web -o yaml; an error is in the operator's log. Fix what that step waits for, and a later pass finishes the deletion by itself. Do not remove the finalizer: it would leave behind what the step cleans up (docs/ADR029-static-sites.md, Deletion and finalizer bound)."
+  - name: the clock starts at the deletion, not at the first scrape
+    interval: 1m
+    input_series:
+      - series: bex_resource_deletion_started_seconds{job="bex-operator",kind="Database",namespace="tea-ws1",name="orders"}
+        values: _x20 1200x50
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: ResourceDeletionStalled
+        exp_alerts: []
+      - eval_time: 66m
+        alertname: ResourceDeletionStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bex-operator
+              kind: Database
+              namespace: tea-ws1
+              name: orders
+            exp_annotations:
+              summary: "Database tea-ws1/orders is still terminating over 45 minutes after its deletion"
+              description: "Its finalizer has not finished, so what it owns may still run, hold its domains and count against the workspace's quota. Its DeletionStalled condition names the step that waits: kubectl -n tea-ws1 get Database orders -o yaml; an error is in the operator's log. Fix what that step waits for, and a later pass finishes the deletion by itself. Do not remove the finalizer: it would leave behind what the step cleans up (docs/ADR029-static-sites.md, Deletion and finalizer bound)."
+  - name: a deletion that ends after 10 minutes stays quiet
+    interval: 1m
+    input_series:
+      - series: bex_resource_deletion_started_seconds{job="bex-operator",kind="KeyValue",namespace="tea-ws1",name="cache"}
+        values: 0x10 _x50
+    alert_rule_test:
+      - eval_time: 46m
+        alertname: ResourceDeletionStalled
+        exp_alerts: []
+  - name: nothing terminating stays quiet
+    interval: 1m
+    input_series:
+      - series: bex_resource_deletion_observe_errors_total{job="bex-operator"}
+        values: 0x60
+    alert_rule_test:
+      - eval_time: 46m
+        alertname: ResourceDeletionStalled
+        exp_alerts: []
+      - eval_time: 46m
+        alertname: ResourceDeletionObservationFailing
+        exp_alerts: []
+  - name: failing listings fire the observation alert
+    interval: 1m
+    input_series:
+      - series: bex_resource_deletion_observe_errors_total{job="bex-operator"}
+        values: 0+4x60
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ResourceDeletionObservationFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bex-operator
+            exp_annotations:
+              summary: "Resource deletion observation is failing"
+              description: "The operator could not list Apps, Databases or KeyValues for bex_resource_deletion_started_seconds, so ResourceDeletionStalled cannot be trusted. Check the operator's RBAC for apps, databases and keyvalues in app.bex.co and its API connectivity."

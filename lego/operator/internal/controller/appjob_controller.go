@@ -570,7 +570,7 @@ func appJobKubernetesJob(app *appv1alpha1.App, job *appv1alpha1.AppJob, tmpl cor
 				appv1alpha1.LabelComponent: appv1alpha1.ComponentJob,
 			},
 			OwnerReferences: []metav1.OwnerReference{
-				{APIVersion: appv1alpha1.SchemeGroupVersion.String(), Kind: "App", Name: app.Name, UID: app.UID, Controller: new(true)},
+				{APIVersion: appv1alpha1.SchemeGroupVersion.String(), Kind: appKind, Name: app.Name, UID: app.UID, Controller: new(true)},
 				{APIVersion: appv1alpha1.SchemeGroupVersion.String(), Kind: "AppJob", Name: job.Name, UID: job.UID},
 			},
 		},

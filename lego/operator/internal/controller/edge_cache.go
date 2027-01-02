@@ -422,7 +422,7 @@ func (r *AppReconciler) retireEdgeCacheTier(ctx context.Context, app *appv1alpha
 			return r.annotateEdgeCacheTierPods(ctx, app, dep.Annotations[edgecache.RevisionAnnotation])
 		}
 	}
-	return r.deleteStaleChildren(ctx, dep, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}},
+	return r.deleteStaleChildren(ctx, app, dep, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}},
 		&policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}})
 }
 

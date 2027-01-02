@@ -364,6 +364,9 @@ func main() {
 	// Apps outside their workspace's namespace (w5/195): a hand-applied App is
 	// invisible to the API, billing and quotas, so only this names it.
 	controller.RegisterAppPlacementMetrics(uncachedClient)
+	// What is still terminating: tenant reads answer 404 for it, so only this
+	// reports a deletion that hangs.
+	controller.RegisterResourceDeletionMetrics(uncachedClient)
 
 	setupDatastoreReconcilers(mgr, uncachedClient, appsNamespace, datastoreKeys)
 	// ACME challenges take turns at cert-manager's slots (docs/ADR005). In a

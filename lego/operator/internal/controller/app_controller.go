@@ -83,6 +83,7 @@ import (
 
 const (
 	finalizer                    = "app.bex.co/finalizer"
+	appKind                      = "App"
 	registryCredentialRotateTrue = "true"
 	childHealthRequeue           = 30 * time.Second
 	// settleRequeue is the short retry every reconciler in this package uses
@@ -4539,22 +4540,35 @@ func clearRecoveredRolloutVerdict(app *appv1alpha1.App) {
 	}
 }
 
-// deleteStaleChildren removes leftover children a type change orphaned.
-func (r *AppReconciler) deleteStaleChildren(ctx context.Context, objs ...client.Object) error {
+// deleteStaleChildren removes the children app no longer needs.
+func (r *AppReconciler) deleteStaleChildren(ctx context.Context, app *appv1alpha1.App, objs ...client.Object) error {
 	for _, obj := range objs {
-		// Cached existence check first: both objects are absent on every
-		// steady-state pass, and a blind Delete is a live API round trip.
-		if err := r.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
-			if apierrors.IsNotFound(err) {
-				continue
-			}
-			return err
-		}
-		if err := r.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+		if _, err := r.deleteAppChild(ctx, app, obj); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// deleteAppChild deletes the object obj names and reports whether app has no
+// such child left, which only a later pass sees after a delete. An object that
+// another controller owns is not app's child, whatever its name: a service may
+// be called "<app>-host-redirects", and its serving Ingress then has the name
+// of app's redirect Ingress. One with no controller is deleted.
+//
+// The read comes first because a child is absent on every steady-state pass,
+// and a blind Delete is a live API round trip where this is a cached one.
+func (r *AppReconciler) deleteAppChild(ctx context.Context, app *appv1alpha1.App, obj client.Object) (bool, error) {
+	if err := r.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
+	}
+	if owner := metav1.GetControllerOf(obj); owner != nil && owner.UID != app.UID {
+		return true, nil
+	}
+	if !obj.GetDeletionTimestamp().IsZero() {
+		return false, nil
+	}
+	return false, client.IgnoreNotFound(r.Delete(ctx, obj))
 }
 
 // applyClusterIPService creates/updates one ClusterIP Service named name over
@@ -4725,7 +4739,7 @@ func setStatusURLs(app *appv1alpha1.App, hosts []string) {
 // worker has no HTTP endpoint). It shares the Deployment/readiness shape with the
 // web path but skips exposure and the auto-sleep machinery entirely.
 func (r *AppReconciler) reconcileWorkerStatus(ctx context.Context, app *appv1alpha1.App, image string, dep *appsv1.Deployment, replicas int32) (ctrl.Result, error) {
-	if err := r.deleteStaleChildren(ctx,
+	if err := r.deleteStaleChildren(ctx, app,
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}},
 		&networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}},
 		&networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: wildcardIngressName(app.Name), Namespace: app.Namespace}},
@@ -5765,7 +5779,7 @@ func (r *AppReconciler) applyAppIngress(ctx context.Context, app *appv1alpha1.Ap
 func (r *AppReconciler) applyServingIngress(ctx context.Context, app *appv1alpha1.App, name string, hosts []string, svc string, port int32, refs []string, redirectSources map[string]bool, serve, wildcard bool) error {
 	ing := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}}
 	if !serve {
-		return r.deleteStaleChildren(ctx, ing)
+		return r.deleteStaleChildren(ctx, app, ing)
 	}
 	return r.writeAppIngress(ctx, app, ing, func() error {
 		r.applyIngressRouting(ing, refs)
@@ -6015,7 +6029,7 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 
 	ingressName := hostRedirectIngressName(app.Name)
 	if len(redirects) == 0 {
-		if err := r.deleteStaleChildren(ctx, &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: app.Namespace}}); err != nil {
+		if err := r.deleteStaleChildren(ctx, app, &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: app.Namespace}}); err != nil {
 			return nil, err
 		}
 	} else {
@@ -6369,7 +6383,7 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 
 	// Type-change cleanup: a static_site has no Deployment/Service of its own.
 	// (The slug alias is converged by reconcileSlugService before dispatch.)
-	if err := r.deleteStaleChildren(ctx,
+	if err := r.deleteStaleChildren(ctx, app,
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}},
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}},
 	); err != nil {
@@ -7287,7 +7301,7 @@ func ownedCronRun(app *appv1alpha1.App, cron *batchv1.CronJob, job *batchv1.Job)
 	switch owner.Kind {
 	case "CronJob":
 		return owner.Name == cron.Name && owner.UID == cron.UID
-	case "App":
+	case appKind:
 		runAt := job.Annotations[annotationManualRunAt]
 		if runAt == "" {
 			runAt = app.Spec.RunAt // the current legacy manual Job has a known identity
@@ -10865,22 +10879,24 @@ func (r *AppReconciler) tlsSecretNameSet(app *appv1alpha1.App) map[string]struct
 	return names
 }
 
-// quiesceTLSProducers removes the current Ingress and its ingress-shim
-// Certificates before TLS Secret cleanup. Kubernetes does not garbage-collect
+// quiesceTLSProducers removes every Ingress the App owns, then their
+// Certificates, before TLS Secret cleanup. Kubernetes does not garbage-collect
 // App-owned children while the App's finalizer is still present, so relying on
 // owner references here creates a cycle: the finalizer waits for the Secret,
-// while the live Certificate keeps recreating it. Each stage is observed absent
-// on a later pass before the next one starts.
+// while the live Certificate keeps recreating it, and cert-manager makes a
+// deleted Certificate again for as long as an Ingress asks for it. Each stage is
+// observed absent on a later pass before the next one starts.
 func (r *AppReconciler) quiesceTLSProducers(ctx context.Context, app *appv1alpha1.App) (bool, error) {
-	for _, name := range []string{app.Name, wildcardIngressName(app.Name)} {
-		ingress := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}}
-		ingressDone, err := deleteAndWait(ctx, r.Client, ingress)
+	ingressesDone := true
+	for _, name := range append([]string{app.Name}, appv1alpha1.ChildIngressNames(app.Name)...) {
+		done, err := r.deleteAppChild(ctx, app, &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}})
 		if err != nil {
-			return false, fmt.Errorf("delete TLS Ingress: %w", err)
+			return false, fmt.Errorf("delete TLS Ingress %s: %w", name, err)
 		}
-		if !ingressDone {
-			return false, nil
-		}
+		ingressesDone = ingressesDone && done
+	}
+	if !ingressesDone {
+		return false, nil
 	}
 	if r.ClusterIssuer == "" {
 		return true, nil

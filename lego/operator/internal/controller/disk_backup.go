@@ -630,13 +630,13 @@ func (r *AppReconciler) diskSnapshotPurgeJob(app *appv1alpha1.App) (*batchv1.Job
 
 func diskSnapshotWriterOwned(app *appv1alpha1.App, obj metav1.Object, parents map[types.UID]bool) bool {
 	owner := metav1.GetControllerOf(obj)
-	if owner != nil && owner.Kind == "App" && owner.UID != app.UID {
+	if owner != nil && owner.Kind == appKind && owner.UID != app.UID {
 		return false
 	}
 	if uid := obj.GetLabels()[execution.LabelAppUID]; uid != "" {
 		return (execution.ArtifactIdentity{Name: app.Name, UID: string(app.UID)}).Owns(obj)
 	}
-	return owner != nil && ((owner.Kind == "App" && owner.UID == app.UID && app.UID != "") || parents[owner.UID])
+	return owner != nil && ((owner.Kind == appKind && owner.UID == app.UID && app.UID != "") || parents[owner.UID])
 }
 
 func (r *AppReconciler) quiesceDiskSnapshotWriters(ctx context.Context, app *appv1alpha1.App) (bool, error) {
