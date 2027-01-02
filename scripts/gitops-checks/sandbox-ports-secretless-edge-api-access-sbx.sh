@@ -64,6 +64,17 @@ for render in "$tmp/bex-operator-prod.yaml" "$tmp/bex-operator-default.yaml"; do
     echo "FAIL: bex-sandbox-ports in $render_name: $sp_sizing (160 KiB a slot; ADR104 D11)" >&2
     fail=1
   }
+  # The Service picks its pods' ports by name, so a pod that only carries the
+  # label serves nothing.
+  sp_ports="$(yq -N -o=json -I=0 'select(.kind == "Service" and .metadata.name == "bex-sandbox-ports")' "$render" \
+    | jq -c '[.spec.ports[] | [.name, .port, .targetPort]]') $(yq -N -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "bex-sandbox-ports")' "$render" \
+    | jq -c '[.spec.template.spec.containers[0].ports[] | [.name, .containerPort]]')"
+  want_sp_ports='[["http",8080,"http"],["metrics",9090,"metrics"]] [["http",8080],["metrics",9090]]'
+  [ "$sp_ports" = "$want_sp_ports" ] || {
+    echo "FAIL: the bex-sandbox-ports Service and container ports in $render_name are $sp_ports, want $want_sp_ports" >&2
+    echo "      a target port must be the container port's name: by number, any ready pod with the label would be an endpoint" >&2
+    fail=1
+  }
   sp_bindings="$(yq -N 'select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") | .subjects[]? | select(.kind == "ServiceAccount" and .name == "bex-sandbox-ports") | .name' "$render" | grep -c . || true)"
   [ "$sp_bindings" = "0" ] || {
     echo "FAIL: bex-sandbox-ports ServiceAccount is bound to a Role in $render_name; it needs no Kubernetes API access" >&2

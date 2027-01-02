@@ -8,13 +8,15 @@ metadata:
 spec:
   selector:
     app.kubernetes.io/name: bex-sandbox-ports
+  # Target ports go by name: a pod that carries this label but names no such port,
+  # as the isolation check's probe pods do, is never an endpoint.
   ports:
     # Public sandbox port traffic, reached only through Traefik
     # (ingressroute.yaml).
     - name: http
       port: 8080
-      targetPort: 8080
+      targetPort: http
     # Internal: /healthz and the Prometheus /metrics scrape.
     - name: metrics
       port: 9090
-      targetPort: 9090
+      targetPort: metrics
