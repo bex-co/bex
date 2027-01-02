@@ -552,6 +552,12 @@ spec:
         apiVersions: ["v1"]
         operations: ["UPDATE"]
         resources: ["cronjobs/status"]
+      # A canceled release's ReplicaSet is scaled to zero (w8-routine/641).
+      # Outside a tenant namespace the same write stops a platform workload.
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["replicasets/scale"]
       - apiGroups: ["cert-manager.io"]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
@@ -631,6 +637,12 @@ spec:
         request.resource.group != 'acme.cert-manager.io' || variables.target.metadata.namespace != 'default'
       reason: Forbidden
       message: the bex operator may delete ACME challenges only in canonical tenant hosting namespaces
+    # It stops the instances of a release that ended before it served
+    # (stopReplicaSet) and never starts one. dyn() for the type check, as below.
+    - expression: >-
+        request.resource.resource != 'replicasets' || dyn(object).spec.?replicas.orValue(0) == 0
+      reason: Forbidden
+      message: the bex operator may scale a ReplicaSet only to zero
     # The one EndpointSlice the operator writes is a pooled database's
     # (pooledEndpointSlice). Both sides of an update are held to its shape, so
     # a slice another controller manages cannot be turned into one. dyn() keeps

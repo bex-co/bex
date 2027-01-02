@@ -137,6 +137,12 @@ rules:
   - update
   - watch
 - apiGroups:
+  - apps
+  resources:
+  - replicasets/scale
+  verbs:
+  - update
+- apiGroups:
   - barmancloud.cnpg.io
   resources:
   - objectstores

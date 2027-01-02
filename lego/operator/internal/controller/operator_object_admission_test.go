@@ -29,6 +29,7 @@ import (
 	. "github.com/onsi/gomega"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	policyv1 "k8s.io/api/policy/v1"
@@ -512,6 +513,30 @@ var _ = Describe("Operator object admission", func() {
 		Expect(admin.Get(ctx, client.ObjectKeyFromObject(running), running)).To(Succeed())
 		Expect(running.Spec.Containers[0].Resources.Limits.Cpu().String()).To(Equal("101m"))
 		Expect(running.Spec.Containers[0].Resources.Requests.Cpu().String()).To(Equal("100m"))
+
+		By("stopping the ReplicaSet of a tenant's canceled release, and no other write to one")
+		replicaSetIn := func(namespace string) *appsv1.ReplicaSet {
+			dep := project(projectionApp(func(a *appv1alpha1.App) { a.Name, a.Namespace = "web-canceled", namespace }), webParams())
+			return &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: dep.Name, Namespace: namespace, Labels: dep.Spec.Template.Labels},
+				Spec: appsv1.ReplicaSetSpec{Replicas: new(int32(1)), Selector: &metav1.LabelSelector{MatchLabels: dep.Spec.Template.Labels}, Template: dep.Spec.Template}}
+		}
+		controller := &AppReconciler{Client: operator}
+		ended, platform := replicaSetIn(workspace), replicaSetIn("bex-system")
+		create(ended, platform)
+		denied(objects, "a platform ReplicaSet's scale", func() error { return controller.stopReplicaSet(ctx, platform) })
+		denied(objects, "a ReplicaSet's scale up", func() error {
+			up := &autoscalingv1.Scale{ObjectMeta: metav1.ObjectMeta{Name: ended.Name, Namespace: workspace}, Spec: autoscalingv1.ScaleSpec{Replicas: 2}}
+			return operator.SubResource("scale").Update(ctx, ended, client.WithSubResourceBody(up), client.DryRunAll)
+		})
+		Expect(apierrors.IsForbidden(operator.Update(ctx, ended.DeepCopy(), client.DryRunAll))).To(BeTrue(), "its template")
+		// An instance that turns ready is counted in the ReplicaSet's status.
+		read := ended.DeepCopy()
+		ended.Status = appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1}
+		Expect(admin.Status().Update(ctx, ended)).To(Succeed())
+		Expect(apierrors.IsConflict(controller.stopReplicaSet(ctx, read))).To(BeTrue(), "one that changed since it was read")
+		Expect(controller.stopReplicaSet(ctx, ended)).To(Succeed())
+		Expect(admin.Get(ctx, client.ObjectKeyFromObject(ended), ended)).To(Succeed())
+		Expect(*ended.Spec.Replicas).To(BeZero())
 
 		By("projecting, refreshing and removing a tenant's backup store")
 		const credential = "bex-db-backup-s3"

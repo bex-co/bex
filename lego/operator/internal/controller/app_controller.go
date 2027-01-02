@@ -885,6 +885,9 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 			return res, err
 		}
 	}
+	if res, halted, err := r.stopEndedRelease(ctx, &app); halted {
+		return res, err
+	}
 	stampReleaseStart(&app, dispatched, time.Now())
 	if view != nil && (releaseDecision.pinned || releaseDecision.requested != nil) {
 		// The pinned release builds and runs as it was adopted; the saved spec
@@ -5124,7 +5127,7 @@ func stopsFirstRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
 
 // stopReplacedFirstRelease stops a first release that ended before it served,
 // which the Deployment still runs, before the newer one app has just adopted
-// takes its place (firstReleaseEnded; failed is failedFirstRevision's). The
+// takes its place (releaseEnded; failed is failedFirstRevision's). The
 // newer one's template alone does not stop it: it is written only once that
 // release has built, and a rolling update then keeps the old instance until a
 // new one is ready. All that time a failed command kept starting
@@ -5148,7 +5151,7 @@ func (r *AppReconciler) stopReplacedFirstRelease(ctx context.Context, app *appv1
 		return ctrl.Result{}, err != nil, err
 	}
 	revision := dep.Spec.Template.Labels[labelRevision]
-	if !firstReleaseEnded(app, revision, failed) {
+	if !releaseEnded(app, revision, failed) {
 		return ctrl.Result{}, false, nil
 	}
 	if specReplicas(dep) == 0 && dep.Status.ObservedGeneration >= dep.Generation {
@@ -5163,12 +5166,14 @@ func (r *AppReconciler) stopReplacedFirstRelease(ctx context.Context, app *appv1
 	return ctrl.Result{RequeueAfter: settledReleaseRequeue}, true, nil
 }
 
-// firstReleaseEnded reports that revision, a release of a service nothing has
-// served, is not the one app has adopted and ended before it: it settled failed
-// (failed names it), a cancel covers it, or the Override policy replaced it.
-func firstReleaseEnded(app *appv1alpha1.App, revision, failed string) bool {
+// releaseEnded reports that revision is a release that ended before it served:
+// one newer than the release that serves, if any does, and not the one app has
+// adopted, which settled failed (failed names it), which a cancel covers, or
+// which the Override policy replaced.
+func releaseEnded(app *appv1alpha1.App, revision, failed string) bool {
 	generation, ok := appv1alpha1.RevisionGeneration(revision)
-	if !ok || revision == releaseRevision(app) {
+	served, _ := appv1alpha1.RevisionGeneration(app.Status.ActiveRevision)
+	if !ok || generation <= served || revision == releaseRevision(app) {
 		return false
 	}
 	canceled, _ := canceledReleaseGeneration(app)
