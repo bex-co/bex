@@ -155,6 +155,22 @@ const back = () => pressKey("BACK");
 /** As a hardware keyboard does. */
 const type = (text) => shell("input", "text", text);
 
+/** Until the keyboard on the screen is open, or no longer is. */
+async function keyboardOpen(wanted) {
+  for (let second = 0; second < 30; second++) {
+    const state = await shell("dumpsys", "input_method");
+    if (/mInputShown=true/.test(state) === wanted) return;
+    await sleep(1000);
+  }
+  throw new Error(`the keyboard ${wanted ? "did not open" : "stayed open"}`);
+}
+
+/** The key at the lower right of the keyboard on the screen: Done, or Search. */
+async function pressDone() {
+  const { width, height } = await screen();
+  await tapAt({ x: Math.round(width * 0.92), y: Math.round(height * 0.91) });
+}
+
 /** What Enter would press, or "nothing" when the screen does not show it. */
 async function focused() {
   const nodes = await until("screen", (seen) => seen, 30);
@@ -251,6 +267,8 @@ async function prepare(apk) {
     await shell("settings", "put", "global", `${scale}_animation_scale`, "0");
   await shell("settings", "put", "global", "animator_duration_scale", "0");
   await shell("settings", "put", "global", "hide_error_dialogs", "1");
+  // Some emulators have a hardware keyboard, and then open none on the screen.
+  await shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1");
   await shell("settings", "put", "system", "accelerometer_rotation", "0");
   // Chrome asks about accounts and defaults before its first page.
   await shell(
@@ -338,8 +356,10 @@ module.exports = {
   homeInFront,
   keepEvidence,
   keepWith,
+  keyboardOpen,
   openLink,
   prepare,
+  pressDone,
   pressKey,
   reach,
   rebuildWith,

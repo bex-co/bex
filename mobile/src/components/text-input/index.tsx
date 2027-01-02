@@ -1,5 +1,8 @@
+import { requireNativeModule } from "expo";
 import { useContext, useEffect, useRef } from "react";
 import {
+  findNodeHandle,
+  Platform,
   // eslint-disable-next-line no-restricted-imports -- the one place that wraps it
   TextInput as NativeTextInput,
   useWindowDimensions,
@@ -9,6 +12,15 @@ import { CoveredContext } from "@/components/covered";
 
 /** The field that has the keyboard. */
 export const focusedField = () => NativeTextInput.State.currentlyFocusedInput();
+
+/** Takes the focus from a field unless a key was pressed (modules/bex-covered). */
+async function blurAfterTouch(field: NativeTextInput | null) {
+  if (!field) return;
+  const covered = requireNativeModule<{
+    isInTouchMode(view: number | null): Promise<boolean>;
+  }>("BexCovered");
+  if (await covered.isInTouchMode(findNodeHandle(field))) field.blur();
+}
 
 /** A limit for the text's growth that no text size reaches. */
 const NO_LIMIT = 100;
@@ -32,6 +44,12 @@ const NO_LIMIT = 100;
  * editable field, and its letters go through the keyboard app, which stays
  * connected to the last field, focused or not. A change of `autoCorrect` makes
  * the field connect again, and it cannot while it is not editable.
+ *
+ * On Android, Enter on a hardware keyboard leaves the focus in a field of one
+ * line. React Native would take it away, Android would give it to the first
+ * button of the page, and the next Enter would press that. The Done key on the
+ * screen takes the focus as ever: a field that kept it would open the keyboard
+ * again by itself, for example when the person comes back to the app.
  */
 export function TextInput(props: TextInputProps) {
   const { fontScale } = useWindowDimensions();
@@ -41,8 +59,13 @@ export function TextInput(props: TextInputProps) {
     // Does nothing when another field has the keyboard.
     if (covered) field.current?.blur();
   }, [covered]);
+  const staysAtEnter = Platform.OS === "android" && !props.multiline;
   return (
     <NativeTextInput
+      {...(staysAtEnter && {
+        submitBehavior: "submit",
+        onSubmitEditing: () => void blurAfterTouch(field.current),
+      })}
       {...props}
       ref={field}
       editable={covered ? false : props.editable}

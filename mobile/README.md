@@ -107,7 +107,10 @@ so a change there reaches customers only with a new build.
   of a hardware keyboard out while "Access not confirmed" or a closed session
   covers the page, or the menu is open beside it (`src/components/covered`). It
   also lets go of the keyboard app when a text field is gone with its page: that
-  app would take Tab and the next Back. The nightly workflow presses Tab there.
+  app would take Tab and the next Back. And it tells a text field whether a key
+  or a finger was used last, because Enter on a hardware keyboard has to leave
+  the focus in the field (`src/components/text-input`). The nightly workflow
+  presses Tab and Enter there.
 - `modules/bex-launcher`: what the app's icon opens on Android, so that the
   browser's sign-in page is still there after a look at another app, and a
   tapped alert opens once, as does a link that started the app

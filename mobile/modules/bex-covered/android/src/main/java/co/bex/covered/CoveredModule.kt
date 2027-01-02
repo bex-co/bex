@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import com.facebook.react.views.view.ReactViewGroup
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -13,6 +14,10 @@ class CoveredModule : Module() {
     View(CoveredView::class) {
       Prop("covered") { view: CoveredView, covered: Boolean -> view.setCovered(covered) }
     }
+    // Whether the last input was a finger and not a key. After a key, Android gives
+    // the focus that a view loses to the first button it finds.
+    AsyncFunction("isInTouchMode") { view: View -> view.isInTouchMode }
+      .runOnQueue(Queues.MAIN)
   }
 }
 

@@ -224,6 +224,34 @@ const journeys = {
       await tap("Clear search");
     }
   },
+  // Enter took the focus out of the field and gave it to the first button of the
+  // page, which the next Enter pressed: in the logs that was Go back. The Done key
+  // on the screen still has to close the keyboard (modules/bex-covered).
+  "enter in a search": async () => {
+    const search = async (field, word) => {
+      await tap(field);
+      await device.keyboardOpen(true);
+      await device.type(word);
+      for (let press = 0; press < 2; press++) {
+        await device.focusOn(word);
+        await device.pressKey("ENTER");
+      }
+      await device.focusOn(word);
+      await tap(word);
+      await device.keyboardOpen(true);
+      await device.pressDone();
+      await device.keyboardOpen(false);
+      await see(word);
+    };
+    await search("Search resources", "web");
+    await tap("Clear search");
+    await tapAt(await reach(SERVICE_ROW));
+    await tapAt(await reach("Inspect logs"));
+    await search("Search logs", "fixture");
+    await back();
+    await see("Inspect logs");
+    await back();
+  },
   rotation: async () => {
     await tapAt(await reach(SERVICE_ROW));
     for (const quarter of [1, 0]) {
