@@ -89,7 +89,9 @@ const (
 // the front refuses is answered as it ends. The bex.68 build fails those rows. The
 // path of a target with a space in it is written again. The bex.69 build fails
 // those rows. HTTP/2's client preface without TLS gets the 400 page at its "*".
-// The bex.74 build, which speaks HTTP/2 to it on web, fails those rows.
+// The bex.74 build, which speaks HTTP/2 to it on web, fails those rows. A bare
+// CR past the server's buffer gets the 400 page wherever the buffer ends. The
+// bex.76 build fails that row.
 // Opt-in: needs Docker.
 func TestUnreadRequestsOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
@@ -212,6 +214,7 @@ func (e *unreadEdge) testPages(t *testing.T) {
 		// So it does past the server's 4 KiB buffer (w8-routine/594).
 		{"GET / HTTP/1.1\r\nX-V: " + strings.Repeat("a", 5000) + "\x00", "400 Bad Request", badRequestPage, false},
 		{"HEAD /" + strings.Repeat("a", 5000) + "\ra", "400 Bad Request", badRequestPage, true},
+		{"GET / HTTP/1.1\r\nX-V: a" + strings.Repeat("\r", 4096) + "b", "400 Bad Request", badRequestPage, false},
 		// An unknown transfer coding comes after a header with no Host and TRACE.
 		{"GET / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n", "400 Bad Request", badRequestPage, false},
 		{unreadRequest("TRACE / HTTP/1.1", "Transfer-Encoding: gzip"), "405 Method Not Allowed", notAllowedPage, false},
