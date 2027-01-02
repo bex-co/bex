@@ -409,11 +409,11 @@ func (r *Reconciler) stampJoined(ctx context.Context, m *unstructured.Unstructur
 // labelEdge labels the server of an EdgePool Machine EdgeLabel=true and
 // returns when to try again after a failed write, zero when none is due.
 //
-// The pool and the server are the Machine's, which CAPI and CAPH set. A
-// kubelet may label its own Node bex.co/pool=platform, but nothing it writes
-// makes its server an edge target. The fence asks Hetzner once per Machine
-// and providerID, and again only after a failure: the API budget is the
-// project's, shared with CAPH, the CCM and the CSI driver.
+// The pool and the server are the Machine's, which CAPI and CAPH set, so
+// nothing a kubelet writes to its own Node makes its server an edge target.
+// The fence asks Hetzner once per Machine and providerID, and again only after
+// a failure: the API budget is the project's, shared with CAPH, the CCM and the
+// CSI driver.
 func (r *Reconciler) labelEdge(ctx context.Context, m *unstructured.Unstructured) time.Duration {
 	if r.EdgePool == "" || m.GetLabels()[poolLabel] != r.EdgePool {
 		return 0

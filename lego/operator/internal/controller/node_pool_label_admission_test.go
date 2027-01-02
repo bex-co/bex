@@ -89,7 +89,8 @@ var _ = Describe("Node pool label admission", func() {
 			return patch
 		}
 		refusedBy := func(rule string) OmegaMatcher {
-			return MatchError(And(ContainSubstring("bex-kubelet-pool-labels"), ContainSubstring(rule)))
+			// Forbidden, or a kubelet whose registration is refused does not go on with the Node it has.
+			return And(MatchError(And(ContainSubstring("bex-kubelet-pool-labels"), ContainSubstring(rule))), Satisfy(apierrors.IsForbidden))
 		}
 		const (
 			change   = "may not change its Node's"
@@ -161,6 +162,7 @@ var _ = Describe("Node pool label admission", func() {
 			"a label of a bex.co subdomain":     {general, map[string]any{"egress.bex.co/gateway": "active"}},
 			"a label of Cluster API's":          {general, map[string]any{"node.cluster.x-k8s.io/build": "true"}},
 			"a label of Cluster API's, removed": {build, map[string]any{"node.cluster.x-k8s.io/build": nil}},
+			"another label of Cluster API's":    {general, map[string]any{"cluster.x-k8s.io/other": "x"}},
 			"a label of a Cluster API subdomain": {general, map[string]any{
 				"x.node.cluster.x-k8s.io/build": "true"}},
 			"a pool beside the kubelet's own labels": {general, map[string]any{
@@ -201,6 +203,7 @@ var _ = Describe("Node pool label admission", func() {
 			{"bex-tenant-0-abcde-fghij", nodeLabels{"bex.co/pool": "tenant", "bex.co/sandbox": "true"}},
 			{"bex-tenant-0-abcde-fghij", nodeLabels{"bex.co/pool": "tenant", "egress.bex.co/gateway": "active"}},
 			{"bex-tenant-0-abcde-fghij", nodeLabels{"bex.co/pool": "tenant", "node.cluster.x-k8s.io/build": "true"}},
+			{"bex-tenant-0-abcde-fghij", nodeLabels{"bex.co/pool": "tenant", "cluster.x-k8s.io/other": "x"}},
 		} {
 			Expect(kubelet(refused.node).Create(ctx, node(refused.node, refused.labels), client.DryRunAll)).
 				To(refusedBy(register), "%s with %v", refused.node, refused.labels)

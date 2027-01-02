@@ -288,11 +288,11 @@ Pods are placed by labels on the Node, and each label is set in one place:
 | `bex.co/pool` (`platform`, `tenant`, `sandbox`), `bex.co/serving-pool` (`xl`, `xxl`), `bex.co/sandbox` | every workload, on its own pool | the kubelet, once, when it registers its Node: `node-labels` in the pool's bootstrap template, which Cluster API hands to the server |
 | `node.cluster.x-k8s.io/build`, `node.cluster.x-k8s.io/build-large` | builds | Cluster API, from the MachineDeployment |
 
-The ValidatingAdmissionPolicy `bex-kubelet-pool-labels` ([`node-pool-label-admission.yaml`](../deploy/gitops/overlays/prod/node-pool-label-admission.yaml)) states the kubelet's part: it registers its Node with the labels of the pool the Node is named after, and afterwards changes no label under `bex.co`, `node.cluster.x-k8s.io` or their subdomains. What Cluster API, an administrator or any other account writes is not its subject. The policy is production's alone: it reads the pool from the Node's name, and a local cluster's nodes are not named after their pools.
+The ValidatingAdmissionPolicy `bex-kubelet-pool-labels` ([`node-pool-label-admission.yaml`](../deploy/gitops/overlays/prod/node-pool-label-admission.yaml)) states the kubelet's part: it registers its Node with the labels of the pool the Node is named after, and afterwards changes no label under `bex.co`, `cluster.x-k8s.io` or their subdomains. What Cluster API, an administrator or any other account writes is not its subject. The policy is production's alone: it reads the pool from the Node's name, and a local cluster's nodes are not named after their pools.
 
 Since 2027-01-01 production records the policy's verdicts (`apiserver_validating_admission_policy_check_total`) and refuses nothing by it yet. By 2027-01-15, after at least a day in which a new node joined and no check failed, it denies.
 
-A new pool, or a new label on one, goes into the policy's `poolLabels` first. `scripts/gitops-checks/node-pool-labels-know-every-pool.sh` fails while a MachineDeployment's nodes would register with anything else.
+A new pool, or a new label on one, goes into the policy's `poolLabels` first. `scripts/gitops-checks/node-pool-labels-know-every-pool.sh` fails while a MachineDeployment's nodes would register with anything else, and while production places pods by a label that neither the policy nor NodeRestriction guards.
 
 ### Client-identity headers a tenant app receives (w8-routine/m123)
 

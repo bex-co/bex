@@ -1,5 +1,5 @@
 # API-server CEL guard: Cluster API decides which pool a node belongs to
-# (ADR022). Pods are placed by a Node's bex.co and node.cluster.x-k8s.io labels.
+# (ADR022). Pods are placed by a Node's bex.co and cluster.x-k8s.io labels.
 # A kubelet sets its own once, when it registers its Node (--node-labels): those
 # of the pool the Node is named after. Cluster API and administrators set the
 # rest, and no rule here reads what they write.
@@ -35,11 +35,12 @@ spec:
     - name: oldLabels
       expression: "request.operation == 'UPDATE' ? oldObject.metadata.?labels.orValue({}) : {}"
     # The names of the labels that place pods: these two domains and every
-    # subdomain (egress.bex.co/gateway), as NodeRestriction reads kubernetes.io.
+    # subdomain (egress.bex.co/gateway, node.cluster.x-k8s.io/build), as
+    # NodeRestriction reads kubernetes.io.
     - name: placement
-      expression: variables.labels.filter(k, k.matches('^([^/]+[.])?(bex[.]co|node[.]cluster[.]x-k8s[.]io)/'))
+      expression: variables.labels.filter(k, k.matches('^([^/]+[.])?(bex[.]co|cluster[.]x-k8s[.]io)/'))
     - name: oldPlacement
-      expression: variables.oldLabels.filter(k, k.matches('^([^/]+[.])?(bex[.]co|node[.]cluster[.]x-k8s[.]io)/'))
+      expression: variables.oldLabels.filter(k, k.matches('^([^/]+[.])?(bex[.]co|cluster[.]x-k8s[.]io)/'))
     # What a node registers with, by the MachineDeployment it is named after: the
     # first line that fits. NodeRestriction holds the Node's name to the kubelet's
     # certificate. scripts/gitops-checks/node-pool-labels-know-every-pool.sh reads
@@ -58,7 +59,7 @@ spec:
           variables.placement.all(k, k in variables.oldLabels && variables.oldLabels[k] == variables.labels[k]) &&
           variables.oldPlacement.all(k, k in variables.labels))
       reason: Forbidden
-      message: a kubelet may not change its Node's bex.co or node.cluster.x-k8s.io labels
+      message: a kubelet may not change its Node's bex.co or cluster.x-k8s.io labels
     - expression: >-
         request.operation != 'CREATE' ||
         variables.placement.all(k, k in variables.poolLabels && variables.poolLabels[k] == variables.labels[k])
@@ -79,5 +80,5 @@ spec:
   # and no API server counted a failed check of this binding
   # (apiserver_validating_admission_policy_check_total, which each server keeps
   # for itself and loses on a restart), change this to [Deny, Audit], here and in
-  # the check named above.
-  validationActions: [Audit]
+  # the check named above. Warn has a server-side dry run say what Deny would.
+  validationActions: [Warn, Audit]

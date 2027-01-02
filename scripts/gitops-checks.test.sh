@@ -395,8 +395,8 @@ node_labels_binding='select(.kind == "ValidatingAdmissionPolicyBinding" and .met
 node_labels() {
   printf '(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-kubelet-pool-labels") | .spec.variables[] | select(.name == "%s") | .expression) |= %s' "$@"
 }
-refuses $node_pools "must bind bex-kubelet-pool-labels with Audit, not ''" "del($node_labels_binding)" prod-apps
-refuses $node_pools "must bind bex-kubelet-pool-labels with Audit, not 'bex-kubelet-pool-labels Deny,Audit'" \
+refuses $node_pools "must bind bex-kubelet-pool-labels with Warn,Audit, not ''" "del($node_labels_binding)" prod-apps
+refuses $node_pools "must bind bex-kubelet-pool-labels with Warn,Audit, not 'bex-kubelet-pool-labels Deny,Audit'" \
   "($node_labels_binding | .spec.validationActions) = [\"Deny\", \"Audit\"]" prod-apps
 refuses $node_pools "MachineDeployment bex-platform (nodes like bex-platform-abcde-fghij) registers bex.co/pool=platform" \
   "$(node_labels poolLabels 'sub("bex-platform-"; "bex-system-")')" prod-apps
@@ -406,6 +406,26 @@ refuses $node_pools "MachineDeployment bex-tenant-xl (nodes like bex-tenant-xl-a
   "$(node_labels poolLabels 'sub("bex-tenant-xl-"; "bex-xl-")')" prod-apps
 refuses $node_pools "cannot read the policy's poolLabels" "$(node_labels poolLabels 'sub("startsWith"; "contains")')" prod-apps
 refuses $node_pools "cannot read the policy's poolLabels" "$(node_labels placement '"variables.labels"')" prod-apps
+unguarded="production places pods by node labels that bex-kubelet-pool-labels does not guard"
+refuses $node_pools "$unguarded" "$(node_labels placement 'sub("cluster"; "other")')" prod-apps
+refuses $node_pools "$unguarded" "($api | .spec.template.spec.nodeSelector) += {\"example.com/pool\": \"x\"}"
+refuses $node_pools "$unguarded" \
+  "($api | .spec.template.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution) = [{\"weight\": 1, \"preference\": {\"matchExpressions\": [{\"key\": \"example.com/pool\", \"operator\": \"Exists\"}]}}]"
+# The pools are the tree's, so these cases change a copy of it.
+mkdir -p "$tmp/tree/scripts/gitops-checks" "$tmp/tree/infra/clusterapi/overlays"
+cp -R scripts/lib "$tmp/tree/scripts/"
+cp "scripts/gitops-checks/$node_pools.sh" "$tmp/tree/scripts/gitops-checks/"
+while IFS='~' read -r message edit; do
+  rm -rf "$tmp/tree/infra/clusterapi/overlays/hetzner-caph"
+  cp -R infra/clusterapi/overlays/hetzner-caph "$tmp/tree/infra/clusterapi/overlays/"
+  yq -i "$edit" "$tmp/tree/infra/clusterapi/overlays/hetzner-caph/cluster.yaml"
+  if GITOPS_RENDERS="$tmp/good" bash "$tmp/tree/scripts/gitops-checks/$node_pools.sh" >"$tmp/out" 2>&1; then fail "$node_pools passes pools with: $edit"; fi
+  grep -qF -- "$message" "$tmp/out" || fail "$node_pools did not say '$message': $(cat "$tmp/out")"
+done <<'CASES'
+MachineDeployment bex-gpu (nodes like bex-gpu-abcde-fghij) registers bex.co/pool=platform~(select(.kind == "MachineDeployment" and .metadata.name == "bex-platform") | .metadata.name) = "bex-gpu"
+MachineDeployment bex-platform (nodes like bex-platform-abcde-fghij) registers bex.co/disk=ssd~(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-platform") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.node-labels) += ",bex.co/disk=ssd"
+KubeadmControlPlane bex-control-plane registers bex.co/pool=platform~(select(.kind == "KubeadmControlPlane") | .spec.kubeadmConfigSpec.joinConfiguration.nodeRegistration.kubeletExtraArgs.node-labels) = "bex.co/pool=platform"
+CASES
 push=snapshot-push-secret-belongs-to-the-operator
 push_binding='select(.kind == "RoleBinding" and .metadata.name == "bex-operator-snapshot-push")'
 refuses $push "< ClusterRole/bex-operator-snapshot-pull -> ServiceAccount bex-system/bex-controller-manager" "del($push_binding)" argo-sources
