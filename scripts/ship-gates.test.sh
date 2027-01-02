@@ -152,11 +152,13 @@ case "\$*" in
   "api repos/o/r") printf '{"security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"%s"}}}\n' "\$PP" ;;
   "api repos/o/r/rules/branches/main") echo '[{"type":"deletion","ruleset_id":7},{"type":"non_fast_forward","ruleset_id":7}]' ;;
   "api repos/o/r/rulesets/7") echo '{"id":7,"bypass_actors":[]}' ;;
+  "api repos/o/r/rulesets?targets=tag&per_page=100") echo '[{"id":20,"target":"tag","enforcement":"active"}]' ;;
+  "api repos/o/r/rulesets/20") cat "$root/.github/release-tags.json" ;;
   *) exit 1 ;;
 esac
 STUB
 GITHUB_REPOSITORY=o/r PP=disabled run_quiet HEAD
-grep -q "secret scanning or a rule on main drifted" "$tmp/err" || fail "push protection off gave no warning: $(cat "$tmp/err")"
+grep -q "secret scanning or a ruleset drifted" "$tmp/err" || fail "push protection off gave no warning: $(cat "$tmp/err")"
 grep -q "DRIFT: secret_scanning_push_protection is disabled" "$tmp/err" || fail "the warning does not name the setting: $(cat "$tmp/err")"
 GITHUB_REPOSITORY=o/r PP=enabled run_quiet HEAD
 if grep -q "drifted" "$tmp/err"; then fail "matching settings warned: $(cat "$tmp/err")"; fi

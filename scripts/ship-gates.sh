@@ -1937,7 +1937,7 @@ security_rc=0
 wait "$security_pid" || security_rc=$?
 cd "$root"
 if [ "$security_rc" -eq 1 ]; then
-  echo "ship-gates: warning: the repository's secret scanning or a rule on main drifted (w3/m365):" >&2
+  echo "ship-gates: warning: the repository's secret scanning or a ruleset drifted (w3/m365), which only its owner changes:" >&2
   grep '^DRIFT' "$security_out" >&2 || true
 fi
 rm -f "$security_out"

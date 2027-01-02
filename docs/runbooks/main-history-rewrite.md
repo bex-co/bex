@@ -13,7 +13,7 @@ A rewrite is sometimes the right call. On 2026-11-04 `main` was rewritten twice 
    gh api -X PUT repos/bex-co/bex/rulesets/27183382 -f enforcement=disabled -q .enforcement
    ```
 
-3. **Rewrite and force-push** (for example `git filter-repo …`, then `git push --force-with-lease origin main`). Release tags (`bex-cli/v*`, `bex-mobile/v*`) are protected by the separate `bex cli release tags` ruleset; leave them alone.
+3. **Rewrite and force-push** (for example `git filter-repo …`, then `git push --force-with-lease origin main`). The release tags (`bex-cli/v*`, `bex-mobile/v*`) have [a ruleset of their own](#the-release-tags); leave them alone.
 4. **Re-enable the ruleset at once**, even if the push failed:
 
    ```bash
@@ -44,4 +44,18 @@ gh api -X POST repos/bex-co/bex/rulesets --input - <<'JSON'
 JSON
 ```
 
-Then update the id in this runbook. The daily `github-repo-security-drift.yml` workflow keeps an issue open while either rule is missing, and `scripts/ship-gates.sh` warns on every ship.
+Then update the id in this runbook.
+
+## The release tags
+
+A `bex-cli/v*` or `bex-mobile/v*` tag starts a release, so only an administrator may create, move or delete one. [`.github/release-tags.json`](../../.github/release-tags.json) records the ruleset that says so. An administrator sets the live one, id `20906370`, to it:
+
+```bash
+gh api -X PUT repos/bex-co/bex/rulesets/20906370 --input .github/release-tags.json -q .id
+```
+
+If it is missing, `gh api -X POST repos/bex-co/bex/rulesets --input .github/release-tags.json -q .id` recreates it; then update the id here.
+
+## The checks
+
+The daily `github-repo-security-drift.yml` workflow keeps an issue open while a rule on `main` or the release tags' ruleset is missing or weaker than recorded, and `scripts/ship-gates.sh` warns on every ship.

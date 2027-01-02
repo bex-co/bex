@@ -1,0 +1,10 @@
+{
+  "name": "release tags",
+  "target": "tag",
+  "enforcement": "active",
+  "bypass_actors": [{ "actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always" }],
+  "conditions": {
+    "ref_name": { "include": ["refs/tags/bex-cli/v*", "refs/tags/bex-mobile/v*"], "exclude": [] }
+  },
+  "rules": [{ "type": "creation" }, { "type": "update" }, { "type": "deletion" }]
+}

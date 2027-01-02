@@ -8,7 +8,9 @@
 #   - once .github/main-review.json says its rule is active, `main` requires a
 #     pull request and an owner's review as written there, with no bypass
 #     actor, and GitHub accepts every line of CODEOWNERS (it ignores a bad one).
-#     Until then the check says that the rule is off, and passes.
+#     Until then the check says that the rule is off, and passes;
+#   - the release tags are created, moved and deleted only by the roles
+#     .github/release-tags.json names.
 # All live in repository settings, invisible to every file in this tree, so a
 # settings change could silently remove them. A deliberate history rewrite
 # disables the ruleset first (docs/runbooks/main-history-rewrite.md), and this
@@ -17,9 +19,9 @@
 # What a token can read differs. `security_and_analysis` is returned only to
 # admins; without it the check falls back to the secret-scanning alerts
 # endpoint (200 = enabled, 404 = disabled) and says push protection was not
-# read. Rules on `main` are public. Non-provider patterns and validity checks
-# need a paid GitHub Secret Protection licence (the org is on the free plan,
-# 2026-11-13), so they are not required.
+# read. Rules are public; who may bypass a ruleset is not, and a NOTE says so.
+# Non-provider patterns and validity checks need a paid GitHub Secret Protection
+# licence (the org is on the free plan, 2026-11-13), so they are not required.
 #
 # Exit: 0 matches (NOTE lines name anything this token could not read) ·
 #       1 drift (one DRIFT line per finding) · 2 unusable (missing tool, a
@@ -31,8 +33,8 @@
 #   GH_RETRY_ATTEMPTS, GH_RETRY_DELAY  see scripts/ops/lib/gh-retry.sh
 #   BEX_REPO_SECURITY_FIXTURE_DIR      read fixtures instead of the API (self-test):
 #                                      repo.json, rules-main.json,
-#                                      ruleset-<id>.json, main-review.json,
-#                                      codeowners-errors.json, and
+#                                      rulesets.json, ruleset-<id>.json,
+#                                      main-review.json, codeowners-errors.json, and
 #                                      secret-scanning-alerts.status (an HTTP code)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -156,9 +158,35 @@ for rule in $required; do
   fi
 done
 
+# The release tags: for each pattern of release-tags.json, one active ruleset
+# carries all its rules and lets no role but its own past them.
+tags_file="$here/../.github/release-tags.json"
+tag_rulesets=""
+listed="$(fetch rulesets.json "repos/$repo/rulesets?targets=tag&per_page=100" array)"
+for id in $(printf '%s' "$listed" | jq -r '.[] | select(.target == "tag" and .enforcement == "active") | .id'); do
+  tag_rulesets="$tag_rulesets$(fetch "ruleset-$id.json" "repos/$repo/rulesets/$id" object)"
+done
+findings="$(printf '%s' "$tag_rulesets" | jq -rs --slurpfile want "$tags_file" '
+  def actors: map("\(.actor_type)\(if .actor_id then "#\(.actor_id)" else "" end)");
+  . as $live | $want[0] as $want | $want.conditions.ref_name.include[] as $tag
+  | [$live[] | select((.conditions.ref_name | (.exclude // []) == [] and (.include | index($tag) or index("~ALL")))
+      and ([$want.rules[].type] - [.rules[].type]) == [])
+    | if (.bypass_actors | type) == "array" then (.bypass_actors | actors) - ($want.bypass_actors | actors) else null end] as $wider
+  | if $wider == [] then "drift no active ruleset covers \($tag)"
+    elif any($wider[]; . == []) then empty
+    elif any($wider[]; . == null) then "note a ruleset covers \($tag); this token cannot read its bypass list"
+    else "drift the ruleset of \($tag) can be bypassed by \($wider | map(join(",")) | join("; "))"
+    end' 2>/dev/null)" || unusable "the tag rulesets do not compare with $tags_file"
+while read -r kind finding; do
+  case "$kind" in
+    drift) report "$finding; the owner sets it as docs/runbooks/main-history-rewrite.md#the-release-tags says" ;;
+    note) note "$finding" ;;
+  esac
+done <<<"$findings"
+
 if [ "$drift" -eq 0 ]; then
   suffix=""
   [ "$notes" = 0 ] || suffix=" (except what the NOTE lines say was not read)"
-  echo "OK: secret scanning settings and main's rules ($(tr ' ' ',' <<<"$required")) match what the repository records$suffix"
+  echo "OK: secret scanning settings, main's rules ($(tr ' ' ',' <<<"$required")) and the release tags' match what the repository records$suffix"
 fi
 exit "$drift"

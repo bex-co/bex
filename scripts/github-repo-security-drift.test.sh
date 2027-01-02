@@ -3,8 +3,10 @@
 # the repository's push-time secret refusal or main's history protection can
 # silently turn off must be reported — secret scanning or push protection
 # disabled, a missing deletion or non-fast-forward rule, an owner's review that
-# is recorded as on and is missing or weaker, a bypass actor — the intended shape must pass, and what a non-admin token cannot read must be said,
-# never passed off as checked. Fixtures stand in for the GitHub API.
+# is recorded as on and is missing or weaker, release tags without their ruleset
+# or with a wider one, a bypass actor — the intended shape must pass, and what a
+# non-admin token cannot read must be said, never passed off as checked. Fixtures
+# stand in for the GitHub API.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$here/github-repo-security-drift.sh"
@@ -24,6 +26,15 @@ fresh() { # a fixture dir holding the intended shape, read with an admin token
   printf '%s' "$both_rules" >"$dir/rules-main.json"
   printf '%s' "$no_bypass" >"$dir/ruleset-7.json"
   printf '{"enforcement":"disabled"}' >"$dir/main-review.json"
+  printf '[{"id":27,"target":"branch","enforcement":"active"},{"id":20,"target":"tag","enforcement":"active"}]' >"$dir/rulesets.json"
+  cp "$tags_file" "$dir/ruleset-20.json"
+}
+tags_file="$here/../.github/release-tags.json"
+
+# tagged <jq edit of the release tags' ruleset> — the intended shape but for that.
+tagged() {
+  fresh
+  jq -c "$1" "$tags_file" >"$dir/ruleset-20.json"
 }
 
 # reviewed [<jq edit of the rule's parameters>] — the shape with the owner's review recorded and on.
@@ -148,7 +159,7 @@ printf '{"enforcement":"disabled"}' >"$dir/main-review.json"
 case_run "owner's review on before it is recorded: said, and no drift" 0 "does not record it yet" "DRIFT"
 
 reviewed
-case_run "owner's review recorded and on" 0 "pull_request) match" "DRIFT"
+case_run "owner's review recorded and on" 0 "main's rules (deletion,non_fast_forward,pull_request)" "DRIFT"
 
 reviewed '.require_code_owner_review = false'
 case_run "a pull request without an owner's review is drift" 1 "DRIFT: main does not require an owner's review"
@@ -175,6 +186,69 @@ case_run "unread CODEOWNERS errors are unusable, never a pass" 2 "UNUSABLE"
 fresh
 rm "$dir/main-review.json"
 case_run "an unreadable record is unusable" 2 "UNUSABLE"
+
+# The release tags' ruleset.
+fresh
+printf '[]' >"$dir/rulesets.json"
+case_run "no ruleset for the release tags" 1 "DRIFT: no active ruleset covers refs/tags/bex-cli/v*"
+case_run "no ruleset for the release tags, the mobile ones too" 1 "DRIFT: no active ruleset covers refs/tags/bex-mobile/v*"
+
+fresh
+printf '[{"id":20,"target":"tag","enforcement":"disabled"}]' >"$dir/rulesets.json"
+case_run "the release tags' ruleset switched off" 1 "DRIFT: no active ruleset covers refs/tags/bex-cli/v*"
+
+tagged '.conditions.ref_name.include = ["refs/tags/bex-cli/v*"]'
+case_run "a ruleset that leaves out the mobile tags" 1 "DRIFT: no active ruleset covers refs/tags/bex-mobile/v*" "bex-cli/v*"
+
+tagged '.conditions.ref_name.exclude = ["refs/tags/bex-cli/v1*"]'
+case_run "a ruleset with an excluded tag" 1 "DRIFT: no active ruleset covers refs/tags/bex-cli/v*"
+
+for rule in creation update deletion; do
+  tagged ".rules |= map(select(.type != \"$rule\"))"
+  case_run "a ruleset without its $rule rule" 1 "DRIFT: no active ruleset covers refs/tags/bex-cli/v*"
+done
+
+for actor in '{"actor_type":"RepositoryRole","actor_id":4}' '{"actor_type":"DeployKey"}' '{"actor_type":"Integration","actor_id":5}'; do
+  tagged ".bypass_actors += [$actor]"
+  who="$(jq -r '.actor_type + if .actor_id then "#\(.actor_id)" else "" end' <<<"$actor")"
+  case_run "a wider bypass of the release tags' ruleset ($who)" 1 "DRIFT: the ruleset of refs/tags/bex-cli/v* can be bypassed by $who;"
+done
+
+tagged '.bypass_actors = []'
+case_run "a narrower bypass is no drift" 0 "OK:" "DRIFT"
+
+tagged 'del(.bypass_actors)'
+case_run "the release tags' bypass list unread is a note" 0 "NOTE: a ruleset covers refs/tags/bex-mobile/v*; this token cannot read its bypass list" "DRIFT"
+
+tagged '.conditions.ref_name.include = ["~ALL"]'
+case_run "a ruleset on every tag covers the release tags" 0 "OK:" "DRIFT"
+
+fresh
+printf '[{"id":20,"target":"tag","enforcement":"active"},{"id":21,"target":"tag","enforcement":"active"}]' >"$dir/rulesets.json"
+jq -c '.bypass_actors = [{"actor_type":"DeployKey"}]' "$tags_file" >"$dir/ruleset-21.json"
+case_run "a second, wider tag ruleset does not hide the recorded one" 0 "OK:" "DRIFT"
+
+fresh
+rm "$dir/rulesets.json"
+case_run "an unread ruleset list is unusable, never a pass" 2 "UNUSABLE"
+
+fresh
+rm "$dir/ruleset-20.json"
+case_run "an unread tag ruleset is unusable, never a pass" 2 "UNUSABLE"
+
+fresh
+printf 'not json' >"$dir/ruleset-20.json"
+case_run "a garbage tag ruleset is unusable" 2 "UNUSABLE"
+
+# Every tag that starts a workflow is one the ruleset covers.
+triggers="$(sed -nE 's/^    tags: \[(.*)\].*/\1/p' "$here"/../.github/workflows/*.yml | tr ',' '\n' | tr -d ' "' | sort -u | sed 's|^|refs/tags/|')"
+covered="$(jq -r '.conditions.ref_name.include[]' "$tags_file" | sort)"
+if [ "$triggers" = "$covered" ] && [ "$(grep -lE '^    tags:' "$here"/../.github/workflows/*.yml | wc -l)" -eq "$(wc -l <<<"$covered")" ]; then
+  echo "ok: the ruleset covers each tag that starts a workflow"
+else
+  echo "FAIL: workflows start on '$triggers', the ruleset covers '$covered'" >&2
+  fails=$((fails + 1))
+fi
 
 if [ "$fails" -gt 0 ]; then
   echo "$fails case(s) failed" >&2
