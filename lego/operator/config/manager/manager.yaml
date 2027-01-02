@@ -350,6 +350,7 @@ spec:
           # Secret above. "workspace" gives them their workspace's own key
           # instead, minted like a datastore's (BEX_TENANT_BACKUP_KEYS), and
           # needs the policy docs/runbooks/disk-snapshot-setup.md publishes first.
+          # Production sets it (config/prod).
           - name: BEX_DISK_SNAPSHOT_AGE_SECRET
             value: bex-disk-snapshot-age
           - name: BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY

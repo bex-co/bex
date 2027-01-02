@@ -18,13 +18,15 @@ tenant_backup_env="$(yq -N '
            .name == "BEX_KV_BACKUP_DESTINATION" or
            .name == "BEX_KV_BACKUP_ENDPOINT" or
            .name == "BEX_KV_BACKUP_S3_SECRET" or
-           .name == "BEX_TENANT_BACKUP_KEYS") |
+           .name == "BEX_TENANT_BACKUP_KEYS" or
+           .name == "BEX_DISK_SNAPSHOT_KEYS") |
     .name + "=" + .value] | sort | join("|")' \
   - <<<"$prod_operator_render" | tr -d '\n')"
 # BEX_TENANT_BACKUP_KEYS=workspace: production's paid datastores wait for
-# their workspace's own backup key and never receive the shared one. Only
-# production has the minter, so the check below keeps it out of default/local.
-expected_tenant_backup_env='BEX_DB_BACKUP_DESTINATION=s3://bex-tfstate/postgres|BEX_DB_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_DB_BACKUP_S3_SECRET=bex-db-backup-s3|BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue|BEX_KV_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_KV_BACKUP_S3_SECRET=bex-kv-backup-s3|BEX_TENANT_BACKUP_KEYS=workspace'
+# their workspace's own backup key and never receive the shared one.
+# BEX_DISK_SNAPSHOT_KEYS=workspace says the same of its disk snapshot Jobs. Only
+# production has the minter, so the check below keeps both out of default/local.
+expected_tenant_backup_env='BEX_DB_BACKUP_DESTINATION=s3://bex-tfstate/postgres|BEX_DB_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_DB_BACKUP_S3_SECRET=bex-db-backup-s3|BEX_DISK_SNAPSHOT_KEYS=workspace|BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue|BEX_KV_BACKUP_ENDPOINT=https://s3.eu-central-2.wasabisys.com|BEX_KV_BACKUP_S3_SECRET=bex-kv-backup-s3|BEX_TENANT_BACKUP_KEYS=workspace'
 if [ "$tenant_backup_env" != "$expected_tenant_backup_env" ]; then
   echo "FAIL: prod tenant backup env contract is '$tenant_backup_env' (want '$expected_tenant_backup_env')" >&2
   fail=1

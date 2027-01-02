@@ -159,6 +159,14 @@ patches:
         value:
           name: BEX_TENANT_BACKUP_KEYS
           value: workspace
+      # Disk snapshot Jobs sign with their workspace's own key too, from the same
+      # minter (docs/runbooks/disk-snapshot-setup.md, Moving to workspace keys).
+      # DiskSnapshotKeyPending pages when a disk waits for one.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_DISK_SNAPSHOT_KEYS
+          value: workspace
       # ADR050 Tier A: age recipient PUBLIC key (non-secret) — makes the paid
       # KeyValue backup Job age-encrypt each RDB before upload. The private half
       # is out-of-band (.env/CI, AGE_BACKUP_PRIVATE_KEY); empty/removed ⇒ plain
