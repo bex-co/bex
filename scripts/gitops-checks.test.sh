@@ -13,6 +13,7 @@ mkdir "$tmp/good" "$tmp/bad" "$tmp/empty"
 kubectl kustomize lego/operator/config/prod >"$tmp/good/bex-operator-prod.yaml"
 kubectl kustomize deploy/gitops/overlays/prod >"$tmp/good/prod-apps.yaml"
 bash scripts/lib/gitops-argo-sources.sh "$tmp/good/prod-apps.yaml" >"$tmp/good/argo-sources.yaml"
+bash scripts/lib/gitops-registry-charts.sh "$tmp/good/argo-sources.yaml" "$tmp/charts" >"$tmp/good/registry-charts.yaml"
 bash scripts/ops/argocd-manifest.sh >"$tmp/good/argocd-install.yaml"
 
 fail() {
@@ -449,6 +450,49 @@ refuses $accounts "ClusterRoleBinding bex-manager-rolebinding in every namespace
   "$(bind_tenant_role ClusterRoleBinding bex-manager-rolebinding bex-tenant-operator)"
 refuses $accounts "in opensandbox-system binds bex-tenant-sandbox-server" \
   "$(bind_tenant_role RoleBinding opensandbox-leader-election-role bex-tenant-sandbox-server)" argo-sources
+# The same rights as a registry chart's render gives them: each of the listed
+# ones to an account the list lacks, by name, by wildcard, by a role no render
+# holds and through a group, and an account that stops holding its own.
+while IFS='~' read -r group resource verb right; do
+  refuses $accounts "extra:   monitoring/grafana $right" "$(grant grafana-clusterrole "$group" "$resource" "$verb")" registry-charts
+done <<'CASES'
+~secrets~list~reads Secrets cluster-wide
+*~*~get~reads Secrets cluster-wide
+~nodes/proxy~get~reaches nodes/proxy cluster-wide
+~*/proxy~get~reaches nodes/proxy cluster-wide
+~pods/exec~create~opens pods/exec cluster-wide
+~nodes~patch~writes Nodes
+~nodes/status~update~writes Nodes
+CASES
+refuses $accounts "extra:   cert-manager/cert-manager-webhook opens pods/exec in cert-manager" \
+  '(select(.kind == "Role" and .metadata.name == "cert-manager-webhook:dynamic-serving") | .rules) += [{"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"]}]' registry-charts
+refuses $accounts "extra:   monitoring/grafana is bound to ClusterRole cluster-admin" \
+  '(select(.kind == "ClusterRoleBinding" and .metadata.name == "grafana-clusterrolebinding") | .roleRef.name) = "cluster-admin"' registry-charts
+refuses $accounts "extra:   Group system:authenticated reads Secrets cluster-wide" \
+  '(select(.kind == "ClusterRoleBinding" and .metadata.name == "traefik-traefik") | .subjects) += [{"kind": "Group", "name": "system:authenticated"}]' registry-charts
+refuses $accounts "missing: traefik/traefik reads Secrets cluster-wide" \
+  'del(select(.kind == "ClusterRoleBinding" and .metadata.name == "traefik-traefik"))' registry-charts
+# A listed account on every node, or wherever a Pod without a nodeSelector lands.
+refuses $accounts "DaemonSet monitoring/log-shipper may run on a tenant, build or sandbox node, so its account must hold none of these rights, but monitoring/prometheus-server reaches nodes/proxy" \
+  '(select(.kind == "DaemonSet" and .metadata.name == "log-shipper") | .spec.template.spec.serviceAccountName) = "prometheus-server"' registry-charts
+refuses $accounts "Deployment traefik/traefik may run on a tenant, build or sandbox node" \
+  'del(select(.kind == "Deployment" and .metadata.name == "traefik") | .spec.template.spec.nodeSelector)' registry-charts
+refuses $accounts "extra:   cluster-wide /configmaps: list" "$(grant bex-log-shipper "" configmaps list)" prod-apps
+refuses $accounts "extra:   cluster-wide /services: list" "$(grant bex-prometheus "" services list)" prod-apps
+refuses $accounts "extra:   cluster-wide /configmaps: get" "$(grant loki-clusterrole "" configmaps get)" registry-charts
+# chart_values NAME EDIT MESSAGE: the check refuses the registry charts rendered
+# with NAME's values changed by EDIT.
+chart_values() {
+  cp "$tmp/good/"*.yaml "$tmp/bad/"
+  yq "(select(.kind == \"ArgoChartValues\" and .metadata.name == \"$1\") | .spec.values) |= $2" "$tmp/good/argo-sources.yaml" >"$tmp/bad/argo-sources.yaml"
+  bash scripts/lib/gitops-registry-charts.sh "$tmp/bad/argo-sources.yaml" "$tmp/charts" >"$tmp/bad/registry-charts.yaml"
+  if GITOPS_RENDERS="$tmp/bad" bash "scripts/gitops-checks/$accounts.sh" >"$tmp/out" 2>&1; then fail "$accounts passes $1 with: $2"; fi
+  grep -qF "$3" "$tmp/out" || fail "$accounts did not say '$3': $(cat "$tmp/out")"
+}
+chart_values log-shipper 'del(.rbac)' "DaemonSet monitoring/log-shipper may run on a tenant, build or sandbox node, so its account must hold none of these rights, but monitoring/log-shipper reads Secrets cluster-wide"
+chart_values loki 'del(.sidecar)' "extra:   monitoring/loki reads Secrets cluster-wide"
+chart_values prometheus 'del(.rbac)' "extra:   cluster-wide /configmaps: get,list,watch"
+chart_values sealed-secrets 'del(.rbac)' "extra:   kube-system /services/proxy[http:sealed-secrets:"
 network=platform-network-policies-are-as-reviewed
 # A policy (NAMESPACE/NAME where its name is not its own), the render that holds
 # it, and a yq edit of its spec that widens it.

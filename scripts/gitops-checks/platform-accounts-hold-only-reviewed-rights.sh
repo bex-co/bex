@@ -3,10 +3,70 @@
 cd "$(dirname "$0")/../.."
 . scripts/lib/gitops-check.sh
 
-# Every right production's renders give these accounts, compared whole. Who
-# gives one of them another right adds it here, where a review sees it. kpack's
-# controller and the two operator credentials have checks of their own.
+# What production's renders let its accounts do, those of its registry charts
+# included. Argo CD, clusterctl's providers and the charts
+# .github/workflows/app-cluster.yml installs are in none of these renders.
 echo "==> platform accounts hold only their reviewed rights"
+
+# Every account that may read Secrets in all namespaces, reach a node through the
+# API server's proxy, open a session in a Pod or write a Node, each with why. A
+# chart whose new version or values give another account one of these rights adds
+# its line here, where a review sees it. A role that no render holds, as
+# Kubernetes' own, is listed too, because nothing here can read it.
+reviewed="$(sed 's/ *#.*//' <<'ACCOUNTS'
+bex-capi/bex-node-fence writes Nodes # marks an unreachable node out of service, all node-fence-admission.yaml lets it write
+bex-capi/cluster-autoscaler-clusterapi-cluster-autoscaler writes Nodes # taints a node before it removes it
+bex-system/bex-drain-guard writes Nodes # cordons a node before its roll, all drain-guard-admission.yaml lets it write
+bex-system/bex-ssh-gateway opens pods/exec in default # a customer's SSH session into an instance
+cert-manager/cert-manager reads Secrets cluster-wide # keeps each Certificate's key beside it
+cert-manager/cert-manager-cainjector reads Secrets cluster-wide # copies a Certificate's CA into the webhooks that name it
+cnpg-system/cnpg-operator-cloudnative-pg opens pods/exec cluster-wide # starts a backup inside its Postgres Pod
+cnpg-system/cnpg-operator-cloudnative-pg reads Secrets cluster-wide # keeps each Cluster's credentials beside it
+cnpg-system/plugin-barman-cloud reads Secrets cluster-wide # each ObjectStore's credentials (see its list below)
+kube-system/bex-operator-exec opens pods/exec cluster-wide # the operator's session credential (operator-credentials-keep-sessions-apart.sh)
+kube-system/metrics-server is bound to ClusterRole system:auth-delegator # asks the API server who calls it
+kube-system/metrics-server is bound to Role extension-apiserver-authentication-reader # as above
+kube-system/sealed-secrets reads Secrets cluster-wide # keeps each SealedSecret's Secret beside it
+monitoring/prometheus-kube-state-metrics reads Secrets cluster-wide # kube_secret_created, for the alert on the kubeconfig's age
+monitoring/prometheus-server reaches nodes/proxy cluster-wide # scrapes cAdvisor and the kubelet through it
+secrets/openbao is bound to ClusterRole system:auth-delegator # asks the API server who logs in
+traefik/traefik reads Secrets cluster-wide # the TLS certificate each Ingress names
+ACCOUNTS
+)"
+held="$(jq -r '
+  # may(RESOURCE; VERBS): the rule gives one of VERBS on a core resource.
+  def may($resource; $verbs):
+    (.group | IN("", "*")) and (.resource | IN("*", $resource, "*/" + ($resource | split("/")[1] // "")))
+    and any(.verbs[]; IN("*", $verbs[]));
+  ["create", "update", "patch", "delete", "deletecollection"] as $writes
+  | (.scope == "cluster-wide") as $everywhere
+  | (if .role then "is bound to \(.role)" else
+      (select($everywhere and may("secrets"; ["get", "list", "watch"])) | "reads Secrets cluster-wide"),
+      (select($everywhere and may("nodes/proxy"; ["get"] + $writes)) | "reaches nodes/proxy cluster-wide"),
+      (select($everywhere and (may("nodes"; $writes) or may("nodes/status"; $writes))) | "writes Nodes"),
+      (select(may("pods/exec"; ["get"] + $writes)) | "opens pods/exec " + if $everywhere then .scope else "in \(.scope)" end)
+    end) as $right
+  | "\(.subject) \($right)"' "$(bound_rights)" | sort -u)"
+same "$reviewed" "$held" "every account that holds one of these rights must be on this check's list, with its reason"
+
+# None of them runs beside customers' code: a Pod without the platform pool's or
+# the control plane's nodeSelector may be put on a tenant, build or sandbox node.
+production_objects 'DaemonSet|Deployment|StatefulSet|Job|CronJob' registry-charts | jq -r '
+  "\(.kind) \(.metadata.namespace)/\(.metadata.name)" as $workload | .metadata.namespace as $namespace
+  | (.spec.jobTemplate.spec // .spec).template.spec
+  | select((.nodeSelector // {}) | (."bex.co/pool" == "platform" or has("node-role.kubernetes.io/control-plane")) | not)
+  | "\($namespace)/\(.serviceAccountName // "default") \($workload)"' >"$check_tmp/beside"
+[ -s "$check_tmp/beside" ] || { echo "FAIL: no render has a workload for tenant, build or sandbox nodes, so this check looks at nothing" >&2; fail=1; }
+while read -r account workload; do
+  while read -r right; do
+    echo "FAIL: $workload may run on a tenant, build or sandbox node, so its account must hold none of these rights, but $right" >&2
+    fail=1
+  done < <(awk -v account="$account" '$1 == account' <<<"$held")
+done <"$check_tmp/beside"
+
+# Every right the renders give these accounts, compared whole. Who gives one of
+# them another right adds it here. kpack's controller and the two operator
+# credentials have checks of their own.
 
 # holds NAMESPACE NAME: the account holds exactly the rights on stdin.
 holds() {
@@ -64,6 +124,20 @@ cnpg-system /configmaps: create,delete,get,list,patch,update,watch
 cnpg-system /events: create,patch
 cnpg-system coordination.k8s.io/leases: create,delete,get,list,patch,update,watch
 RIGHTS
+
+# The log shipper lists pods and reads the logs of some, and a scrape finds its
+# targets and reads each node's metrics: deploy/gitops/base/log-shipper-rbac.yaml
+# and prometheus-rbac.yaml, in place of the charts' own roles. Loki calls nothing.
+holds monitoring log-shipper <<'RIGHTS'
+cluster-wide /pods/log: get
+cluster-wide /pods: get,list,watch
+RIGHTS
+holds monitoring prometheus-server <<'RIGHTS'
+cluster-wide /nodes/proxy: get
+cluster-wide /nodes: get,list,watch
+cluster-wide /pods: get,list,watch
+RIGHTS
+holds monitoring loki </dev/null
 
 # The control-plane hand-off agent reads its own Node and writes nothing to the API.
 holds kube-system bex-apiserver-handoff <<'RIGHTS'

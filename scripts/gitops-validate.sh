@@ -174,6 +174,10 @@ network_failed() {
 # order. Add a check as a new file and a line here, and a manifest it must
 # refuse to scripts/gitops-checks.test.sh.
 bash scripts/lib/gitops-argo-sources.sh "$tmp/prod-apps.yaml" >"$tmp/argo-sources.yaml"
+# The charts pull_chart already put in $tmp are not pulled again.
+charts_rc=0
+bash scripts/lib/gitops-registry-charts.sh "$tmp/argo-sources.yaml" "$tmp" >"$tmp/registry-charts.yaml" || charts_rc=$?
+[ "$charts_rc" != 75 ] || in_ci || network_failed "a registry chart" "the independent checks"
 argocd_rc=0
 bash scripts/ops/argocd-manifest.sh >"$tmp/argocd-install.yaml" || argocd_rc=$?
 [ "$argocd_rc" != 75 ] || in_ci || network_failed "Argo CD's manifest" "the independent checks"

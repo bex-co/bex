@@ -5,7 +5,7 @@
 # Render the operator chart: its upgrade policy protects single-instance tenant
 # databases, and bex's build must reach the actual Deployment image.
 echo "==> CNPG operator image (bex's build) and in-place instance-manager upgrades"
-pull_chart cloudnative-pg "$tmp/cnpg"
+pull_chart cloudnative-pg "$tmp/cloudnative-pg"
 yq -r '.spec.source.helm.values' deploy/gitops/base/cnpg-operator.yaml >"$tmp/cnpg-values.yaml"
 helm template cnpg-operator "$chart_archive" -n cnpg-system -f "$tmp/cnpg-values.yaml" >"$tmp/cnpg-render.yaml"
 cnpg_image=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "$tmp/cnpg-render.yaml")

@@ -4,7 +4,8 @@ cd "$(dirname "$0")/../.."
 . scripts/lib/gitops-check.sh
 
 # The operator's two scoped credentials (docs/ADR019-infra-credentials.md):
-# bex-operator, held all day, reads, and deletes Pods and Jobs;
+# bex-operator, held all day, reads, deletes Pods and Jobs, and fetches the
+# certificate scripts/seal-secret.sh seals with;
 # bex-operator-exec, minted for an hour, opens exec, attach and port-forward
 # sessions where its admission policy opens them. That policy and
 # scripts/operator-kubeconfig.sh run against a real API server in
@@ -23,7 +24,8 @@ beyond_reads() {
 }
 beyond_reads bex-operator "cluster-wide /pods/log: get
 cluster-wide /pods: delete,get,list,watch
-cluster-wide batch/jobs: delete,get,list,watch"
+cluster-wide batch/jobs: delete,get,list,watch
+kube-system /services/proxy[http:sealed-secrets:,http:sealed-secrets:http,sealed-secrets]: create,get"
 beyond_reads bex-operator-exec "cluster-wide /pods/attach: create,get
 cluster-wide /pods/exec: create,get
 cluster-wide /pods/portforward: create,get"
