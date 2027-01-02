@@ -2,6 +2,7 @@ import * as React from "react";
 import { X } from "lucide-react";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { isEnterPress } from "@/common/lib/confirm-on-enter";
 import { Input } from "@/common/components/ui/input.tsx";
 import {
   Command,
@@ -115,6 +116,13 @@ export function Combobox({
     setInputValue(selectedValue);
     onValueChange(selectedValue);
     setOpen(false);
+  };
+
+  // Closes a phone's keyboard. Not for a choice by keyboard: Tab starts at the
+  // top of the page once code has taken the focus from a field
+  // (w3-routine/395).
+  const handlePointerSelect = (selectedValue: string) => {
+    handleSelect(selectedValue);
     inputRef.current?.blur();
   };
 
@@ -161,12 +169,14 @@ export function Combobox({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
+      // An open panel has taken this press already: Radix closes the topmost
+      // layer and prevents the default. What is around the field, a dialog or
+      // a settings row, takes the next one.
       setOpen(false);
-      setHighlightedIndex(-1);
-      inputRef.current?.blur();
       return;
     }
-    if (e.key === "Enter") {
+    if (isEnterPress(e)) {
+      // Never the form's, whether the list is open or not.
       e.preventDefault();
       if (highlightedIndex >= 0 && highlightedIndex < filteredOptions.length) {
         // Select the highlighted option
@@ -175,7 +185,6 @@ export function Combobox({
         // Use custom value
         onValueChange(inputValue);
         setOpen(false);
-        inputRef.current?.blur();
       }
       return;
     }
@@ -296,7 +305,7 @@ export function Combobox({
                   <CommandItem
                     key={option.value}
                     value={option.value}
-                    onSelect={handleSelect}
+                    onSelect={handlePointerSelect}
                     // A move, not an enter: the list scrolling under a still
                     // pointer must not take the arrows' highlight.
                     onMouseMove={() => {

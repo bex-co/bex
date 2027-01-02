@@ -6,6 +6,7 @@ import {
   useState,
   type HTMLAttributes,
   type HTMLInputTypeAttribute,
+  type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -170,7 +171,8 @@ const trimDraft = (draft: string) => draft.trim();
  * pencil is pressed. A pencil Edit button
  * enables and focuses that same control and swaps the pencil for Cancel + "Save
  * changes", Save staying disabled until the draft actually differs. Cancel (and
- * Escape) restores the value and the disabled state. Cancel and a finished save
+ * Escape) restores the value and the disabled state; an open list takes the
+ * first Escape and closes (w4/250, w3-routine/395). Cancel and a finished save
  * return the keyboard to the pencil, a refused save to the control (w4/293,
  * w3-routine/331). Rebuild-affecting fields
  * pass a `confirm` dialog that runs — and can be dismissed — before onSave fires.
@@ -337,6 +339,15 @@ export function EditableFieldRow({
     focusNext(() => editButtonRef.current);
   }
 
+  /** An open list closes on its own Escape and leaves the row open. */
+  function cancelOnEscape(event: KeyboardEvent) {
+    if (event.key !== "Escape" || event.defaultPrevented || !editing || busy) {
+      return;
+    }
+    event.preventDefault();
+    cancel();
+  }
+
   async function persist() {
     setConfirming(false);
     setSaving(true);
@@ -411,7 +422,12 @@ export function EditableFieldRow({
           </code>
         )}
         {comboboxOptions ? (
-          <div ref={comboboxRef} className={cn("flex-1", editingLineClass)}>
+          <div
+            ref={comboboxRef}
+            role="presentation"
+            className={cn("flex-1", editingLineClass)}
+            onKeyDown={cancelOnEscape}
+          >
             <Combobox
               options={comboboxOptions}
               value={shown}
@@ -441,14 +457,9 @@ export function EditableFieldRow({
                 editingLineClass,
                 readModeClass,
               )}
-              // A closed trigger cancels on Escape like the Input; an open
-              // popup consumes its own Escape and refocuses here (w4/250).
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && editing && !busy) {
-                  event.preventDefault();
-                  cancel();
-                }
-              }}
+              // A closed trigger cancels like the Input; an open popup
+              // refocuses here once it has closed (w4/250).
+              onKeyDown={cancelOnEscape}
             >
               {/* An option's description stays in the open list. */}
               <SelectValue>
@@ -514,7 +525,7 @@ export function EditableFieldRow({
                   event.preventDefault();
                   requestSave();
                 }
-                if (event.key === "Escape") cancel();
+                cancelOnEscape(event);
               }}
             />
           </GatedControl>

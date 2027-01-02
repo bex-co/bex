@@ -562,6 +562,57 @@ describe("EditableFieldRow", () => {
       ).toHaveFocus();
     });
 
+    it("combobox: the first Escape closes the list, and the next cancels and focuses Edit", async () => {
+      const user = userEvent.setup();
+      const onSave = ok();
+      render(
+        <EditableFieldRow
+          label="Branch"
+          value="main"
+          editLabel="Edit branch"
+          comboboxOptions={[
+            { value: "main", label: "main" },
+            { value: "dev", label: "dev" },
+          ]}
+          onSave={onSave}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: "Edit branch" }));
+      const combo = screen.getByRole("combobox", { name: "Branch" });
+      await user.clear(combo);
+      await user.type(combo, "de");
+      expect(combo).toHaveAttribute("aria-expanded", "true");
+
+      await user.keyboard("{Escape}");
+      expect(combo).toHaveAttribute("aria-expanded", "false");
+      expect(combo).toHaveValue("de");
+      expect(combo).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      expect(combo).toBeDisabled();
+      expect(combo).toHaveValue("main");
+      expect(screen.getByRole("button", { name: "Edit branch" })).toHaveFocus();
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it("combobox with nothing to list: one Escape cancels", async () => {
+      const user = userEvent.setup();
+      render(
+        <EditableFieldRow
+          label="Branch"
+          value="main"
+          editLabel="Edit branch"
+          comboboxOptions={[]}
+          onSave={ok()}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: "Edit branch" }));
+      const combo = screen.getByRole("combobox", { name: "Branch" });
+      await user.type(combo, "2{Escape}");
+      expect(combo).toBeDisabled();
+      expect(combo).toHaveValue("main");
+    });
+
     it("combobox: explicit Cancel focuses Edit", async () => {
       const user = userEvent.setup();
       render(

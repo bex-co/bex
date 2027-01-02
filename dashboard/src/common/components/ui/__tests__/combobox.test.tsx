@@ -1,8 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n/init";
 import { Combobox } from "../combobox";
 import { Command, CommandItem, CommandList } from "../command";
+import { Dialog, DialogContent, DialogTitle } from "../dialog";
 
 const options = [
   { value: "alpha", label: "Alpha" },
@@ -172,6 +174,86 @@ describe("Combobox opening and closing", () => {
     );
     fireEvent.click(screen.getByRole("combobox"));
     expect(screen.getByText("No results found")).toBeInTheDocument();
+  });
+});
+
+// A field that code takes the focus from is not where the next Tab starts: it
+// went to the top of the page (w3-routine/395).
+describe("Combobox keeps the keyboard in the field", () => {
+  const field = () => screen.getByRole("combobox");
+
+  it.each([
+    ["Enter on typed text", "be{Enter}", "be"],
+    ["Enter on an option", "{ArrowDown}{Enter}", "alpha"],
+    ["Escape", "be{Escape}", "be"],
+  ])(
+    "closes the list on %s and goes on to what follows it",
+    async (_, keys, text) => {
+      const user = userEvent.setup();
+      const onSubmit = vi.fn();
+      render(
+        <form onSubmit={onSubmit}>
+          <Combobox options={options} value="" onValueChange={vi.fn()} />
+          <button>Save</button>
+        </form>,
+      );
+      await user.click(field());
+      expect(field()).toHaveAttribute("aria-expanded", "true");
+
+      await user.keyboard(keys);
+      expect(field()).toHaveAttribute("aria-expanded", "false");
+      expect(field()).toHaveValue(text);
+      expect(field()).toHaveFocus();
+
+      // With the list closed too, Enter is the field's and not the form's.
+      await user.keyboard("{Enter}");
+      expect(onSubmit).not.toHaveBeenCalled();
+
+      await user.tab();
+      expect(screen.getByRole("button", { name: "Save" })).toHaveFocus();
+    },
+  );
+
+  it("closes the list on the first Escape and the dialog around it on the next", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    render(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>Source</DialogTitle>
+          <Combobox options={options} value="" onValueChange={vi.fn()} />
+        </DialogContent>
+      </Dialog>,
+    );
+    await user.type(field(), "be");
+
+    await user.keyboard("{Escape}");
+    expect(field()).toHaveAttribute("aria-expanded", "false");
+    expect(field()).toHaveFocus();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("lets a phone's keyboard close once an option is tapped", async () => {
+    const user = userEvent.setup();
+    render(<Combobox options={options} value="" onValueChange={vi.fn()} />);
+    await user.click(field());
+    await user.click(screen.getByRole("option", { name: "Beta" }));
+    expect(field()).toHaveValue("beta");
+    expect(field()).not.toHaveFocus();
+  });
+
+  it("leaves the list open on the Enter that accepts composed text", () => {
+    const onValueChange = vi.fn();
+    render(
+      <Combobox options={options} value="" onValueChange={onValueChange} />,
+    );
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    fireEvent.keyDown(field(), { key: "Enter", isComposing: true });
+    expect(field()).toHaveAttribute("aria-expanded", "true");
+    expect(onValueChange).not.toHaveBeenCalled();
   });
 });
 
