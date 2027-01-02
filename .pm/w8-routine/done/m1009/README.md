@@ -90,7 +90,7 @@ The fixtures were `srv-dcs73700jo1c739706jg` (Python image), `srv-dcs74ntoh93c73
 
 - **Every start's limit went down while it computed,** which is what failed before: `40000 100000` at first, `11000 100000` 10 to 20 s later, and no change after that.
 - **No point passed the plan.** REST, GraphQL and MCP read at most 0.1 CPU and 100% in every start's first two minutes, and in the first one's first six. The limit read 0.1. At `c711b4595f5b`, 15 of 22 deploys had passed it and read up to 205%.
-- **Single points read low,** 69 to 95%, in a container whose own counter used 0.110 CPU without a break. The three surfaces agree on them, and another read of the same minutes with other steps gives 100%. [w8-routine/645](../../645.md) has it.
+- **Single points read low,** 69 to 95%, in a container whose own counter used 0.110 CPU without a break. The three surfaces agree on them, and another read of the same minutes with other steps gives 100%. [w8-routine/645](../645.md) fixed it.
 
 The fixture was `srv-dcsdch5jnh0c73cnfpog` (disposable), deleted after 13 minutes and checked `404`.
 

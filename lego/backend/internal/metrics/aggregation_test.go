@@ -41,13 +41,13 @@ import (
 // with no labels (restAggregation); MCP's cpuUsageAggregationMethod is the
 // same parameter on its cpu read, and GraphQL's is the dashboard's own.
 
-func TestCPUUsageQueryIsThePlainRate(t *testing.T) {
+func TestCPUUsageQueryIsThePlainMean(t *testing.T) {
 	const m = `namespace="tea-x"`
-	for step, lookback := range map[time.Duration]int{time.Minute: 60, 5 * time.Minute: 300} {
+	for step, lookback := range map[time.Duration]int64{time.Minute: 60, 5 * time.Minute: 300} {
 		got := resourceUsageQuery(MetricCPU, m, step)
-		want := fmt.Sprintf(`sum by (pod) (max by (pod, container) (rate(container_cpu_usage_seconds_total{namespace="tea-x"}[%ds])))`, lookback)
+		want := fmt.Sprintf(`sum by (pod) (max by (pod, container) (%s))`, cadvisorRate(`container_cpu_usage_seconds_total{namespace="tea-x"}`, lookback))
 		if got != want {
-			t.Errorf("cpu at a %s step = %s, want the plain rate %s", step, got, want)
+			t.Errorf("cpu at a %s step = %s, want the plain mean %s", step, got, want)
 		}
 	}
 }
@@ -205,8 +205,8 @@ func TestRESTAggregationMethodCollapsesADatastoresCPU(t *testing.T) {
 	if len(asked) != 1 {
 		t.Fatalf("datastore reads = %+v, want one cpu read", asked)
 	}
-	if q := promDatastoreResourceQuery(asked[0]); strings.Contains(q, "_over_time") {
-		t.Errorf("datastore cpu query = %s, want the plain rate", q)
+	if q := promDatastoreResourceQuery(asked[0]); strings.Contains(q, "max_over_time") {
+		t.Errorf("datastore cpu query = %s, want the plain mean, not the most inside a step", q)
 	}
 }
 

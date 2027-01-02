@@ -168,10 +168,12 @@ func promDatastoreActivityQuery(req DatastoreActivityRequest) (string, string) {
 	}
 }
 
-// directionRate is one counter's rate labelled with its direction, so the read
-// and write halves of a graph stay apart through `or` and the aggregation.
+// directionRate is one cAdvisor counter's rate labelled with its direction, so
+// the read and write halves of a graph stay apart through `or` and the
+// aggregation.
 func directionRate(counter, matchers string, window int64, direction string) string {
-	return fmt.Sprintf(`label_replace(rate(%s{%s}[%ds]), %q, %q, "", "")`, counter, matchers, window, LabelDirection, direction)
+	return fmt.Sprintf(`label_replace(%s, %q, %q, "", "")`,
+		cadvisorRate(fmt.Sprintf(`%s{%s}`, counter, matchers), window), LabelDirection, direction)
 }
 
 // lockWaitThresholdMillis is Render's "one second or longer". PostgreSQL logs

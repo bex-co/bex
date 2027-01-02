@@ -183,7 +183,7 @@ func TestPromResourceQueryFor(t *testing.T) {
 	// container never double-counts above the pod's real usage (w4/050).
 	// CPU is stated against the plan (TestFreeCPUReadsAgainstThePlanOnPrometheus).
 	req.Metric = MetricCPU
-	measured := `sum by (pod) (max by (pod, container) (rate(container_cpu_usage_seconds_total{` + own + `}[60s])))`
+	measured := `sum by (pod) (max by (pod, container) (` + cadvisorRate(`container_cpu_usage_seconds_total{`+own+`}`, 60) + `))`
 	plan := `clamp_max(` + measured + ` / on(pod) ` + podCPU(limitsSeries, own) + `, 1) * on(pod) ` + podCPU(requestsSeries, own)
 	if got, want := promResourceQueryFor(req), plan+` or on(pod) `+measured; got != want {
 		t.Errorf("cpu query:\n got %q\nwant %q", got, want)

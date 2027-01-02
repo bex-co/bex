@@ -271,6 +271,24 @@ func rateLookbackSeconds(res time.Duration) int64 {
 	return max(stepSeconds(res), minRateLookback)
 }
 
+// cadvisorRate is the per-second rise of the cAdvisor counters selector names,
+// over the window seconds before each point. cAdvisor reads a container every
+// 10 to 20 seconds and stamps the sample itself, so a window holds few samples
+// at uneven distances. rate() divides by the whole window, and where the last
+// sample is far from its end it takes the container for stopped and makes up
+// only half a distance: a steady load charted single points a third low, others
+// with each read (w8-routine/645).
+//
+// So the rise between the two samples that were newest as the window began and
+// as it ends is divided by the time between them. rate() still answers for a
+// counter that is not there at both ends, one that began inside the window, has
+// had no sample for a minute or started again: a short run then counts for its
+// share of a coarse step, and a stopped instance's points end within a minute.
+func cadvisorRate(selector string, window int64) string {
+	return fmt.Sprintf(`((%[1]s - %[1]s offset %[2]ds >= 0) / (timestamp(%[1]s) - timestamp(%[1]s offset %[2]ds)) and count_over_time(%[1]s[%[3]ds]) or rate(%[1]s[%[2]ds]))`,
+		selector, window, minRateLookback)
+}
+
 // --- Resource metrics history: cAdvisor scraped by Prometheus ---
 
 // NewPrometheusResourceSource returns the production ResourceMetricsRangeSource
@@ -503,8 +521,8 @@ func excludePodsBefore(perPod, namespace string, notBefore time.Time) string {
 // cAdvisor for pods matched by matchers — a service's (promResourceQueryFor)
 // or a datastore's (promDatastoreResourceQuery). memory is the working set; a
 // datastore's memory_rss and memory_cache read the same way from cAdvisor's
-// resident set and page cache (memoryGauges, w6/m871). cpu is the plain rate,
-// whose value averages its lookback: Render's aggregationMethod combines the
+// resident set and page cache (memoryGauges, w6/m871). cpu is the plain mean
+// over its lookback (cadvisorRate): Render's aggregationMethod combines the
 // series a read answers, not the samples within each step (restAggregation,
 // w6/m1168).
 func resourceUsageQuery(metric, matchers string, resolution time.Duration) string {
@@ -534,8 +552,8 @@ func resourceUsageQuery(metric, matchers string, resolution time.Duration) strin
 	// cpu. Same cAdvisor restart double-count guard as memory: dedupe a
 	// container's overlapping instances before summing across containers
 	// (w4/050).
-	return fmt.Sprintf(`sum by (pod) (max by (pod, container) (rate(container_cpu_usage_seconds_total{%s}[%ds])))`,
-		matchers, rateLookbackSeconds(resolution))
+	return fmt.Sprintf(`sum by (pod) (max by (pod, container) (%s))`,
+		cadvisorRate(fmt.Sprintf(`container_cpu_usage_seconds_total{%s}`, matchers), rateLookbackSeconds(resolution)))
 }
 
 // memoryGauges is the cAdvisor gauge each memory metric reads: Render's three

@@ -17,6 +17,7 @@ limitations under the License.
 package metrics
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -70,9 +71,12 @@ func freeCPURules(t *testing.T) string {
 	return ""
 }
 
-// promtoolTest writes one `promtool test rules` test of rules, evaluated once a
-// minute, over series sampled every 15 seconds.
-type promtoolTest struct{ series, samples strings.Builder }
+// promtoolTest writes one `promtool test rules` test, its rules evaluated once a
+// minute, over series sampled every interval, 15 seconds if it names none.
+type promtoolTest struct {
+	interval        string
+	series, samples strings.Builder
+}
 
 func (p *promtoolTest) add(series, values string) {
 	fmt.Fprintf(&p.series, "      - series: '%s'\n        values: '%s'\n", series, values)
@@ -86,10 +90,10 @@ func (p *promtoolTest) expect(expr, at string, want map[string]float64) {
 	}
 }
 
-func (p *promtoolTest) run(t *testing.T, promtool, rules string) {
+func (p *promtoolTest) run(t *testing.T, promtool string, rules ...string) {
 	t.Helper()
-	runPromtoolTests(t, promtool, fmt.Sprintf("rule_files: [%q]\nevaluation_interval: 1m\ntests:\n  - interval: 15s\n    input_series:\n%s    promql_expr_test:\n%s",
-		rules, p.series.String(), p.samples.String()))
+	runPromtoolTests(t, promtool, fmt.Sprintf("rule_files: %q\nevaluation_interval: 1m\ntests:\n  - interval: %s\n    input_series:\n%s    promql_expr_test:\n%s",
+		rules, cmp.Or(p.interval, "15s"), p.series.String(), p.samples.String()))
 }
 
 // A Free instance's CPU seconds rise by its plan's 0.1 a second while it uses
@@ -225,8 +229,9 @@ func TestFreeCPUReadsAgainstThePlanOnPrometheus(t *testing.T) {
 		{"usage", cpu, "20m", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, fresh: 0.1, held: 0.1, unknown: 0.2}},
 		// On a Free service a pod whose share is not known yet stays within the plan.
 		{"a Free service's usage", usageOn(true), "20m", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, fresh: 0.1, held: 0.1, unknown: 0.1}},
-		// The two ran for part of the minute, 0.2 and 0.25 CPU by its rate.
-		{"usage as one pod replaces another", cpu, "15m30s", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, fresh: 0.05, gone: 0.063, held: 0.1, unknown: 0.2}},
+		// fresh ran for half of the minute, 0.2 CPU by its rate. gone may still
+		// run for all Prometheus knows: cAdvisor's samples come late (cadvisorRate).
+		{"usage as one pod replaces another", cpu, "15m30s", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, fresh: 0.05, gone: 0.1, held: 0.1, unknown: 0.2}},
 		{"usage before the limit moved", cpu, "8m", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, gone: 0.1, held: 0.1, unknown: 0.2}},
 		// A minute under the higher limit, read beside the lower one.
 		{"usage as the limit moves", cpu, "10m15s", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, gone: 0.1, held: 0.1, unknown: 0.2}},
