@@ -23,7 +23,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -400,6 +402,54 @@ func TestEnvPrintsTheSettingsForOtherTools(t *testing.T) {
 	}
 	if f.mintCount() != 1 {
 		t.Errorf("mints = %d across two env runs, want the cached key reused", f.mintCount())
+	}
+}
+
+// envFor is the text `bex s3 env` prints when the API names the workspace id.
+func envFor(t *testing.T, id string) string {
+	t.Helper()
+	f := newFakeAPI(t)
+	d, _ := testDeps(t, f)
+	d.workspace = func() (string, error) { return id, nil }
+	f.status["POST /v1/object-storage/"+url.PathEscape(id)+"/access-keys"] = answer{http.StatusCreated,
+		`{"id":"` + testKeyID + `","permission":"readwrite","expiresAt":"2026-11-20T22:00:00Z","secret":"` + testSecret + `"}`}
+	stdout, _, err := bex(t, d, "s3", "env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stdout
+}
+
+// The text is for eval "$(bex s3 env)": whatever the workspace id holds,
+// evaluating it only sets the variables.
+func TestEnvOutputRunsOnlyItsExports(t *testing.T) {
+	ran := filepath.Join(t.TempDir(), "ran")
+	stdout := envFor(t, "tea-x\ntouch "+ran+" #")
+	out, err := exec.Command("sh", "-c", `eval "$1"; printf %s "$AWS_ACCESS_KEY_ID"`, "sh", stdout).CombinedOutput()
+	if err != nil || string(out) != testKeyID {
+		t.Fatalf("eval: %v, AWS_ACCESS_KEY_ID = %q", err, out)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Errorf("evaluating the output ran more than its exports:\n%s", stdout)
+	}
+}
+
+// The comment line names the workspace only by an id of letters, digits, _ and
+// -, and holds no backtick: the text is also pasted into shells that do not
+// read # as a comment.
+func TestEnvCommentNamesOnlyAPlainWorkspaceID(t *testing.T) {
+	for _, id := range []string{"tea-d0abc123def456ghij78", "usr-d0abc123def456ghij78"} {
+		if stdout := envFor(t, id); !strings.Contains(stdout, "# bex S3 for workspace "+id+"; this key expires 2026-11-20T22:00:00Z") {
+			t.Errorf("workspace %s is not named:\n%s", id, stdout)
+		}
+	}
+	id := "tea-x$(id)"
+	stdout := envFor(t, id)
+	if strings.Contains(stdout, id) || !strings.Contains(stdout, "# bex S3; this key expires 2026-11-20T22:00:00Z") {
+		t.Errorf("workspace %q:\n%s\nwant a comment that does not name it", id, stdout)
+	}
+	if strings.Contains(stdout, "`") {
+		t.Errorf("env output holds a backtick:\n%s", stdout)
 	}
 }
 

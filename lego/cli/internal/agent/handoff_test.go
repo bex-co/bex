@@ -358,6 +358,32 @@ func TestPickupRefusals(t *testing.T) {
 	}
 }
 
+// pickup hands git no branch name that starts with -, which git switch would
+// read as an option, and stashes nothing before it refuses one.
+func TestPickupRefusesABranchNameThatStartsWithADash(t *testing.T) {
+	g, agentCommit := pickupFixture(t)
+	gitIn(t, g.bare, "update-ref", "refs/heads/--detach", agentCommit)
+	gitIn(t, g.dir, "fetch", "origin", "+refs/heads/--detach:refs/heads/--detach")
+	before := gitIn(t, g.dir, "symbolic-ref", "HEAD")
+	d := pickupAPI(t, "acme/api", "--detach").deps()
+	d.workdir = func() (string, error) { return g.dir, nil }
+	stdout, stderr, code := run(t, d, "-o", "text", "pickup", "ags-pick1")
+	if code != 1 || !strings.Contains(stderr, "not a branch name") {
+		t.Errorf("exit %d\nstdout %s\nstderr %s", code, stdout, stderr)
+	}
+	if now := gitIn(t, g.dir, "rev-parse", "--symbolic-full-name", "HEAD"); now != before {
+		t.Errorf("HEAD moved from %s to %s", before, now)
+	}
+
+	writeFile(t, filepath.Join(g.dir, "app.go"), "package app // local edit\n")
+	if _, stderr, code := run(t, d, "pickup", "ags-pick1", "--stash"); code != 1 || !strings.Contains(stderr, "not a branch name") {
+		t.Errorf("--stash: exit %d: %s", code, stderr)
+	}
+	if list := gitIn(t, g.dir, "stash", "list"); list != "" {
+		t.Errorf("stashed before refusing: %s", list)
+	}
+}
+
 func TestSSHExecsSystemSSHOnTheSandbox(t *testing.T) {
 	f := newFakeAPI(t)
 	f.script["ags-up"], f.script["ags-down"] = []string{stateWorking}, []string{stateWorking}

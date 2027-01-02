@@ -234,6 +234,12 @@ func pickupCommand(d deps) *cobra.Command {
 			} else if !settled(s) {
 				_, _ = fmt.Fprintf(inv.errOut, "Note: %s is still working and may push more commits.\n", id)
 			}
+			// git switch reads a leading - as an option, and -- does not help
+			// (`git switch -- -` is still the previous branch), so such a name
+			// never reaches git, and nothing is stashed for it.
+			if strings.HasPrefix(s.Branch, "-") {
+				return fmt.Errorf("%s sent a branch for %s that is not a branch name (it starts with -), so bex did not switch to it", inv.api.server, id)
+			}
 			if dirty, err := g.dirty(inv.ctx); err != nil {
 				return err
 			} else if dirty {

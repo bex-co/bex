@@ -83,6 +83,11 @@ func envVars(s session) []envVar {
 	}
 }
 
+// envWorkspace is a workspace id the comment line of `bex s3 env` may name.
+// That output is evaluated, and also pasted into shells that do not read `#`
+// as a comment, so the line holds no character a shell gives a meaning to.
+var envWorkspace = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
 // envNotes are the settings no environment variable carries.
 var envNotes = []string{
 	"bex serves path-style addressing only (https://objects.<domain>/<bucket>/<key>): a client that picks virtual-hosted style for a custom endpoint must be set to path style.",
@@ -139,11 +144,13 @@ func envCommand(d deps, g *globals) *cobra.Command {
 				})
 			}
 			out := c.OutOrStdout()
-			switch expires {
-			case "":
+			switch {
+			case expires == "":
 				_, _ = fmt.Fprintln(out, "# bex S3: the access key of BEX_S3_ACCESS_KEY_ID, which does not expire.")
+			case envWorkspace.MatchString(s.Workspace):
+				_, _ = fmt.Fprintf(out, "# bex S3 for workspace %s; this key expires %s (bex s3 keys create makes one that does not).\n", s.Workspace, expires)
 			default:
-				_, _ = fmt.Fprintf(out, "# bex S3 for workspace %s; this key expires %s (`bex s3 keys create` makes one that does not).\n", s.Workspace, expires)
+				_, _ = fmt.Fprintf(out, "# bex S3; this key expires %s (bex s3 keys create makes one that does not).\n", expires)
 			}
 			for _, v := range vars {
 				_, _ = fmt.Fprintf(out, "export %s=%s\n", v.Name, shellQuote(v.Value))
