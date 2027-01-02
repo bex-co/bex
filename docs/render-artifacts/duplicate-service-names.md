@@ -21,6 +21,8 @@ Evidence:
 
 The suffix is short (4 chars in both observed examples), looks like a random base36/base62 token, and is only appended when needed — Render does not suffix every service, only the ones that would otherwise collide globally.
 
+A name that ends in `-discovery`, as Render's discovery hostnames do (Rule 5), is no exception: on 2027-01-02 `event-discovery.onrender.com` served an app, while an unused `-discovery` host answered 404 with `x-render-routing: no-server`. Render's [private-network](https://render.com/docs/private-network) page and its public API spec, read the same day, state no rule for such a name, nor for two services of one workspace whose hostname and discovery hostname would be equal.
+
 ## Rule 3 — the dashboard rejects duplicates inline and offers a concrete suggestion
 
 User-observed dashboard behavior (2026-07-12): typing a name already in use in the current workspace's create-service form shows an inline **"Name is already in use"** message under the name field — not a toast, not a failed submit. Alongside the error, Render suggests a free alternative by appending a numeric counter to the taken name:

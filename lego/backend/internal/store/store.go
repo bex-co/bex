@@ -38,6 +38,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/publichost"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxhost"
+	"github.com/bex-co/bex/lego/types/renderenv"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -1690,26 +1691,68 @@ func isSlugConflict(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "apps_slug_idx"
 }
 
-// claimSlug records slug, or a suffixed one if any service holds or ever held
-// it, for serviceID in the service_slugs ledger, which never releases a slug
-// (Render never reuses a subdomain: docs/render-artifacts/duplicate-service-names.md
-// Rule 4). Claiming with ON CONFLICT DO NOTHING keeps a retired common name
-// (web, api) from aborting the create's transaction on each attempt, and a
-// concurrent create of the same slug waits on the ledger's key.
-func claimSlug(ctx context.Context, tx pgx.Tx, serviceID, name, slug string) (string, error) {
-	for range maxSlugMintAttempts + 1 {
-		err := tx.QueryRow(ctx,
-			`INSERT INTO service_slugs (slug, service_id) VALUES ($1, $2) ON CONFLICT (slug) DO NOTHING RETURNING slug`,
-			slug, serviceID).Scan(&slug)
-		if err == nil {
-			return slug, nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
-		}
-		slug = suffixedSlug(name)
+// privateHosts is the hosts a service of serviceType answers at on its
+// workspace's private network when its slug is slug: the slug itself, for a type
+// that takes traffic, and the discovery host (docs/ADR041 D1, D6).
+func privateHosts(serviceType, slug string) []string {
+	app := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: serviceType, Subdomain: slug}}
+	var hosts []string
+	if app.Spec.InternallyAddressable() {
+		hosts = append(hosts, slug)
 	}
-	return "", fmt.Errorf("app: no free slug for %q: %w", name, ErrConflict)
+	if renderenv.HasDiscoveryService(app) {
+		hosts = append(hosts, renderenv.DiscoveryServiceName(app))
+	}
+	return hosts
+}
+
+// workspacePrivateHosts is the privateHosts of every service tenantID has. Read
+// it under lockServiceNames, so that no other create adds to it.
+func workspacePrivateHosts(ctx context.Context, tx pgx.Tx, tenantID string) (map[string]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT type, slug FROM apps WHERE tenant_id = $1`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	hosts := map[string]bool{}
+	var serviceType, slug string
+	_, err = pgx.ForEachRow(rows, []any{&serviceType, &slug}, func() error {
+		for _, host := range privateHosts(serviceType, slug) {
+			hosts[host] = true
+		}
+		return nil
+	})
+	return hosts, err
+}
+
+// claimSlug records a.Slug for the service a, or base with a suffix when that
+// slug is in use: any service holds or ever held it, or another service of the
+// workspace answers at one of its privateHosts. The service_slugs ledger never
+// releases a slug (Render never reuses a subdomain:
+// docs/render-artifacts/duplicate-service-names.md Rule 4). Claiming with ON
+// CONFLICT DO NOTHING keeps a retired common name (web, api) from aborting the
+// create's transaction on each attempt, and a concurrent create of the same slug
+// waits on the ledger's key. The caller holds lockServiceNames.
+func claimSlug(ctx context.Context, tx pgx.Tx, a App, base string) (string, error) {
+	taken, err := workspacePrivateHosts(ctx, tx, a.TenantID)
+	if err != nil {
+		return "", err
+	}
+	slug := a.Slug
+	for range maxSlugMintAttempts + 1 {
+		if !slices.ContainsFunc(privateHosts(a.Type, slug), func(host string) bool { return taken[host] }) {
+			err := tx.QueryRow(ctx,
+				`INSERT INTO service_slugs (slug, service_id) VALUES ($1, $2) ON CONFLICT (slug) DO NOTHING RETURNING slug`,
+				slug, a.ID).Scan(&slug)
+			if err == nil {
+				return slug, nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return "", err
+			}
+		}
+		slug = suffixedSlug(base)
+	}
+	return "", fmt.Errorf("app: no free slug for %q: %w", base, ErrConflict)
 }
 
 // ServiceIDKind returns the id kind minted for a newly created service of
@@ -1734,8 +1777,8 @@ func ServiceIDKind(serviceType string) ids.Kind {
 // remember a second call.
 //
 // The slug (the globally-unique public subdomain, w4/m19 t002) starts as the
-// bare name; a slug any service holds or ever held (another tenant's live
-// service, or a deleted one: see claimSlug) makes it take a random "-xxxx"
+// bare name; a slug in use (a live or deleted service's in any workspace, or a
+// private host of this one's: see claimSlug) makes it take a random "-xxxx"
 // suffix, matching Render's own onrender.com behavior. A tenant_id+name
 // collision (the caller's own workspace already has this name) is a real
 // conflict and is never retried — it classifies straight to ErrConflict.
@@ -1790,7 +1833,7 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 					return err
 				}
 			}
-			slug, err := claimSlug(ctx, tx, a.ID, base, a.Slug)
+			slug, err := claimSlug(ctx, tx, a, base)
 			if err != nil {
 				return err
 			}

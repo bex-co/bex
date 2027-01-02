@@ -25,6 +25,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/publichost"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxhost"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestPGAServiceCannotTakeAPublicBucketsHost: a service whose name has the shape
@@ -141,5 +142,102 @@ func TestPGASlugIsNoServicesObjectName(t *testing.T) {
 		if app := create(ten.ID, name); app.Slug != name {
 			t.Errorf("service %q got slug %q, want its own name", name, app.Slug)
 		}
+	}
+}
+
+// TestPGAServiceHasItsPrivateHostsToItself: a service answers on its workspace's
+// private network at its slug and at "<slug>-discovery" (docs/ADR041 D1, D6).
+// Whichever of two services comes second gets a suffixed slug when it would
+// share one of those names with the first, and only then, as Render suffixes a
+// subdomain only when it is in use.
+func TestPGAServiceHasItsPrivateHostsToItself(t *testing.T) {
+	const (
+		web    = appv1alpha1.TypeWebService
+		pserv  = appv1alpha1.TypePrivateService
+		worker = appv1alpha1.TypeBackgroundWorker
+		cron   = appv1alpha1.TypeCronJob
+		static = appv1alpha1.TypeStaticSite
+	)
+	type service struct {
+		kind, name string
+		suffixed   bool // the slug is the name and a suffix, not the bare name
+	}
+	long := strings.Repeat("q", 60)
+	longDiscovery := strings.Repeat("q", 44) + "-50ddcf81-discovery" // ADR041 D6: hashed to fit a DNS label
+	for _, tc := range []struct {
+		name     string
+		services []service
+	}{
+		{"the service with the discovery host first", []service{{web, "qd1", false}, {web, "qd1-discovery", true}}},
+		{"the service called like it first", []service{{web, "qd2-discovery", false}, {web, "qd2", true}}},
+		{"a private service and the default type", []service{{pserv, "qd3", false}, {"", "qd3-discovery", true}}},
+		{"a worker, which has a discovery host and no address", []service{{worker, "qd4", false}, {pserv, "qd4-discovery", true}}},
+		{"a service called like a worker", []service{{web, "qd5", false}, {worker, "qd5-discovery", false}}},
+		{"a long slug", []service{{web, long, false}, {web, longDiscovery, true}}},
+		{"alone", []service{{web, "qd6-discovery", false}}},
+		{"a static site and a cron job have no discovery host", []service{{static, "qd7", false}, {web, "qd7-discovery", false}, {cron, "qd8", false}, {web, "qd8-discovery", false}}},
+		{"a static site has no private address", []service{{web, "qd9", false}, {static, "qd9-discovery", false}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newReplayTestStore(t)
+			ctx := context.Background()
+			ten, err := st.CreateTenant(ctx, "private-hosts", "hobby")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.DeleteTenant(ctx, ten.ID) })
+			for _, want := range tc.services {
+				app, err := st.CreateApp(ctx, App{TenantID: ten.ID, Name: want.name, Type: want.kind, Image: "nginx:1", Port: 80, Replicas: 1, Tier: "starter"})
+				if err != nil {
+					t.Fatalf("CreateApp(%q): %v", want.name, err)
+				}
+				forgetSlugAtCleanup(t, st, app)
+				pattern := "^" + want.name + "$"
+				if want.suffixed {
+					pattern = "^" + want.name + "-[0-9a-z]{4}$"
+				}
+				if app.Name != want.name || !regexp.MustCompile(pattern).MatchString(app.Slug) {
+					t.Errorf("service %q got name %q and slug %q, want its name kept and a slug like %s", want.name, app.Name, app.Slug, pattern)
+				}
+			}
+		})
+	}
+}
+
+// TestPGAnotherWorkspacesPrivateHostsAreItsOwn: each workspace has a private
+// network of its own, and a deleted service answers on none, so neither keeps a
+// service from the bare slug.
+func TestPGAnotherWorkspacesPrivateHostsAreItsOwn(t *testing.T) {
+	st := newReplayTestStore(t)
+	ctx := context.Background()
+	create := func(tenantID, name string) App {
+		t.Helper()
+		app, err := st.CreateApp(ctx, App{TenantID: tenantID, Name: name, Image: "nginx:1", Port: 80, Replicas: 1, Tier: "starter"})
+		if err != nil {
+			t.Fatalf("CreateApp(%q): %v", name, err)
+		}
+		forgetSlugAtCleanup(t, st, app)
+		return app
+	}
+	var tenants []string
+	for _, name := range []string{"private-hosts-a", "private-hosts-b"} {
+		ten, err := st.CreateTenant(ctx, name, "hobby")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.DeleteTenant(ctx, ten.ID) })
+		tenants = append(tenants, ten.ID)
+	}
+
+	create(tenants[0], "qe1")
+	if app := create(tenants[1], "qe1-discovery"); app.Slug != app.Name {
+		t.Errorf("service %q got slug %q beside another workspace's, want its own name", app.Name, app.Slug)
+	}
+	gone := create(tenants[0], "qe2")
+	if err := st.DeleteApp(ctx, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	if app := create(tenants[0], "qe2-discovery"); app.Slug != app.Name {
+		t.Errorf("service %q got slug %q after the other was deleted, want its own name", app.Name, app.Slug)
 	}
 }
