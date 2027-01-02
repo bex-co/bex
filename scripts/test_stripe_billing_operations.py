@@ -44,35 +44,6 @@ class BillingOperationsGuardTest(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("BEX_STRIPE_ALLOW_LIVE=1", result.stderr)
 
-    def test_reconcile_repair_refuses_live_key_even_with_opt_in(self):
-        # repair is the mutating path: BEX_STRIPE_ALLOW_LIVE never admits it.
-        env = os.environ.copy()
-        env.update(
-            {
-                "BEX_STRIPE_SECRET_KEY": "sk_live_offline",
-                "BEX_STRIPE_ALLOW_LIVE": "1",
-                "BEX_CP_TOKEN": "offline",
-            }
-        )
-        result = subprocess.run(
-            [
-                "bash",
-                str(RECONCILE),
-                "repair",
-                "tx-offline",
-                "acknowledge",
-                "ops",
-                "offline test",
-            ],
-            cwd=ROOT,
-            env=env,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        self.assertNotEqual(0, result.returncode)
-        self.assertIn("live Stripe keys are refused for mutating", result.stderr)
-
     def test_reconcile_report_admits_live_key_under_explicit_opt_in(self):
         # With the flag, the key gate passes and the script proceeds to the
         # next requirement (the stripe CLI / control-plane fetch) — proving
@@ -95,12 +66,14 @@ class FakeControlPlane:
 
     GET pages with limit/after in first-seen order, as the store does; POST
     .../resolve records the call and closes the issue, or answers the status
-    set in fail_with for that transaction id.
+    set in fail_with for that transaction id. requests holds the method of
+    every call, in order.
     """
 
     def __init__(self, issues):
         self.issues = list(issues)
         self.resolved = []
+        self.requests = []
         self.fail_with = {}
         plane = self
 
@@ -117,6 +90,7 @@ class FakeControlPlane:
                 self.wfile.write(data)
 
             def do_GET(self):
+                plane.requests.append("GET")
                 url = urlparse(self.path)
                 if url.path != "/v1/billing/export-issues":
                     return self.reply(404, {"error": "not found"})
@@ -130,6 +104,7 @@ class FakeControlPlane:
                 self.reply(200, {"issues": open_ids[start : start + limit]})
 
             def do_POST(self):
+                plane.requests.append("POST")
                 parts = urlparse(self.path).path.split("/")
                 transaction_id = parts[4]
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -168,7 +143,98 @@ def seeded_issue(n, window, kind="sandbox_cpu_seconds", code="invalid_request_er
     }
 
 
-class RepairAllTest(unittest.TestCase):
+class ReconcileTestCase(unittest.TestCase):
+    """Runs the script against a FakeControlPlane in self.plane."""
+
+    def run_reconcile(self, *args, **env_extra):
+        env = os.environ.copy()
+        for name in ("APPLY", "BEX_STRIPE_SECRET_KEY", "BEX_STRIPE_ALLOW_LIVE_REPAIR", "BEX_STRIPE_ALLOW_LIVE"):
+            env.pop(name, None)
+        env.update({"BEX_CP_URL": self.plane.url, "BEX_CP_TOKEN": "offline"})
+        env.update(env_extra)
+        return subprocess.run(
+            ["bash", str(RECONCILE), *args],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+
+class RepairOneTest(ReconcileTestCase):
+    """repair resolves one open issue; only an applied retry needs a Stripe key."""
+
+    def setUp(self):
+        now = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
+        self.plane = FakeControlPlane([seeded_issue(n, now - dt.timedelta(days=2, hours=n)) for n in range(3)])
+        self.addCleanup(self.plane.close)
+
+    def repair(self, action, **env_extra):
+        return self.run_reconcile("repair", "tx00001", action, "ops", "catalog corrected", **env_extra)
+
+    def assert_applied(self, result, action):
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(
+            [("tx00001", {"action": action, "actor": "ops", "reason": "catalog corrected"})], self.plane.resolved
+        )
+
+    def test_an_applied_retry_without_a_usable_key_makes_no_request(self):
+        for key, message in (
+            (None, "needs BEX_STRIPE_SECRET_KEY"),
+            ("", "needs BEX_STRIPE_SECRET_KEY"),
+            ("offline", "must be a Stripe"),
+        ):
+            with self.subTest(key=key):
+                env = {} if key is None else {"BEX_STRIPE_SECRET_KEY": key}
+                result = self.repair("retry", APPLY="1", **env)
+                self.assertEqual(2, result.returncode)
+                self.assertIn(message, result.stderr)
+                self.assertEqual([], self.plane.requests)
+
+    def test_an_applied_retry_with_a_test_key_resolves_the_row(self):
+        self.assert_applied(self.repair("retry", APPLY="1", BEX_STRIPE_SECRET_KEY="rk_test_offline"), "retry")
+
+    def test_an_applied_live_retry_needs_its_own_switch(self):
+        refused = self.repair("retry", APPLY="1", BEX_STRIPE_SECRET_KEY="rk_live_offline", BEX_STRIPE_ALLOW_LIVE="1")
+        self.assertEqual(2, refused.returncode)
+        self.assertIn("BEX_STRIPE_ALLOW_LIVE_REPAIR=1", refused.stderr)
+        self.assertEqual([], self.plane.requests)
+        allowed = self.repair(
+            "retry", APPLY="1", BEX_STRIPE_SECRET_KEY="rk_live_offline", BEX_STRIPE_ALLOW_LIVE_REPAIR="1"
+        )
+        self.assert_applied(allowed, "retry")
+
+    def test_a_retry_dry_run_needs_no_key_and_only_reads(self):
+        for env in ({}, {"BEX_STRIPE_SECRET_KEY": "rk_live_offline"}):
+            with self.subTest(env=env):
+                result = self.repair("retry", **env)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn("DRY RUN: would action=retry transaction=tx00001", result.stdout)
+        self.assertEqual({"GET"}, set(self.plane.requests))
+
+    def test_acknowledge_and_mark_repaired_need_no_key(self):
+        for action in ("acknowledge", "mark_repaired"):
+            with self.subTest(action=action):
+                self.plane.resolved.clear()
+                self.assert_applied(self.repair(action, APPLY="1"), action)
+
+    def test_acknowledge_and_mark_repaired_refuse_a_live_key_whatever_the_switches(self):
+        for action in ("acknowledge", "mark_repaired"):
+            with self.subTest(action=action):
+                result = self.repair(
+                    action,
+                    APPLY="1",
+                    BEX_STRIPE_SECRET_KEY="rk_live_offline",
+                    BEX_STRIPE_ALLOW_LIVE="1",
+                    BEX_STRIPE_ALLOW_LIVE_REPAIR="1",
+                )
+                self.assertEqual(2, result.returncode)
+                self.assertIn("live Stripe keys are refused for mutating", result.stderr)
+        self.assertEqual([], self.plane.requests)
+
+
+class RepairAllTest(ReconcileTestCase):
     """w9/m1191 t003: repair-all works a whole reject class, oldest first."""
 
     def setUp(self):
@@ -192,21 +258,6 @@ class RepairAllTest(unittest.TestCase):
         self.retryable = sorted(
             issues[:240],
             key=lambda i: (dt.datetime.fromisoformat(i["windowStart"].replace("Z", "+00:00")), i["transactionId"]),
-        )
-
-    def run_reconcile(self, *args, **env_extra):
-        env = os.environ.copy()
-        for name in ("APPLY", "BEX_STRIPE_SECRET_KEY", "BEX_STRIPE_ALLOW_LIVE_REPAIR", "BEX_STRIPE_ALLOW_LIVE"):
-            env.pop(name, None)
-        env.update({"BEX_CP_URL": self.plane.url, "BEX_CP_TOKEN": "offline"})
-        env.update(env_extra)
-        return subprocess.run(
-            ["bash", str(RECONCILE), *args],
-            cwd=ROOT,
-            env=env,
-            text=True,
-            capture_output=True,
-            check=False,
         )
 
     def repair_all(self, action="retry", **env_extra):

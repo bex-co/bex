@@ -270,11 +270,12 @@ Repair is explicitly dry-run-first:
 scripts/stripe-billing-reconcile.sh repair TRANSACTION_ID acknowledge OPERATOR "reason"
 scripts/stripe-billing-reconcile.sh repair TRANSACTION_ID retry OPERATOR "catalog corrected"
 scripts/stripe-billing-reconcile.sh repair TRANSACTION_ID mark_repaired OPERATOR "summary proved receipt"
+APPLY=1 BEX_STRIPE_SECRET_KEY=rk_test_... scripts/stripe-billing-reconcile.sh repair TRANSACTION_ID retry OPERATOR "catalog corrected"
 APPLY=1 scripts/stripe-billing-reconcile.sh repair TRANSACTION_ID mark_repaired OPERATOR "summary proved receipt"
 ```
 
 - `acknowledge` closes the issue while leaving the usage row held as evidence.
-- `retry` is only for a definite permanent rejection after its cause is corrected and while its event remains inside the 34-day operational horizon.
+- `retry` is only for a definite permanent rejection after its cause is corrected and while its event remains inside the 34-day operational horizon. Applying it needs `BEX_STRIPE_SECRET_KEY`, as `repair-all … retry` does (below).
 - `mark_repaired` stamps a rejected/ambiguous row only after reconciliation proves the provider-side outcome or an explicit provider adjustment was made.
 - An ambiguous row can never use `retry`. Every applied resolution requires actor/reason and creates `billing.ResolveExportIssue` audit evidence.
 
@@ -422,7 +423,7 @@ Separately create the **live** restricted key with the §2 permission inventory 
 
 1. Watch the eight `bex_billing_*` alerts through the window: provisioning errors, event rejects, outbox backlog/stamp failures, invoice-read degradation, duplicate Customer/Subscription alarms, and webhook signature/version/mode drift.
 2. Confirm readiness self-healed: `workspaceBillingReadiness` reports `customerReady=false` for previously test-bound workspaces until they complete a live Checkout, and (if tax activated) `readiness.tax.configured=true` with `reason=payment_setup_required` until then.
-3. Run the read-only drift report against live (allowed under the same flag; mutating `repair` still refuses live keys):
+3. Run the read-only drift report against live (allowed under the same flag; an applied `retry` needs `BEX_STRIPE_ALLOW_LIVE_REPAIR=1` of its own):
 
    ```bash
    BEX_STRIPE_ALLOW_LIVE=1 bash scripts/stripe-billing-reconcile.sh report <tea-workspace> <start> <end>

@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # Reconcile or explicitly repair the production-hosted Stripe outbox.
 # `report` and `issues` are read-only and may run against a live key under the
-# explicit BEX_STRIPE_ALLOW_LIVE=1 go-live decision (w4/m81 t005). `repair` is
-# dry-run unless APPLY=1 and refuses live keys unconditionally — a misfired
-# re-emission bills real money. `repair-all` works one class of open issues
-# oldest first and is dry-run unless APPLY=1. Applying a `retry` needs the key
-# of the account the target bex-api bills, and a live one also needs the
-# separate BEX_STRIPE_ALLOW_LIVE_REPAIR=1 decision (w9/m1191). Applying an
-# `acknowledge` needs no key: it only closes the issue in bex-api and sends
-# nothing to Stripe.
+# explicit BEX_STRIPE_ALLOW_LIVE=1 go-live decision (w4/m81 t005). `repair`
+# resolves one open issue and `repair-all` one class of them, oldest first;
+# both are dry-run unless APPLY=1. Applying a `retry` needs the key of the
+# account the target bex-api bills, and a live one also needs the separate
+# BEX_STRIPE_ALLOW_LIVE_REPAIR=1 decision (w9/m1191): a misfired re-emission
+# bills real money. Applying an `acknowledge` or a `mark_repaired` needs no
+# key: it only closes the issue in bex-api and sends nothing to Stripe.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/lib/stripe-billing.sh
@@ -52,6 +51,14 @@ open_issues() {
   done
 }
 
+# require_retry_key: a retry sends rows to Stripe again, and the key of the
+# account the target bex-api bills says whether that is live, so an applied one
+# does not run blind.
+require_retry_key() {
+  [ -n "${BEX_STRIPE_SECRET_KEY:-}" ] || { echo "error: APPLY=1 retry needs BEX_STRIPE_SECRET_KEY, the key of the account the target bex-api bills, to tell a live repair from a test one" >&2; exit 2; }
+  bex_stripe_require_key_for repair "$BEX_STRIPE_SECRET_KEY" || exit 2
+}
+
 # A retried row must still be picked up by an hourly emitter run: bex-api
 # refuses a retry once the hour is 34 days old (billing_operations.go) and the
 # emitter ships nothing older (emitter.go BackfillHorizon), so a row within an
@@ -78,16 +85,19 @@ case "$command_name" in
     ;;
   repair)
     [ "$#" -eq 5 ] || usage
-    # w4/m81 t005: repair re-emits through the target bex-api — a mutating
-    # path. A shell carrying a live key is refused regardless of
-    # BEX_STRIPE_ALLOW_LIVE; a guarded live repair needs its own decision
-    # (a misfired re-emission bills real money).
-    if [ -n "${BEX_STRIPE_SECRET_KEY:-}" ]; then
-      bex_stripe_require_key_for mutating "$BEX_STRIPE_SECRET_KEY"
-    fi
     transaction_id="$2" action="$3" actor="$4" reason="$5"
     case "$transaction_id" in *[!A-Za-z0-9_-]*|'') echo "error: invalid transaction id" >&2; exit 2 ;; esac
-    case "$action" in acknowledge|retry|mark_repaired) ;; *) usage ;; esac
+    case "$action" in
+      retry) [ "${APPLY:-0}" != 1 ] || require_retry_key ;;
+      acknowledge|mark_repaired)
+        # Neither needs a key, but a shell carrying a live one is refused
+        # regardless of BEX_STRIPE_ALLOW_LIVE (w4/m81 t005).
+        if [ -n "${BEX_STRIPE_SECRET_KEY:-}" ]; then
+          bex_stripe_require_key_for mutating "$BEX_STRIPE_SECRET_KEY"
+        fi
+        ;;
+      *) usage ;;
+    esac
     open_issues "$tmp_dir/open.jsonl"
     selected="$(jq -c --arg id "$transaction_id" 'select(.transactionId==$id)' "$tmp_dir/open.jsonl")"
     [ -n "$selected" ] || { echo "error: open issue not found" >&2; exit 1; }
@@ -150,12 +160,7 @@ case "$command_name" in
       echo "DRY RUN: would $action $(wc -l <"$tmp_dir/act.jsonl" | tr -d ' ') issues as actor=$actor; set APPLY=1 to apply"
       exit 0
     fi
-    # A retry sends the rows to Stripe again, and the key of the account the
-    # target bex-api bills says whether that is live, so it does not run blind.
-    if [ "$action" = retry ]; then
-      [ -n "${BEX_STRIPE_SECRET_KEY:-}" ] || { echo "error: APPLY=1 retry needs BEX_STRIPE_SECRET_KEY, the key of the account the target bex-api bills, to tell a live repair from a test one" >&2; exit 2; }
-      bex_stripe_require_key_for repair "$BEX_STRIPE_SECRET_KEY" || exit 2
-    fi
+    [ "$action" != retry ] || require_retry_key
     body="$(jq -cn --arg action "$action" --arg actor "$actor" --arg reason "$reason" '{action:$action,actor:$actor,reason:$reason}')"
     done_count=0
     while IFS= read -r transaction_id; do
