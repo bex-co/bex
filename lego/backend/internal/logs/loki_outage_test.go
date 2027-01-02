@@ -68,11 +68,8 @@ func TestAStoreOutageIsNamedOnEverySurface(t *testing.T) {
 		name string
 		url  func(t *testing.T) string
 	}{
-		{"connection refused", func(t *testing.T) string {
-			srv := httptest.NewServer(http.NotFoundHandler())
-			srv.Close()
-			return srv.URL
-		}},
+		// A closed server's port can pass to another test's server, which answers 404.
+		{"connection refused", func(*testing.T) string { return "http://127.0.0.1:1" }},
 		{"no answer in time", func(t *testing.T) string {
 			release := make(chan struct{})
 			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
