@@ -72,7 +72,8 @@ for command in \
   "disk-snapshot-secret provision" "disk-snapshot-secret rotate-s3" \
   "object-storage-s3-credentials provision" "object-storage-s3-credentials access-logs" \
   "object-storage-s3-credentials access-logs off" \
-  "static-s3-credentials provision" "static-s3-credentials verify" "static-s3-credentials revoke-legacy"; do
+  "static-s3-credentials provision" "static-s3-credentials verify" "static-s3-credentials revoke-legacy" \
+  "static-s3-credentials provision minter"; do
   # shellcheck disable=SC2086 # the script, then its arguments
   run $command
   if [ "$rc" = 1 ] && grep -q 'WASABI_ROOT_ACCESS_KEY and WASABI_ROOT_SECRET_KEY) is missing or empty' <<<"$out" &&

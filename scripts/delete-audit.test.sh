@@ -181,15 +181,17 @@ set -euo pipefail
 case "$* $AWS_ACCESS_KEY_ID/$AWS_SECRET_ACCESS_KEY" in
   's3 ls s3://audit-backups/red-audit/ --recursive --endpoint-url https://s3.example.test fixture-reader-id/fixture-reader-key') ;;
   's3 ls s3://audit-static/tea-audit/red-audit/ --recursive --endpoint-url https://s3.example.test fixture-other-id/fixture-other-key') ;;
+  's3 ls s3://audit-static/st-tea-audit/red-audit/ --recursive --endpoint-url https://s3.example.test fixture-other-id/fixture-other-key') ;;
   *)
     echo 'HARNESS_ERROR: unexpected S3 operation or key' >>"$AUDIT_TEST_TRACE"
     exit 91
     ;;
 esac
 # As the real CLI does: 1 for a prefix that holds nothing, 254 for a refusal.
-case "$AUDIT_TEST_SCENARIO" in
-  *s3-error) exit 254 ;;
-  *s3-orphan) echo '2026-10-02 00:00:00 100 dump.rdb' ;;
+case "$AUDIT_TEST_SCENARIO $*" in
+  *s3-error\ *) exit 254 ;;
+  static-own-s3-orphan\ *s3://audit-static/tea-audit/*) exit 1 ;;
+  *s3-orphan\ *) echo '2026-10-02 00:00:00 100 dump.rdb' ;;
   *) exit 1 ;;
 esac
 SH
@@ -321,6 +323,7 @@ run_case static-app-read-error fail '' 0 --static
 run_case static-helper-error fail 'Cannot inspect jobs' 0 --static
 run_case static-s3-absent pass 'no S3 objects under s3://audit-static/tea-audit/red-audit/' 0 --static
 run_case static-s3-orphan fail '1 S3 object(s) still under s3://audit-static/tea-audit/red-audit/' 0 --static
+run_case static-own-s3-orphan fail '1 S3 object(s) still under s3://audit-static/st-tea-audit/red-audit/' 0 --static
 run_case static-s3-error fail 'could not list s3://audit-static/tea-audit/red-audit/' 0 --static
 run_case db-absent pass 'no durable backup-purge jobs' 0 --db
 run_case db-helper-orphan fail '1 backup-purge jobs remain' 0 --db

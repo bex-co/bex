@@ -15,6 +15,7 @@ on:
       # check that read all of docs/ moved to docs.yml.
       - "docs/render-artifacts/**"
       - "docs/bex-cli.md"
+      - "docs/runbooks/static-site-s3-rotation.md"
       # agent-context-budget.py reads every agent instruction file and skill description.
       - "**/AGENTS.md"
       - "**/CLAUDE.md"
@@ -62,6 +63,7 @@ on:
       # check that read all of docs/ moved to docs.yml.
       - "docs/render-artifacts/**"
       - "docs/bex-cli.md"
+      - "docs/runbooks/static-site-s3-rotation.md"
       # agent-context-budget.py reads every agent instruction file and skill description.
       - "**/AGENTS.md"
       - "**/CLAUDE.md"

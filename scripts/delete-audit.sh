@@ -249,19 +249,20 @@ audit_static_s3() {
   echo ""
   echo "── Static site S3: $name ──"
   if [ -n "$STATIC_BUCKET" ] && [ -n "$STATIC_ENDPOINT" ]; then
-    # Where the operator publishes (StaticAppPrefix in
-    # lego/operator/internal/identity): an App in the default namespace has no
-    # workspace in its path.
-    local prefix="s3://$STATIC_BUCKET/$BAO_TENANT/$name/"
-    [ "$BAO_TENANT" != default ] || prefix="s3://$STATIC_BUCKET/$name/"
-    local cnt
-    if ! cnt=$(s3_count "$prefix" "$STATIC_ENDPOINT"); then
-      fail "could not list $prefix"
-    elif [ "$cnt" = "0" ]; then
-      ok "no S3 objects under $prefix"
-    else
-      fail "$cnt S3 object(s) still under $prefix"
-    fi
+    # Where the operator publishes (StaticAppPrefix and OwnStatic in
+    # lego/operator/internal/identity), with the shared key or the workspace's
+    # own: an App in the default namespace has no workspace in its path.
+    local cnt prefix prefixes=("s3://$STATIC_BUCKET/$BAO_TENANT/$name/" "s3://$STATIC_BUCKET/st-$BAO_TENANT/$name/")
+    [ "$BAO_TENANT" != default ] || prefixes=("s3://$STATIC_BUCKET/$name/")
+    for prefix in "${prefixes[@]}"; do
+      if ! cnt=$(s3_count "$prefix" "$STATIC_ENDPOINT"); then
+        fail "could not list $prefix"
+      elif [ "$cnt" = "0" ]; then
+        ok "no S3 objects under $prefix"
+      else
+        fail "$cnt S3 object(s) still under $prefix"
+      fi
+    done
   else
     skip "S3 check ($name) — BEX_STATIC_S3_BUCKET or BEX_STATIC_S3_ENDPOINT not set"
   fi
