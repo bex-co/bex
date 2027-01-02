@@ -225,6 +225,31 @@ func TestTheSandboxPortsDomainIsReserved(t *testing.T) {
 	}
 }
 
+// The ACME delegation zone holds only the TXT records of wildcard certificate
+// challenges (ADR005), so no service claims a name in it: not its apex, a
+// name under it or a wildcard there, in the ops workspace as in every other.
+// Only the configured zone is reserved, not its registrable domain, and a
+// name that merely ends in the zone's letters stays claimable.
+func TestTheACMEDelegationZoneIsReserved(t *testing.T) {
+	ctx := context.Background()
+	site := sampleApp("site")
+	site.Labels = map[string]string{core.LabelTenant: "tea-ops"}
+	svc, _ := newBaseDomainService("onbex.co", "dashboard.bex.co", sampleApp("web"), site)
+	svc.ACMEDelegationZone, svc.OpsWorkspace = "verify.bexdns.com", "tea-ops"
+	for _, app := range []string{"web", "site"} {
+		for _, host := range []string{"verify.bexdns.com", "web-x1.verify.bexdns.com", "*.verify.bexdns.com", "*.x.verify.bexdns.com"} {
+			if _, err := svc.AddDomain(ctx, app, host); !isReserved(err) {
+				t.Errorf("%s AddDomain(%q) = %v, want reserved", app, host, err)
+			}
+		}
+	}
+	for _, host := range []string{"bexdns.com", "*.wild.bexdns.com", "myverify.bexdns.com"} {
+		if _, err := svc.AddDomain(ctx, "web", host); isReserved(err) {
+			t.Errorf("AddDomain(%q) = %v, want it added", host, err)
+		}
+	}
+}
+
 // The first host the operator serves, a custom primary or the first custom
 // host of a service whose platform subdomain is off, has its certificate in
 // the legacy "<app>-tls". bex-api looked for "<app>-tls-<host>", and such a

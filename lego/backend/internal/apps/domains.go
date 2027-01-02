@@ -1629,17 +1629,18 @@ func (s *Service) reservedHost(ownPlatformHost, host string) bool {
 			return true
 		}
 	}
-	return s.sandboxPortsHostReserved(host) || s.platformHostReserved(host)
+	return s.dedicatedZoneHostReserved(host) || s.platformHostReserved(host)
 }
 
 // reservedHostFor is reservedHost for a host app names itself. The ops
 // workspace (BEX_OPS_WORKSPACE, docs/ADR088 §4) is the operator's own, so its
 // services may claim a concrete host that only a reserved zone holds: the
 // operator's own sites under bex.co (docs/ADR005 § Reserved hosts). The
-// platform hosts themselves, the `*.<base>` namespace, the sandbox-ports domain
-// and wildcards stay reserved for it as for every workspace, and an
-// auto-paired sibling is judged by reservedHost alone (pruneUnpairableSiblings,
-// addDomainPair), so the operator gets exactly the hosts it names.
+// platform hosts themselves, the `*.<base>` namespace, the sandbox-ports domain,
+// the ACME delegation zone and wildcards stay reserved for it as for every
+// workspace, and an auto-paired sibling is judged by reservedHost alone
+// (pruneUnpairableSiblings, addDomainPair), so the operator gets exactly the
+// hosts it names.
 func (s *Service) reservedHostFor(app *appv1alpha1.App, ownPlatformHost, host string) bool {
 	return s.reservedHost(ownPlatformHost, host) && !s.opsZoneHost(app, host)
 }
@@ -1650,26 +1651,32 @@ func (s *Service) opsZoneHost(app *appv1alpha1.App, host string) bool {
 	if s.OpsWorkspace == "" || app == nil || app.Labels[core.LabelTenant] != s.OpsWorkspace {
 		return false
 	}
-	if appv1alpha1.IsWildcardHost(host) || slices.Contains(s.platformHosts(), host) || s.sandboxPortsHostReserved(host) {
+	if appv1alpha1.IsWildcardHost(host) || slices.Contains(s.platformHosts(), host) || s.dedicatedZoneHostReserved(host) {
 		return false
 	}
 	return s.BaseDomain == "" || !atOrUnder(host, s.BaseDomain)
 }
 
-// sandboxPortsHostReserved reports a host at or under the domain public
-// sandbox URLs are served from when that is a domain of its own, as Render's
-// onrender.run is apart from onrender.com (w22/059). Its wildcard resolves to
-// the shared edge, so a claim there would pass ACME and serve beside sandbox
-// URLs. Held apart from reservedZones so BEX_RESERVED_DOMAINS, which replaces
-// those zones, can never release it. At or under the base domain (equal is
-// its default), the rule above already covers it, with each App's own host
-// exempt.
-func (s *Service) sandboxPortsHostReserved(host string) bool {
-	zone, base := normalizeHostname(s.SandboxPortsDomain), normalizeHostname(s.BaseDomain)
-	if zone == "" || (base != "" && atOrUnder(zone, base)) {
-		return false
+// dedicatedZoneHostReserved reports a host at or under a zone the platform
+// keeps for one use of its own. One is the domain public sandbox URLs are
+// served from, when that is a domain of its own, as Render's onrender.run is
+// apart from onrender.com (w22/059): its wildcard resolves to the shared edge,
+// so a claim there would pass ACME and serve beside sandbox URLs. The other is
+// the ACME delegation zone, which holds only the TXT records of wildcard
+// certificate challenges (challengeTarget, docs/ADR005) and no service's
+// host. Held apart from reservedZones so BEX_RESERVED_DOMAINS, which replaces
+// those zones, can never release either. A zone at or under the base domain
+// (equal is the sandbox domain's default) is left to the rule above, with
+// each App's own host exempt.
+func (s *Service) dedicatedZoneHostReserved(host string) bool {
+	base := normalizeHostname(s.BaseDomain)
+	for _, zone := range []string{s.SandboxPortsDomain, s.ACMEDelegationZone} {
+		zone = normalizeHostname(zone)
+		if zone != "" && (base == "" || !atOrUnder(zone, base)) && atOrUnder(host, zone) {
+			return true
+		}
 	}
-	return atOrUnder(host, zone)
+	return false
 }
 
 // platformHostReserved reports a host the platform itself serves (dashboard,

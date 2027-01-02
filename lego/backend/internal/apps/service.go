@@ -152,7 +152,9 @@ type Service struct {
 	SandboxPortsDomain string
 	// ACMEDelegationZone, from BEX_ACME_DELEGATION_ZONE, is where a wildcard
 	// custom domain's `_acme-challenge` CNAME points (challengeTarget). Empty
-	// refuses wildcards: no certificate could be issued for one.
+	// refuses wildcards: no certificate could be issued for one. As for
+	// SandboxPortsDomain, no custom domain may sit at or under it
+	// (reservedHost).
 	ACMEDelegationZone string
 	// MaxCustomDomainsPerService and MaxCustomDomainsPerWorkspace cap
 	// custom-domain cardinality (codex-security round 18;
