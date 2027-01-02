@@ -1,19 +1,19 @@
 # w37 · m1149 — An edge roll lets an HTTP request in flight finish, as Render's edge does
 
-**Worker:** worker37 **Goal:** a tenant-edge roll stops cutting the uploads and answers it carries. An old edge pod takes no new connection. It finishes each HTTP request in flight for up to 16,800 s, which is Render's longest measured upload (10,800 s) plus its 100-minute answer. It ends an upgraded connection 10 s into its drain, as Cloudflare's code releases end WebSockets. Its meters are scraped until it exits, and it exits once its last request ends. Today every request still open 10 s after the old pod's preStop minute is cut, and that has happened five or more times a day. **Status:** todo (t001 done; the patches of t002 and t003 run on production, and t003's per-pod metering is shipped; next: t004 with the answer of 2027-01-02 below)
+**Worker:** worker37 **Goal:** a tenant-edge roll stops cutting the uploads and answers it carries. An old edge pod takes no new connection. It finishes each HTTP request in flight for up to 16,800 s, which is Render's longest measured upload (10,800 s) plus its 100-minute answer. It ends an upgraded connection 10 s into its drain, as Cloudflare's code releases end WebSockets. Its meters are scraped until it exits, and it exits once its last request ends. Today every request still open 10 s after the old pod's preStop minute is cut, and that has happened five or more times a day. **Status:** todo (t001 to t005, t007 and t008 done: production drains for 16,800 s since 2027-01-02T08:42Z, at most four old pods to a node; next: t006's live check across an edge roll)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Confirm the drain and what a roll does past it — **DONE** | 30m | — |
-| [t002](t002.md) | bex's Traefik build ends an upgraded connection early in a drain | 1h30m | t001 |
-| [t003](t003.md) | What a draining edge pod serves is metered | 2h | t001 |
-| [t004](t004.md) | Production's HTTP entrypoints drain for the bound | 45m | t002, t003 |
-| [t005](t005.md) | Prove the drain with the published image in Docker | 45m | t004 |
+| [t002](done/t002.md) | bex's Traefik build ends an upgraded connection early in a drain — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | What a draining edge pod serves is metered — **DONE** | 2h | t001 |
+| [t004](done/t004.md) | Production's HTTP entrypoints drain for the bound — **DONE** | 45m | t002, t003 |
+| [t005](done/t005.md) | Prove the drain with the published image in Docker — **DONE** | 45m | t004 |
 | [t006](t006.md) | Live check across an edge roll in `bex-canary` | 45m | t005 |
-| [t007](t007.md) | Simplify | 20m | t002, t003, t004 |
-| [t008](t008.md) | Test coverage | 45m | t002, t003, t004 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t002, t003, t004 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t002, t003, t004 |
 | [t009](t009.md) | Closeout | 10m | t006, t007, t008 |
 
 Total: **9 tasks, ~7h30m**, plus the wait for an edge roll during t006's trickle.
@@ -44,7 +44,7 @@ Total: **9 tasks, ~7h30m**, plus the wait for an edge roll during t006's trickle
 2. During that roll, a WebSocket held on an old pod ends about 10 s into the drain, and the client's reconnect is served by a new pod.
 3. An answer that ends on a draining edge pod is counted in its service's HTTP egress (`egressquery` `Billed`), and the roll's hour passes `Health`. A test shows both, and the fixture's hour on production passes.
 4. Guards fail with each behavior reverted:
-   - The rendered-release guard (`scripts/edge-ssh-drain-validate.sh` or its successor) refuses a production HTTP drain under 16,800 s, a pod grace below the preStop pause plus the longest drain plus the margin, and an HTTP drain on the base edge, which rolls with `Recreate`.
+   - The rendered-release guard (`scripts/edge-drain-validate.sh`) refuses a production HTTP drain under 16,800 s, a pod grace below the preStop pause plus the longest drain plus the margin, and an HTTP drain on the base edge, which rolls with `Recreate`.
    - A Docker test on the pinned image shows that an upload in flight at `SIGTERM` gets its 200 and the process exits after it. It also shows that an upgraded connection ends early, and that a request still running at a scaled-down bound is cut as recorded above.
 5. The docs record the result:
    - [ADR022](../../../docs/ADR022-tenant-isolation.md#bounded-request-reading-at-the-tenant-edge-w8-routine207-2026-10-28) records the drain and what a roll does past it.
