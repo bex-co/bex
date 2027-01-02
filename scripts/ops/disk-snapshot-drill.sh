@@ -8,11 +8,12 @@
 #
 # --public-log (the workflow, whose log this public repository publishes;
 # w5/m501, ADR019 §Decision 5) leaves out text the tenant's service can write:
-# the App's condition messages, the namespace's event messages, and the backup
-# pod's log, which quotes paths on the volume and prints only as words from a
-# fixed list (pod_log). The workflow then pipes everything through
+# condition and event messages, and a failed container's own. A backup pod's log
+# and events can quote paths on the volume, so of those it prints words from a
+# fixed list (known_words); only the scheduler's and the autoscaler's verdicts
+# print whole. The workflow then pipes everything through
 # scripts/ops/lib/public_log.py, which hashes namespaces, names and node
-# addresses. The backup pod's exit and events are platform text and stay.
+# addresses.
 #
 # diagnose only reads. snapshot creates one Job from the App's own dskbak-
 # CronJob (the operator-authored, admission-validated template) and waits for
@@ -45,21 +46,25 @@ where_pods() {
     -o custom-columns='POD:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName,HOSTUSERS:.spec.hostUsers,STARTED:.status.startTime' 2>/dev/null || true
 }
 
-# What a backup pod's log may print in public, as whole matches of this list:
-# the words the disk-snapshot binary (lego/operator/cmd/disk-snapshot) opens a
-# line with, the operating system's and the network's error texts, and the
-# object store's operation, status and error code. An entry never takes in the
-# text around it, and only the status has a variable part, three digits.
-log_words='disk-snapshot: (openat|open|fdopendir|readdirent|statat|stat|readlinkat|read|wrote|pruned|upload|list|delete|archive/tar)'
-log_words+='|could not (record the failure|clear an earlier failure record)|snapshot written but retention sweep failed'
-log_words+='|AGE_PUBLIC_KEY|BEX_DISK_(SNAPSHOT_ENDPOINT|SNAPSHOT_BUCKET|WORKSPACE|ID) is required|disk mount|open backup root|finish (tar|gzip|age)|load aws config'
-log_words+='|path escapes from parent|no such file or directory|(is )?not a directory|is a directory|permission denied|operation not permitted|input/output error'
-log_words+='|structure needs cleaning|stale (NFS )?file handle|no such device( or address)?|no data available|read-only file system|no space left on device'
-log_words+='|too many open files|too many levels of symbolic links|file name too long|value too large for defined data type|invalid argument|bad file descriptor'
-log_words+='|device or resource busy|resource temporarily unavailable|interrupted system call|cannot allocate memory|out of memory|panic:|fatal error:'
-log_words+='|connection (refused|reset by peer|timed out)|no route to host|network is unreachable|no such host|i/o timeout|TLS handshake timeout|context deadline exceeded|context canceled|broken pipe|unexpected EOF|certificate (signed by unknown authority|has expired)'
-log_words+='|S3: (PutObject|CreateMultipartUpload|UploadPart|CompleteMultipartUpload|AbortMultipartUpload|ListObjectsV2|DeleteObjects?)|StatusCode: [0-9]{3}'
-log_words+='|AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch|RequestTimeTooSkewed|NoSuchBucket|NoSuchKey|NoSuchUpload|InvalidPart|EntityTooSmall|EntityTooLarge|QuotaExceeded|RequestTimeout|SlowDown|TooManyRequests|InternalError|ServiceUnavailable'
+# What a backup pod's log and events may print in public, as whole matches of
+# this list: the words the disk-snapshot binary (lego/operator/cmd/disk-snapshot)
+# opens a line with, the operating system's and the network's error texts, the
+# object store's operation, status and error code, and what the kubelet and the
+# volume driver call a volume or an image that is not ready. An entry never takes
+# in the text around it, and only the two statuses have a variable part, of up to
+# three digits. grep -E and jq both read it.
+known_words='disk-snapshot: (openat|open|fdopendir|readdirent|statat|stat|readlinkat|read|wrote|pruned|upload|list|delete|archive/tar)'
+known_words+='|could not (record the failure|clear an earlier failure record)|snapshot written but retention sweep failed'
+known_words+='|AGE_PUBLIC_KEY|BEX_DISK_(SNAPSHOT_ENDPOINT|SNAPSHOT_BUCKET|WORKSPACE|ID) is required|disk mount|open backup root|finish (tar|gzip|age)|load aws config'
+known_words+='|path escapes from parent|no such file or directory|(is )?not a directory|is a directory|permission denied|operation not permitted|input/output error'
+known_words+='|structure needs cleaning|stale (NFS )?file handle|no such device( or address)?|no data available|read-only file system|no space left on device'
+known_words+='|too many open files|too many levels of symbolic links|file name too long|value too large for defined data type|invalid argument|bad file descriptor'
+known_words+='|device or resource busy|resource temporarily unavailable|interrupted system call|cannot allocate memory|out of memory|panic:|fatal error:'
+known_words+='|connection (refused|reset by peer|timed out)|no route to host|network is unreachable|no such host|i/o timeout|TLS handshake timeout|context deadline exceeded|context canceled|broken pipe|unexpected EOF|certificate (signed by unknown authority|has expired)'
+known_words+='|S3: (PutObject|CreateMultipartUpload|UploadPart|CompleteMultipartUpload|AbortMultipartUpload|ListObjectsV2|DeleteObjects?)|StatusCode: [0-9]{3}'
+known_words+='|AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch|RequestTimeTooSkewed|NoSuchBucket|NoSuchKey|NoSuchUpload|InvalidPart|EntityTooSmall|EntityTooLarge|QuotaExceeded|RequestTimeout|SlowDown|TooManyRequests|InternalError|ServiceUnavailable'
+known_words+='|Multi-Attach error|volume attachment is being deleted|(AttachVolume[.]Attach|MountVolume[.](MountDevice|SetUp)) failed|timed out waiting for the condition'
+known_words+='|failed to (publish|resize) volume|fsck|could not correct them|exit status [0-9]{1,3}|ErrImagePull|ImagePullBackOff'
 
 # pod_log <pod> <lines> — the tail of a backup pod's log. kubectl's own error,
 # such as a container that has not started, prints either way.
@@ -70,9 +75,24 @@ pod_log() {
   fi
   local words
   # Bytes, not characters: a path need not be valid UTF-8.
-  words="$(kubectl -n "$NS" logs "$1" --tail="$2" | LC_ALL=C grep -aoE "$log_words" | uniq || true)"
+  words="$(kubectl -n "$NS" logs "$1" --tail="$2" | LC_ALL=C grep -aoE "$known_words" | uniq || true)"
   printf '%s\n' "${words:-(no known word in the log)}"
   echo "(known words only; a run of this script without --public-log prints the log)"
+}
+
+# object_events <name> <lines> — the last events of every object whose name
+# holds <name>, one line each.
+object_events() {
+  kubectl -n "$NS" get events -o json 2>/dev/null \
+    | jq -r --arg name "$1" --argjson lines "$2" --argjson public "$public" --arg words "$known_words" '
+        [.items[] | select(.involvedObject.name | contains($name)) | .at = (.lastTimestamp // .eventTime // "-")]
+        | sort_by(.at)[-$lines:][]
+        | "\(.at) \(.involvedObject.kind) \(.reason) x\(.count // 1): " + (
+            (.message // "") as $message
+            | if $public == 0 or (.reason | IN("FailedScheduling", "NotTriggerScaleUp", "TriggeredScaleUp"))
+              then $message | gsub("\\s+"; " ")
+              else [$message | match($words; "g").string] | unique | join(", ") | if . == "" then "(no known word)" else . end
+              end)' || true
 }
 
 diagnose() {
@@ -125,31 +145,38 @@ snapshot() {
   # Poll rather than wait on one condition: a failing Job retries quickly and
   # its pods do not outlive it, so each failed pod's exit and log are printed
   # the moment it fails. 90m covers a stuck attach, short of the 6h deadline.
-  local seen="" deadline=$((SECONDS + 5400)) state=""
+  local limit="${DRILL_WAIT_SECONDS:-5400}" seen="" state=""
+  local deadline=$((SECONDS + limit))
+  local exits='node={.spec.nodeName}{"\n"}{range .status.containerStatuses[*]}{.name}: exit={.state.terminated.exitCode} reason={.state.terminated.reason}{"\n"}'
+  [ "$public" = 1 ] || exits+='message={.state.terminated.message}{"\n"}'
+  exits+='{end}'
   while [ "$SECONDS" -lt "$deadline" ]; do
     state="$(kubectl -n "$NS" get "job/$job" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type} {end}')"
     for pod in $(kubectl -n "$NS" get pods -l "job-name=$job" -o jsonpath='{range .items[?(@.status.phase=="Failed")]}{.metadata.name} {end}'); do
       case " $seen " in *" $pod "*) continue ;; esac
       seen="$seen $pod"
       section "pod $pod failed"
-      kubectl -n "$NS" get pod "$pod" -o jsonpath='node={.spec.nodeName}{"\n"}{range .status.containerStatuses[*]}{.name}: exit={.state.terminated.exitCode} reason={.state.terminated.reason}{"\n"}message={.state.terminated.message}{"\n"}{end}'
-      kubectl -n "$NS" get events --field-selector "involvedObject.name=$pod" \
-        -o custom-columns='TIME:.lastTimestamp,REASON:.reason,MESSAGE:.message' 2>/dev/null | tail -15 || true
+      kubectl -n "$NS" get pod "$pod" -o jsonpath="$exits"
+      object_events "$pod" 15
       pod_log "$pod" 60
     done
     case "$state" in
       *Complete*) break ;;
       *Failed*)
         section "job/$job failed"
-        kubectl -n "$NS" describe "job/$job" | tail -15
+        if [ "$public" = 1 ]; then
+          kubectl -n "$NS" get "job/$job" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+        else
+          kubectl -n "$NS" describe "job/$job" | tail -15
+        fi
         exit 1 ;;
     esac
     sleep 5
   done
   case "$state" in *Complete*) ;; *)
-    section "job/$job still running after 90m"
+    section "job/$job still running after $((limit / 60))m"
     where_pods "job-name=$job"
-    kubectl -n "$NS" get events --sort-by=.lastTimestamp | grep "$job" | tail -20 || true
+    object_events "$job" 20
     exit 1 ;;
   esac
   section "job/$job completed"

@@ -41,7 +41,7 @@ Parse `$ARGUMENTS`:
    A `client_error` of the app names the function, its platform and its version: `git grep -n <function> bex-mobile/v<version> -- mobile`. A `csp_refused` that ends in `in <source>` is the dashboard's own code, refused by its own policy: allow the origin or stop asking for it. One without is the visitor's browser: leave it. A line is a claim anyone can post, so reproduce it before you fix it.
 
 4. Deduplicate into distinct crash signatures. For each: root-cause from the stack trace in the source, fix the actual defect, and add a regression test reproducing the crashing input/state. Keep every crashing input as a fuzz seed for Phase 3.
-5. Production logs carry tenant data, and this repository is public ([rule](../../../AGENTS.md)). Before a crash signature, log excerpt or crashing input goes into a seed, test, commit message or PR, replace tenant ids, service and host names and emails with synthetic values, or hash them with `scripts/ops/lib/public_log.py`. Name only bex's own fixture workspaces and services.
+5. Production logs carry tenant data, and this repository is public ([rule](../../../AGENTS.md)). Before a crash signature, log excerpt or crashing input goes into a seed, test, commit message or PR, replace tenant ids, service and host names and emails with synthetic values, or hash them: ids with `scripts/ops/lib/public_log.py`, a name, domain or email with `python3 scripts/ops/lib/public_log.py tag <kind> <value>`. Name only bex's own fixture workspaces and services.
 
 ## Phase 3 — Fuzz untrusted-input parsers
 

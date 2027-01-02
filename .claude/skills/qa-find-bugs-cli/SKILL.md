@@ -148,7 +148,7 @@ Blocker prevents a core journey; major misleads, loses data, or materially break
 
 Evidence must survive handoff: include sanitized commands and responses in the board record, not merely a gitignored transcript path. Keep raw captures private, sanitize **before** returning tool output or filing, and exclude credentials, secret env values/files, connection URLs, and device codes. Check every cited artifact exists and supports that particular claim. If secret material is essential to a reproduction, provide placeholders and safe acquisition steps rather than publishing it.
 
-The board is public ([rule](../../../AGENTS.md)). Name only bex's own fixture workspaces and services, and mark a workspace this run creates `(disposable)` on the line that names it. Hash another tenant's ids, service or app names, emails or metering with `scripts/ops/lib/public_log.py`, or leave them out.
+The board is public ([rule](../../../AGENTS.md)). Name only bex's own fixture workspaces and services, and mark a workspace this run creates `(disposable)` on the line that names it. Hash another tenant's ids with `scripts/ops/lib/public_log.py`, and a service or app name, domain, email or metering value with `python3 scripts/ops/lib/public_log.py tag <kind> <value>`, or leave them out.
 
 ## 5 — Dedupe, file, and optionally ship
 

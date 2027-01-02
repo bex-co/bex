@@ -44,7 +44,7 @@ Before drafting anything, establish the exact facts from the repository and prod
 4. **Classify affected workspaces.**
    - Exclude services that have never had a live deploy (no running container on the vulnerable image; their next successful build starts from the fixed image).
    - Separate first-party workspaces ([`scripts/lib/first_party_workspaces.txt`](../../scripts/lib/first_party_workspaces.txt)) from customer workspaces.
-   - Keep other tenants' workspace IDs, service names, and emails out of public logs, `.pm/` notes, and `docs/`: hash them with [`scripts/ops/lib/public_log.py`](../../scripts/ops/lib/public_log.py) or report aggregate counts only.
+   - Keep other tenants' workspace IDs, service names, and emails out of public logs, `.pm/` notes, and `docs/`: hash them (IDs by piping the text through [`scripts/ops/lib/public_log.py`](../../scripts/ops/lib/public_log.py), each name or email with its `tag <kind> <value>` command) or report aggregate counts only.
 5. **Decide whether bex rebuilds native services first.** For a transparent base-image or system-package fix that requires no customer config change, run `platform-rebuild` in `apply` batches (first-party services first, then customer services with maintainer approval) to clear running native services as quickly as possible. For a fix that requires a customer version bump or Dockerfile change, do not force-rebuild unpatched code; publish the advisory and email the affected workspaces instead.
 
 ## 3. Draft and publish the advisory page on `bex.co/docs`

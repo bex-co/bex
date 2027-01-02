@@ -195,6 +195,15 @@ case "$(redact 'pod disk-tea-c0ffee00000000000001-acme--payroll-5d8f7c9b4 is up'
   "pod disk-$ws~"??????" is up") ;;
   *) fail "a name with a double hyphen keeps a part: $(redact 'pod disk-tea-c0ffee00000000000001-acme--payroll-5d8f7c9b4 is up')" ;;
 esac
+# A certificate's name holds its whole host (TLSSecretName), and cert-manager's
+# own objects add a suffix to it. Any other name ends at a dot.
+for name in shop-tls shop-tls-www.customer.example shop-tls--wildcard.customer.example shop-tls-www.customer.example-1-2893746512; do
+  got="$(redact "Order tea-c0ffee00000000000001-$name. Pending")"
+  [[ "$got" =~ ^"Order $ws~"[0-9a-f]{6}". Pending"$ ]] || fail "a certificate's name keeps a part: $got"
+done
+got="$(redact 'lookup tea-c0ffee00000000000001-shop-rw.tea-c0ffee00000000000001.svc.cluster.local: no such host')"
+[[ "$got" =~ ^"lookup $ws~"[0-9a-f]{6}".$ws.svc.cluster.local: no such host"$ ]] \
+  || fail "a cluster address lost its suffix, or kept a name: $got"
 # Kubernetes object UIDs, also inside a volume name and a kubelet path.
 uid="$(redact 0a1b2c3d-1111-2222-3333-444444444444)"
 [[ "$uid" =~ ^uid#[0-9a-f]{6}$ ]] || fail "an object UID is not uid#<6 hex>: $uid"
@@ -253,6 +262,34 @@ expect "::1 is up, std::string::npos" "::1 is up, std::string::npos"
 [ "$(printf 'tea-c0ffee00000000000001\n' | PUBLIC_LOG_KEY=k2 python3 scripts/ops/lib/public_log.py)" != "$ws" ] \
   || fail "the hash does not depend on PUBLIC_LOG_KEY"
 ok "the redactor hashes ids, names built on them, object UIDs, nodes, addresses, tenant hosts, and server and volume ids, breaks workflow commands, and changes nothing else"
+
+# --- tag ---------------------------------------------------------------------------
+# One value the redactor cannot recognize, under the key redact() uses.
+tag() { PUBLIC_LOG_KEY=k python3 scripts/ops/lib/public_log.py tag "$@"; }
+for value in shop www.customer.example jane@example.org 'Acme Payroll'; do
+  got="$(tag customer "$value")"
+  [[ "$got" =~ ^customer#[0-9a-f]{6}$ ]] || fail "tag customer '$value' printed '$got'"
+done
+[ "$(tag service shop)" != "$(tag service shop2)" ] || fail "two values share a tag"
+[ "$(tag ws tea-c0ffee00000000000001)" = "$ws" ] || fail "tag and the redactor give one workspace two names"
+refused() {
+  local got=0
+  tag "$@" >/dev/null 2>&1 || got=$?
+  [ "$got" -eq 2 ] || fail "tag $(printf "'%s' " "$@")exited $got, want 2"
+}
+refused
+refused email
+refused email ''
+refused E-mail x
+refused email x y
+# Without a cluster the key is random, which the caller has to know.
+mkdir -p "$work/down"
+printf '#!/bin/sh\nexit 1\n' >"$work/down/kubectl"
+chmod +x "$work/down/kubectl"
+got="$(PATH="$work/down:$PATH" python3 scripts/ops/lib/public_log.py tag service shop 2>"$work/tag.err")"
+[[ "$got" =~ ^service#[0-9a-f]{6}$ ]] && grep -q 'this call only' "$work/tag.err" \
+  || fail "tag without a cluster printed '$got' and said '$(cat "$work/tag.err")'"
+ok "tag hashes one plain value, as the redactor hashes an id, and says when the hash will not repeat"
 
 # --- mask-inputs -------------------------------------------------------------------
 printf '{"inputs": {"service_id": "srv-c0ffee0000000000000a", "namespace": "tea-c0ffee00000000000001", "confirm": "", "mode": "diagnose"}}' >"$work/event.json"

@@ -11,12 +11,16 @@ tenants passes through this module first:
   python3 scripts/ops/lib/public_log.py mask-inputs service_id namespace
       print `::add-mask::` for those workflow_dispatch inputs, so a tenant
       identifier typed into a dispatch shows as *** in every later step
+  python3 scripts/ops/lib/public_log.py tag email <address>
+      print `email#<hash>`: the public name of one value the redactor cannot
+      recognize, such as a service name, a customer's domain or an email
 
 Redaction replaces each of these with a short keyed hash, so one object keeps
 one name throughout a log while the name itself stays private:
 
   - bex ids (tea-<xid>, srv-<xid>, ...) and every name built on one
-    (tea-<xid>-<service>-<pod suffix>, <workspace>-sandbox, bld-tea-<xid>-...)
+    (tea-<xid>-<service>-<pod suffix>, <workspace>-sandbox, bld-tea-<xid>-...),
+    with the host in the name of its certificate (tea-<xid>-<service>-tls-<host>)
   - Kubernetes object UIDs, also inside a pvc-<uid> volume name
   - the cluster's node and Machine names
   - IPv4 and IPv6 addresses
@@ -50,8 +54,13 @@ import sys
 # lego/backend/internal/id/id.go has them: a prefix may carry a digit.
 # A name built on one keeps going in hyphenated segments: the rest of the
 # token is the tenant's service name and a pod or job suffix, where hyphens may
-# stand in a row.
-ID_RE = re.compile(r"(?<![A-Za-z0-9])([a-z][a-z0-9]{1,3})-([0-9a-v]{20})((?:-+[a-z0-9]+)*)(?![A-Za-z0-9])")
+# stand in a row. It ends at a dot (<service>.<namespace>.svc.cluster.local),
+# except after -tls-, where TLSSecretName (lego/types/v1alpha1/secretnames.go)
+# puts a whole host, and cert-manager its own suffix after that.
+ID_RE = re.compile(
+    r"(?<![A-Za-z0-9])([a-z][a-z0-9]{1,3})-([0-9a-v]{20})"
+    r"((?:-+[a-z0-9]+)*?-tls-[a-z0-9.-]*[a-z0-9]|(?:-+[a-z0-9]+)*)(?![A-Za-z0-9])"
+)
 ID_LABELS = {"tea": "ws", "srv": "srv", "dpg": "pg", "red": "kv"}
 # Suffixes the platform appends to a workspace id; kept so the namespace's
 # role stays readable.
@@ -202,9 +211,20 @@ def mask_inputs(names: list[str]) -> int:
     return 0
 
 
+def print_tag(kind: str, value: str) -> int:
+    """Print the public name of one value, under the key redact() uses."""
+    key, reachable = cluster_key()
+    if not reachable and not os.environ.get("PUBLIC_LOG_KEY"):
+        print("tag: no cluster answered, so this hash holds for this call only (set KUBECONFIG)", file=sys.stderr)
+    print(Redactor(key).tag(kind, value))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["mask-inputs"]:
         return mask_inputs(argv[1:])
+    if argv[:1] == ["tag"] and len(argv) == 3 and re.fullmatch(r"[a-z][a-z0-9]*", argv[1]) and argv[2]:
+        return print_tag(argv[1], argv[2])
     if argv:
         print(__doc__, file=sys.stderr)
         return 2
