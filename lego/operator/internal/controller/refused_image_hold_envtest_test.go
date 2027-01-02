@@ -401,17 +401,17 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 
 		By("the environment layer (w4/m28)")
 		update(f, func(app *appv1alpha1.App) { app.Spec.EnvironmentIPAllowList = []string{"203.0.113.0/24"} })
-		Expect(middleware(f, "-env-ip-allow")).To(Equal([]any{"203.0.113.0/24"}))
-		Expect(chained(f)).To(ContainSubstring(name + "-env-ip-allow"))
+		Expect(middleware(f, "-ip-allow-env")).To(Equal([]any{"203.0.113.0/24"}))
+		Expect(chained(f)).To(ContainSubstring(name + "-ip-allow-env"))
 		update(f, func(app *appv1alpha1.App) { app.Spec.EnvironmentIPAllowList = nil })
-		Expect(middleware(f, "-env-ip-allow")).To(BeNil())
+		Expect(middleware(f, "-ip-allow-env")).To(BeNil())
 
 		By("the workspace layer (w9/m388)")
 		update(f, func(app *appv1alpha1.App) { app.Spec.WorkspaceIPAllowList = []string{"198.51.100.0/24"} })
-		Expect(middleware(f, "-ws-ip-allow")).To(Equal([]any{"198.51.100.0/24"}))
-		Expect(chained(f)).To(ContainSubstring(name + "-ws-ip-allow"))
+		Expect(middleware(f, "-ip-allow-ws")).To(Equal([]any{"198.51.100.0/24"}))
+		Expect(chained(f)).To(ContainSubstring(name + "-ip-allow-ws"))
 		update(f, func(app *appv1alpha1.App) { app.Spec.WorkspaceIPAllowList = nil })
-		Expect(middleware(f, "-ws-ip-allow")).To(BeNil())
+		Expect(middleware(f, "-ip-allow-ws")).To(BeNil())
 		held()
 
 		By("a custom domain, added and removed")

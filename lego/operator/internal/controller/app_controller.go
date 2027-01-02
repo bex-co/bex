@@ -450,6 +450,9 @@ type AppReconciler struct {
 	// suspendRouteMoved is when each suspended App with no preStop drain had its
 	// public route moved, while its instance waits to stop (routeBeforeSuspend).
 	suspendRouteMoved sync.Map // App UID -> time.Time
+	// unnamedMiddlewares is when each Middleware that moved to another name was
+	// first found named by no Ingress of its App (deleteOwnedMiddlewares).
+	unnamedMiddlewares sync.Map // client.ObjectKey -> time.Time
 	// unreadyRuns remembers when a serving instance stopped being ready while
 	// its process still ran, for the exit that follows (recordInstanceExits).
 	unreadyRuns unreadyRuns
@@ -4566,7 +4569,7 @@ func (r *AppReconciler) deleteAppChild(ctx context.Context, app *appv1alpha1.App
 	if err := r.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
 		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
 	}
-	if owner := metav1.GetControllerOf(obj); owner != nil && owner.UID != app.UID {
+	if anothersChild(obj, app) {
 		return true, nil
 	}
 	if !obj.GetDeletionTimestamp().IsZero() {
@@ -5599,29 +5602,57 @@ func (r *AppReconciler) currentRevisionFullyReady(ctx context.Context, dep *apps
 	return ready >= replicas
 }
 
-// reconcileIPAllowListMiddleware creates or removes the Traefik HTTP
-// Middlewares for the App's inbound-IP layers: its own ipAllowList
-// ("<app>-ip-allow"), the environment-projected environmentIPAllowList
-// ("<app>-env-ip-allow", w4/m28) and the workspace-projected
-// workspaceIPAllowList ("<app>-ws-ip-allow", w9/m388). Returns the middleware
-// names to CHAIN on the Ingress annotation — Traefik ANDs chained
-// middlewares, so a source must pass every present layer (Render's
-// every-applicable-rule intersection) — or nil when no layer is set.
-//
-// Only a publicly routable type (web_service, static_site) has an Ingress to
-// guard: for any other type every layer's Middleware is removed, so a private
-// service, worker or cron job carrying a projected layer owns none.
+// An App's inbound-IP layers are one Traefik HTTP Middleware each: its own
+// ipAllowList ("<app>-ip-allow"), the environment-projected
+// environmentIPAllowList ("<app>-ip-allow-env", w4/m28) and the
+// workspace-projected workspaceIPAllowList ("<app>-ip-allow-ws", w9/m388). No
+// suffix of an App's Middlewares ends in another one, so no two Apps share a
+// Middleware, whatever they are called. A dot, which keeps an App's Ingresses
+// apart, cannot do that here: Traefik writes one as a hyphen in the
+// Middleware's ID.
 const (
 	ipAllowMiddlewareSuffix    = "-ip-allow"
-	envIPAllowMiddlewareSuffix = "-env-ip-allow"
-	wsIPAllowMiddlewareSuffix  = "-ws-ip-allow"
+	envIPAllowMiddlewareSuffix = "-ip-allow-env"
+	wsIPAllowMiddlewareSuffix  = "-ip-allow-ws"
+
+	// The projected layers' suffixes until 2027-01-02, which end in
+	// ipAllowMiddlewareSuffix (ensureIPAllowListMiddlewares moves them).
+	priorEnvIPAllowMiddlewareSuffix = "-env-ip-allow"
+	priorWsIPAllowMiddlewareSuffix  = "-ws-ip-allow"
 )
+
+// middlewareReadGrace is how long Traefik may take to read a change to a
+// Middleware or an Ingress, generously. It reads the two on their own
+// schedules, each within two seconds, and answers 404 on a route that names a
+// Middleware it does not have (w34-routine/657).
+const middlewareReadGrace = 10 * time.Second
+
+// ipAllowLayer is one inbound-IP layer: its Middleware's suffix, the suffix it
+// had until 2027-01-02 ("" when it is the same), and the sources it lets in.
+type ipAllowLayer struct {
+	suffix, priorSuffix string
+	cidrs               []string
+}
+
+// ipAllowLayers are app's inbound-IP layers in router order.
+func ipAllowLayers(app *appv1alpha1.App) []ipAllowLayer {
+	return []ipAllowLayer{
+		{ipAllowMiddlewareSuffix, "", app.Spec.EffectiveIPAllowListCIDRs()},
+		{envIPAllowMiddlewareSuffix, priorEnvIPAllowMiddlewareSuffix, app.Spec.EnvironmentIPAllowList},
+		{wsIPAllowMiddlewareSuffix, priorWsIPAllowMiddlewareSuffix, app.Spec.WorkspaceIPAllowList},
+	}
+}
+
+func isPriorIPAllowMiddleware(appName, name string) bool {
+	return name == appName+priorEnvIPAllowMiddlewareSuffix || name == appName+priorWsIPAllowMiddlewareSuffix
+}
 
 func ipAllowListMiddlewareNames(appName string, middlewareNames []string) []string {
 	var out []string
 	for _, name := range middlewareNames {
 		switch name {
-		case appName + ipAllowMiddlewareSuffix, appName + envIPAllowMiddlewareSuffix, appName + wsIPAllowMiddlewareSuffix:
+		case appName + ipAllowMiddlewareSuffix, appName + envIPAllowMiddlewareSuffix, appName + wsIPAllowMiddlewareSuffix,
+			appName + priorEnvIPAllowMiddlewareSuffix, appName + priorWsIPAllowMiddlewareSuffix:
 			out = append(out, name)
 		}
 	}
@@ -5631,34 +5662,96 @@ func ipAllowListMiddlewareNames(appName string, middlewareNames []string) []stri
 // ensureIPAllowListMiddlewares upserts every active inbound-IP layer Middleware
 // and returns the active names (in router order) alongside any inactive layer
 // names to delete only after the App's Ingresses drop references to them.
+// Traefik ANDs chained Middlewares, so a source must pass every active layer
+// (Render's every-applicable-rule intersection).
+//
+// Only a publicly routable type (web_service, static_site) has an Ingress to
+// guard: for any other type every layer's Middleware is stale, so a private
+// service, worker or cron job carrying a projected layer owns none.
+//
+// A layer whose Middleware has its prior name moves to the new one with its
+// rules in force and its routes up throughout: the routes keep the prior
+// Middleware until Traefik has had time to read the new one, and only then name
+// it. deleteOwnedMiddlewares deletes the prior one.
 func (r *AppReconciler) ensureIPAllowListMiddlewares(ctx context.Context, app *appv1alpha1.App) (active, stale []string, err error) {
 	routable := app.Spec.PubliclyRoutable()
-	for _, layer := range []struct {
-		suffix string
-		cidrs  []string
-	}{
-		{ipAllowMiddlewareSuffix, app.Spec.EffectiveIPAllowListCIDRs()},
-		{envIPAllowMiddlewareSuffix, app.Spec.EnvironmentIPAllowList},
-		{wsIPAllowMiddlewareSuffix, app.Spec.WorkspaceIPAllowList},
-	} {
-		mwName := app.Name + layer.suffix
-		if routable && len(layer.cidrs) > 0 {
-			if err := upsertOwned(ctx, r.Client, r.Scheme, app, traefikHTTPMiddlewareGVK, mwName, cidrMiddlewareSpec(layer.cidrs)); err != nil {
-				return nil, nil, err
+	for _, layer := range ipAllowLayers(app) {
+		prior, err := r.priorIPAllowMiddleware(ctx, app, layer)
+		if err != nil {
+			return nil, nil, err
+		}
+		mw := &unstructured.Unstructured{}
+		mw.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
+		mw.SetName(app.Name + layer.suffix)
+		mw.SetNamespace(app.Namespace)
+		if !routable || len(layer.cidrs) == 0 {
+			stale = append(stale, mw.GetName())
+			if prior != "" {
+				stale = append(stale, prior)
 			}
-			active = append(active, mwName)
 			continue
 		}
-		stale = append(stale, mwName)
+		spec := cidrMiddlewareSpec(layer.cidrs)
+		if err := upsertOwnedObject(ctx, r.Client, r.Scheme, app, mw, spec); err != nil {
+			return nil, nil, err
+		}
+		if prior == "" {
+			active = append(active, mw.GetName())
+			continue
+		}
+		if wait := middlewareReadGrace - time.Since(mw.GetCreationTimestamp().Time); wait > 0 {
+			if err := upsertOwned(ctx, r.Client, r.Scheme, app, traefikHTTPMiddlewareGVK, prior, spec); err != nil {
+				return nil, nil, err
+			}
+			active = append(active, prior)
+			r.unnamedMiddlewares.Delete(client.ObjectKey{Namespace: app.Namespace, Name: prior})
+			r.wakeAppAfter(app, wait)
+			continue
+		}
+		active = append(active, mw.GetName())
+		stale = append(stale, prior)
 	}
 	return active, stale, nil
 }
 
+// priorIPAllowMiddleware is the name of the Middleware app still has for layer
+// under its prior suffix, or "".
+func (r *AppReconciler) priorIPAllowMiddleware(ctx context.Context, app *appv1alpha1.App, layer ipAllowLayer) (string, error) {
+	if layer.priorSuffix == "" {
+		return "", nil
+	}
+	mw := &unstructured.Unstructured{}
+	mw.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
+	name := app.Name + layer.priorSuffix
+	if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, mw); err != nil {
+		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	if anothersChild(mw, app) {
+		return "", nil
+	}
+	return name, nil
+}
+
+// deleteOwnedMiddlewares deletes app's Middlewares called names, which none of
+// its Ingresses names any more. One that moved to another name goes only once
+// Traefik has had time to read that: its routes have to answer throughout.
 func (r *AppReconciler) deleteOwnedMiddlewares(ctx context.Context, app *appv1alpha1.App, names []string) error {
 	for _, name := range names {
+		key := client.ObjectKey{Namespace: app.Namespace, Name: name}
+		if isPriorIPAllowMiddleware(app.Name, name) {
+			since, _ := r.unnamedMiddlewares.LoadOrStore(key, time.Now())
+			if wait := middlewareReadGrace - time.Since(since.(time.Time)); wait > 0 {
+				r.wakeAppAfter(app, wait)
+				continue
+			}
+		}
 		if err := deleteOwned(ctx, r.Client, app, traefikHTTPMiddlewareGVK, name); err != nil {
 			return err
 		}
+		r.unnamedMiddlewares.Delete(key)
 	}
 	return nil
 }
@@ -6085,7 +6178,7 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 			continue
 		}
 		// The item came back from the List above, so it exists: delete it
-		// directly rather than paying deleteOptionalObject's existence check.
+		// directly rather than paying deleteOwned's existence check.
 		if err := deleteTolerantly(ctx, r.Client, &list.Items[i]); err != nil {
 			return nil, err
 		}

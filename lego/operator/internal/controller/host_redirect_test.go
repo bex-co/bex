@@ -265,8 +265,8 @@ func TestHostRedirectChainsInboundIPAllowListsBeforeTheRedirect(t *testing.T) {
 			}
 			wantRedirectChain := strings.Join([]string{
 				"default-svc-ip-allow@kubernetescrd",
-				"default-svc-env-ip-allow@kubernetescrd",
-				"default-svc-ws-ip-allow@kubernetescrd",
+				"default-svc-ip-allow-env@kubernetescrd",
+				"default-svc-ip-allow-ws@kubernetescrd",
 				"default-svc-host-redirects@kubernetescrd",
 			}, ",")
 			if got := redirectIng.Annotations[traefikRouterMiddlewaresAnnotation]; got != wantRedirectChain {
@@ -288,7 +288,7 @@ func TestHostRedirectChainsInboundIPAllowListsBeforeTheRedirect(t *testing.T) {
 			if err := cl.Get(ctx, types.NamespacedName{Name: "svc", Namespace: "default"}, servingIng); err != nil {
 				t.Fatalf("get serving Ingress: %v", err)
 			}
-			wantServingPrefix := "default-svc-https@kubernetescrd,default-svc-ip-allow@kubernetescrd,default-svc-env-ip-allow@kubernetescrd,default-svc-ws-ip-allow@kubernetescrd,"
+			wantServingPrefix := "default-svc-https@kubernetescrd,default-svc-ip-allow@kubernetescrd,default-svc-ip-allow-env@kubernetescrd,default-svc-ip-allow-ws@kubernetescrd,"
 			if got := servingIng.Annotations[traefikRouterMiddlewaresAnnotation]; !strings.HasPrefix(got, wantServingPrefix) {
 				t.Fatalf("serving Ingress middlewares = %q, want prefix %q", got, wantServingPrefix)
 			}
@@ -313,7 +313,7 @@ func TestHostRedirectChainsInboundIPAllowListsBeforeTheRedirect(t *testing.T) {
 			if got := redirectIng.Annotations[traefikRouterMiddlewaresAnnotation]; got != wantCleared {
 				t.Fatalf("cleared redirect Ingress middlewares = %q, want %q", got, wantCleared)
 			}
-			for _, mwName := range []string{"svc-ip-allow", "svc-env-ip-allow", "svc-ws-ip-allow"} {
+			for _, mwName := range []string{"svc-ip-allow", "svc-ip-allow-env", "svc-ip-allow-ws"} {
 				mw := &unstructured.Unstructured{}
 				mw.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
 				if err := cl.Get(ctx, types.NamespacedName{Name: mwName, Namespace: "default"}, mw); !apierrors.IsNotFound(err) {
@@ -417,21 +417,21 @@ func TestSuspendedStaticSiteKeepsItsIPRules(t *testing.T) {
 					}
 				}
 			}
-			converge("running", staticServerAliasName("svc"), []string{"svc-ip-allow", "svc-env-ip-allow", "svc-ws-ip-allow"}, "svc-static-site")
+			converge("running", staticServerAliasName("svc"), []string{"svc-ip-allow", "svc-ip-allow-env", "svc-ip-allow-ws"}, "svc-static-site")
 
 			writes.created = nil
 			app.Spec.Suspended = true
-			converge("suspended", tc.suspendedBackend, []string{"svc-ip-allow", "svc-env-ip-allow", "svc-ws-ip-allow"})
+			converge("suspended", tc.suspendedBackend, []string{"svc-ip-allow", "svc-ip-allow-env", "svc-ip-allow-ws"})
 			app.Spec.EnvironmentIPAllowList = nil
-			converge("rule cleared while suspended", tc.suspendedBackend, []string{"svc-ip-allow", "svc-ws-ip-allow"})
-			if want := []string{"svc-env-ip-allow"}; !slices.Equal(writes.deleted, want) {
+			converge("rule cleared while suspended", tc.suspendedBackend, []string{"svc-ip-allow", "svc-ip-allow-ws"})
+			if want := []string{"svc-ip-allow-env"}; !slices.Equal(writes.deleted, want) {
 				t.Errorf("Middlewares deleted = %v, want %v", writes.deleted, want)
 			}
 			if writes.orderErr != nil {
 				t.Error(writes.orderErr)
 			}
 			app.Spec.Suspended = false
-			converge("resumed", staticServerAliasName("svc"), []string{"svc-ip-allow", "svc-ws-ip-allow"}, "svc-static-site")
+			converge("resumed", staticServerAliasName("svc"), []string{"svc-ip-allow", "svc-ip-allow-ws"}, "svc-static-site")
 			if len(writes.created) != 0 {
 				t.Errorf("Middlewares created by a suspend and a resume = %v, want none", writes.created)
 			}

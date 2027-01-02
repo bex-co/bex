@@ -340,7 +340,7 @@ func TestIneligibleTypesOwnNoLayerMiddleware(t *testing.T) {
 			}
 			stale := &unstructured.Unstructured{}
 			stale.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
-			stale.SetName("ineligible-ws-ip-allow")
+			stale.SetName("ineligible-ip-allow-ws")
 			stale.SetNamespace("default")
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, stale).
 				WithStatusSubresource(&appv1alpha1.App{}).Build()
@@ -362,7 +362,7 @@ func TestIneligibleTypesOwnNoLayerMiddleware(t *testing.T) {
 			if len(names) != 0 {
 				t.Fatalf("%s chains middlewares %v; it has no Ingress to guard", typ, names)
 			}
-			for _, suffix := range []string{"-ip-allow", "-env-ip-allow", "-ws-ip-allow"} {
+			for _, suffix := range []string{"-ip-allow", "-ip-allow-env", "-ip-allow-ws"} {
 				o := &unstructured.Unstructured{}
 				o.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
 				if err := cl.Get(ctx, types.NamespacedName{Name: "ineligible" + suffix, Namespace: "default"}, o); !apierrors.IsNotFound(err) {
@@ -390,23 +390,23 @@ func TestEnvironmentIPAllowListChaining(t *testing.T) {
 		wantWsMW     bool
 	}{
 		{"both layers chain", []string{"10.0.0.0/8"}, []string{"203.0.113.0/24"}, nil,
-			"default-chain-acl-ip-allow@kubernetescrd,default-chain-acl-env-ip-allow@kubernetescrd," + tail, true, true, false},
+			"default-chain-acl-ip-allow@kubernetescrd,default-chain-acl-ip-allow-env@kubernetescrd," + tail, true, true, false},
 		{"own only", []string{"10.0.0.0/8"}, nil, nil,
 			"default-chain-acl-ip-allow@kubernetescrd," + tail, true, false, false},
 		{"env only", nil, []string{"203.0.113.0/24"}, nil,
-			"default-chain-acl-env-ip-allow@kubernetescrd," + tail, false, true, false},
+			"default-chain-acl-ip-allow-env@kubernetescrd," + tail, false, true, false},
 		{"env deny-all placeholder", nil, []string{"255.255.255.255/32"}, nil,
-			"default-chain-acl-env-ip-allow@kubernetescrd," + tail, false, true, false},
+			"default-chain-acl-ip-allow-env@kubernetescrd," + tail, false, true, false},
 		{"no layers", nil, nil, nil, tail, false, false, false},
 		// w9/m388: the workspace layer is a third chained middleware, after
 		// the service and environment layers, so a source the other two admit
 		// is still refused when the workspace's rules leave it out.
 		{"all three layers chain", []string{"10.0.0.0/8"}, []string{"203.0.113.0/24"}, []string{"198.51.100.0/24"},
-			"default-chain-acl-ip-allow@kubernetescrd,default-chain-acl-env-ip-allow@kubernetescrd,default-chain-acl-ws-ip-allow@kubernetescrd," + tail, true, true, true},
+			"default-chain-acl-ip-allow@kubernetescrd,default-chain-acl-ip-allow-env@kubernetescrd,default-chain-acl-ip-allow-ws@kubernetescrd," + tail, true, true, true},
 		{"workspace only", nil, nil, []string{"198.51.100.0/24"},
-			"default-chain-acl-ws-ip-allow@kubernetescrd," + tail, false, false, true},
+			"default-chain-acl-ip-allow-ws@kubernetescrd," + tail, false, false, true},
 		{"workspace deny-all placeholder", nil, []string{"203.0.113.0/24"}, []string{"255.255.255.255/32"},
-			"default-chain-acl-env-ip-allow@kubernetescrd,default-chain-acl-ws-ip-allow@kubernetescrd," + tail, false, true, true},
+			"default-chain-acl-ip-allow-env@kubernetescrd,default-chain-acl-ip-allow-ws@kubernetescrd," + tail, false, true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -436,10 +436,10 @@ func TestEnvironmentIPAllowListChaining(t *testing.T) {
 			if err := getMW("chain-acl-ip-allow"); (err == nil) != tc.wantOwnMW {
 				t.Errorf("own middleware present=%v, want %v (err %v)", err == nil, tc.wantOwnMW, err)
 			}
-			if err := getMW("chain-acl-env-ip-allow"); (err == nil) != tc.wantEnvMW {
+			if err := getMW("chain-acl-ip-allow-env"); (err == nil) != tc.wantEnvMW {
 				t.Errorf("env middleware present=%v, want %v (err %v)", err == nil, tc.wantEnvMW, err)
 			}
-			if err := getMW("chain-acl-ws-ip-allow"); (err == nil) != tc.wantWsMW {
+			if err := getMW("chain-acl-ip-allow-ws"); (err == nil) != tc.wantWsMW {
 				t.Errorf("workspace middleware present=%v, want %v (err %v)", err == nil, tc.wantWsMW, err)
 			}
 			ing := &networkingv1.Ingress{}
@@ -455,7 +455,7 @@ func TestEnvironmentIPAllowListChaining(t *testing.T) {
 
 // TestIPAllowListMiddlewareMatchesTCPPeerOnly pins w1/m150's trust boundary:
 // every allowlist middleware the operator emits — the service layer
-// (`-ip-allow`) and the environment layer (`-env-ip-allow`), on the web_service
+// (`-ip-allow`) and the environment layer (`-ip-allow-env`), on the web_service
 // and static_site paths — is `ipAllowList: {sourceRange: [...]}` and nothing
 // else. With no ipStrategy, Traefik matches the connection's remote address,
 // which the edge sets from the load balancer's PROXY header (trusted only from
@@ -494,8 +494,8 @@ func TestIPAllowListMiddlewareMatchesTCPPeerOnly(t *testing.T) {
 			}
 			for name, want := range map[string]string{
 				"peer-acl-ip-allow":     "203.0.113.0/24",
-				"peer-acl-env-ip-allow": "198.51.100.0/24",
-				"peer-acl-ws-ip-allow":  "192.0.2.0/24",
+				"peer-acl-ip-allow-env": "198.51.100.0/24",
+				"peer-acl-ip-allow-ws":  "192.0.2.0/24",
 			} {
 				o := &unstructured.Unstructured{}
 				o.SetGroupVersionKind(traefikHTTPMiddlewareGVK)

@@ -890,36 +890,6 @@ func stringsAsAny(values []string) []any {
 	return out
 }
 
-// deleteOptionalObject best-effort deletes an optional owned object (a Traefik
-// route/middleware, a CNPG ScheduledBackup/Pooler), treating NotFound and
-// NoMatch (the CRD not installed — e.g. envtest or a cluster without that
-// operator) as "nothing to delete". Shared by the Database and KeyValue cleanup.
-func deleteOptionalObject(ctx context.Context, c client.Client, o *unstructured.Unstructured) error {
-	// Existence check first (w7/m84). An optional object is absent on every
-	// steady-state pass of the owner that might have had one, so a blind Delete
-	// is a per-reconcile, per-owner API round trip that deletes nothing — three
-	// of them per App, for the Traefik middlewares alone.
-	//
-	// Through the manager's client the check is a cache read, unstructured
-	// included (ManagerClientOptions, w22/m1132), so an absent object costs no
-	// request at all. A cache that has not yet seen an object created moments
-	// ago skips its delete until a later pass. uncachedUnstructuredKinds and an
-	// uncached client still pay a 404 GET, which at least stays off the API
-	// server's mutating flow and out of the write audit stream.
-	//
-	// Spelled out rather than delegated to deleteAndWait because only this path
-	// must also treat NoMatch (the CRD absent) as "nothing to delete". Callers
-	// holding an object they just LISTED know it exists and must call
-	// deleteTolerantly directly instead, or the check is pure waste.
-	if err := c.Get(ctx, client.ObjectKeyFromObject(o), o); err != nil {
-		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
-			return nil
-		}
-		return err
-	}
-	return deleteTolerantly(ctx, c, o)
-}
-
 // deleteTolerantly deletes o, treating "already gone" and "CRD not installed" as
 // success.
 func deleteTolerantly(ctx context.Context, c client.Client, o client.Object) error {
@@ -1114,14 +1084,50 @@ func stampFinalizer(ctx context.Context, c client.Client, obj client.Object, fin
 	return ctrl.Result{RequeueAfter: settleRequeue}, true, nil
 }
 
-// deleteOwned best-effort removes an owned optional object by gvk/name in the
-// owner's namespace.
+// deleteOwned removes owner's optional object by gvk and name (a Traefik
+// Middleware, a CNPG ScheduledBackup) from owner's namespace, treating NotFound
+// and NoMatch (the CRD not installed, as in envtest or a cluster without that
+// operator) as "nothing to delete". An object that another controller owns is
+// not owner's, whatever its name, and stays. One with no controller is deleted:
+// it is from before the owner reference, or shared, as a workspace's
+// ObjectStore is.
 func deleteOwned(ctx context.Context, c client.Client, owner client.Object, gvk schema.GroupVersionKind, name string) error {
 	o := &unstructured.Unstructured{}
 	o.SetGroupVersionKind(gvk)
 	o.SetName(name)
 	o.SetNamespace(owner.GetNamespace())
-	return deleteOptionalObject(ctx, c, o)
+	// Existence check first (w7/m84). An optional object is absent on every
+	// steady-state pass of the owner that might have had one, so a blind Delete
+	// is a per-reconcile, per-owner API round trip that deletes nothing — three
+	// of them per App, for the Traefik middlewares alone.
+	//
+	// Through the manager's client the check is a cache read, unstructured
+	// included (ManagerClientOptions, w22/m1132), so an absent object costs no
+	// request at all. A cache that has not yet seen an object created moments
+	// ago skips its delete until a later pass. uncachedUnstructuredKinds and an
+	// uncached client still pay a 404 GET, which at least stays off the API
+	// server's mutating flow and out of the write audit stream.
+	//
+	// Spelled out rather than delegated to deleteAndWait because only this path
+	// must also treat NoMatch (the CRD absent) as "nothing to delete". Callers
+	// holding an object they just LISTED know it exists and must call
+	// deleteTolerantly directly instead, or the check is pure waste.
+	if err := c.Get(ctx, client.ObjectKeyFromObject(o), o); err != nil {
+		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			return nil
+		}
+		return err
+	}
+	if anothersChild(o, owner) {
+		return nil
+	}
+	return deleteTolerantly(ctx, c, o)
+}
+
+// anothersChild reports whether a controller other than owner owns obj.
+func anothersChild(obj, owner client.Object) bool {
+	controller := metav1.GetControllerOf(obj)
+	return controller != nil && controller.UID != owner.GetUID()
 }
 
 func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -2160,7 +2166,7 @@ func (r *DatabaseReconciler) removePooler(ctx context.Context, db *appv1alpha1.D
 
 func (r *DatabaseReconciler) deletePoolerConnectionSecret(ctx context.Context, db *appv1alpha1.Database) error {
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: db.CurrentPoolerSecretName(), Namespace: db.Namespace}}
-	// Existence check first, as deleteOptionalObject does (w7/m84): on the
+	// Existence check first, as deleteOwned does (w7/m84): on the
 	// deliberately uncached secretClient() it is a read in place of a write.
 	_, err := deleteAndWait(ctx, r.secretClient(), secret)
 	return err

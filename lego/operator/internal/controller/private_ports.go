@@ -243,6 +243,13 @@ func (r *AppReconciler) wakeApp(app client.ObjectKey) {
 	}
 }
 
+// wakeAppAfter enqueues app once wait has passed, for a pass with no requeue of
+// its own to take the step that is due then.
+func (r *AppReconciler) wakeAppAfter(app *appv1alpha1.App, wait time.Duration) {
+	key := client.ObjectKeyFromObject(app)
+	time.AfterFunc(wait, func() { r.wakeApp(key) })
+}
+
 // sweepPrivatePorts reads the listeners of pod, a Ready instance of app's
 // revision, and returns the runtime-port record the read proves; nil when it
 // failed. A reader's answer is complete; only a sweep can be partial.

@@ -383,6 +383,7 @@ func ingressOwnershipFixture(t *testing.T, issuer string, apps ...*appv1alpha1.A
 		WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 			created++
 			obj.SetUID(types.UID(fmt.Sprintf("created-%d", created)))
+			obj.SetCreationTimestamp(metav1.Now())
 			return c.Create(ctx, obj, opts...)
 		}})
 	for _, app := range apps {

@@ -273,7 +273,7 @@ func (r *DatabaseReconciler) reconcileAllTablesPublication(ctx context.Context, 
 	child.SetNamespace(db.Namespace)
 	switch {
 	case !lr.Publishes() || !lr.AllTables:
-		if err := deleteOptionalObject(ctx, r.Client, child); err != nil {
+		if err := deleteOwned(ctx, r.Client, db, cnpgPublicationGVK, child.GetName()); err != nil {
 			logf.FromContext(ctx).Error(err, "remove the all-tables publication", "publication", child.GetName())
 			return &metav1.Condition{Status: metav1.ConditionFalse, Reason: reasonLogicalReplicationRemoveError, Message: err.Error()}, false
 		}
