@@ -104,8 +104,9 @@ func NewExternalRegistryClient(totalTimeout time.Duration, proxyRaw, platformReg
 //
 // platformRegistry is the one exception: the dial address of the platform's
 // own registry (registry.DialAddress of BEX_REGISTRY), which is private on
-// most installs and which a service's image may name. It is matched on the
-// name and port dialed, never on what a name resolves to.
+// most installs. Only an older service's image may still name it: bex-api no
+// longer saves one that does (store.ValidateImage). It is matched on the name
+// and port dialed, never on what a name resolves to.
 func externalRegistryDial(platformRegistry string) func(context.Context, string, string) (net.Conn, error) {
 	public := netutil.SafeDialContext(dialTimeout)
 	platform := netutil.SafeDialContextFunc(dialTimeout, netutil.UnsafeMetadataIP)

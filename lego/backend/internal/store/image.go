@@ -271,26 +271,23 @@ func trustedImageRegistry(host string) bool {
 	host = normalizeRegistryHost(host)
 	switch host {
 	case "docker.io", "registry-1.docker.io", "ghcr.io", "quay.io", "gcr.io",
-		"registry.k8s.io", "public.ecr.aws", "mcr.microsoft.com",
-		"zot.bex-registry.svc", "zot.bex-registry.svc.cluster.local":
+		"registry.k8s.io", "public.ecr.aws", "mcr.microsoft.com":
 		return true
 	}
 	return strings.HasSuffix(host, ".pkg.dev")
 }
 
 // internalRegistrySuffixes name cluster and local networks, never a public
-// registry.
-var internalRegistrySuffixes = []string{".svc", ".cluster.local", ".local", ".localhost", ".internal", ".home.arpa", ".lan"}
+// registry. `.bex-registry` is the namespace of the platform's own registry, as
+// a Service's short name (zot.bex-registry) ends.
+var internalRegistrySuffixes = []string{".svc", ".cluster.local", ".local", ".localhost", ".internal", ".home.arpa", ".lan", ".bex-registry"}
 
 // publicImageRegistry reports whether host names a public registry: any
-// dotted DNS name or public IP outside the platform's own networks, plus the
-// platform's own Zot, which the node bootstrap maps to a loopback NodePort.
+// dotted DNS name or public IP outside the platform's own networks. The
+// platform's own registry is not one: it holds the images bex built, and those
+// are deployed without going through ValidateImage.
 func publicImageRegistry(host string) bool {
 	host = normalizeRegistryHost(host)
-	switch host {
-	case "zot.bex-registry.svc", "zot.bex-registry.svc.cluster.local":
-		return true
-	}
 	if net.ParseIP(host) != nil {
 		return true // private and reserved addresses were refused already
 	}

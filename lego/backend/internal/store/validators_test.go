@@ -95,7 +95,7 @@ func TestValidateImage(t *testing.T) {
 		image   string
 		wantErr string
 	}{
-		{"registry-tag", "zot.bex-registry.svc:5000/myapp:rev-abc", ""},
+		{"registry-tag", "registry.example.com:5000/myapp:rev-abc", ""},
 		{"public-tag", "docker.io/library/nginx:1.25", ""},
 		{"sha256", "ghcr.io/org/repo@" + sha256, ""},
 		{"sha512", "ghcr.io/org/repo@" + sha512, ""},
@@ -163,7 +163,6 @@ func TestValidateImage(t *testing.T) {
 		{"cluster-local-rejected", "registry.default.svc.cluster.local/myapp", "not a public registry"},
 		{"mdns-rejected", "nas.local:5000/myapp", "not a public registry"},
 		{"single-label-rejected", "registry:5000/myapp", "not a public registry"},
-		{"platform-registry-allowed", "zot.bex-registry.svc:5000/myapp", ""},
 		{"artifact-registry-allowed", "us-central1-docker.pkg.dev/org/repo/image:tag", ""},
 	}
 	for _, tc := range cases {
@@ -305,5 +304,35 @@ func TestValidateImageKeepsTheAllowlistWhenPublicRegistriesAreOff(t *testing.T) 
 	}
 	if err := ValidateImage("10.0.0.5:5000/x"); err == nil || !strings.Contains(err.Error(), "private or reserved") {
 		t.Fatalf("a private address must be refused in either mode: %v", err)
+	}
+}
+
+// The platform's own registry holds the images bex built; a service's image
+// names a registry of the customer's choosing, under either policy.
+func TestValidateImageRefusesThePlatformRegistry(t *testing.T) {
+	t.Cleanup(func() { PublicImageRegistries = true })
+	for _, policy := range []struct {
+		name   string
+		public bool
+		reason string
+	}{
+		{"any public registry", true, "image registry host is not a public registry"},
+		{"allowlist", false, "image registry host is not trusted"},
+	} {
+		PublicImageRegistries = policy.public
+		for _, image := range []string{
+			"zot.bex-registry.svc:5000/myapp:rev-abc",
+			"zot.bex-registry.svc:5000/myapp@sha256:" + strings.Repeat("a", 64),
+			"zot.bex-registry.svc/myapp",
+			"ZOT.BEX-REGISTRY.SVC:5000/myapp",
+			"zot.bex-registry.svc.cluster.local/myapp",
+			"zot.bex-registry.svc.cluster.local:5000/myapp",
+			"zot.bex-registry:5000/myapp",
+			"zot.bex-registry/myapp",
+		} {
+			if err := ValidateImage(image); err == nil || err.Error() != policy.reason {
+				t.Errorf("%s: ValidateImage(%q) = %v, want %q", policy.name, image, err, policy.reason)
+			}
+		}
 	}
 }

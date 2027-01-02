@@ -35,6 +35,7 @@ func TestImageValidationRefusesBeforeMutation(t *testing.T) {
 		{"short digest", "nginx@sha256:deadbeef", "digest length"},
 		{"private registry", "127.0.0.1:5000/app:tag", "private or reserved"},
 		{"internal registry", "metadata.google.internal/app:tag", "not a public registry"},
+		{"platform registry", "zot.bex-registry.svc:5000/app:tag", "not a public registry"},
 		// w22/m1215: a secret pasted as the reference, its digest or its
 		// registry host is refused by rule and comes back nowhere.
 		{"marker repository", "ghcr.io/" + echoMarker + "/app:tag", "must be lowercase"},
