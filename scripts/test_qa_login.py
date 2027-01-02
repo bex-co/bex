@@ -198,10 +198,10 @@ class QALoginTest(unittest.TestCase):
         self.assertTrue(ok.startswith("ok ") and logout.startswith("logout "), result.stdout)
         return Path(ok[3:]), Path(logout[len("logout "):])
 
-    def assert_state(self, result, session="test-session"):
+    def assert_state(self, result, session="test-session", name="ory_kratos_session"):
         state, jar = self.handles(result)
         cookies = json.loads(state.read_text())["cookies"]
-        self.assertEqual(next(c["value"] for c in cookies if c["name"] == "ory_kratos_session"), session)
+        self.assertEqual(next(c["value"] for c in cookies if c["name"] == name), session)
         self.assertRegex(jar.name, r"^qa-session-[0-9a-f]{12}\.jar$")
         for path in (state, jar):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
@@ -252,6 +252,21 @@ class QALoginTest(unittest.TestCase):
         result = self.run_login([flow(), submit(), whoami()], "custom/state.json")
         state, _ = self.assert_state(result)
         self.assertEqual(state, self.root / "custom/state.json")
+
+    def test_a_login_takes_productions_host_only_session_cookie(self):
+        # Production's Kratos names it __Host-ory_kratos_session, host-only on
+        # the dashboard's host (kratos.values.yaml, session.cookie).
+        host_only = "#HttpOnly_dashboard.example.test\tFALSE\t/\tTRUE\t0\t__Host-ory_kratos_session\ttest-session\n"
+        result = self.run_login([flow(), submit(cookie=host_only), whoami()])
+        state, _ = self.assert_state(result, name="__Host-ory_kratos_session")
+        cookie = json.loads(state.read_text())["cookies"][0]
+        self.assertEqual((cookie["domain"], cookie["path"], cookie["secure"], cookie["httpOnly"]),
+                         ("dashboard.example.test", "/", True, True))
+
+    def test_a_cookie_that_only_starts_with_the_name_is_no_session(self):
+        other = COOKIE.replace("\tory_kratos_session\t", "\tory_kratos_session_other\t")
+        result = self.run_login([flow(), submit(cookie=other), whoami()], ok=False)
+        self.assertIn("no Kratos session cookie", result.stderr)
 
     def test_concurrent_logins_keep_separate_logout_handles(self):
         # w4/343: two hunts in one checkout shared one jar, so one run's

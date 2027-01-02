@@ -76,11 +76,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-KRATOS_PUB="${KRATOS_PUB:-https://auth.bex.co}"
+# Production's Kratos as the dashboard's browser reaches it: on the dashboard's
+# own host, where its session cookie is host-only.
+KRATOS_PUB="${KRATOS_PUB:-https://dashboard.bex.co/kratos}"
 DASH="${DASH:-https://dashboard.bex.co}"
 OAUTH_PUB="${OAUTH_PUB:-https://oauth.bex.co}"
 # Read by --logout only. Another Kratos means another API: none unless named.
-if [ "$KRATOS_PUB" = https://auth.bex.co ]; then API_PUB="${API_PUB:-https://api.bex.co}"; fi
+if [ "$KRATOS_PUB" = https://dashboard.bex.co/kratos ]; then API_PUB="${API_PUB:-https://api.bex.co}"; fi
+# Kratos's session cookie: production's host-only name, or Kratos's default,
+# which a local Kratos on its own plain-http port keeps
+# (deploy/gitops/base/values/kratos.values.yaml, session.cookie).
+SESSION_COOKIES="__Host-ory_kratos_session ory_kratos_session"
 API_PUB="${API_PUB:-}"
 RUN_ID="$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
 DEFAULT_OUT=".playwright-mcp/qa-storage-state-$RUN_ID.json"
@@ -390,15 +396,16 @@ seeded_session=0
 has_session_cookie() {
   python3 -c '
 import sys
+names = sys.argv[2].split()
 try:
     for line in open(sys.argv[1]):
         parts = line.rstrip("\n").split("\t")
-        if len(parts) == 7 and parts[5].startswith("ory_kratos_session") and parts[6]:
+        if len(parts) == 7 and parts[5] in names and parts[6]:
             sys.exit(0)
 except OSError:
     pass
 sys.exit(1)
-' "$1"
+' "$1" "$SESSION_COOKIES"
 }
 
 cleanup_login() {
@@ -774,10 +781,10 @@ for raw in open(sys.argv[1]):
                     'expires': int(expires) if expires.isdigit() and int(expires) else -1,
                     'httpOnly': http_only, 'secure': secure.upper() == 'TRUE',
                     'sameSite': 'Lax'})
-if not any(c['name'].startswith('ory_kratos_session') for c in cookies):
-    sys.exit('error: login reported success but produced no ory_kratos_session cookie')
+if not any(c['name'] in sys.argv[2].split() for c in cookies):
+    sys.exit('error: login reported success but produced no Kratos session cookie')
 json.dump({'cookies': cookies, 'origins': []}, sys.stdout)
-" "$1"
+" "$1" "$SESSION_COOKIES"
 }
 
 install_logout_jar() {

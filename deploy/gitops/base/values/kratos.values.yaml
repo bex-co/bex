@@ -1,8 +1,10 @@
 # Ory Kratos values (chart 0.62.1). No secret material here: the chart's built-in
 # Secret is disabled and everything sensitive (dsn, secretsDefault, secretsCookie,
 # secretsCipher) comes from the out-of-band `kratos` Secret created by
-# scripts/ops/auth-secrets.sh. Public endpoint is exposed at auth.<base-domain> via
-# Traefik + cert-manager; the admin API stays cluster-internal (no ingress).
+# scripts/ops/auth-secrets.sh. The public API is served at auth.<base-domain> via
+# Traefik + cert-manager, and for the browser under /kratos/ on the dashboard's
+# host (charts/kratos-submit-limits, kratos-dashboard); the admin API stays
+# cluster-internal (no ingress).
 
 secret:
   enabled: false # do NOT let the chart render a Secret into git/Argo state
@@ -63,7 +65,12 @@ kratos:
       override_return_to: true
     serve:
       public:
-        base_url: https://auth.bex.co/
+        # The browser reaches Kratos only on the dashboard's own origin, under
+        # /kratos/ (the edge strips the prefix), so every URL Kratos writes
+        # for it (a flow's action, the logout URL, the link in a verification
+        # mail, the WebAuthn script) is there, and so are its cookies.
+        # auth.bex.co keeps answering API clients.
+        base_url: https://dashboard.bex.co/kratos/
         cors:
           enabled: true # dashboard.bex.co is a different origin — needs explicit CORS + credentials
           allowed_origins:
@@ -146,6 +153,17 @@ kratos:
                 - https://dashboard.bex.co
         lookup_secret:
           enabled: true # recovery codes: MFA + lost device ≠ lockout
+        oidc:
+          # The providers, and whether the method is on, come from the
+          # out-of-band oidc.yaml fragment (deployment.extraArgs below), which
+          # Kratos merges over this. Kratos sends a provider the redirect URI
+          # under this base, the callback every provider's console and Dex's
+          # static client register; the edge answers that callback on
+          # auth.bex.co with a redirect to the same path under /kratos/ on the
+          # dashboard's host, where the flow's cookies are
+          # (charts/kratos-submit-limits, kratos-oidc-callback).
+          config:
+            base_redirect_uri: https://auth.bex.co/
       flows:
         login:
           ui_url: https://dashboard.bex.co/auth/login
@@ -257,10 +275,13 @@ kratos:
       whoami:
         required_aal: highest_available
       cookie:
-        # Scopes the session cookie to every *.bex.co subdomain so it's sent
-        # as same-site (not cross-site) from dashboard.bex.co to auth.bex.co —
-        # avoids needing the weaker SameSite=None.
-        domain: bex.co
+        # Host-only on the dashboard's host, where the browser reaches Kratos
+        # (serve.public.base_url): no Domain, so no other host under bex.co
+        # receives it, and the __Host- prefix makes the browser refuse one
+        # set with a Domain, without Secure or on another path. bex-api and
+        # the dashboard's server read it by this name.
+        name: __Host-ory_kratos_session
+        path: /
         same_site: Lax
 
 # Run the courier — the separate `kratos courier watch` StatefulSet that actually

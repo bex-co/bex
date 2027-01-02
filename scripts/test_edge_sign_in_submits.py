@@ -151,7 +151,9 @@ class Edge:
             time.sleep(0.5)
 
     def send(self, method, url, client="198.51.100.250", headers=()):
-        """One request from client's address: the status, and the JSON answered (None for the edge's own answer)."""
+        """One request from client's address: the status, and the JSON answered (None for the edge's own answer).
+
+        The answer's Location, if any, is left in self.location."""
         scheme, _, rest = url.partition("://")
         host, _, path = rest.partition("/")
         sock = socket.create_connection(("127.0.0.1", self.ports[scheme]), timeout=30)
@@ -169,6 +171,7 @@ class Edge:
             response = http.client.HTTPResponse(sock, method=method)
             response.begin()
             body = response.read()
+            self.location = response.getheader("Location")
         finally:
             sock.close()
         try:
@@ -230,6 +233,23 @@ class EdgeSignInSubmitsTest(unittest.TestCase):
                 taken = [self.submit(flow, f"198.51.100.{n + 1}", hosts[i % 2]) for i in range(burst + 1)]
                 self.assertEqual(taken, [200] * burst + [429])
                 self.assertEqual(self.submit(flow, f"198.51.100.{n + 101}"), 200)
+
+    def test_a_providers_callback_on_the_auth_host_goes_on_to_the_dashboards(self):
+        # The flow's cookies are on the dashboard's host, under Kratos's base URL.
+        callback = "/self-service/methods/oidc/callback/"
+        for scheme in ("https", "http"):
+            for method, status in (("GET", 302), ("POST", 307)):
+                for rest in ("github?code=c1&state=s1", "bitbucket?state=s1&code=c%2F1", "google"):
+                    with self.subTest(scheme=scheme, method=method, rest=rest):
+                        self.assertEqual(self.edge.send(method, f"{scheme}://{AUTH}{callback}{rest}"), (status, None))
+                        self.assertEqual(self.edge.location, f"https://{DASHBOARD}/kratos{callback}{rest}")
+        # There it reaches Kratos, as does every other path on Kratos's host.
+        for url, path in ((f"https://{DASHBOARD}/kratos{callback}github?code=c1", f"{callback}github?code=c1"),
+                          (f"https://{AUTH}/self-service/login/browser", "/self-service/login/browser"),
+                          (f"https://{AUTH}/self-service/methods/oidc/callback", "/self-service/methods/oidc/callback")):
+            with self.subTest(url=url):
+                status, sent = self.edge.send("GET", url)
+                self.assertEqual((status, sent and sent["path"]), (200, path))
 
     def test_a_tenant_app_reads_no_rate_limit_key(self):
         client = "2001:db8:1:2::1"

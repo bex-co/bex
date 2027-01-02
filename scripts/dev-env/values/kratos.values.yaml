@@ -55,6 +55,11 @@ kratos:
               id: localhost
               origins:
                 - http://localhost:__DASHBOARD_PORT__
+        # A provider's callback comes back to this Kratos, not to base's
+        # auth.bex.co.
+        oidc:
+          config:
+            base_redirect_uri: http://localhost:__KRATOS_PUBLIC_PORT__/
       flows:
         login:
           ui_url: http://localhost:__DASHBOARD_PORT__/auth/login
@@ -79,5 +84,7 @@ kratos:
           ui_url: http://localhost:__DASHBOARD_PORT__/auth/error
     session:
       cookie:
-        domain: ""
+        # Kratos's default name on its own plain-http port (base's __Host- one
+        # needs HTTPS and the dashboard's origin).
+        name: ory_kratos_session
         same_site: Lax

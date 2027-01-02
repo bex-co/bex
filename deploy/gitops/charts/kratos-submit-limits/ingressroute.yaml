@@ -279,3 +279,44 @@ spec:
         - name: kratos-public
           port: http
   tls: {}
+---
+# A provider's sign-in comes back to Kratos's callback on auth.bex.co, the
+# redirect URI that every provider's console and Dex's static client register
+# (kratos.values.yaml, selfservice.methods.oidc.config.base_redirect_uri). The
+# flow's cookies are on the dashboard's host, where the browser reaches Kratos,
+# so the edge answers that callback with a redirect to the same path and query
+# under /kratos/ there (kratos-oidc-callback-redirect), and never forwards it
+# to Kratos on auth.bex.co. Both entrypoints serve auth.bex.co. By its length
+# the rule wins over Kratos's own Ingress, and the refusal of a submit from
+# another origin stays longer.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-oidc-callback
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`auth.bex.co`) && PathPrefix(`/self-service/methods/oidc/callback/`)
+      middlewares:
+        - name: kratos-oidc-callback-redirect
+      services:
+        - name: noop@internal
+          kind: TraefikService
+  tls:
+    secretName: kratos-public-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-oidc-callback-http
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`auth.bex.co`) && PathPrefix(`/self-service/methods/oidc/callback/`)
+      middlewares:
+        - name: kratos-oidc-callback-redirect
+      services:
+        - name: noop@internal
+          kind: TraefikService

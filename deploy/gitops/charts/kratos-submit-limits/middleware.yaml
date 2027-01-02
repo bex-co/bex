@@ -161,3 +161,21 @@ metadata:
 spec:
   stripPrefix:
     prefixes: [/kratos]
+---
+# A provider's callback on auth.bex.co, sent on to the dashboard's host
+# (ingressroute.yaml, kratos-oidc-callback). Traefik's stock redirectRegex
+# matches the request's whole URL, the query with the provider's code and
+# state included, and keeps what follows the path's prefix. permanent: false
+# answers a GET with 302, which no browser keeps, and another method with 307,
+# which keeps its body. Over http it goes straight to https.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: kratos-oidc-callback-redirect
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  redirectRegex:
+    regex: ^https?://auth\.bex\.co(:[0-9]+)?/self-service/methods/oidc/callback/(.*)
+    replacement: https://dashboard.bex.co/kratos/self-service/methods/oidc/callback/${2}
+    permanent: false

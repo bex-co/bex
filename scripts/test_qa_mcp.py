@@ -359,6 +359,18 @@ class QAMCPTest(LoopbackTest):
         self.assertEqual(sent["path"], "/v1/api-keys/7f3c1a52?ownerId=tea-qa")
         self.assertEqual(sent["headers"]["cookie"], f"ory_kratos_session={SESSION}")
 
+    def test_the_host_only_session_is_sent_by_its_own_name(self):
+        # Production's Kratos names it __Host-ory_kratos_session, host-only on
+        # the dashboard's host; an old cookie for the parent domain is not it.
+        self.jar.write_text(
+            "# Netscape HTTP Cookie File\n"
+            "#HttpOnly_.example.test\tTRUE\t/\tTRUE\t0\tory_kratos_session\told-session\n"
+            f"#HttpOnly_dashboard.example.test\tFALSE\t/\tTRUE\t0\t__Host-ory_kratos_session\t{SESSION}\n")
+        self.server.routes[("DELETE", "/v1/api-keys/7f3c1a52")] = lambda h, b: (204, {}, "")
+        result = self.run_helper("revoke-key", "--jar", str(self.jar), "--key-file", str(self.key_file), key=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.server.requests[-1]["headers"]["cookie"], f"__Host-ory_kratos_session={SESSION}")
+
     def test_a_jar_without_a_session_is_refused(self):
         self.jar.write_text("# Netscape HTTP Cookie File\n")
         result = self.run_helper("mint-key", "--jar", str(self.jar), "--out", str(self.tmp / "k.json"), key=False)

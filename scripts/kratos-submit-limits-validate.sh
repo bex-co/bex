@@ -39,7 +39,12 @@
 #   8. refuse, on each host and entrypoint that reaches Kratos and before it,
 #      every GET of /self-service/verification whose query names an email, so
 #      that POST, which 1 budgets, is the one way to ask for a verification
-#      mail, and refuse no other GET there: the link Kratos mails is one.
+#      mail, and refuse no other GET there: the link Kratos mails is one;
+#   9. answer a provider's callback on Kratos's public host, where Kratos's
+#      base_redirect_uri sends every provider, on both entrypoints, with a
+#      redirect to the same path and query under /kratos/ on the dashboard's
+#      host, which is Kratos's base_url and where the flow's cookies are, and
+#      never forward it to Kratos there.
 #
 # A budget on any other route, a forged-header key, a missing entrypoint, a
 # web route that forwards to Kratos or a route left unbudgeted is silent
@@ -97,7 +102,7 @@ routes_of() {
 # has() before any read of .spec.tls: yq creates a key a path reads. No `if`:
 # the yq gitops.yml pins (4.44.6) cannot parse one, though a newer yq does.
 ingressroutes="$(yq -N 'select(.kind == "IngressRoute") | .metadata.name + "|" + (.spec.entryPoints | join(",")) + "|tls=" + (.spec | has("tls") | tostring) + "|" + (.spec.tls.secretName // "")' <<<"$render" | sort)"
-want_ingressroutes="kratos-cross-origin-submits-http|web|tls=false|"$'\n'"kratos-cross-origin-submits|websecure|tls=true|$cert"$'\n'"kratos-dashboard|websecure|tls=true|"$'\n'"kratos-get-submits-http|web|tls=false|"$'\n'"kratos-get-submits|websecure|tls=true|$cert"$'\n'"kratos-submits-http|web|tls=false|"$'\n'"kratos-submits|websecure|tls=true|$cert"$'\n'"kratos-token-exchange-http|web|tls=false|"$'\n'"kratos-token-exchange|websecure|tls=true|$cert"
+want_ingressroutes="kratos-cross-origin-submits-http|web|tls=false|"$'\n'"kratos-cross-origin-submits|websecure|tls=true|$cert"$'\n'"kratos-dashboard|websecure|tls=true|"$'\n'"kratos-get-submits-http|web|tls=false|"$'\n'"kratos-get-submits|websecure|tls=true|$cert"$'\n'"kratos-oidc-callback-http|web|tls=false|"$'\n'"kratos-oidc-callback|websecure|tls=true|$cert"$'\n'"kratos-submits-http|web|tls=false|"$'\n'"kratos-submits|websecure|tls=true|$cert"$'\n'"kratos-token-exchange-http|web|tls=false|"$'\n'"kratos-token-exchange|websecure|tls=true|$cert"
 [ "$ingressroutes" = "$want_ingressroutes" ] \
   || bad "the chart's IngressRoutes are '$(tr '\n' ' ' <<<"$ingressroutes")' (want '$(tr '\n' ' ' <<<"$want_ingressroutes")': websecure on Kratos's certificate and web, which Kratos's own Ingress also serves; the dashboard's host on websecure alone, on its own certificate by SNI)"
 
@@ -240,11 +245,36 @@ for route in kratos-get-submits kratos-get-submits-http; do
     || bad "$route routes are:"$'\n'"$got"$'\n'"want every GET of a verification that names an email refused, never forwarded to Kratos, and the link Kratos mails, which names none, let through:"$'\n'"$want"
 done
 
+# --- 9. a provider's callback -----------------------------------------------
+callback=/self-service/methods/oidc/callback/
+want_callback="Host(\`$host\`) && PathPrefix(\`$callback\`)|kratos-oidc-callback-redirect|noop@internal:TraefikService"
+for route in kratos-oidc-callback kratos-oidc-callback-http; do
+  got="$(routes_of "$route")"
+  [ "$got" = "$want_callback" ] \
+    || bad "$route routes are:"$'\n'"$got"$'\n'"want every provider's callback on $host redirected, and never forwarded to Kratos there:"$'\n'"$want_callback"
+done
+redirect="$(object Middleware kratos-oidc-callback-redirect | yq -N '[((.spec // {}) | keys | join(",")),
+   .spec.redirectRegex.regex, .spec.redirectRegex.replacement, (.spec.redirectRegex.permanent | tostring),
+   .metadata.annotations."argocd.argoproj.io/sync-wave"] | join("|")')"
+want_redirect="redirectRegex|^https?://${host//./\\.}(:[0-9]+)?$callback(.*)|https://$dashboard$PREFIX$callback\${2}|false|-1"
+[ "$redirect" = "$want_redirect" ] \
+  || bad "kratos-oidc-callback-redirect is '$redirect' (want '$want_redirect': the callback's path and query under $PREFIX on the dashboard's host, over https, as a redirect no browser keeps, at sync wave -1)"
+# Kratos sends each provider to the callback on its public host, the one the
+# providers' consoles register, and writes every other URL under the prefix on
+# the dashboard's host, where the redirect ends.
+redirect_base="$(yq -N '.kratos.config.selfservice.methods.oidc.config.base_redirect_uri // ""' "$KRATOS_VALUES")"
+[ "$redirect_base" = "https://$host/" ] \
+  || bad "Kratos's base_redirect_uri is '$redirect_base' (want https://$host/, the callback every provider registers, which the edge redirects)"
+base_url="$(yq -N '.kratos.config.serve.public.base_url // ""' "$KRATOS_VALUES")"
+[ "$base_url" = "https://$dashboard$PREFIX/" ] \
+  || bad "Kratos's base_url is '$base_url' (want https://$dashboard$PREFIX/, where the callback's redirect ends and the browser reaches Kratos)"
+
 if [ "$fail" -eq 0 ]; then
   echo "  /sessions/token-exchange: refused"
   echo "  a self-service submit from an origin other than $origin: refused"
   echo "  a verification mail asked for with GET: refused"
   echo "  $dashboard$PREFIX/: Kratos's public API"
+  echo "  $host$callback*: redirected to $dashboard$PREFIX$callback*"
   for flow in "${FLOWS[@]}"; do
     object Middleware "kratos-$flow-submits" | yq -N ".spec.rateLimit |
       \"  $flow: \" + (.burst | tostring) + \" at once, then \" + (.average | tostring) + \" per \" + .period"

@@ -505,6 +505,72 @@ d="$(fixture strip-no-wave)"
 edit "$d" chart/middleware.yaml "del($sel | .metadata.annotations)"
 assert "the strip without its sync wave" 1 "$d" "kratos-dashboard-prefix is"
 
+# ── RED: a provider's callback ───────────────────────────────────────────────
+for route in kratos-oidc-callback kratos-oidc-callback-http; do
+  sel="select(.metadata.name == \"$route\")"
+
+  # Kratos on auth.bex.co would take the callback, without the flow's cookies.
+  d="$(fixture "$route-gone")"
+  edit "$d" chart/ingressroute.yaml "del($sel)"
+  assert "$route removed" 1 "$d" "the chart's IngressRoutes are"
+
+  d="$(fixture "$route-forwards")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].services) = [{\"name\": \"kratos-public\", \"port\": \"http\"}]"
+  assert "$route forwarded to Kratos" 1 "$d" "$route routes are"
+
+  d="$(fixture "$route-unredirected")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) = []"
+  assert "$route without the redirect" 1 "$d" "$route routes are"
+
+  # One provider's callback alone: the others would reach Kratos there.
+  d="$(fixture "$route-one-provider")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\"callback/\"; \"callback/github\")"
+  assert "$route for one provider" 1 "$d" "$route routes are"
+done
+
+sel='select(.metadata.name == "kratos-oidc-callback-redirect")'
+
+d="$(fixture callback-elsewhere)"
+edit "$d" chart/middleware.yaml "($sel | .spec.redirectRegex.replacement) |= sub(\"dashboard.bex.co\"; \"app.bex.co\")"
+assert "the callback sent to another host" 1 "$d" "kratos-oidc-callback-redirect is"
+
+d="$(fixture callback-unprefixed)"
+edit "$d" chart/middleware.yaml "($sel | .spec.redirectRegex.replacement) |= sub(\"/kratos\"; \"\")"
+assert "the callback sent past the prefix" 1 "$d" "kratos-oidc-callback-redirect is"
+
+d="$(fixture callback-plain-http)"
+edit "$d" chart/middleware.yaml "($sel | .spec.redirectRegex.replacement) |= sub(\"https:\"; \"http:\")"
+assert "the callback sent over plain HTTP" 1 "$d" "kratos-oidc-callback-redirect is"
+
+# A browser keeps a permanent redirect, past the day the route changes.
+d="$(fixture callback-permanent)"
+edit "$d" chart/middleware.yaml "($sel | .spec.redirectRegex.permanent) = true"
+assert "a permanent callback redirect" 1 "$d" "kratos-oidc-callback-redirect is"
+
+# Over https alone: a callback over http would reach Kratos on auth.bex.co.
+d="$(fixture callback-https-only)"
+edit "$d" chart/middleware.yaml "($sel | .spec.redirectRegex.regex) |= sub(\"https[?]\"; \"https\")"
+assert "the callback redirected over https alone" 1 "$d" "kratos-oidc-callback-redirect is"
+
+d="$(fixture callback-no-wave)"
+edit "$d" chart/middleware.yaml "del($sel | .metadata.annotations)"
+assert "the redirect without its sync wave" 1 "$d" "kratos-oidc-callback-redirect is"
+
+# A provider's redirect URI that no console registers, or one the edge does
+# not redirect.
+d="$(fixture callback-base-dashboard)"
+edit "$d" kratos.values.yaml '.kratos.config.selfservice.methods.oidc.config.base_redirect_uri = "https://dashboard.bex.co/kratos/"'
+assert "Kratos sending providers to the dashboard's host" 1 "$d" "base_redirect_uri is"
+
+d="$(fixture callback-base-unset)"
+edit "$d" kratos.values.yaml 'del(.kratos.config.selfservice.methods.oidc)'
+assert "Kratos without a base_redirect_uri" 1 "$d" "base_redirect_uri is"
+
+# The redirect ends where Kratos is not.
+d="$(fixture callback-base-url)"
+edit "$d" kratos.values.yaml '.kratos.config.serve.public.base_url = "https://auth.bex.co/"'
+assert "Kratos's base_url on auth.bex.co" 1 "$d" "base_url is"
+
 # ── RED: delivery ────────────────────────────────────────────────────────────
 d="$(fixture undelivered)"
 edit "$d" kratos.yaml 'del(.spec.sources[2])'

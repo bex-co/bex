@@ -34,6 +34,11 @@ kratos:
               id: localhost
               origins:
                 - http://localhost:5173
+        # A provider's callback comes back to this Kratos, not to base's
+        # auth.bex.co.
+        oidc:
+          config:
+            base_redirect_uri: http://localhost:4433/
       flows:
         login:
           ui_url: http://localhost:5173/auth/login
@@ -55,10 +60,10 @@ kratos:
           ui_url: http://localhost:5173/auth/error
     session:
       cookie:
-        # Override base's `domain: bex.co` (a bare "domain" attribute isn't
-        # valid for `localhost` — leaving it empty makes it a host-only
-        # cookie, which is what we want since 4433/5173 are already same-site).
-        domain: ""
+        # Host-only, as base's, under Kratos's default name: the mock stack
+        # serves Kratos on its own plain-http port (4433), not under the
+        # dashboard's origin, where base's __Host- name needs HTTPS.
+        name: ory_kratos_session
         same_site: Lax
 
 # Social login (docs/ADR012-auth.md § Social login) inherits from base: the mock

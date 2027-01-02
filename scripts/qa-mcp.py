@@ -88,7 +88,10 @@ import urllib.request
 
 DEFAULT_URL = "https://api.bex.co/mcp"
 DEFAULT_PROTOCOL = "2025-06-18"
-SESSION_COOKIE = "ory_kratos_session"
+# Kratos's session cookie: production's host-only name, then Kratos's default,
+# which a local Kratos on its own plain-http port keeps
+# (deploy/gitops/base/values/kratos.values.yaml, session.cookie).
+SESSION_COOKIES = ("__Host-ory_kratos_session", "ory_kratos_session")
 SHOWN_HEADERS = (
     "content-type",
     "www-authenticate",
@@ -223,9 +226,9 @@ def load_key(path):
 
 
 def load_session(path):
-    """The Kratos session cookie from a curl/Netscape jar, never printed."""
+    """The Kratos session cookie from a curl/Netscape jar, as name=value, never printed."""
     private_file(path)
-    value = None
+    found = {}
     with open(path, encoding="utf-8") as handle:
         for line in handle:
             line = line.rstrip("\n")
@@ -234,12 +237,13 @@ def load_session(path):
             elif line.startswith("#") or not line.strip():
                 continue
             fields = line.split("\t")
-            if len(fields) == 7 and fields[5] == SESSION_COOKIE:
-                value = fields[6]
-    if not value:
-        raise UsageError(f"{path} holds no {SESSION_COOKIE} cookie; sign in with scripts/qa-login.sh")
-    REDACT.add(value)
-    return value
+            if len(fields) == 7 and fields[5] in SESSION_COOKIES and fields[6]:
+                found[fields[5]] = fields[6]
+    name = next((name for name in SESSION_COOKIES if name in found), None)
+    if name is None:
+        raise UsageError(f"{path} holds no Kratos session cookie; sign in with scripts/qa-login.sh")
+    REDACT.add(found[name])
+    return f"{name}={found[name]}"
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -549,7 +553,7 @@ def session_headers(jar):
     return {
         "Accept": "application/json",
         "Content-Type": "application/json",
-        "Cookie": f"{SESSION_COOKIE}={load_session(jar)}",
+        "Cookie": load_session(jar),
         "User-Agent": "bex-qa-mcp/1",
     }
 
