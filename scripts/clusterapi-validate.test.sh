@@ -203,14 +203,38 @@ yq 'select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-platform") | 
 { printf '\n---\n'; cat "$d/new.yaml"; } >>"$d/cluster.yaml"
 assert "a new tenant pool with only the link-local deny" 1 "$d" "KubeadmConfigTemplate/bex-new runs customers' images"
 
+# The sandbox pool runs customers' images too: bex-platform's shorter table is not enough there.
+EGRESS_TABLE='.spec.template.spec.preKubeadmCommands[] | select(test("^printf .table inet bex_containerd_egress"))'
+d="$(fixture containerd-egress-sandbox)"
+table="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"bex-platform\") | $EGRESS_TABLE" "$OVERLAY_SRC")" \
+  yq -i "(select(.kind==\"KubeadmConfigTemplate\") | $EGRESS_TABLE) = strenv(table)" "$d/sandbox-pool.yaml"
+assert "a sandbox pool with only the link-local deny" 1 "$d" "KubeadmConfigTemplate/bex-sandbox runs customers' images"
+
 d="$(fixture containerd-egress-link-local)"
-missing=()
-for case in "cluster.yaml bex-platform" "sandbox-pool.yaml bex-sandbox"; do
-  read -r file name <<<"$case"
-  name="$name" yq -i '(select(.kind=="KubeadmConfigTemplate" and .metadata.name==strenv(name)) | .spec.template.spec.preKubeadmCommands[] | select(test("^printf .table inet bex_containerd_egress"))) |= sub("169.254.0.0/16", "169.254.169.254")' "$d/$file"
-  missing+=("KubeadmConfigTemplate/$name must deny containerd's cgroup link-local egress")
-done
-assert "the other bootstraps without the link-local deny" 1 "$d" "${missing[@]}"
+yq -i "(select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"bex-platform\") | $EGRESS_TABLE) |= sub(\"169.254.0.0/16\", \"169.254.169.254\")" "$d/cluster.yaml"
+assert "the platform bootstrap without the link-local deny" 1 "$d" "KubeadmConfigTemplate/bex-platform must deny containerd's cgroup link-local egress"
+
+# Every worker template, in both files, stops before the join when a named
+# check fails and lists only forward-secret suites. Each change leaves every
+# template, so the tenant ones stay in sync and only these rules can name it.
+WORKER_TEMPLATES=(bex-tenant-0 bex-tenant-build bex-tenant-xl bex-tenant-xxl bex-tenant-0-overflow bex-platform bex-sandbox)
+worker_case() {
+  local label="$1" dir="$2" edit="$3" problem="$4" file name needles=()
+  for file in cluster.yaml sandbox-pool.yaml; do
+    yq -i "(select(.kind==\"KubeadmConfigTemplate\") | .spec.template.spec) |= ($edit)" "$dir/$file"
+  done
+  for name in "${WORKER_TEMPLATES[@]}"; do needles+=("KubeadmConfigTemplate/$name $problem"); done
+  assert "$label" 1 "$dir" "${needles[@]}"
+}
+worker_case "worker bootstraps that go on after a failed containerd check" "$(fixture gate-containerd)" \
+  '.preKubeadmCommands[] |= sub("(containerd --version .*) \|\| .*", "${1}")' \
+  "must stop before the join when its 'containerd --version' check fails"
+worker_case "worker bootstraps that only print that the egress table is missing" "$(fixture gate-egress)" \
+  '.preKubeadmCommands[] |= sub("(nft list table .*) exit 1; }", "${1} }")' \
+  "must stop before the join when its 'nft list table inet bex_containerd_egress' check fails"
+worker_case "worker kubelets that offer a static-RSA suite" "$(fixture tls-rsa)" \
+  '(.. | select(tag == "!!str" and test("^TLS_ECDHE_"))) |= . + ",TLS_RSA_WITH_AES_128_GCM_SHA256"' \
+  "has a TLS_RSA_ cipher suite"
 
 d="$(fixture containerd-1x)"
 sed -i.bak -E '/variable "containerd_version"/,/}/ s/default[[:space:]]*=[[:space:]]*"[^"]+"/default = "1.7.22"/' "$d/bex-worker.pkr.hcl"

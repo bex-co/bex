@@ -229,7 +229,7 @@ spec:
             read-only-port: "0"
             resolv-conf: /etc/kubernetes/resolv.conf
             rotate-server-certificates: "true"
-            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256
+            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
       # runc, containerd, and kubelet/kubeadm/kubectl are baked into the worker
       # snapshot this pool boots (HCloudMachineTemplate
       # bex-tenant-0-k135-cx43-ipv4); imageName is selected by
@@ -247,9 +247,10 @@ spec:
       preKubeadmCommands:
         - set -x
         - grep VERSION= /etc/os-release; uname -a
-        # Fail closed if the labelled snapshot is stale: hostUsers=false build
-        # Pods require containerd 2.x user-namespace support.
-        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 '
+        # Do not join if the labelled snapshot is stale: hostUsers=false build Pods
+        # require containerd 2.x user-namespace support. cloud-init runs these items
+        # as one /bin/sh script without -e, so only an item that exits stops the join.
+        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 ' || { echo "bex bootstrap gate failed (containerd version), not joining the cluster" >&2; exit 1; }
         - sed -i '/swap/d' /etc/fstab
         - swapoff -a
         - modprobe overlay && modprobe br_netfilter && sysctl --system
@@ -289,7 +290,7 @@ spec:
         - mkdir -p /etc/systemd/system/containerd.service.d
         - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
-        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
+        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16' || { echo "bex bootstrap gate failed (containerd egress table), not joining the cluster" >&2; exit 1; }
         - systemctl enable kubelet
         # w4/m717 (ADR125 D12): arm the non-blocking proxy activator before
         # kubeadm join so containerd switches to HTTPS_PROXY=http://127.0.0.1:30501
@@ -533,7 +534,7 @@ spec:
             read-only-port: "0"
             resolv-conf: /etc/kubernetes/resolv.conf
             rotate-server-certificates: "true"
-            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256
+            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
       # runc, containerd, and kubelet/kubeadm/kubectl are baked into the worker
       # snapshot this pool boots (HCloudMachineTemplate
       # bex-tenant-burst-k135-cx33-build); imageName is selected by
@@ -551,9 +552,10 @@ spec:
       preKubeadmCommands:
         - set -x
         - grep VERSION= /etc/os-release; uname -a
-        # Fail closed if the labelled snapshot is stale: hostUsers=false build
-        # Pods require containerd 2.x user-namespace support.
-        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 '
+        # Do not join if the labelled snapshot is stale: hostUsers=false build Pods
+        # require containerd 2.x user-namespace support. cloud-init runs these items
+        # as one /bin/sh script without -e, so only an item that exits stops the join.
+        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 ' || { echo "bex bootstrap gate failed (containerd version), not joining the cluster" >&2; exit 1; }
         - sed -i '/swap/d' /etc/fstab
         - swapoff -a
         - modprobe overlay && modprobe br_netfilter && sysctl --system
@@ -593,7 +595,7 @@ spec:
         - mkdir -p /etc/systemd/system/containerd.service.d
         - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
-        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
+        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16' || { echo "bex bootstrap gate failed (containerd egress table), not joining the cluster" >&2; exit 1; }
         - systemctl enable kubelet
         # w4/m717 (ADR125 D12): arm the non-blocking proxy activator before
         # kubeadm join so containerd switches to HTTPS_PROXY=http://127.0.0.1:30501
@@ -838,7 +840,7 @@ spec:
             read-only-port: "0"
             resolv-conf: /etc/kubernetes/resolv.conf
             rotate-server-certificates: "true"
-            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256
+            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
       # runc, containerd, and kubelet/kubeadm/kubectl are baked into the worker
       # snapshot this pool boots (HCloudMachineTemplate
       # bex-tenant-xl-k135-cx53); imageName is selected by
@@ -856,9 +858,10 @@ spec:
       preKubeadmCommands:
         - set -x
         - grep VERSION= /etc/os-release; uname -a
-        # Fail closed if the labelled snapshot is stale: hostUsers=false build
-        # Pods require containerd 2.x user-namespace support.
-        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 '
+        # Do not join if the labelled snapshot is stale: hostUsers=false build Pods
+        # require containerd 2.x user-namespace support. cloud-init runs these items
+        # as one /bin/sh script without -e, so only an item that exits stops the join.
+        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 ' || { echo "bex bootstrap gate failed (containerd version), not joining the cluster" >&2; exit 1; }
         - sed -i '/swap/d' /etc/fstab
         - swapoff -a
         - modprobe overlay && modprobe br_netfilter && sysctl --system
@@ -898,7 +901,7 @@ spec:
         - mkdir -p /etc/systemd/system/containerd.service.d
         - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
-        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
+        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16' || { echo "bex bootstrap gate failed (containerd egress table), not joining the cluster" >&2; exit 1; }
         - systemctl enable kubelet
         # w4/m717 (ADR125 D12): arm the non-blocking proxy activator before
         # kubeadm join so containerd switches to HTTPS_PROXY=http://127.0.0.1:30501
@@ -1143,7 +1146,7 @@ spec:
             read-only-port: "0"
             resolv-conf: /etc/kubernetes/resolv.conf
             rotate-server-certificates: "true"
-            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256
+            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
       # runc, containerd, and kubelet/kubeadm/kubectl are baked into the worker
       # snapshot this pool boots (HCloudMachineTemplate
       # bex-tenant-xxl-k135-ccx43); imageName is selected by
@@ -1161,9 +1164,10 @@ spec:
       preKubeadmCommands:
         - set -x
         - grep VERSION= /etc/os-release; uname -a
-        # Fail closed if the labelled snapshot is stale: hostUsers=false build
-        # Pods require containerd 2.x user-namespace support.
-        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 '
+        # Do not join if the labelled snapshot is stale: hostUsers=false build Pods
+        # require containerd 2.x user-namespace support. cloud-init runs these items
+        # as one /bin/sh script without -e, so only an item that exits stops the join.
+        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 ' || { echo "bex bootstrap gate failed (containerd version), not joining the cluster" >&2; exit 1; }
         - sed -i '/swap/d' /etc/fstab
         - swapoff -a
         - modprobe overlay && modprobe br_netfilter && sysctl --system
@@ -1203,7 +1207,7 @@ spec:
         - mkdir -p /etc/systemd/system/containerd.service.d
         - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
-        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
+        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16' || { echo "bex bootstrap gate failed (containerd egress table), not joining the cluster" >&2; exit 1; }
         - systemctl enable kubelet
         # w4/m717 (ADR125 D12): arm the non-blocking proxy activator before
         # kubeadm join so containerd switches to HTTPS_PROXY=http://127.0.0.1:30501
@@ -1449,7 +1453,7 @@ spec:
             read-only-port: "0"
             resolv-conf: /etc/kubernetes/resolv.conf
             rotate-server-certificates: "true"
-            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256
+            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
       # runc, containerd, and kubelet/kubeadm/kubectl are baked into the worker
       # snapshot this pool boots (HCloudMachineTemplate
       # bex-tenant-0-k135-cx43-ipv4); imageName is selected by
@@ -1467,9 +1471,10 @@ spec:
       preKubeadmCommands:
         - set -x
         - grep VERSION= /etc/os-release; uname -a
-        # Fail closed if the labelled snapshot is stale: hostUsers=false build
-        # Pods require containerd 2.x user-namespace support.
-        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 '
+        # Do not join if the labelled snapshot is stale: hostUsers=false build Pods
+        # require containerd 2.x user-namespace support. cloud-init runs these items
+        # as one /bin/sh script without -e, so only an item that exits stops the join.
+        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 ' || { echo "bex bootstrap gate failed (containerd version), not joining the cluster" >&2; exit 1; }
         - sed -i '/swap/d' /etc/fstab
         - swapoff -a
         - modprobe overlay && modprobe br_netfilter && sysctl --system
@@ -1509,7 +1514,7 @@ spec:
         - mkdir -p /etc/systemd/system/containerd.service.d
         - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
-        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
+        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16' || { echo "bex bootstrap gate failed (containerd egress table), not joining the cluster" >&2; exit 1; }
         - systemctl enable kubelet
         # w4/m717 (ADR125 D12): arm the non-blocking proxy activator before
         # kubeadm join so containerd switches to HTTPS_PROXY=http://127.0.0.1:30501
@@ -2279,6 +2284,11 @@ spec:
       timeout: 300s
       type: BexImagePullReady
 ---
+# A change to this spec replaces the three control-plane nodes as soon as it is
+# on main, so it waits for their next planned replacement. That change also
+# takes the worker pools' TLS list, and their bootstrap gates for each check
+# below: containerd, runc, kubeadm, kubelet, the egress table and the private
+# address. scripts/clusterapi-validate.sh then drops its two exceptions.
 apiVersion: controlplane.cluster.x-k8s.io/v1beta1
 kind: KubeadmControlPlane
 metadata:
@@ -3039,7 +3049,7 @@ spec:
             read-only-port: "0"
             resolv-conf: /etc/kubernetes/resolv.conf
             rotate-server-certificates: "true"
-            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256
+            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
             node-labels: bex.co/pool=platform
           taints:
             - key: bex.co/platform
@@ -3049,7 +3059,7 @@ spec:
         - set -x
         - grep VERSION= /etc/os-release; uname -a
         # Same stale-snapshot guard as the tenant pool.
-        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 '
+        - /usr/local/bin/containerd --version | grep -q ' v2.3.3 ' || { echo "bex bootstrap gate failed (containerd version), not joining the cluster" >&2; exit 1; }
         - sed -i '/swap/d' /etc/fstab
         - swapoff -a
         - modprobe overlay && modprobe br_netfilter && sysctl --system
@@ -3070,7 +3080,7 @@ spec:
         - mkdir -p /etc/systemd/system/containerd.service.d
         - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
         - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
-        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
+        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16' || { echo "bex bootstrap gate failed (containerd egress table), not joining the cluster" >&2; exit 1; }
         - systemctl enable kubelet
         - echo 'source <(kubectl completion bash)' >>/root/.bashrc
         - echo 'export KUBECONFIG=/etc/kubernetes/admin.conf' >>/root/.bashrc

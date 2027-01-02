@@ -294,7 +294,7 @@ check_containerd_egress() {
   rules="$(sed -n "s#^printf '\(.*\)' > /etc/bex-containerd-egress.nft\$#\1#p" <<<"$prek")"
   rules="$(printf '%b' "$rules" | sed -E 's/^ +//; /^$/d; /^(table|delete|\})/d')"
   case "$name,$labels," in
-    KubeadmConfigTemplate/bex-tenant-* | *,bex.co/pool=tenant,*)
+    KubeadmConfigTemplate/bex-tenant-* | KubeadmConfigTemplate/bex-sandbox,* | *,bex.co/pool=tenant,*)
       if [ "$rules" != "$tenant_containerd_egress" ]; then
         echo "FAIL: $name runs customers' images, so containerd's cgroup must carry the whole egress chain (< wanted, > found):" >&2
         diff <(echo "$tenant_containerd_egress") <(echo "$rules") | sed 's/^/    /' >&2 || true
@@ -1622,6 +1622,25 @@ for file in "$OVERLAY" "$SANDBOX_OVERLAY"; do
     jq -r '.metadata.name + "\t" + (.spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs
       | if type == "array" then from_entries else . end
       | "\(."image-gc-high-threshold")/\(."image-gc-low-threshold")")')
+done
+# cloud-init runs the bootstrap as one /bin/sh script without -e and kubeadm join
+# last, so a check stops a node from joining only by exiting. Templates are read
+# from the files, as above. The KubeadmControlPlane is held to neither rule yet:
+# it takes both with the next change to its spec, which replaces its three nodes.
+echo "==> every worker bootstrap stops before the join when a check fails, and its kubelet offers only forward-secret TLS suites"
+for file in "$OVERLAY" "$SANDBOX_OVERLAY"; do
+  [ -f "$file" ] || continue
+  while IFS= read -r problem; do
+    echo "FAIL: KubeadmConfigTemplate/$problem" >&2
+    fail=1
+  done < <(yq -o=json -I=0 -N 'select(.kind=="KubeadmConfigTemplate")' "$file" |
+    jq -r '.metadata.name as $name | .spec.template.spec
+      | (.preKubeadmCommands as $commands | ("containerd --version", "nft list table inet bex_containerd_egress") as $check
+         | [$commands[] | select(contains($check))]
+         | select(length == 0 or any(test("\\|\\| \\{ .*exit 1; \\}$") | not))
+         | "\($name) must stop before the join when its \u0027\($check)\u0027 check fails: end it with || { echo … >&2; exit 1; }"),
+        (.joinConfiguration.nodeRegistration.kubeletExtraArgs | tostring | select(contains("TLS_RSA_"))
+         | "\($name) has a TLS_RSA_ cipher suite, which is not forward-secret; a kubelet needs only the TLS_ECDHE_ ones")')
 done
 # w8-routine/m1001, ADR022 § The ids a pod's user namespace holds: root in a
 # tenant pod can give a file only an owner its user namespace holds, and the

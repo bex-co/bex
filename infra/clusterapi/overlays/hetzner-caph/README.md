@@ -48,7 +48,7 @@ The sandbox pool kept downloading gVisor from a dead `latest` URL for months aft
 
 3. Existing machines keep their old bootstrap. Replace them **surge-first** (user rule, 2026-11-04): scale the MachineDeployment up by one, wait for the new node to be Ready and verify it (for the sandbox pool, a `runtimeClassName: gvisor` pod reports a `-gvisor` kernel), then annotate the old Machine `cluster.x-k8s.io/delete-machine=yes` and scale back down. Never delete the old machine first. On the sandbox pool drain-guard then holds the old node until no sandbox runs there, six hours at most ([runbook](../../../../docs/runbooks/drain-guard.md#sandbox-node-rolls)). Machine types are not always in stock; if no new machine can be created, find another way (another type from the pool's fallback template, another location) rather than removing capacity.
 
-The sandbox pool's bootstrap refuses to join a node whose gVisor install did not verify (`scripts/capi-sandbox-bootstrap.test.sh` runs those exact commands), and the `bex-sandbox-unhealthy` MachineHealthCheck replaces a machine that never becomes Ready.
+Every worker pool's bootstrap refuses to join a node whose containerd is not the pinned version or has not loaded its egress table (`scripts/capi-worker-bootstrap.test.sh` runs all seven lists). The sandbox pool's also refuses one whose gVisor install did not verify (`scripts/capi-sandbox-bootstrap.test.sh` runs those exact commands). The pool's MachineHealthCheck replaces a machine that never becomes Ready, `bex-sandbox-unhealthy` for the sandbox pool. The server's cloud-init log, `/var/log/cloud-init-output.log`, says which check stopped it.
 
 ### A new pool, or a new node label
 
