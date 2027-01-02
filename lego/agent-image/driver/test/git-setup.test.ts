@@ -222,6 +222,54 @@ test("a stopped turn that left the checkout on another branch keeps its work on 
   await assertWorkSurvived(cwd, remote, unpushed);
 });
 
+test("a disk saved without origin's session branch gets it, and only the unpushed commit counts", async () => {
+  const { remote, cwd } = await stoppedTurnDisk();
+  const unpushed = git(cwd, ["rev-parse", "HEAD"]);
+  git(cwd, ["update-ref", "-d", "refs/remotes/origin/bex-agent/session-1"]);
+  await ensureRepo(baseConfig(cwd, { repoUrl: remote }));
+  await assertWorkSurvived(cwd, remote, unpushed);
+  assert.equal(
+    git(cwd, ["rev-list", "HEAD", "--not", "--remotes"]),
+    unpushed,
+  );
+  assert.equal(
+    git(cwd, ["rev-parse", "@{upstream}"]),
+    git(remote, ["rev-parse", "bex-agent/session-1"]),
+  );
+});
+
+// The disk's origin/<session branch> is the last one the agent saw. Were it
+// moved to a commit the agent never saw, `--force-with-lease` would overwrite
+// that commit.
+test("a disk whose session branch moved on origin keeps the one it last saw", async () => {
+  const { remote, cwd } = await stoppedTurnDisk();
+  const unpushed = git(cwd, ["rev-parse", "HEAD"]);
+  const seen = git(cwd, ["rev-parse", "origin/bex-agent/session-1"]);
+  const moved = git(remote, [
+    "-c",
+    "user.name=other",
+    "-c",
+    "user.email=other@bex.co",
+    "commit-tree",
+    "-p",
+    seen,
+    "-m",
+    "other: a commit on the session branch",
+    `${seen}^{tree}`,
+  ]);
+  git(remote, ["update-ref", "refs/heads/bex-agent/session-1", moved]);
+  const { baseline } = await ensureRepo(baseConfig(cwd, { repoUrl: remote }));
+  assert.equal(baseline.remoteBranchOid, moved);
+  await assertWorkSurvived(cwd, remote, unpushed);
+  assert.equal(git(cwd, ["rev-parse", "origin/bex-agent/session-1"]), seen);
+  assert.equal(
+    git(cwd, ["rev-list", "HEAD", "--not", "--remotes"]),
+    unpushed,
+  );
+  assert.throws(() => agentGit(cwd, ["push", "--force-with-lease"]));
+  assert.equal(git(remote, ["rev-parse", "bex-agent/session-1"]), moved);
+});
+
 test("the disk's checkout is pointed at the next turn's own remote and holds no credential", async () => {
   const { root, remote, cwd } = await stoppedTurnDisk();
   const other = path.join(root, "next-remote.git");

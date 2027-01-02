@@ -304,6 +304,17 @@ test("a later turn of a prebuilt session starts from the session branch it pushe
   await ensureRepo(config);
   assert.equal(git(workspace, ["rev-parse", "HEAD"]), pushed);
   assert.equal(config.deliveryBaseline?.baseOid, latest);
+  // The build's checkout never had the session branch. What is on origin
+  // counts as pushed, as bex-api counts it before it keeps a disk
+  // (agentCheckoutScript), and the branch has the upstream it names.
+  assert.equal(
+    git(workspace, ["rev-list", "--count", "HEAD", "--not", "--remotes"]),
+    "0",
+  );
+  assert.equal(
+    git(workspace, ["status", "--short", "--branch"]),
+    "## bex-agent/ags-1...origin/bex-agent/ags-1",
+  );
 });
 
 test("a prebuilt session whose workspace is empty falls back to running setup", async () => {

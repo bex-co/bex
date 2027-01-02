@@ -221,6 +221,15 @@ export async function trackedOid(cwd: string, branch: string): Promise<string> {
   ]).catch(() => "");
 }
 
+// trackOid makes this checkout's origin/<branch> name oid, a commit it has.
+async function trackOid(
+  cwd: string,
+  branch: string,
+  oid: string,
+): Promise<void> {
+  await git(cwd, ["update-ref", `refs/remotes/origin/${branch}`, oid]);
+}
+
 // gitRemote retries ls-remote/fetch against the session git proxy. A pre-cloned
 // workspace skips cloneWithRetry (the tree is already a repo) and would otherwise
 // fail closed on the first 403 of the sandbox-id mint race.
@@ -486,11 +495,18 @@ async function checkOutRepo(
   }
   if (fromImage) {
     // The image's origin/<base> is the build's; the agent compares against it.
-    await git(config.cwd, [
-      "update-ref",
-      `refs/remotes/origin/${baseline.baseBranch}`,
-      baseline.baseOid,
-    ]);
+    await trackOid(config.cwd, baseline.baseBranch, baseline.baseOid);
+  }
+  // A build clones the base branch alone. Without origin/<session branch> the
+  // upstream reads as gone, and the commits the session pushed as unpushed
+  // (bex-api's agentCheckoutScript). A disk that has the ref keeps it: moved
+  // to a commit the agent never saw, it would let `git push
+  // --force-with-lease` overwrite that commit.
+  if (
+    baseline.remoteBranchOid &&
+    (fromImage || !(await trackedOid(config.cwd, config.branch)))
+  ) {
+    await trackOid(config.cwd, config.branch, baseline.remoteBranchOid);
   }
   if (config.reviewCommit) await fetchReviewCommit(config);
   await configureAgentGit(config);
