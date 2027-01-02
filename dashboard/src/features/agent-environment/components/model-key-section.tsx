@@ -16,6 +16,7 @@ import {
   type AgentEnvironmentView,
 } from "@/features/agent-environment/lib/environment";
 import { SECRET_INPUT_PROPS } from "@/common/lib/secret-input";
+import { describedBy } from "@/features/agent-automations/lib/aria";
 import {
   AgentSectionHeading,
   ModelSourceLine,
@@ -107,7 +108,10 @@ export function ModelKeySection({
             {...SECRET_INPUT_PROPS}
             autoCapitalize="off"
             aria-invalid={shownError != null}
-            aria-describedby={`${inputId}-help`}
+            aria-describedby={describedBy(inputId, {
+              hasError: shownError != null,
+              hasHelp: true,
+            })}
             className="max-w-sm flex-1 font-mono"
           />
           <Button
@@ -154,7 +158,11 @@ export function ModelKeySection({
           {t("agentEnvironment.modelKeyHelp")}
         </p>
         {shownError ? (
-          <p className="text-destructive text-sm" role="alert">
+          <p
+            id={`${inputId}-error`}
+            className="text-destructive text-sm"
+            role="alert"
+          >
             {t(shownError)}
           </p>
         ) : null}

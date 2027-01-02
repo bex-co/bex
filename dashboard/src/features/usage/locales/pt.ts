@@ -68,6 +68,8 @@ const ptUsage: Record<string, string> = {
   "usage.pipelineSpendLimitDialogDescription":
     "O máximo que este workspace gasta por mês com minutos de build além dos incluídos no plano. Quando ele é atingido, novos builds e comandos de pré-deploy param até o início do próximo mês.",
   "usage.pipelineSpendLimitLabel": "Limite mensal (USD)",
+  "usage.pipelineSpendLimitInvalid":
+    "Insira um valor em dólares americanos, com no máximo duas casas decimais.",
   "usage.pipelineSpendLimitSave": "Salvar",
   "usage.pipelineSpendLimitSaved":
     "Limite de gastos definido em {limit} por mês",

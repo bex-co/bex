@@ -200,7 +200,11 @@ export function NewWorkspacePage({
                 autoComplete="off"
                 disabled={!hydrated || creation.attempt != null}
                 aria-invalid={showNameError}
-                aria-describedby="workspace-slug-help"
+                aria-describedby={
+                  showNameError
+                    ? "workspace-slug-help workspace-slug-error"
+                    : "workspace-slug-help"
+                }
               />
               <p
                 id="workspace-slug-help"
@@ -209,7 +213,11 @@ export function NewWorkspacePage({
                 {t("workspaces.fieldSlugHelp")}
               </p>
               {showNameError ? (
-                <p className="text-sm text-destructive" role="alert">
+                <p
+                  id="workspace-slug-error"
+                  className="text-sm text-destructive"
+                  role="alert"
+                >
                   {t("workspaces.fieldSlugError")}
                 </p>
               ) : null}
@@ -231,7 +239,11 @@ export function NewWorkspacePage({
                 disabled={creation.attempt != null}
                 autoComplete="email"
                 aria-invalid={showEmailError}
-                aria-describedby="workspace-billing-email-help"
+                aria-describedby={
+                  showEmailError
+                    ? "workspace-billing-email-help workspace-billing-email-error"
+                    : "workspace-billing-email-help"
+                }
               />
               <p
                 id="workspace-billing-email-help"
@@ -242,7 +254,11 @@ export function NewWorkspacePage({
                   : t("workspaces.billingEmailHelp")}
               </p>
               {showEmailError ? (
-                <p className="text-sm text-destructive" role="alert">
+                <p
+                  id="workspace-billing-email-error"
+                  className="text-sm text-destructive"
+                  role="alert"
+                >
                   {t("workspaces.billingEmailError")}
                 </p>
               ) : null}

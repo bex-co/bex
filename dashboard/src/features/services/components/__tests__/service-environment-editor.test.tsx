@@ -670,9 +670,11 @@ describe("ServiceEnvironmentEditor", () => {
     await user.tab();
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Required$/);
     expect(key).toHaveAttribute("aria-invalid", "true");
+    expect(key).toHaveAccessibleDescription("Required");
 
     await user.type(key, "bad key");
     expect(await screen.findByRole("alert")).toHaveTextContent(rule);
+    expect(key).toHaveAccessibleDescription(rule);
   });
 
   // w4/543: a saved variable's key was never pristine — clearing it says so
@@ -1089,6 +1091,7 @@ describe("ServiceEnvironmentEditor", () => {
     await user.type(nameInput, "bad/name");
     expect(await screen.findByRole("alert")).toHaveTextContent(rule);
     expect(nameInput).toHaveAttribute("aria-invalid", "true");
+    expect(nameInput).toHaveAccessibleDescription(rule);
   });
   // w4/m741: a variable the service's render.yaml declares can be changed
   // outside the Blueprint, as on Render, until the next sync writes the file's

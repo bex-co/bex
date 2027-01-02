@@ -192,6 +192,14 @@ describe("the image field's check", () => {
         expect(input).toHaveAccessibleDescription(
           described(messages, sentence),
         );
+        // A credential that failed with the image says the same, beside its help.
+        if (withCredential) {
+          const credential = screen.getByRole("combobox");
+          expect(credential).toHaveAttribute("aria-invalid", "true");
+          expect(credential).toHaveAccessibleDescription(
+            expect.stringContaining(`${sentence} `),
+          );
+        }
         expect(screen.getByTestId("image-check-caution")).toBeInTheDocument();
         document.body.innerHTML = "";
       }

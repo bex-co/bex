@@ -68,6 +68,8 @@ const ruUsage: Record<string, string> = {
   "usage.pipelineSpendLimitDialogDescription":
     "Максимум, который это рабочее пространство тратит в месяц на минуты сборки сверх включённых в тариф. При его достижении новые сборки и команды перед деплоем останавливаются до начала следующего месяца.",
   "usage.pipelineSpendLimitLabel": "Месячный лимит (USD)",
+  "usage.pipelineSpendLimitInvalid":
+    "Введите сумму в долларах США, не более двух знаков после запятой.",
   "usage.pipelineSpendLimitSave": "Сохранить",
   "usage.pipelineSpendLimitSaved": "Лимит расходов установлен: {limit} в месяц",
   "usage.pipelineSpendLimitRemoved": "Лимит расходов убран",

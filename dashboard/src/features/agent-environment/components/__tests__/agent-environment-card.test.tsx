@@ -195,6 +195,10 @@ describe("AgentEnvironmentCard", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       '"https://api.example.com" isn\'t an exact hostname',
     );
+    // Beside its help (w3-routine/392).
+    expect(hosts).toHaveAccessibleDescription(
+      /^"https:\/\/api\.example\.com" isn't an exact hostname\..+ One hostname per line/,
+    );
     expect(save()).toBeDisabled();
     await user.clear(hosts);
     await user.type(hosts, "api.example.com{enter}api.example.com");
@@ -240,6 +244,9 @@ describe("AgentEnvironmentCard", () => {
     await user.click(save());
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Use a model id without spaces",
+    );
+    expect(screen.getByLabelText("Default model")).toHaveAccessibleDescription(
+      /^Use a model id without spaces/,
     );
   });
 
@@ -298,6 +305,11 @@ describe("AgentEnvironmentCard", () => {
     await user.click(save());
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The platform model doesn't offer anthropic/claude-opus-5.5",
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Default model" }),
+    ).toHaveAccessibleDescription(
+      /^The platform model doesn't offer anthropic\/claude-opus-5\.5.+Members can still pick another model/,
     );
   });
 
@@ -384,6 +396,9 @@ describe("AgentEnvironmentCard", () => {
         "agent-8c-16g isn't a sandbox template. Pick one of: agent, agent-4c-8g.",
       );
       expect(picker()).toHaveAttribute("aria-invalid", "true");
+      expect(picker()).toHaveAccessibleDescription(
+        /^agent-8c-16g isn't a sandbox template\./,
+      );
       expect(toast.success).not.toHaveBeenCalled();
       await user.click(picker());
       await user.click(
@@ -478,6 +493,9 @@ describe("AgentEnvironmentCard", () => {
       await user.type(keyField(), "sk-ant two");
       expect(screen.getByRole("alert")).toHaveTextContent(
         "Enter the key without spaces",
+      );
+      expect(keyField()).toHaveAccessibleDescription(
+        /^Enter the key without spaces/,
       );
       expect(saveKey()).toBeDisabled();
       expect(update).not.toHaveBeenCalled();

@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import {
@@ -153,6 +160,7 @@ export function IPAllowListEditor({
   const locked = readOnly ?? clearOnly;
   const viewerIP = useViewerIPRule(!locked);
   const cidrInputRef = useRef<HTMLInputElement>(null);
+  const invalidId = useId();
   // Keep keys independent of editable values and positions so typing, moving
   // and removing rows preserve the surviving inputs' focus and caret.
   const nextRowID = useRef(entries.length);
@@ -378,6 +386,9 @@ export function IPAllowListEditor({
                   replace(index, "cidrBlock", event.target.value)
                 }
                 aria-invalid={!isValidCIDR(entry.cidrBlock)}
+                aria-describedby={
+                  isValidCIDR(entry.cidrBlock) ? undefined : invalidId
+                }
                 aria-label={labels.cidrRule(index + 1)}
                 disabled={fieldsOff}
                 className={cn(RULE_FIELD, "font-mono")}
@@ -436,6 +447,7 @@ export function IPAllowListEditor({
             placeholder="203.0.113.0/24"
             aria-label={labels.cidr}
             aria-invalid={typedRefused}
+            aria-describedby={typedRefused ? invalidId : undefined}
             disabled={!!pendingRows || fieldsOff}
           />
           {canUseMyIP ? (
@@ -510,7 +522,7 @@ export function IPAllowListEditor({
         </PermissionTooltip>
       </div>
       {typedRefused || draftInvalid ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p id={invalidId} role="alert" className="text-xs text-destructive">
           {labels.invalid}
         </p>
       ) : null}

@@ -276,6 +276,9 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
     expect(
       screen.getByText("Select at least one event.").previousElementSibling,
     ).toHaveFocus();
+    expect(document.activeElement).toHaveAccessibleDescription(
+      "Select at least one event.",
+    );
     expect(update).not.toHaveBeenCalled();
   });
 

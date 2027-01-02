@@ -5,6 +5,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { Trans } from "react-i18next";
 import { AlertCircle, ChevronRight, Info, ShieldCheck } from "lucide-react";
 import {
@@ -37,6 +38,7 @@ import { Textarea } from "@/common/components/ui/textarea";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatMediumDate } from "@/common/lib/format";
+import { goToField } from "@/common/lib/go-to-field";
 import { cn } from "@/common/lib/utils/utils";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
 import type {
@@ -233,6 +235,8 @@ export function TrafficRuleDialog({
   );
   const [values, setValues] = useState<Values>(initial);
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
+  /** The wrong field the last press was made in, if it was made in one. */
+  const [pressedIn, setPressedIn] = useState<Field>();
   const [injectionType, setInjectionType] = useState<CredentialInjectionType>(
     toInjectionType(credential?.injection.type ?? "header"),
   );
@@ -312,15 +316,26 @@ export function TrafficRuleDialog({
     }
   };
 
-  /** Checks `fields`, shows their messages, and answers the first failing. */
-  const validate = (fields: readonly Field[]): Field | undefined => {
-    const found = Object.fromEntries(fields.map((f) => [f, check(f)]));
-    setErrors((prev) => ({ ...prev, ...found }));
-    return fields.find((f) => found[f]);
-  };
-
   const stepOf = (field: Field): Step =>
     EDIT_STEPS.find((s) => STEP_FIELDS[s].includes(field)) ?? "basics";
+
+  /**
+   * Checks `fields`, and says whether they pass. If not, it shows their
+   * messages and goes to the first failing one, on its step.
+   */
+  const passes = (fields: readonly Field[]): boolean => {
+    const found = Object.fromEntries(fields.map((f) => [f, check(f)]));
+    const wrong = fields.find((f) => found[f]);
+    const field = () => document.getElementById(`rule-${wrong}`);
+    const inField = !!wrong && document.activeElement === field();
+    flushSync(() => {
+      setPressedIn(inField ? wrong : undefined);
+      setErrors((prev) => ({ ...prev, ...found }));
+      if (wrong) setStep(stepOf(wrong));
+    });
+    if (wrong) goToField(field());
+    return !wrong;
+  };
 
   const choosePreset = (next: CredentialPreset) => {
     setPreset(next);
@@ -388,11 +403,7 @@ export function TrafficRuleDialog({
   };
 
   const save = async () => {
-    const invalid = validate(FIELD_ORDER);
-    if (invalid) {
-      setStep(stepOf(invalid));
-      return;
-    }
+    if (!passes(FIELD_ORDER)) return;
     if (!editing) {
       await submit(() =>
         onCreate({
@@ -417,7 +428,7 @@ export function TrafficRuleDialog({
     e.preventDefault();
     if (unchanged || submitting) return;
     if (!editing && step !== "review") {
-      if (step !== "provider" && !validate(STEP_FIELDS[step])) {
+      if (step !== "provider" && passes(STEP_FIELDS[step])) {
         setStep(NEXT[step]);
       }
       return;
@@ -425,9 +436,21 @@ export function TrafficRuleDialog({
     void save();
   };
 
+  /** Marks a wrong field, and ties its message to it. */
+  const mark = (field: Field) => ({
+    "aria-invalid": !!errors[field],
+    "aria-describedby": errors[field] ? `rule-${field}-error` : undefined,
+  });
+
+  // A press takes the focus to the first wrong field, which reads its message
+  // out. With the focus there already nothing would, so then it is an alert.
   const error = (field: Field) =>
     errors[field] ? (
-      <p className="text-destructive text-xs" role="alert">
+      <p
+        id={`rule-${field}-error`}
+        className="text-destructive text-xs"
+        role={field === pressedIn ? "alert" : undefined}
+      >
         {errors[field]}
       </p>
     ) : null;
@@ -566,7 +589,7 @@ export function TrafficRuleDialog({
                         id="rule-id"
                         value={values.id}
                         readOnly={editing}
-                        aria-invalid={!!errors.id}
+                        {...mark("id")}
                         onChange={(e) => setField("id", e.target.value)}
                       />
                       {error("id")}
@@ -592,7 +615,7 @@ export function TrafficRuleDialog({
                           type="password"
                           autoComplete="new-password"
                           value={values.value}
-                          aria-invalid={!!errors.value}
+                          {...mark("value")}
                           onChange={(e) => setField("value", e.target.value)}
                         />
                         {help("value", t("sandboxGroups.credSecretHelp"))}
@@ -611,7 +634,7 @@ export function TrafficRuleDialog({
                         id="rule-domain"
                         value={values.domain}
                         readOnly={!domainEditable}
-                        aria-invalid={!!errors.domain}
+                        {...mark("domain")}
                         onChange={(e) => setField("domain", e.target.value)}
                       />
                       {help(
@@ -665,7 +688,7 @@ export function TrafficRuleDialog({
                             id="rule-paths"
                             rows={3}
                             value={values.paths}
-                            aria-invalid={!!errors.paths}
+                            {...mark("paths")}
                             onChange={(e) => setField("paths", e.target.value)}
                           />
                           <div className="flex items-center gap-1">
@@ -727,7 +750,7 @@ export function TrafficRuleDialog({
                               id="rule-name"
                               placeholder={nameLabel}
                               value={values.name}
-                              aria-invalid={!!errors.name}
+                              {...mark("name")}
                               onChange={(e) => setField("name", e.target.value)}
                             />
                             {error("name")}
@@ -746,7 +769,7 @@ export function TrafficRuleDialog({
                             id="rule-template"
                             placeholder={CREDENTIAL_TEMPLATE_PLACEHOLDER}
                             value={values.template}
-                            aria-invalid={!!errors.template}
+                            {...mark("template")}
                             onChange={(e) =>
                               setField("template", e.target.value)
                             }

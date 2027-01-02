@@ -275,12 +275,16 @@ function EditViewForm({
           value={name}
           autoComplete="off"
           aria-invalid={attempted && !isValidLabel(name)}
-          aria-describedby={`${nameId}-error`}
+          aria-describedby={isValidLabel(name) ? undefined : `${nameId}-error`}
           onChange={(event) => setName(event.target.value)}
         />
         <LabelError id={`${nameId}-error`} value={name} />
         {attempted && name.trim() === "" ? (
-          <p role="alert" className="text-xs text-destructive">
+          <p
+            id={`${nameId}-error`}
+            role="alert"
+            className="text-xs text-destructive"
+          >
             {t("logs.viewNameRequired")}
           </p>
         ) : null}

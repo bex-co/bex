@@ -691,6 +691,9 @@ describe("EditViewDialog", () => {
     });
     await user.type(within(dialog).getByLabelText("Name"), "{Enter}");
     expect(within(dialog).getByText("Name the view.")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Name")).toHaveAccessibleDescription(
+      "Name the view.",
+    );
     expect(mutations.create).not.toHaveBeenCalled();
   });
 
@@ -1256,6 +1259,9 @@ describe("EditViewDialog", () => {
     });
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     expect(within(dialog).getByText("Name the view.")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Name")).toHaveAccessibleDescription(
+      "Name the view.",
+    );
     expect(mutations.create).not.toHaveBeenCalled();
   });
 });

@@ -2644,9 +2644,12 @@ function useTouched() {
 function NameNote({
   rule,
   error,
+  errorId,
 }: {
   rule: string | null;
   error: string | null;
+  /** What the field names in `aria-describedby` while it is wrong. */
+  errorId: string;
 }) {
   if (rule === null && error === null) return null;
   return (
@@ -2660,7 +2663,7 @@ function NameNote({
         </p>
       ) : null}
       {error !== null ? (
-        <p className="text-destructive" role="alert">
+        <p id={errorId} className="text-destructive" role="alert">
           {error}
         </p>
       ) : null}
@@ -2713,6 +2716,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
   const onChange = (update: Partial<EnvDraftRow>) =>
     onRowChange(row.id, update);
   const loadValue = () => onLoadValue(row);
+  const keyErrorId = useId();
   const valueErrorId = useId();
   // A pristine new row's empty key is invalid but hasn't been gotten *wrong*
   // yet: the rule renders as neutral helper text until the user types or
@@ -2789,7 +2793,11 @@ const EnvDraftItem = memo(function EnvDraftItem({
           value={row.key}
           disabled={fieldsDisabled}
           aria-describedby={
-            fieldsDisabled ? permissionDescriptionID : undefined
+            showKeyError
+              ? keyErrorId
+              : fieldsDisabled
+                ? permissionDescriptionID
+                : undefined
           }
           onChange={(event) => onChange({ key: event.target.value })}
           onPaste={(event) => {
@@ -2806,6 +2814,7 @@ const EnvDraftItem = memo(function EnvDraftItem({
           placeholder={t("services.envKeyPlaceholder")}
         />
         <NameNote
+          errorId={keyErrorId}
           rule={
             isNewDraftRow(row) && row.key === ""
               ? t("services.envKeyRule")
@@ -3069,6 +3078,7 @@ const FileDraftItem = memo(function FileDraftItem({
   const { t } = useTranslations();
   const onChange = (update: Partial<SecretFileDraftRow>) =>
     onRowChange(row.id, update);
+  const errorId = useId();
   // A pristine new row's empty name is invalid but hasn't been gotten *wrong*
   // yet — the rule renders as neutral helper text until the user types or
   // leaves the field, and only then in error styling (w6/057).
@@ -3095,7 +3105,11 @@ const FileDraftItem = memo(function FileDraftItem({
           value={row.name}
           disabled={fieldsDisabled}
           aria-describedby={
-            fieldsDisabled ? permissionDescriptionID : undefined
+            showError
+              ? errorId
+              : fieldsDisabled
+                ? permissionDescriptionID
+                : undefined
           }
           onChange={(event) => onChange({ name: event.target.value })}
           onPaste={(event) => {
@@ -3111,6 +3125,7 @@ const FileDraftItem = memo(function FileDraftItem({
           placeholder={t("services.secretFileNamePlaceholder")}
         />
         <NameNote
+          errorId={errorId}
           rule={isNewDraftRow(row) ? t("services.secretFileNameRule") : null}
           // Render's schema gives a file name a variable key's two messages
           // (w4/771).

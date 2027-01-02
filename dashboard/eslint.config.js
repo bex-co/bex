@@ -31,6 +31,11 @@ const GRAPHQL_ERROR_CODE_SYNTAX = [
   },
 ];
 
+// A marked field's reason is read out as it appears, and then only from the
+// field itself (w3-routine/392).
+const MARKED_FIELD_MESSAGE =
+  'A field marked wrong names its reason in aria-describedby, only while it is wrong and beside any help: back in the field, a screen reader otherwise says "invalid" and not why.';
+
 // The syntax dashboard source outside the tests is held to.
 const RESTRICTED_SYNTAX = [
   // Nitro's server build drops an import with no bindings, so the page
@@ -93,6 +98,18 @@ const RESTRICTED_SYNTAX = [
       "JSXOpeningElement[name.name='button']:not(:has(JSXAttribute[name.name='type'])):not(:has(JSXSpreadAttribute))",
     message:
       'A <button> without a type submits the form around it: give it type="button", or type="submit" where it should.',
+  },
+  // A component's own props count by their names (`invalid`, `describedBy`), and
+  // an icon is no field. A description that never changes is the field's help.
+  {
+    selector:
+      "JSXOpeningElement[name.name!=/Icon$/]:has(> JSXAttribute[name.name=/^(aria-?)?invalid$/i]):not(:has(> JSXAttribute[name.name=/^(aria-?)?describedby$/i]))",
+    message: MARKED_FIELD_MESSAGE,
+  },
+  {
+    selector:
+      "JSXOpeningElement:has(> JSXAttribute[name.name=/^(aria-?)?invalid$/i]) > JSXAttribute[name.name=/^(aria-?)?describedby$/i]:matches([value.type='Literal'], [value.expression.type=/^(Template)?Literal$/]):not(:has(ConditionalExpression, LogicalExpression, CallExpression))",
+    message: MARKED_FIELD_MESSAGE,
   },
   // A date with no locale, or the browser's (undefined, [] or "default").
   {

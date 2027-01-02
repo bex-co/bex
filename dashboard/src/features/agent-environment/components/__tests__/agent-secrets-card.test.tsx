@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -193,6 +199,10 @@ describe("AgentSecretsCard (ADR098)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "bex sets this environment variable itself",
     );
+    expect(nameField()).toHaveAccessibleDescription(
+      /^bex sets this environment variable itself/,
+    );
+    expect(valueField()).not.toHaveAccessibleDescription();
     expect(save()).toBeDisabled();
     await user.clear(nameField());
     await user.type(nameField(), "has-dash");
@@ -200,6 +210,25 @@ describe("AgentSecretsCard (ADR098)", () => {
       "Use letters, digits and _",
     );
     expect(set).not.toHaveBeenCalled();
+  });
+
+  // w3-routine/392: the line says the name's reason first; each field reads its
+  // own, whichever the line says.
+  it("says in the name and in the value what is wrong with each", async () => {
+    const { user } = setup([]);
+    const tooLong = "A value can be at most 32 KiB.";
+    fireEvent.change(valueField(), {
+      target: { value: "x".repeat(33 * 1024) },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(tooLong);
+    expect(valueField()).toHaveAccessibleDescription(tooLong);
+
+    await user.type(nameField(), "has-dash");
+    expect(nameField()).toHaveAccessibleDescription(
+      "Use letters, digits and _, starting with a letter or _ (at most 128).",
+    );
+    expect(valueField()).toHaveAccessibleDescription(tooLong);
+    expect(screen.getByText(tooLong)).not.toBeVisible();
   });
 
   it("maps a server limit refusal", async () => {

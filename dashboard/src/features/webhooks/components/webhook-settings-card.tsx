@@ -323,7 +323,14 @@ export function WebhookSettingsCard({
           <CardDescription>{t("webhooks.fieldEventsHelp")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div ref={eventsRef} tabIndex={-1} aria-invalid={!!eventsError}>
+          <div
+            ref={eventsRef}
+            tabIndex={-1}
+            aria-invalid={!!eventsError}
+            aria-describedby={
+              eventsError ? "webhook-settings-events-error" : undefined
+            }
+          >
             <WebhookEventPickerField
               eventTypes={editableEventTypes}
               loading={typesLoading}

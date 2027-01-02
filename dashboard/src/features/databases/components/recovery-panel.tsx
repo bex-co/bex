@@ -363,7 +363,11 @@ export function RecoveryPanel({
                       max={bounds.max}
                       onChange={(e) => setTargetTime(e.target.value)}
                       aria-invalid={!target.ok}
-                      aria-describedby="restore-time-hint"
+                      aria-describedby={
+                        target.ok
+                          ? "restore-time-hint"
+                          : "restore-time-hint restore-time-error"
+                      }
                     />
                     <p
                       id="restore-time-hint"
@@ -375,7 +379,11 @@ export function RecoveryPanel({
                       })}
                     </p>
                     {!target.ok ? (
-                      <p role="alert" className="text-xs text-destructive">
+                      <p
+                        id="restore-time-error"
+                        role="alert"
+                        className="text-xs text-destructive"
+                      >
                         {t("databases.recoveryRestoreTimeOutOfWindow")}
                       </p>
                     ) : null}

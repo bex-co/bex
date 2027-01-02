@@ -237,6 +237,11 @@ const enUsage: Record<string, TranslationEntry> = {
     message: "Monthly limit (USD)",
     description: "Label of the pipeline spend limit input (w6/m309)",
   },
+  "usage.pipelineSpendLimitInvalid": {
+    message: "Enter an amount in US dollars, with at most two decimals.",
+    description:
+      "Read by a screen reader on the pipeline spend limit input while it holds no amount (w3-routine/392)",
+  },
   "usage.pipelineSpendLimitSave": {
     message: "Save",
     description: "Saves the pipeline spend limit (w6/m309)",

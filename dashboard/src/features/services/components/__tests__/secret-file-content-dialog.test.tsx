@@ -97,6 +97,11 @@ describe("SecretFileContentDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn't load this secret file's contents.",
     );
+    const contents = screen.getByRole("textbox", { name: "Contents" });
+    expect(contents).toBeInvalid();
+    expect(contents).toHaveAccessibleDescription(
+      /^Couldn't load this secret file's contents\./,
+    );
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Done" })).toBeDisabled(),
     );

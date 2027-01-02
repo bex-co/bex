@@ -64,6 +64,7 @@ const zhUsage: Record<string, string> = {
   "usage.pipelineSpendLimitDialogDescription":
     "此工作区每月在超出套餐包含额度的构建分钟上的最高花费。达到后，新的构建和预部署命令将停止，直到下月初。",
   "usage.pipelineSpendLimitLabel": "每月上限（美元）",
+  "usage.pipelineSpendLimitInvalid": "请输入美元金额，最多两位小数。",
   "usage.pipelineSpendLimitSave": "保存",
   "usage.pipelineSpendLimitSaved": "消费上限已设为每月 {limit}",
   "usage.pipelineSpendLimitRemoved": "已移除消费上限",

@@ -179,10 +179,17 @@ export function OverrideDialog({
                       autoComplete="off"
                       spellCheck={false}
                       aria-invalid={endpointReason !== null}
+                      aria-describedby={
+                        endpointReason ? "override-endpoint-error" : undefined
+                      }
                       className="font-mono text-sm"
                     />
                     {endpointReason ? (
-                      <p role="alert" className="text-destructive text-xs">
+                      <p
+                        id="override-endpoint-error"
+                        role="alert"
+                        className="text-destructive text-xs"
+                      >
                         {t(endpointReason)}
                       </p>
                     ) : null}

@@ -56,6 +56,7 @@ export function BuildPipelineCard({ workspaceId }: { workspaceId: string }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const valid = DOLLARS.test(draft.trim());
+  const invalid = draft !== "" && !valid;
 
   if (loading && spendLimitUsd === null) return <BuildPipelineCardSkeleton />;
   // A failed read must not pass for "no limit".
@@ -128,12 +129,20 @@ export function BuildPipelineCard({ workspaceId }: { workspaceId: string }) {
               <Label htmlFor="pipeline-spend-limit">
                 {t("usage.pipelineSpendLimitLabel")}
               </Label>
+              {invalid ? (
+                <p id="pipeline-spend-limit-error" hidden>
+                  {t("usage.pipelineSpendLimitInvalid")}
+                </p>
+              ) : null}
               <Input
                 id="pipeline-spend-limit"
                 inputMode="decimal"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                aria-invalid={draft !== "" && !valid}
+                aria-invalid={invalid}
+                aria-describedby={
+                  invalid ? "pipeline-spend-limit-error" : undefined
+                }
               />
             </div>
             <DialogFooter>

@@ -60,6 +60,7 @@ export function SecretFileContentDialog({
   const value = edited ?? initial ?? "";
   const loading = initial == null && !error && Boolean(reveal);
   const unreadID = useId();
+  const errorID = useId();
 
   // Once per opening: the caller's function is new on each of its renders, and
   // a failed read is not asked again behind the message that says it failed.
@@ -118,14 +119,18 @@ export function SecretFileContentDialog({
               // scrolling inside the editor instead of growing the dialog.
               className="field-sizing-fixed h-64 font-mono text-sm"
               aria-label={t("services.secretFileColContent")}
-              aria-describedby={unread ? unreadID : undefined}
+              aria-describedby={
+                [unread && unreadID, error && errorID]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
               aria-invalid={error}
               autoFocus
             />
           </>
         )}
         {errorMessage ? (
-          <p className="text-destructive text-sm" role="alert">
+          <p id={errorID} className="text-destructive text-sm" role="alert">
             {errorMessage}
           </p>
         ) : null}

@@ -93,6 +93,10 @@ describe("EnvImportDialog", () => {
     );
 
     expect(screen.getByRole("alert")).toHaveTextContent("Invalid .env file");
+    expect(screen.getByRole("textbox")).toBeInvalid();
+    expect(screen.getByRole("textbox")).toHaveAccessibleDescription(
+      "Invalid .env file",
+    );
     expect(onImport).not.toHaveBeenCalled();
   });
 

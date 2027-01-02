@@ -182,11 +182,20 @@ export function MetricsStreamDialog({
                       aria-invalid={
                         (touched || url !== "") && urlReason !== null
                       }
+                      aria-describedby={
+                        (touched || url !== "") && urlReason
+                          ? "metrics-url-error"
+                          : undefined
+                      }
                       className="font-mono text-sm"
                     />
                   )}
                   {(touched || url !== "") && urlReason ? (
-                    <p role="alert" className="text-destructive text-xs">
+                    <p
+                      id="metrics-url-error"
+                      role="alert"
+                      className="text-destructive text-xs"
+                    >
                       {t(urlReason)}
                     </p>
                   ) : null}
@@ -209,10 +218,19 @@ export function MetricsStreamDialog({
                     autoComplete="new-password"
                     spellCheck={false}
                     aria-invalid={touched && tokenMissing}
+                    aria-describedby={
+                      touched && tokenMissing
+                        ? "metrics-token-error"
+                        : undefined
+                    }
                     className="font-mono text-sm"
                   />
                   {touched && tokenMissing ? (
-                    <p role="alert" className="text-destructive text-xs">
+                    <p
+                      id="metrics-token-error"
+                      role="alert"
+                      className="text-destructive text-xs"
+                    >
                       {t("observability.metricsRequired")}
                     </p>
                   ) : null}

@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { MetricsStreamPanel } from "@/features/observability/components/metrics-stream-panel";
 import type { MetricsStreamView } from "@/features/observability/hooks/use-metrics-stream";
@@ -103,6 +103,24 @@ describe("adding a destination", () => {
     });
   });
 
+  it("says in each field why it is marked", async () => {
+    const user = userEvent.setup();
+    render(<MetricsStreamPanel />);
+    await user.click(screen.getByRole("button", { name: /Add destination/ }));
+    const dialog = screen.getByRole("dialog");
+    await pick(user, "Observability provider", "Custom");
+    const fields = ["Endpoint", "Token"].map((label) =>
+      within(dialog).getByLabelText(label),
+    );
+    for (const field of fields) expect(field).not.toHaveAccessibleDescription();
+    fireEvent.submit(fields[0].closest("form")!);
+    for (const field of fields) {
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription("Required field");
+    }
+    expect(add).not.toHaveBeenCalled();
+  });
+
   it("clears both fields when the provider changes, and checks the URL", async () => {
     const user = userEvent.setup();
     render(<MetricsStreamPanel />);
@@ -114,6 +132,9 @@ describe("adding a destination", () => {
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
       "Not a valid URL",
     );
+    expect(
+      within(dialog).getByLabelText("Endpoint"),
+    ).toHaveAccessibleDescription("Not a valid URL");
     expect(
       within(dialog).getByRole("button", { name: "Add destination" }),
     ).toBeDisabled();

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { FileUp } from "lucide-react";
 import {
   Dialog,
@@ -68,6 +68,7 @@ function EnvImportForm({
 }) {
   const { t } = useTranslations();
   const inputRef = useRef<HTMLInputElement>(null);
+  const errorId = useId();
   const [text, setText] = useState("");
   // Render's parser skips a line it cannot read, so only text with no
   // assignment at all is refused, with Render's "Invalid .env file" (w4/m739).
@@ -152,6 +153,7 @@ function EnvImportForm({
         className="min-h-56 font-mono text-sm"
         aria-label={t("services.envImportTextLabel")}
         aria-invalid={errorLine != null}
+        aria-describedby={errorLine != null ? errorId : undefined}
         aria-busy={reading || undefined}
         placeholder={t("services.envImportPlaceholder")}
         autoFocus
@@ -161,7 +163,7 @@ function EnvImportForm({
           {t("services.envImportReading")}
         </p>
       ) : errorLine != null ? (
-        <p className="text-destructive text-sm" role="alert">
+        <p id={errorId} className="text-destructive text-sm" role="alert">
           {errorLine === "file"
             ? t("services.envImportFileError")
             : t("services.envImportInvalid")}

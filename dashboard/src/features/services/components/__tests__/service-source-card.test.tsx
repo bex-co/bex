@@ -1220,6 +1220,8 @@ describe("ServiceSourceCard", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Enter a publish directory.",
     );
+    expect(publish).toBeInvalid();
+    expect(publish).toHaveAccessibleDescription("Enter a publish directory.");
 
     // Escaping repo root via ../ is rejected inline.
     await user.type(publish, "../outside");

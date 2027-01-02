@@ -78,6 +78,10 @@ export function SchedulePicker({
             id={id("frequency")}
             className="w-full sm:w-64"
             aria-invalid={errorFor("frequency") != null}
+            aria-describedby={describedBy(id("frequency"), {
+              hasError: errorFor("frequency") != null,
+              hasHelp: false,
+            })}
           >
             <SelectValue />
           </SelectTrigger>
@@ -217,6 +221,10 @@ export function SchedulePicker({
               id={id("timezone")}
               className="w-full"
               aria-invalid={errorFor("timezone") != null}
+              aria-describedby={describedBy(id("timezone"), {
+                hasError: errorFor("timezone") != null,
+                hasHelp: false,
+              })}
             >
               <SelectValue />
             </SelectTrigger>

@@ -33,6 +33,8 @@ export interface RegistryCredentialSelectProps {
   disabled?: boolean;
   /** The chosen credential failed the image check (w1/m673). */
   invalid?: boolean;
+  /** What says why it failed. */
+  describedBy?: string;
   /** Leave the label to the caller: a create row names the select itself. */
   hideLabel?: boolean;
   /**
@@ -61,6 +63,7 @@ export function RegistryCredentialSelect({
   description,
   disabled = false,
   invalid = false,
+  describedBy,
   hideLabel = false,
   image,
 }: RegistryCredentialSelectProps) {
@@ -103,7 +106,9 @@ export function RegistryCredentialSelect({
       >
         <SelectTrigger
           id={id}
-          aria-describedby={descriptionId}
+          aria-describedby={
+            describedBy ? `${describedBy} ${descriptionId}` : descriptionId
+          }
           aria-invalid={invalid || undefined}
           // Full width, 44 px on a phone, wherever the picker appears.
           className={CREATE_SELECT_CLASS}

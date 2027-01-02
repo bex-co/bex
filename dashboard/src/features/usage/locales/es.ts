@@ -68,6 +68,8 @@ const esUsage: Record<string, string> = {
   "usage.pipelineSpendLimitDialogDescription":
     "Lo máximo que este espacio de trabajo gasta al mes en minutos de build que superan los incluidos en su plan. Cuando se alcanza, los nuevos builds y comandos previos al despliegue se detienen hasta el inicio del próximo mes.",
   "usage.pipelineSpendLimitLabel": "Límite mensual (USD)",
+  "usage.pipelineSpendLimitInvalid":
+    "Introduce un importe en dólares estadounidenses, con dos decimales como máximo.",
   "usage.pipelineSpendLimitSave": "Guardar",
   "usage.pipelineSpendLimitSaved": "Límite de gasto definido en {limit} al mes",
   "usage.pipelineSpendLimitRemoved": "Límite de gasto quitado",

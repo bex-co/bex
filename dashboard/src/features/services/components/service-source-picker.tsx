@@ -361,6 +361,10 @@ export function ServiceSourcePicker({
   // Render's Update Image dialog says what the field is under its label.
   const imageDescribed = image?.check?.messages === "update";
   const imageInvalid = imageMessage?.tone === "error";
+  // A check that failed with a credential marks that too.
+  const credentialInvalid =
+    image?.check?.state.status === "failed" &&
+    image.registryCredentialId !== "";
   // The Git URL is marked and announced like the image reference (w21/052).
   // A file page names no repository to build (w4/576).
   const gitUrlFilePage =
@@ -851,15 +855,17 @@ export function ServiceSourcePicker({
                 // and Update Image), list only the image registry's
                 // credentials; a Build Source's lists them all (w4/735).
                 image={image.check ? image.value : undefined}
-                // Render's rules: a public image that deploys as it is needs
-                // no credential, and a check that failed with one marks it.
+                // Render's rule: a public image that deploys as it is needs
+                // no credential.
                 disabled={
                   image.check?.state.status === "deployable" &&
                   image.registryCredentialId === ""
                 }
-                invalid={
-                  image.check?.state.status === "failed" &&
-                  image.registryCredentialId !== ""
+                invalid={credentialInvalid}
+                describedBy={
+                  credentialInvalid && imageMessage
+                    ? `${idPrefix}-image-message`
+                    : undefined
                 }
               />
             </div>

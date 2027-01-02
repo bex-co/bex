@@ -59,6 +59,7 @@ export function BillingEmailCardView({ workspaceId }: { workspaceId: string }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const valid = isValidEmail(draft);
+  const invalid = draft !== "" && !valid;
   // Named by the card, as Render's row is, not by the dialog's own label.
   useUnsavedFieldWarning(
     open && !saving && draft.trim() !== (billingEmail?.email ?? ""),
@@ -139,13 +140,21 @@ export function BillingEmailCardView({ workspaceId }: { workspaceId: string }) {
             <Label htmlFor="billing-email-address">
               {t("usage.billingEmailLabel")}
             </Label>
+            {invalid ? (
+              <p id="billing-email-address-error" hidden>
+                {t("workspaces.billingEmailError")}
+              </p>
+            ) : null}
             <Input
               id="billing-email-address"
               type="email"
               autoComplete="email"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              aria-invalid={draft !== "" && !valid}
+              aria-invalid={invalid}
+              aria-describedby={
+                invalid ? "billing-email-address-error" : undefined
+              }
             />
           </form>
           <DialogFooter>

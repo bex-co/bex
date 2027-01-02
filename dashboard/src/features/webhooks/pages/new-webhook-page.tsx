@@ -217,6 +217,9 @@ export function NewWebhookPage() {
                   className="space-y-2"
                   tabIndex={-1}
                   aria-invalid={!!errors.events}
+                  aria-describedby={
+                    errors.events ? "webhook-events-error" : undefined
+                  }
                 >
                   <Label id="webhook-events-label">
                     {t("webhooks.fieldEvents")}

@@ -793,6 +793,37 @@ describe("NewSessionComposer", () => {
     expect(create.mock.calls[0][0].maxSpendUSD).toBe(2.5);
   });
 
+  // w3-routine/392: one line says one reason at a time, and each field its own.
+  it("says in a secret's name and value, and in a skill's arguments, what is wrong", async () => {
+    const user = userEvent.setup();
+    render(<NewSessionComposer />);
+    await typeTask(user);
+    await user.click(screen.getByRole("button", { name: "Secrets" }));
+    const name = await screen.findByLabelText("Secret name");
+    const value = screen.getByLabelText("Secret value");
+    fireEvent.change(value, { target: { value: "x".repeat(33 * 1024) } });
+    expect(value).toBeInvalid();
+    expect(value).toHaveAccessibleDescription("A value can be at most 32 KiB.");
+    await user.type(name, "has-dash");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Use letters, digits and _",
+    );
+    expect(name).toBeInvalid();
+    expect(name).toHaveAccessibleDescription(/^Use letters, digits and _/);
+    expect(value).toHaveAccessibleDescription("A value can be at most 32 KiB.");
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Skills" }));
+    await user.click(await screen.findByLabelText(/^release/));
+    const args = screen.getByLabelText("Arguments for release");
+    expect(args).not.toHaveAccessibleDescription();
+    fireEvent.change(args, { target: { value: "x".repeat(64 * 1024) } });
+    expect(args).toBeInvalid();
+    expect(args).toHaveAccessibleDescription(
+      screen.getByRole("alert").textContent!,
+    );
+  });
+
   it("sends picked workspace secrets and inline secrets, then forgets them (ADR098)", async () => {
     const user = userEvent.setup();
     render(<NewSessionComposer />);
@@ -802,6 +833,7 @@ describe("NewSessionComposer", () => {
     await user.type(screen.getByLabelText("Secret name"), "TEST_TOKEN");
     const value = screen.getByLabelText("Secret value");
     expect(value).toHaveAttribute("type", "password");
+    expect(value).not.toHaveAccessibleDescription();
     await user.type(value, "tok-123{enter}");
     expect(
       screen.getByTestId("agent-composer-inline-secrets"),

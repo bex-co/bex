@@ -70,6 +70,8 @@ const deUsage: Record<string, string> = {
   "usage.pipelineSpendLimitDialogDescription":
     "Der Höchstbetrag, den dieser Workspace pro Monat für Build-Minuten über die im Tarif enthaltenen hinaus ausgibt. Wenn er erreicht ist, werden neue Builds und Pre-Deploy-Befehle bis zum Beginn des nächsten Monats gestoppt.",
   "usage.pipelineSpendLimitLabel": "Monatliches Limit (USD)",
+  "usage.pipelineSpendLimitInvalid":
+    "Geben Sie einen Betrag in US-Dollar mit höchstens zwei Nachkommastellen ein.",
   "usage.pipelineSpendLimitSave": "Speichern",
   "usage.pipelineSpendLimitSaved":
     "Ausgabenlimit auf {limit} pro Monat festgelegt",

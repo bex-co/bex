@@ -111,8 +111,12 @@ describe("EnvGroupActions — Rename dialog (w21/036)", () => {
     const dialog = await screen.findByRole("dialog");
     const input = within(dialog).getByLabelText("Group name");
     await user.clear(input);
+    // An empty name is marked too, and only the field says why.
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription("Enter a name.");
     await user.click(input);
     await user.paste("a".repeat(101));
+    expect(input).toHaveAccessibleDescription(/up to 100 characters/);
 
     expect(
       within(dialog).getByRole("button", { name: "Save name" }),

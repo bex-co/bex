@@ -1374,11 +1374,20 @@ function StaticSiteBuildSettings({
           onBlur={() => onPublishPathTouched()}
           placeholder={t("services.publishPathPlaceholder")}
           aria-invalid={publishPathErrorKey !== null}
+          aria-describedby={
+            publishPathErrorKey
+              ? "update-source-publish-directory-error"
+              : undefined
+          }
           className={cn(CREATE_INPUT_CLASS, "font-mono")}
           autoComplete="off"
         />
         {publishPathErrorKey && (
-          <p role="alert" className="text-xs text-destructive">
+          <p
+            id="update-source-publish-directory-error"
+            role="alert"
+            className="text-xs text-destructive"
+          >
             {t(publishPathErrorKey)}
           </p>
         )}

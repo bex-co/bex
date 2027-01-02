@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n, { switchLanguage } from "@/i18n/init";
 import { FocusKeeper } from "@/common/components/focus-keeper";
@@ -1818,7 +1825,70 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
         'A build source named "shared-api" already exists in this workspace.',
       ),
     ).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveAccessibleDescription(
+      'A build source named "shared-api" already exists in this workspace.',
+    );
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  });
+
+  // w3-routine/392: back in a marked field, a screen reader reads its reason.
+  describe("says in a marked field why", () => {
+    const docker: BuildSourceView = {
+      ...GIT_SOURCE,
+      git: { ...GIT_SOURCE.git!, runtime: "docker", buildCommand: null },
+    };
+    const image: BuildSourceView = {
+      ...GIT_SOURCE,
+      kind: "image",
+      git: null,
+      image: {
+        ownerId: "tea-1",
+        imageUrl: "ghcr.io/acme/nginx:1.27",
+        registryCredentialId: null,
+      },
+    };
+
+    it.each([
+      ["Name", GIT_SOURCE, "x".repeat(101), /^Enter a name of up to 100/],
+      [
+        "Repository URL",
+        GIT_SOURCE,
+        "not a repository",
+        /^Enter a valid Git repository URL\.$/,
+      ],
+      [
+        "Root Directory",
+        GIT_SOURCE,
+        "../outside",
+        /^Must stay inside the repository/,
+      ],
+      [
+        "Dockerfile Path",
+        docker,
+        "../Dockerfile",
+        /^Must stay inside the repository/,
+      ],
+      [
+        "Docker Build Context Directory",
+        docker,
+        "../context",
+        /^Must stay inside the repository/,
+      ],
+      [
+        "Image URL",
+        image,
+        "not an image",
+        /^Enter a valid Docker image reference\.$/,
+      ],
+    ])("%s", async (label, source, wrong, reason) => {
+      renderTab(<BuildSourceSettingsTab />, source);
+      const field = await screen.findByLabelText(label);
+      expect(field).toBeValid();
+      expect(field).not.toHaveAccessibleDescription();
+      fireEvent.change(field, { target: { value: wrong } });
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription(reason);
+    });
   });
 
   it("updates Docker image build sources without git fields", async () => {

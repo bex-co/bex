@@ -664,13 +664,32 @@ describe("SandboxGroupCredentialsPage: the rule dialog (w6/m1161 t003)", () => {
     expect(within(dialog).queryByRole("link")).toBeNull();
     expect(within(dialog).getByLabelText("Credential ID")).toHaveValue("");
 
+    // Continue goes to the first wrong field, which alone says why: an alert
+    // would say it a second time (w3-routine/392).
+    const expectWrong = (label: string, says: string) => {
+      const field = within(dialog).getByLabelText(label);
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription(says);
+    };
+    const expectNoAlert = () =>
+      expect(within(dialog).queryByRole("alert")).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Continue" }));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("Required");
-    await user.type(within(dialog).getByLabelText("Credential ID"), "rnd-key");
-    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    expectWrong("Credential ID", "Required");
+    expectNoAlert();
+    expect(within(dialog).getByLabelText("Credential ID")).toHaveFocus();
+    await user.type(
+      within(dialog).getByLabelText("Credential ID"),
+      "rnd-key{Enter}",
+    );
+    expectWrong(
+      "Credential ID",
+      "Use URL-safe characters; IDs cannot start with rnd-.",
+    );
+    // Enter in that very field moves no focus, so the message is an alert.
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
       "Use URL-safe characters; IDs cannot start with rnd-.",
     );
+    expect(within(dialog).getByLabelText("Credential ID")).toHaveFocus();
     await user.clear(within(dialog).getByLabelText("Credential ID"));
     await user.type(within(dialog).getByLabelText("Credential ID"), "stripe");
     await user.click(within(dialog).getByRole("button", { name: "Continue" }));
@@ -684,19 +703,24 @@ describe("SandboxGroupCredentialsPage: the rule dialog (w6/m1161 t003)", () => {
       "/v1/**{Enter}/users/a*",
     );
     await user.click(within(dialog).getByRole("button", { name: "Continue" }));
-    const alerts = within(dialog)
-      .getAllByRole("alert")
-      .map((a) => a.textContent);
-    expect(alerts).toEqual([
+    expectWrong(
+      "Host name",
       "Enter a hostname without a scheme, port, or wildcard.",
+    );
+    expectWrong(
+      "Paths",
       "Use paths starting with /, with wildcards to match one or more segments of the request path",
-    ]);
+    );
+    expectNoAlert();
+    expect(host).toHaveFocus();
     expect(screen.getByRole("dialog", { name: "Traffic Matching" })).toBe(
       dialog,
     );
 
     await user.clear(host);
     await user.type(host, "api.stripe.com");
+    expect(host).toBeValid();
+    expect(host).not.toHaveAccessibleDescription();
     await user.clear(within(dialog).getByLabelText("Paths"));
     await user.click(within(dialog).getByRole("button", { name: "Continue" }));
 
@@ -705,10 +729,15 @@ describe("SandboxGroupCredentialsPage: the rule dialog (w6/m1161 t003)", () => {
     await user.clear(template);
     // user-event reads "{{" as a literal "{".
     await user.type(template, "Bearer ${{SECRET} ${{OTHER}");
+    await user.clear(within(dialog).getByLabelText("Header name"));
     await user.click(within(dialog).getByRole("button", { name: "Continue" }));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    expectWrong("Header name", "Required");
+    expectWrong(
+      "Value template",
       "Include ${SECRET} at most five times, without other substitutions.",
     );
+    expectNoAlert();
+    expect(within(dialog).getByLabelText("Header name")).toHaveFocus();
     expect(writes.createCredential).not.toHaveBeenCalled();
 
     // Back walks the steps to the presets.
@@ -1031,8 +1060,9 @@ describe("SandboxGroupCredentialsPage: Edit credential (w6/m1161 t003)", () => {
       within(dialog).getByRole("button", { name: "Credential Injection" }),
     );
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(within(dialog).getByLabelText("Paths")).toBeInTheDocument();
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    const paths = within(dialog).getByLabelText("Paths");
+    expect(paths).toHaveFocus();
+    expect(paths).toHaveAccessibleDescription(
       "Use paths starting with /, with wildcards to match one or more segments of the request path",
     );
     expect(writes.updateCredential).not.toHaveBeenCalled();

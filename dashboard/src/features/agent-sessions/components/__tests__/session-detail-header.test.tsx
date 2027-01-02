@@ -349,6 +349,15 @@ describe("SessionDetailHeader", () => {
     expect(input).toHaveValue("bug, ui");
     await userEvent.clear(input);
     await userEvent.type(input, "triage, p1 backend");
+    const hint = input.getAttribute("aria-describedby");
+    setTagsMock.mockRejectedValueOnce(new Error("network down"));
+    await userEvent.click(screen.getByRole("button", { name: "Save tags" }));
+    const refusal = (await screen.findByRole("alert")).textContent!;
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription(
+      `${document.getElementById(hint!)!.textContent} ${refusal}`,
+    );
+    setTagsMock.mockClear();
     await userEvent.click(screen.getByRole("button", { name: "Save tags" }));
 
     await waitFor(() =>

@@ -101,13 +101,25 @@ describe("SchedulePicker", () => {
       <Harness
         initial={{ ...defaultScheduleDraft("Europe/Berlin"), at: "" }}
         problems={{ at: "agentAutomations.problem.at" }}
-        serverErrors={{ timezone: "Timezone is not a known IANA zone" }}
+        serverErrors={{
+          frequency: "Frequency is not supported",
+          timezone: "Timezone is not a known IANA zone",
+        }}
       />,
     );
     const time = screen.getByLabelText("Time");
     expect(time).toHaveAttribute("aria-invalid", "true");
     expect(time).toHaveAccessibleDescription("Enter a time.");
+    for (const [name, says] of [
+      ["Repeat", "Frequency is not supported"],
+      ["Time zone", "Timezone is not a known IANA zone"],
+    ]) {
+      const picker = screen.getByRole("combobox", { name });
+      expect(picker).toHaveAttribute("aria-invalid", "true");
+      expect(picker).toHaveAccessibleDescription(says);
+    }
     expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
+      "Frequency is not supported",
       "Enter a time.",
       "Timezone is not a known IANA zone",
     ]);

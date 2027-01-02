@@ -279,6 +279,7 @@ function SecretsPanel({
               placeholder={t("agentSessions.secretsNamePlaceholder")}
               aria-label={t("agentSessions.secretsNameLabel")}
               aria-invalid={problem != null}
+              aria-describedby={problem ? `${ids}-name-error` : undefined}
               spellCheck={false}
               autoCapitalize="off"
               autoComplete="off"
@@ -292,6 +293,7 @@ function SecretsPanel({
               placeholder={t("agentSessions.secretsValuePlaceholder")}
               aria-label={t("agentSessions.secretsValueLabel")}
               aria-invalid={valueProblem != null}
+              aria-describedby={valueProblem ? `${ids}-value-error` : undefined}
               {...SECRET_INPUT_PROPS}
               className="h-8 min-w-0 flex-1 font-mono text-xs"
             />
@@ -314,13 +316,29 @@ function SecretsPanel({
             }
             role={(problem ?? valueProblem) ? "alert" : undefined}
           >
-            {t(
-              problem ??
-                valueProblem ??
-                (full
-                  ? "agentSessions.secretsFull"
-                  : "agentSessions.secretsHint"),
-            )}
+            <span
+              id={
+                problem
+                  ? `${ids}-name-error`
+                  : valueProblem
+                    ? `${ids}-value-error`
+                    : undefined
+              }
+            >
+              {t(
+                problem ??
+                  valueProblem ??
+                  (full
+                    ? "agentSessions.secretsFull"
+                    : "agentSessions.secretsHint"),
+              )}
+            </span>
+            {/* The line says one reason at a time; the value reads its own. */}
+            {problem && valueProblem ? (
+              <span id={`${ids}-value-error`} hidden>
+                {t(valueProblem)}
+              </span>
+            ) : null}
           </p>
         </div>
       )}

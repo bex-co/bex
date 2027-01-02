@@ -93,10 +93,15 @@ describe("DatastoreLogStreamSections", () => {
       screen.getByRole("button", { name: "Override service log stream" }),
     );
     await user.click(screen.getByRole("menuitem", { name: "Override" }));
-    await user.type(
-      screen.getByLabelText("Log Endpoint"),
-      "logs.papertrailapp.com:54321",
+    const endpoint = screen.getByLabelText("Log Endpoint");
+    await user.type(endpoint, "logs.papertrailapp.com");
+    expect(endpoint).toBeInvalid();
+    expect(endpoint).toHaveAccessibleDescription(
+      /^Value should be in host:port format/,
     );
+    await user.type(endpoint, ":54321");
+    expect(endpoint).toBeValid();
+    expect(endpoint).not.toHaveAccessibleDescription();
     await user.click(screen.getByRole("button", { name: "Save override" }));
     expect(saveOverride).toHaveBeenCalledWith(KV, {
       setting: "send",

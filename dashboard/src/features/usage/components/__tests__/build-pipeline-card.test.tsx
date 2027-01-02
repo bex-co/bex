@@ -36,7 +36,13 @@ describe("BuildPipelineCard", () => {
     const input = screen.getByLabelText("Monthly limit (USD)");
     fireEvent.change(input, { target: { value: "25.505" } });
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    // Only the field says why: the page has no line for it (w3-routine/392).
+    const reason = "Enter an amount in US dollars, with at most two decimals.";
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription(reason);
+    expect(screen.getByText(reason)).not.toBeVisible();
     fireEvent.change(input, { target: { value: "25.50" } });
+    expect(input).not.toHaveAccessibleDescription();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(save).toHaveBeenCalledWith("25.50");
   });

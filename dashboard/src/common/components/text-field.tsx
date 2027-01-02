@@ -17,7 +17,6 @@ export function TextField({
   placeholder,
   hint,
   error,
-  invalid,
   autoComplete = "off",
   maxLength,
   inputClassName,
@@ -29,8 +28,6 @@ export function TextField({
   placeholder?: string;
   hint?: string;
   error?: string;
-  /** Marks the field invalid without showing error copy of its own. */
-  invalid?: boolean;
   autoComplete?: string;
   maxLength?: number;
   /** Extra classes on the input, e.g. `font-mono` for a command. */
@@ -50,7 +47,7 @@ export function TextField({
         autoComplete={autoComplete}
         maxLength={maxLength}
         className={inputClassName}
-        aria-invalid={invalid || Boolean(error)}
+        aria-invalid={Boolean(error)}
         aria-describedby={error || hint ? noteId : undefined}
       />
       {error ? (

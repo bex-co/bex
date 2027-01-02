@@ -572,6 +572,9 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
     expect(within(dialog()).getByRole("alert")).toHaveTextContent(
       "A name starts with a letter or digit",
     );
+    expect(field("Setup step 1 name")).toHaveAccessibleDescription(
+      /^A name starts with a letter or digit/,
+    );
     await user.clear(field("Setup step 1 name"));
     await user.type(field("Setup step 1 name"), "deps");
     await user.type(field("Setup step 1 command"), "npm ci");
@@ -617,9 +620,20 @@ describe("AgentRepoEnvironmentsCard (ADR109)", () => {
     expect(within(dialog()).queryByText("Enter a command.")).toBeNull();
     await user.click(saveButton());
     expect(within(dialog()).getByText("Enter a command.")).toBeInTheDocument();
-    expect(field("Setup step 1 command")).toHaveAttribute(
-      "aria-invalid",
-      "true",
+    const command = field("Setup step 1 command");
+    expect(command).toHaveAttribute("aria-invalid", "true");
+    expect(command).toHaveAccessibleDescription("Enter a command.");
+
+    // Both wrong: the row's one line has both reasons, and each field its own
+    // (w3-routine/392).
+    await user.clear(field("Setup step 1 name"));
+    await user.type(field("Setup step 1 name"), "-deps");
+    expect(command).toHaveAccessibleDescription("Enter a command.");
+    expect(field("Setup step 1 name")).toHaveAccessibleDescription(
+      /^A name starts with a letter or digit/,
+    );
+    expect(within(dialog()).getByRole("alert")).toHaveTextContent(
+      /^A name starts with a letter or digit.+ Enter a command\.$/,
     );
     expect(set).not.toHaveBeenCalled();
   });

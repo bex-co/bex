@@ -141,7 +141,9 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
     await user.click(submit);
     expect(screen.getByText("Enter a webhook name.")).toBeInTheDocument();
     expect(screen.getByText("Enter an endpoint URL.")).toBeInTheDocument();
-    expect(screen.getByText("Select at least one event.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Select at least one event.").parentElement,
+    ).toHaveAccessibleDescription("Select at least one event.");
     expect(screen.getByLabelText("Name")).toHaveFocus();
     expect(create).not.toHaveBeenCalled();
   });

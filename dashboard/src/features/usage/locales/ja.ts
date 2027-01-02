@@ -68,6 +68,8 @@ const jaUsage: Record<string, string> = {
   "usage.pipelineSpendLimitDialogDescription":
     "プランに含まれるビルド時間を超えた分について、このワークスペースが 1 か月に支出する上限額です。上限に達すると、来月の初めまで新しいビルドとプレデプロイコマンドが停止します。",
   "usage.pipelineSpendLimitLabel": "月間の上限（USD）",
+  "usage.pipelineSpendLimitInvalid":
+    "金額を米ドルで、小数点以下 2 桁までで入力してください。",
   "usage.pipelineSpendLimitSave": "保存",
   "usage.pipelineSpendLimitSaved": "支出上限を月額 {limit} に設定しました",
   "usage.pipelineSpendLimitRemoved": "支出上限を削除しました",

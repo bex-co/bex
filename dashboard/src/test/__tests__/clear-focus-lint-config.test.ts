@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 
 // `yarn lint` refuses a button that empties a search (w3-routine/338), loads
 // more rows or clears filters (w3-routine/343) and leaves the keyboard on no
-// element, a field that Enter does not submit from (w3-routine/344), and a
-// button that submits without saying so (w3-routine/351): these
-// ask ESLint itself, with the real config. The fixture is not on disk, so the
+// element, a field that Enter does not submit from (w3-routine/344), a button
+// that submits without saying so (w3-routine/351), and a field marked wrong
+// that does not say why (w3-routine/392): these ask ESLint itself, with the real config. The fixture is not on disk, so the
 // type-aware rules are off.
 const FIXTURE = "src/features/clear-focus-fixture.tsx";
 const eslint = new ESLint({
@@ -146,6 +146,47 @@ describe("the Enter lint", () => {
       "another key",
       `<Input onKeyDown={(e) => { if (e.key === "Escape") close(); }} />`,
     ],
+  ])("allows %s", async (_, element) => {
+    expect(await lintElement(element)).toEqual([]);
+  });
+});
+
+describe("the marked field lint", () => {
+  it.each([
+    ["a mark alone", `<Input aria-invalid={Boolean(list)} />`],
+    [
+      "a mark beside its help alone",
+      `<Input aria-invalid={Boolean(list)} aria-describedby="name-help" />`,
+    ],
+    [
+      "help with an id of its own alone",
+      "<Input aria-invalid={Boolean(list)} aria-describedby={`${box}-help`} />",
+    ],
+    ["a component's own mark", `<Combobox ariaInvalid={Boolean(list)} />`],
+    ["a shared field's own mark", `<DiskSizeControl invalid={list} />`],
+  ])("refuses %s", async (_, element) => {
+    expect(await lintElement(element)).toEqual(["no-restricted-syntax"]);
+  });
+
+  it.each([
+    [
+      "the reason while it is wrong",
+      `<Input aria-invalid={list} aria-describedby={list ? "name-error" : undefined} />`,
+    ],
+    [
+      "the help and the reason",
+      "<Input aria-invalid={list} aria-describedby={`name-help${list ? ' name-error' : ''}`} />",
+    ],
+    [
+      "ids put together elsewhere",
+      `<Combobox ariaInvalid={list} ariaDescribedBy={box} />`,
+    ],
+    [
+      "a shared field told both",
+      `<DiskSizeControl invalid={list} describedBy={box} />`,
+    ],
+    ["a field without a mark", `<Input aria-describedby="name-help" />`],
+    ["an icon", `<ImageCheckIcon invalid={list} />`],
   ])("allows %s", async (_, element) => {
     expect(await lintElement(element)).toEqual([]);
   });

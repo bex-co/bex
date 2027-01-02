@@ -65,7 +65,12 @@ describe("BillingEmailCard", () => {
     expect(input).toHaveValue("owner@example.com");
     fireEvent.change(input, { target: { value: "finance@" } });
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    // Only the field says why: the page has no line for it (w3-routine/392).
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription("Enter a valid billing email.");
+    expect(screen.getByText("Enter a valid billing email.")).not.toBeVisible();
     fireEvent.change(input, { target: { value: " finance@example.com " } });
+    expect(input).not.toHaveAccessibleDescription();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(save).toHaveBeenCalledWith("finance@example.com");
     await waitFor(() =>

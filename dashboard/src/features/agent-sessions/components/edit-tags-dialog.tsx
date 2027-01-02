@@ -84,14 +84,20 @@ export function EditTagsDialog({
               onChange={(event) => setText(event.target.value)}
               aria-label={t("agentSessions.tagsLabel")}
               aria-invalid={error != null}
-              aria-describedby="edit-tags-hint"
+              aria-describedby={
+                error ? "edit-tags-hint edit-tags-error" : "edit-tags-hint"
+              }
               autoFocus
             />
             <p id="edit-tags-hint" className="text-muted-foreground text-xs">
               {t("agentSessions.editTagsHint")}
             </p>
             {error ? (
-              <p role="alert" className="text-destructive text-sm">
+              <p
+                id="edit-tags-error"
+                role="alert"
+                className="text-destructive text-sm"
+              >
                 {error}
               </p>
             ) : null}

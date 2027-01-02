@@ -37,7 +37,6 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { LabelError } from "@/common/components/label-error";
-import { isInvalidLabel } from "@/common/lib/utils/resource-label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ScopeSelect } from "@/features/env-groups/components/scope-select";
 import {
@@ -657,12 +656,18 @@ function NameField({
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>{t("envGroups.nameLabel")}</Label>
+      {/* An empty name is marked with no reason under it: the field reads it. */}
+      {name.trim() === "" ? (
+        <p id={`${id}-error`} hidden>
+          {t("common.nameRequired")}
+        </p>
+      ) : null}
       <Input
         id={id}
         value={name}
         onChange={(event) => setName(event.target.value)}
         aria-invalid={!isValidEnvGroupName(name)}
-        aria-describedby={isInvalidLabel(name) ? `${id}-error` : undefined}
+        aria-describedby={isValidEnvGroupName(name) ? undefined : `${id}-error`}
         autoComplete="off"
       />
       <LabelError id={`${id}-error`} value={name} />

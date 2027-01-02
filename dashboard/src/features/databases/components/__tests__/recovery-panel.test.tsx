@@ -849,6 +849,9 @@ describe("RecoveryPanel logical exports", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "earliest restore point",
     );
+    expect(screen.getByLabelText(/Point in time/)).toHaveAccessibleDescription(
+      /^Leave empty to restore the latest .+ earliest restore point/,
+    );
   });
 
   it("keeps the recovery dialog in place when recovery fails", async () => {

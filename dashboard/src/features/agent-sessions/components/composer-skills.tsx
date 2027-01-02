@@ -225,6 +225,11 @@ function SkillsPanel({
                     aria-invalid={
                       skillArgumentsProblem(chosen.arguments ?? "") != null
                     }
+                    aria-describedby={
+                      skillArgumentsProblem(chosen.arguments ?? "") != null
+                        ? `${ids}-error`
+                        : undefined
+                    }
                     className="ml-6 h-8 w-[calc(100%-1.5rem)] text-xs"
                   />
                 ) : null}
@@ -234,6 +239,7 @@ function SkillsPanel({
         </ul>
       )}
       <p
+        id={problem ? `${ids}-error` : undefined}
         className={
           problem ? "text-destructive text-xs" : "text-muted-foreground text-xs"
         }

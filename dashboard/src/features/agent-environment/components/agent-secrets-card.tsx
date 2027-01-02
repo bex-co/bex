@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Loader2, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -70,6 +70,7 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
+  const ids = useId();
   const scopeTrigger = useRef<HTMLButtonElement>(null);
 
   if (loading) {
@@ -103,6 +104,8 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
     nameProblem == null &&
     valueProblem == null;
   const shownError = nameProblem ?? valueProblem ?? repoProblem ?? errorKey;
+  const nameErrorId = `${ids}-name-error`;
+  const valueErrorId = `${ids}-value-error`;
 
   function changeScope(next: ScopeDraft) {
     setDraft(next);
@@ -268,6 +271,7 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
               placeholder={t("agentEnvironment.secrets.namePlaceholder")}
               aria-label={t("agentEnvironment.secrets.nameLabel")}
               aria-invalid={nameProblem != null}
+              aria-describedby={nameProblem ? nameErrorId : undefined}
               disabled={!canManage}
               spellCheck={false}
               autoCapitalize="off"
@@ -288,6 +292,7 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
               }
               aria-label={t("agentEnvironment.secrets.valueLabel")}
               aria-invalid={valueProblem != null}
+              aria-describedby={valueProblem ? valueErrorId : undefined}
               disabled={!canManage}
               {...SECRET_INPUT_PROPS}
               className="min-w-48 flex-1 font-mono"
@@ -337,7 +342,23 @@ export function AgentSecretsCard({ ownerId }: { ownerId: string }) {
           </p>
           {shownError ? (
             <p className="text-destructive text-sm" role="alert">
-              {t(shownError)}
+              <span
+                id={
+                  nameProblem
+                    ? nameErrorId
+                    : valueProblem
+                      ? valueErrorId
+                      : undefined
+                }
+              >
+                {t(shownError)}
+              </span>
+              {/* The line says one reason at a time; the value reads its own. */}
+              {nameProblem && valueProblem ? (
+                <span id={valueErrorId} hidden>
+                  {t(valueProblem)}
+                </span>
+              ) : null}
             </p>
           ) : null}
         </form>

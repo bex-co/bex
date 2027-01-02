@@ -424,6 +424,11 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
                   patch({ name: e.target.value });
                 }}
                 aria-invalid={showNameInvalid || showNameTaken}
+                aria-describedby={
+                  showNameInvalid || showNameTaken
+                    ? "bds-settings-name-error"
+                    : undefined
+                }
                 autoComplete="off"
               />
               {showNameInvalid ? (
@@ -641,10 +646,17 @@ function GitSourceFields({
           onChange={(e) => patch({ repoUrl: e.target.value })}
           className="font-mono"
           aria-invalid={!gitRepoValid}
+          aria-describedby={
+            !gitRepoValid ? "bds-settings-repo-error" : undefined
+          }
           autoComplete="off"
         />
         {!gitRepoValid ? (
-          <p role="alert" className="text-destructive text-xs">
+          <p
+            id="bds-settings-repo-error"
+            role="alert"
+            className="text-destructive text-xs"
+          >
             {t("buildSources.settingsInvalidRepoUrl")}
           </p>
         ) : null}
@@ -729,10 +741,17 @@ function GitSourceFields({
                 placeholder="./Dockerfile"
                 className="font-mono"
                 aria-invalid={Boolean(dockerfileErr)}
+                aria-describedby={
+                  dockerfileErr ? "bds-settings-dockerfile-error" : undefined
+                }
                 autoComplete="off"
               />
               {dockerfileErr ? (
-                <p role="alert" className="text-destructive text-xs">
+                <p
+                  id="bds-settings-dockerfile-error"
+                  role="alert"
+                  className="text-destructive text-xs"
+                >
                   {t(dockerfileErr)}
                 </p>
               ) : null}
@@ -750,10 +769,19 @@ function GitSourceFields({
                 placeholder="."
                 className="font-mono"
                 aria-invalid={Boolean(dockerContextErr)}
+                aria-describedby={
+                  dockerContextErr
+                    ? "bds-settings-docker-context-error"
+                    : undefined
+                }
                 autoComplete="off"
               />
               {dockerContextErr ? (
-                <p role="alert" className="text-destructive text-xs">
+                <p
+                  id="bds-settings-docker-context-error"
+                  role="alert"
+                  className="text-destructive text-xs"
+                >
                   {t(dockerContextErr)}
                 </p>
               ) : null}
@@ -790,10 +818,17 @@ function GitSourceFields({
           placeholder={t("services.createFieldRootDirPlaceholder")}
           className="font-mono"
           aria-invalid={Boolean(rootDirErr)}
+          aria-describedby={
+            rootDirErr ? "bds-settings-root-dir-error" : undefined
+          }
           autoComplete="off"
         />
         {rootDirErr ? (
-          <p role="alert" className="text-destructive text-xs">
+          <p
+            id="bds-settings-root-dir-error"
+            role="alert"
+            className="text-destructive text-xs"
+          >
             {t(rootDirErr)}
           </p>
         ) : null}
@@ -870,10 +905,17 @@ function ImageSourceFields({
           onChange={(e) => patch({ imageUrl: e.target.value })}
           className="font-mono"
           aria-invalid={!imageValid}
+          aria-describedby={
+            !imageValid ? "bds-settings-image-url-error" : undefined
+          }
           autoComplete="off"
         />
         {!imageValid ? (
-          <p role="alert" className="text-destructive text-xs">
+          <p
+            id="bds-settings-image-url-error"
+            role="alert"
+            className="text-destructive text-xs"
+          >
             {t("buildSources.settingsInvalidImageUrl")}
           </p>
         ) : null}

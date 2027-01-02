@@ -65,6 +65,8 @@ const koUsage: Record<string, string> = {
   "usage.pipelineSpendLimitDialogDescription":
     "요금제에 포함된 시간을 초과한 빌드 시간에 대해 이 워크스페이스가 매월 지출할 수 있는 최대 금액입니다. 한도에 도달하면 다음 달 초까지 새 빌드와 사전 배포 명령이 중지됩니다.",
   "usage.pipelineSpendLimitLabel": "월 한도(USD)",
+  "usage.pipelineSpendLimitInvalid":
+    "금액을 미국 달러로, 소수점 둘째 자리까지 입력하세요.",
   "usage.pipelineSpendLimitSave": "저장",
   "usage.pipelineSpendLimitSaved": "지출 한도를 월 {limit}(으)로 설정했습니다",
   "usage.pipelineSpendLimitRemoved": "지출 한도를 제거했습니다",

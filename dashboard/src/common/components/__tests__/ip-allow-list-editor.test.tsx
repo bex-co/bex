@@ -406,6 +406,11 @@ describe("IPAllowListEditor row identity", () => {
     await user.type(second, "0");
     expect(second).toHaveValue("10.0.0.0/80");
     expect(second).toHaveFocus();
+    expect(second).toBeInvalid();
+    expect(second).toHaveAccessibleDescription(labels.invalid);
+    expect(
+      screen.getByRole("textbox", { name: "CIDR block for rule 1" }),
+    ).not.toHaveAccessibleDescription();
   });
 
   it("keeps each row's identity across reorder and neighbour removal", async () => {
@@ -749,6 +754,7 @@ describe("IPAllowListEditor Save (w3-routine/316)", () => {
     expect(cidr).toBeInvalid();
     expect(cidr).toHaveFocus();
     expect(screen.getByRole("alert")).toHaveTextContent(labels.invalid);
+    expect(cidr).toHaveAccessibleDescription(labels.invalid);
     expect(save()).toBeDisabled();
 
     await user.clear(cidr);

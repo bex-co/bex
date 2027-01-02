@@ -377,6 +377,8 @@ function StepList({
                 const position = index + 1;
                 const nameProblem = shown(problems[index]?.name, row.name);
                 const runProblem = shown(problems[index]?.run, row.run);
+                const nameErrorId = `${headingId}-${row.id}-name-error`;
+                const runErrorId = `${headingId}-${row.id}-run-error`;
                 return (
                   <li key={row.id} className="space-y-1">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
@@ -387,6 +389,7 @@ function StepList({
                         }
                         aria-label={t(keys.nameLabel, { position })}
                         aria-invalid={nameProblem != null}
+                        aria-describedby={nameProblem ? nameErrorId : undefined}
                         placeholder={t(keys.namePlaceholder)}
                         spellCheck={false}
                         autoCapitalize="off"
@@ -398,6 +401,7 @@ function StepList({
                         onChange={(e) => update(index, { run: e.target.value })}
                         aria-label={t(keys.runLabel, { position })}
                         aria-invalid={runProblem != null}
+                        aria-describedby={runProblem ? runErrorId : undefined}
                         placeholder={t(keys.runPlaceholder)}
                         rows={1}
                         spellCheck={false}
@@ -431,10 +435,13 @@ function StepList({
                     </div>
                     {nameProblem || runProblem ? (
                       <p className="text-destructive text-xs" role="alert">
-                        {[nameProblem, runProblem]
-                          .filter((p): p is string => p != null)
-                          .map((p) => t(p))
-                          .join(" ")}
+                        {nameProblem ? (
+                          <span id={nameErrorId}>{t(nameProblem)}</span>
+                        ) : null}
+                        {nameProblem && runProblem ? " " : null}
+                        {runProblem ? (
+                          <span id={runErrorId}>{t(runProblem)}</span>
+                        ) : null}
                       </p>
                     ) : null}
                   </li>

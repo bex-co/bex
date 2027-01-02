@@ -168,7 +168,12 @@ describe("NewWorkspacePage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.type(await screen.findByLabelText("Workspace slug"), "Acme HQ");
+    const slug = await screen.findByLabelText("Workspace slug");
+    await user.type(slug, "Acme HQ");
+    expect(slug).toBeInvalid();
+    expect(slug).toHaveAccessibleDescription(
+      /^A unique key for the CLI and API\..+ no leading\/trailing hyphen\.$/,
+    );
     expect(
       screen.getByRole("button", { name: "Create Workspace" }),
     ).toBeDisabled();
@@ -296,8 +301,14 @@ describe("NewWorkspacePage", () => {
     expect(
       screen.getByRole("button", { name: "Create Workspace" }),
     ).toBeEnabled();
-    expect(screen.getByLabelText("Billing Email")).not.toHaveAttribute(
-      "readonly",
+    const email = screen.getByLabelText("Billing Email");
+    expect(email).not.toHaveAttribute("readonly");
+
+    await user.clear(email);
+    await user.type(email, "not-an-email");
+    expect(email).toBeInvalid();
+    expect(email).toHaveAccessibleDescription(
+      / Enter a valid billing email\.$/,
     );
   });
 

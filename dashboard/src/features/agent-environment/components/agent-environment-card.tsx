@@ -37,6 +37,7 @@ import { GithubCliSection } from "@/features/agent-environment/components/github
 import { EnabledModelsSection } from "@/features/agent-environment/components/enabled-models-section";
 import { IdleTimeoutSection } from "@/features/agent-environment/components/idle-timeout-section";
 import { templateLabel } from "@/features/agent-sessions/lib/templates";
+import { describedBy } from "@/features/agent-automations/lib/aria";
 import {
   AgentEnvironmentCardSkeleton,
   AgentSectionHeading,
@@ -209,9 +210,10 @@ function AgentEnvironmentForm({
   // effect (w10/m527): it stays the picker's value, with a note naming the
   // catalog default that runs instead.
   const unofferedDefault = defaultModelUnoffered(saved, draft.defaultModel);
-  const modelHelpIds = unofferedDefault
-    ? `${modelId}-help ${modelId}-unoffered`
-    : `${modelId}-help`;
+  const modelDescribedBy = describedBy(modelId, {
+    hasError: modelError != null,
+    hasHelp: true,
+  });
 
   return (
     <Card>
@@ -294,7 +296,10 @@ function AgentEnvironmentForm({
                 autoComplete="off"
                 placeholder="api.example.com"
                 aria-invalid={hostsMessage != null}
-                aria-describedby={`${hostsId}-help`}
+                aria-describedby={describedBy(hostsId, {
+                  hasError: hostsMessage != null,
+                  hasHelp: true,
+                })}
                 className="font-mono"
               />
               <p
@@ -309,7 +314,11 @@ function AgentEnvironmentForm({
                 </span>
               </p>
               {hostsMessage ? (
-                <p className="text-destructive text-sm" role="alert">
+                <p
+                  id={`${hostsId}-error`}
+                  className="text-destructive text-sm"
+                  role="alert"
+                >
                   {t(hostsMessage.key, hostsMessage.params)}
                 </p>
               ) : null}
@@ -342,7 +351,11 @@ function AgentEnvironmentForm({
                 <SelectTrigger
                   id={modelId}
                   aria-invalid={modelError != null}
-                  aria-describedby={modelHelpIds}
+                  aria-describedby={
+                    unofferedDefault
+                      ? `${modelDescribedBy} ${modelId}-unoffered`
+                      : modelDescribedBy
+                  }
                   className="w-full max-w-sm font-mono"
                 >
                   <SelectValue />
@@ -410,7 +423,7 @@ function AgentEnvironmentForm({
                 autoCapitalize="off"
                 autoComplete="off"
                 aria-invalid={modelError != null}
-                aria-describedby={`${modelId}-help`}
+                aria-describedby={modelDescribedBy}
                 className="max-w-sm font-mono"
               />
               <p
@@ -422,7 +435,11 @@ function AgentEnvironmentForm({
             </>
           )}
           {modelError ? (
-            <p className="text-destructive text-sm" role="alert">
+            <p
+              id={`${modelId}-error`}
+              className="text-destructive text-sm"
+              role="alert"
+            >
               {modelError}
             </p>
           ) : null}
@@ -457,7 +474,10 @@ function AgentEnvironmentForm({
               <SelectTrigger
                 id={templateId}
                 aria-invalid={templateError != null}
-                aria-describedby={`${templateId}-help`}
+                aria-describedby={describedBy(templateId, {
+                  hasError: templateError != null,
+                  hasHelp: true,
+                })}
                 className="w-full max-w-sm"
               >
                 <SelectValue />
@@ -477,7 +497,11 @@ function AgentEnvironmentForm({
               {t("agentEnvironment.templateHelp")}
             </p>
             {templateError ? (
-              <p className="text-destructive text-sm" role="alert">
+              <p
+                id={`${templateId}-error`}
+                className="text-destructive text-sm"
+                role="alert"
+              >
                 {templateError}
               </p>
             ) : null}
