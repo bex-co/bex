@@ -375,6 +375,9 @@ type AppReconciler struct {
 	// (registry_read_gate.go, w21/m394 t014). Built on first use.
 	registryReadsOnce sync.Once
 	registryReadGate  *registryReadGate
+	// imageConfigReads holds each App's read of its image's config that runs off
+	// the worker, until a pass takes its answer (readExternalImageConfig).
+	imageConfigReads sync.Map // client.ObjectKey -> *imageRead[registry.ImageConfig]
 
 	portScanned sync.Map // "<ns>/<name>" -> time.Time of the last scan
 	// metricsFailureLogged rate-limits the autoscaler's failed-read log line
@@ -825,6 +828,7 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		if apierrors.IsNotFound(err) {
 			r.registryReads().appSucceeded(req.Namespace + "/" + req.Name)
 			r.dropImageUserRead(req.NamespacedName)
+			dropImageRead[registry.ImageConfig](&r.imageConfigReads, req.NamespacedName)
 			r.forgetPortScans(req.Namespace + "/" + req.Name)
 			r.forgetMetricsFailures(req.Namespace, req.Name)
 			r.pullErrorLogged.Delete(req.Namespace + "/" + req.Name)
@@ -10487,8 +10491,9 @@ func (r *AppReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// A build ending frees a slot for the releases the cluster ceiling holds
 		// (wakeHeldBuilds, docs/ADR060 §D6).
 		WatchesRawSource(crsource.Channel(r.buildSlotFreed, &handler.EnqueueRequestForObject{})).
-		// A listener sweep (scanPrivatePorts, w4/665) or a read of an image's
-		// user (startImageUserRead) ended off the worker.
+		// A listener sweep (scanPrivatePorts, w4/665) or a read of an App's image
+		// (startImageRead) ended off the worker, or a place for one is free
+		// (registryReadGate).
 		WatchesRawSource(crsource.Channel(r.appWoken, &handler.EnqueueRequestForObject{})).
 		For(&appv1alpha1.App{}, crbuilder.WithPredicates(generationOrDeletionPredicate{})).
 		// An App mid-change when the manager starts goes ahead of the

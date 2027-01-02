@@ -585,10 +585,11 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 			return ready
 		}
 
-		// requeue is the wait's own cadence on the second failed read: the
-		// registry's Retry-After, else the App's backoff (registry.RetryDelay).
+		// closed is how long the first failed read closes the registry for, and
+		// requeue the wait's own cadence on the second: the registry's
+		// Retry-After, else the App's backoff (registry.RetryDelay).
 		DescribeTable("keeps the serving release following the App while the deploy waits",
-			func(status int, reason, message string, requeue time.Duration) {
+			func(status int, reason, message string, closed, requeue time.Duration) {
 				name := fmt.Sprintf("delayed-%d", status)
 				f, clock, answer := newDelayedFixture(name, served, status)
 				By("serving whoami:v1.10.3")
@@ -617,7 +618,7 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 				Expect(f.reads.Load()).To(Equal(int32(1)))
 
 				By("reading again once the breaker allows: the pass keeps the wait's cadence")
-				clock.Advance(imageRegistryRetry + time.Second)
+				clock.Advance(closed + time.Second)
 				res, err := run(f)()
 				Expect(err).NotTo(HaveOccurred())
 				Expect(f.reads.Load()).To(Equal(int32(2)))
@@ -633,8 +634,8 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 				Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
 				Expect(envtestDeployment(f.nn).Spec.Template.Labels[labelRevision]).To(Equal(fmt.Sprintf("rev-%d", gen)))
 			},
-			Entry("a rate limit (429)", http.StatusTooManyRequests, reasonImageRegistryRateLimited, imageRegistryRateLimitedMessage, 2*time.Minute),
-			Entry("a failed request", 0, reasonImageRegistryUnavailable, imageRegistryWaitMessage, registry.RetryDelay(2)),
+			Entry("a rate limit (429)", http.StatusTooManyRequests, reasonImageRegistryRateLimited, imageRegistryRateLimitedMessage, 2*time.Minute, 2*time.Minute),
+			Entry("a failed request", 0, reasonImageRegistryUnavailable, imageRegistryWaitMessage, imageRegistryRetry, registry.RetryDelay(2)),
 		)
 
 		// A disk's first deploy reads the image's layers for the user it runs as,

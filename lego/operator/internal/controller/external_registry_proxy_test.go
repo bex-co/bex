@@ -51,7 +51,8 @@ func TestExternalRegistryClientSeparatesExternalReadsFromZot(t *testing.T) {
 	}
 
 	// 1. External image metadata read must use ExternalRegistryHTTPClient only.
-	if _, err := r.readExternalImageConfig(context.Background(), "tea-test", "registry.example.test", "acme/app", "v1", ""); err != nil {
+	reader := tarpitApp("tea-test", "app-read", "registry.example.test/acme/app:v1")
+	if _, err := r.readExternalImageConfig(context.Background(), reader, reader.Spec.Image, "registry.example.test", "acme/app", "v1", ""); err != nil {
 		t.Fatalf("readExternalImageConfig: %v", err)
 	}
 	if externalCounter.calls.Load() == 0 {

@@ -405,7 +405,7 @@ func (r *AppReconciler) readVerifiedExternalImage(ctx context.Context, app, hold
 	if err != nil {
 		return registry.ImageConfig{}, "", &clusterReadError{err}
 	}
-	metadata, err := r.readExternalImageConfig(ctx, app.Namespace, host, repo, reference, authorization)
+	metadata, err := r.readExternalImageConfig(ctx, app, image, host, repo, reference, authorization)
 	if err != nil {
 		return registry.ImageConfig{}, "", err
 	}
@@ -863,8 +863,9 @@ func (e *clusterReadError) Unwrap() error { return e.err }
 // rollout budget it is bounded by (registryWaitExpired).
 func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.App, err error) (ctrl.Result, bool) {
 	now := r.registryReads().now()
-	// A read the gate turned away is neither a failure nor a reason to wait
-	// long: the registry is being read, or backing off (registry_read_gate.go).
+	// A read the gate turned away, or that runs off the worker, is neither a
+	// failure nor a reason to wait long: the registry is being read, or backing
+	// off (registry_read_gate.go).
 	if busy, ok := errors.AsType[*registryBusyError](err); ok {
 		logf.FromContext(ctx).Info("image registry read deferred", "app", app.Name, "registry", busy.host)
 		reason, msg := registryWaitStall(app, err)
@@ -888,15 +889,23 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 	if unread || errors.Is(err, errRegistryCredentialPending) {
 		return ctrl.Result{RequeueAfter: min(registryCredsPendingRequeue, registryWaitLeft(app, now))}, true
 	}
-	// Consecutive failures of one App back off, 30 s doubling to 5 minutes,
-	// whatever the registry's own Retry-After asks for within that range.
-	failures := r.registryReads().appFailed(app.Namespace + "/" + app.Name)
-	return ctrl.Result{RequeueAfter: min(max(transient.RetryAfter, registry.RetryDelay(failures)), imageRegistryRetryMax, registryWaitLeft(app, now))}, true
+	// Consecutive failures of one App back off, whatever the registry's own
+	// Retry-After asks for up to 5 minutes: from 30 s after a read that got no
+	// answer, from a second or two after a 429 (throttleDelay).
+	gate, key := r.registryReads(), app.Namespace+"/"+app.Name
+	var backoff time.Duration
+	if transient.Status == http.StatusTooManyRequests {
+		backoff = spread(throttleDelay(gate.appThrottled(key)))
+	} else {
+		backoff = registry.RetryDelay(gate.appFailed(key))
+	}
+	return ctrl.Result{RequeueAfter: min(max(transient.RetryAfter, backoff), imageRegistryRetryMax, registryWaitLeft(app, now))}, true
 }
 
 // endRegistryWait ends the App's registry wait: its failures start over, and a
-// later wait counts from its own start.
+// later wait counts from its own start. A read still kept is another release's.
 func (r *AppReconciler) endRegistryWait(app *appv1alpha1.App) {
+	dropImageRead[registry.ImageConfig](&r.imageConfigReads, client.ObjectKeyFromObject(app))
 	r.registryReads().appSucceeded(app.Namespace + "/" + app.Name)
 	app.Status.RegistryWait = nil
 }

@@ -37,10 +37,11 @@ import (
 // A native build waits out Docker Hub's rate limit (docs/ADR060 D2,
 // w8-routine/m1004). Docker Hub counts anonymous requests by address, and every
 // workspace's builds leave through the same few, so a refusal says nothing
-// about the customer's code and usually ends by itself. An image deploy waits
-// for the same answer (controller.imageRegistryWait), and a build waits on the
-// same schedule (registry.RetryDelay), or as long as Retry-After says, for
-// RegistryWaitBound from the first refusal.
+// about the customer's code and usually ends by itself. A build waits on
+// registry.RetryDelay's schedule, or as long as Retry-After says, for
+// RegistryWaitBound from the first refusal. An image deploy waits for the same
+// answer (controller.imageRegistryWait) from a second or two up, as its registry
+// may count by the second.
 //
 // The bound is the whole build's. The resolve and buildkit phases of an attempt
 // share one end through RegistryWaitFile, and an attempt that has waited is the

@@ -20,16 +20,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime/debug"
 	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/registry"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -229,7 +226,7 @@ func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *app
 		r.dropImageUserRead(client.ObjectKeyFromObject(app))
 		return false, nil
 	}
-	read := r.imageUserReadOf(app, image) // also drops the read of an image app has left
+	read := imageReadOf[registry.ImageUser](&r.imageUserReads, app, image) // also drops the read of an image app has left
 	if hasConfigUser {
 		if user, direct, perr := registry.ParseDirectImageUser(configUser); perr != nil {
 			return false, diskOwnerError(image, perr)
@@ -243,12 +240,13 @@ func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *app
 		if err != nil || readUser == nil {
 			return false, err
 		}
-		r.startImageUserRead(ctx, app, image, readUser)
+		workspace := app.Namespace // the pass goes on writing app beside the read
+		startImageRead(ctx, r, &r.imageUserReads, app, image, func(ctx context.Context) (registry.ImageUser, error) {
+			return r.readImageUserInTurn(ctx, workspace, readUser)
+		})
 		return true, nil
 	}
-	select {
-	case <-read.done:
-	default:
+	if read.running() {
 		return true, nil
 	}
 	if read.err != nil {
@@ -258,7 +256,7 @@ func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *app
 	}
 	// The read stays until status holds its answer (above), so a pass that loses
 	// its status write does not read the layers again.
-	setDiskOwner(app, image, read.user)
+	setDiskOwner(app, image, read.answer)
 	return false, nil
 }
 
@@ -300,9 +298,9 @@ func (r *AppReconciler) imageUserReader(ctx context.Context, app *appv1alpha1.Ap
 	if err != nil {
 		return nil, &clusterReadError{err}
 	}
-	namespace := app.Namespace
+	key := client.ObjectKeyFromObject(app)
 	return func(ctx context.Context, decoder *registry.LayerDecoder) (registry.ImageUser, error) {
-		return r.readExternalImageUser(ctx, namespace, host, repo, reference, authorization, decoder)
+		return r.readExternalImageUser(ctx, key, host, repo, reference, authorization, decoder)
 	}, nil
 }
 
@@ -310,54 +308,14 @@ func (r *AppReconciler) imageUserReader(ctx context.Context, app *appv1alpha1.Ap
 // an image with zstd layers is registry.ErrNeedsLayerDecoder.
 type imageUserReadFunc func(ctx context.Context, decoder *registry.LayerDecoder) (registry.ImageUser, error)
 
-// imageUserRead is one read of a new disk's image user, run off the reconcile
-// worker: finding a named user streams the image's layers, for up to 90 s. user
-// and err are set before done closes.
-type imageUserRead struct {
-	uid             types.UID
-	image, revision string
-	stop            context.CancelFunc
-	done            chan struct{}
-	user            registry.ImageUser
-	err             error
-}
-
-// imageUserReadOf is app's read of image for its current release, running or
-// ended, or nil. A read of another image, release or App of that name is
-// dropped.
-func (r *AppReconciler) imageUserReadOf(app *appv1alpha1.App, image string) *imageUserRead {
-	key := client.ObjectKeyFromObject(app)
-	v, ok := r.imageUserReads.Load(key)
-	if !ok {
-		return nil
-	}
-	read := v.(*imageUserRead)
-	if read.uid != app.UID || read.image != image || read.revision != releaseRevision(app) {
-		r.dropImageUserRead(key)
-		return nil
-	}
-	return read
-}
+// imageUserRead is the read of a new disk's image user. It never holds the
+// reconcile worker: finding a named user streams the image's layers, for up to
+// 90 s.
+type imageUserRead = imageRead[registry.ImageUser]
 
 // dropImageUserRead forgets an App's read, stopping it if it still runs.
 func (r *AppReconciler) dropImageUserRead(app client.ObjectKey) {
-	if v, ok := r.imageUserReads.LoadAndDelete(app); ok {
-		v.(*imageUserRead).stop()
-	}
-}
-
-// startImageUserRead runs readUser in the background and wakes app when it ends.
-func (r *AppReconciler) startImageUserRead(ctx context.Context, app *appv1alpha1.App, image string, readUser imageUserReadFunc) {
-	ctx, stop := context.WithCancel(context.WithoutCancel(ctx))
-	read := &imageUserRead{uid: app.UID, image: image, revision: releaseRevision(app), stop: stop, done: make(chan struct{})}
-	key := client.ObjectKeyFromObject(app)
-	r.imageUserReads.Store(key, read)
-	go func() {
-		defer stop()
-		read.user, read.err = r.readImageUserInTurn(ctx, key.Namespace, readUser)
-		close(read.done) // before the wake, so the woken pass finds the answer
-		r.wakeApp(key)
-	}()
+	dropImageRead[registry.ImageUser](&r.imageUserReads, app)
 }
 
 // readImageUserInTurn runs readUser once the workspace has no other image-user
@@ -386,12 +344,9 @@ func (r *AppReconciler) readImageUserInLine(ctx context.Context, line string, pl
 		return registry.ImageUser{}, err
 	}
 	defer leave()
-	// A panic here is outside the controller's own recovery and would end the
-	// manager.
 	defer func() {
 		if p := recover(); p != nil {
-			logf.FromContext(ctx).Error(fmt.Errorf("%v", p), "image user read panicked", "stack", string(debug.Stack()))
-			err = errors.New("an internal error stopped the read of the image's user")
+			err = imageReadPanicked(ctx, p)
 			if decoder != nil {
 				*decoder = registry.LayerDecoder{} // its state is unknown
 			}

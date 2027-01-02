@@ -104,12 +104,15 @@ func TestImageRegistryThrottleWaitsInsteadOfFailing(t *testing.T) {
 		waiting bool
 		reason  string
 		requeue time.Duration
+		most    time.Duration
 	}{
-		{"rate limited with Retry-After", http.StatusTooManyRequests, "120", true, reasonImageRegistryRateLimited, 2 * time.Minute},
-		{"rate limited without Retry-After", http.StatusTooManyRequests, "", true, reasonImageRegistryRateLimited, imageRegistryRetry},
-		{"Retry-After is capped", http.StatusTooManyRequests, "86400", true, reasonImageRegistryRateLimited, imageRegistryRetryMax},
-		{"server error", http.StatusBadGateway, "", true, reasonImageRegistryUnavailable, imageRegistryRetry},
-		{"missing manifest fails", http.StatusNotFound, "", false, "", 0},
+		{"rate limited with Retry-After", http.StatusTooManyRequests, "120", true, reasonImageRegistryRateLimited, 2 * time.Minute, 2 * time.Minute},
+		{"rate limited with a short Retry-After", http.StatusTooManyRequests, "3", true, reasonImageRegistryRateLimited, 3 * time.Second, 3 * time.Second},
+		{"rate limited without Retry-After", http.StatusTooManyRequests, "", true, reasonImageRegistryRateLimited, time.Second, 2 * time.Second},
+		{"Retry-After is capped", http.StatusTooManyRequests, "86400", true, reasonImageRegistryRateLimited, imageRegistryRetryMax, imageRegistryRetryMax},
+		{"server error", http.StatusBadGateway, "", true, reasonImageRegistryUnavailable, imageRegistryRetry, imageRegistryRetry},
+		{"server error with a short Retry-After", http.StatusServiceUnavailable, "3", true, reasonImageRegistryUnavailable, imageRegistryRetry, imageRegistryRetry},
+		{"missing manifest fails", http.StatusNotFound, "", false, "", 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := webImageApp(1)
@@ -133,8 +136,8 @@ func TestImageRegistryThrottleWaitsInsteadOfFailing(t *testing.T) {
 				return
 			}
 			ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
-			if res.RequeueAfter != tc.requeue || app.Status.Phase != appv1alpha1.PhaseDeploying || ready == nil || ready.Reason != tc.reason {
-				t.Fatalf("requeue=%v phase=%q ready=%+v, want %v Deploying %s", res.RequeueAfter, app.Status.Phase, ready, tc.requeue, tc.reason)
+			if res.RequeueAfter < tc.requeue || res.RequeueAfter > tc.most || app.Status.Phase != appv1alpha1.PhaseDeploying || ready == nil || ready.Reason != tc.reason {
+				t.Fatalf("requeue=%v phase=%q ready=%+v, want %v to %v Deploying %s", res.RequeueAfter, app.Status.Phase, ready, tc.requeue, tc.most, tc.reason)
 			}
 		})
 	}

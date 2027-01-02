@@ -204,7 +204,8 @@ func (r *AppReconciler) checkServedImage(ctx context.Context, app, holder *appv1
 	log := logf.FromContext(ctx).WithValues("app", app.Name, "image", image)
 	host, repo, _, reference, _ := parseExternalImageReference(image)
 	var authorization string
-	err := gatedRegistryRead(ctx, r.imageCheckReads(), host, app.Namespace, func() error {
+	read := registryRead{host: host, workspace: app.Namespace, credentialed: holder.ReleasePullSecret() != ""}
+	err := gatedRegistryRead(ctx, r.imageCheckReads(), read, func() error {
 		if err := r.imageCheckPace.wait(ctx); err != nil {
 			return err
 		}

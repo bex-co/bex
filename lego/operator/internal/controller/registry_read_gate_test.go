@@ -35,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	"github.com/bex-co/bex/lego/operator/internal/registry"
 	"github.com/bex-co/bex/lego/types/netutil"
@@ -61,6 +62,15 @@ func newTestGate() (*registryReadGate, *fakeClock) {
 	g := newRegistryReadGate()
 	g.now = clock.Now
 	return g, clock
+}
+
+// acquire enters an anonymous read that no App waits for, and returns its end.
+func (g *registryReadGate) acquire(host, workspace string) (release func(failure error), wait time.Duration, ok bool) {
+	pass, err := g.enter(registryRead{host: host, workspace: workspace})
+	if busy, turnedAway := errors.AsType[*registryBusyError](err); turnedAway {
+		return nil, busy.retryAfter, false
+	}
+	return pass.leave, 0, true
 }
 
 func TestRegistryReadGateCapsReadsPerHostAndPerWorkspace(t *testing.T) {
@@ -177,7 +187,7 @@ func TestRegistryReadGateKeepsAHostsRecordThroughAnUnfinishedRead(t *testing.T) 
 			g, clock := newTestGate()
 			read := func(ctx context.Context, answer error) {
 				t.Helper()
-				if err := gatedRegistryRead(ctx, g, "tarpit.example", "ws-1", func() error { return answer }); !errors.Is(err, answer) {
+				if err := gatedRegistryRead(ctx, g, registryRead{host: "tarpit.example", workspace: "ws-1"}, func() error { return answer }); !errors.Is(err, answer) {
 					t.Fatalf("err = %v, want the read's own", err)
 				}
 			}
@@ -492,7 +502,7 @@ func TestABusyReadSaysWhetherTheProxyStoppedTheLastOne(t *testing.T) {
 	g := newRegistryReadGate()
 	g.now = clock.Now
 	read := func(err error) error {
-		return gatedRegistryRead(t.Context(), g, "ghcr.io", "ws-1", func() error { return err })
+		return gatedRegistryRead(t.Context(), g, registryRead{host: "ghcr.io", workspace: "ws-1"}, func() error { return err })
 	}
 	atProxy := registry.NewTransientError(fmt.Errorf("get: %w", netutil.ErrProxyAtCapacity), 0)
 	for _, tc := range []struct {
@@ -508,8 +518,8 @@ func TestABusyReadSaysWhetherTheProxyStoppedTheLastOne(t *testing.T) {
 		}
 		clock.Advance(imageRegistryRetryMax)
 	}
-	if err := read(nil); err != nil || g.stoppedAtProxy("ghcr.io") {
-		t.Errorf("after an answered read: err = %v, stoppedAtProxy = %v", err, g.stoppedAtProxy("ghcr.io"))
+	if err := read(nil); err != nil || g.hosts["ghcr.io"].atProxy {
+		t.Errorf("after an answered read: err = %v, atProxy = %v", err, g.hosts["ghcr.io"].atProxy)
 	}
 }
 
@@ -632,5 +642,558 @@ func TestImageRegistryWaitRecordsItsStart(t *testing.T) {
 	}
 	if _, waiting := wait(r, nil); waiting || app.Status.RegistryWait != nil {
 		t.Fatalf("an answered read left the wait: waiting %v, %+v", waiting, app.Status.RegistryWait)
+	}
+}
+
+// gateWake is a gate whose wakes are kept in order, and whose timers wait for
+// the test to run them.
+type gateWake struct {
+	*registryReadGate
+	clock *fakeClock
+	woken []string
+	after []func()
+}
+
+func newGateWake() *gateWake {
+	g := &gateWake{}
+	g.registryReadGate, g.clock = newTestGate()
+	g.wake = func(app types.NamespacedName) { g.woken = append(g.woken, app.Name) }
+	g.registryReadGate.after = func(_ time.Duration, f func()) { g.after = append(g.after, f) }
+	return g
+}
+
+// read enters a read of host for the App named app of workspace, nil when it is
+// turned away.
+func (g *gateWake) read(host, workspace, app string) *registryPass {
+	pass, _ := g.enter(registryRead{host: host, workspace: workspace, app: types.NamespacedName{Namespace: workspace, Name: app}})
+	return pass
+}
+
+// answered lets host answer one read, so that it takes several at once.
+func (g *gateWake) answered(t *testing.T, host string) {
+	t.Helper()
+	pass := g.read(host, "ws-first", "first")
+	if pass == nil {
+		t.Fatalf("the first read of %s was turned away", host)
+	}
+	pass.leave(nil)
+}
+
+func throttledFor(retryAfter time.Duration) error {
+	err := registry.NewTransientError(errors.New("rate limited"), retryAfter)
+	err.Status = http.StatusTooManyRequests
+	return err
+}
+
+// A host whose last read answered takes several reads at once, one workspace
+// never all of them, and one of a host's and one of a workspace's hold a worker.
+func TestAHostThatAnswersTakesSeveralReadsAtOnce(t *testing.T) {
+	g := newGateWake()
+	g.answered(t, "ghcr.io")
+	passes := map[string][]*registryPass{}
+	for _, workspace := range []string{"ws-a", "ws-b", "ws-c"} {
+		for i := range maxRegistryReadsPerHost {
+			if pass := g.read("ghcr.io", workspace, fmt.Sprintf("%s-%d", workspace, i)); pass != nil {
+				passes[workspace] = append(passes[workspace], pass)
+			}
+		}
+	}
+	if a, b, c := len(passes["ws-a"]), len(passes["ws-b"]), len(passes["ws-c"]); a != maxRegistryReadsPerWorkspace || a+b != maxRegistryReadsPerHost || c != 0 {
+		t.Fatalf("reads of one host = %d, %d and %d, want %d for the first workspace and %d in all", a, b, c, maxRegistryReadsPerWorkspace, maxRegistryReadsPerHost)
+	}
+	holding := 0
+	for _, workspace := range passes {
+		for _, pass := range workspace {
+			if pass.onWorker {
+				holding++
+			}
+		}
+	}
+	if holding != 1 {
+		t.Errorf("%d reads of one host hold a worker, want 1", holding)
+	}
+	// Another host's read by a workspace that holds a worker runs off it too.
+	g.answered(t, "quay.io")
+	if pass := g.read("quay.io", "ws-b", "other-host"); pass == nil || !pass.onWorker {
+		t.Errorf("a workspace with no read on a worker: %+v, want one that holds a worker", pass)
+	}
+
+	// A read that gets no answer puts the host back to one at a time.
+	g.clock.Advance(time.Second)
+	passes["ws-a"][0].leave(errNoAnswer)
+	g.clock.Advance(imageRegistryRetry + time.Second)
+	for _, workspace := range passes {
+		for _, pass := range workspace {
+			if pass != passes["ws-a"][0] {
+				pass.leave(nil) // it ran beside the failed one: no news
+			}
+		}
+	}
+	first := g.read("ghcr.io", "ws-d", "d")
+	if first == nil || g.read("ghcr.io", "ws-e", "e") != nil {
+		t.Fatal("a host whose last read failed is not read one at a time")
+	}
+	first.leave(nil)
+	if g.read("ghcr.io", "ws-d", "d") == nil || g.read("ghcr.io", "ws-e", "e") == nil {
+		t.Error("a host that answers again is still read one at a time")
+	}
+}
+
+// The reads that run off the workers are bounded over all hosts, and a host's
+// own first read goes ahead all the same.
+func TestReadsOffTheWorkersAreBounded(t *testing.T) {
+	g := newGateWake()
+	off := 0
+	for i := range 6 {
+		host := fmt.Sprintf("registry-%d.example", i)
+		g.answered(t, host)
+		for j := range maxRegistryReadsPerWorkspace {
+			pass := g.read(host, fmt.Sprintf("ws-%d", i), fmt.Sprintf("%d-%d", i, j))
+			if j == 0 && (pass == nil || !pass.onWorker) {
+				t.Fatalf("the first read of %s waits for other hosts' reads", host)
+			}
+			if pass != nil && !pass.onWorker {
+				off++
+			}
+		}
+	}
+	if off != maxRegistryReadsOffWorker || g.offWorker != off {
+		t.Errorf("%d reads run off the workers (the gate counts %d), want %d", off, g.offWorker, maxRegistryReadsOffWorker)
+	}
+}
+
+// A 429 closes its registry for as long as Retry-After says, else for a second,
+// doubling, and for today's 30 s and more once it has come several times in a
+// row. What an exhausted limit is asked in a deploy's 15 minutes stays bounded.
+func TestA429ClosesItsRegistryBriefly(t *testing.T) {
+	g := newGateWake()
+	throttle := func(retryAfter time.Duration) time.Duration {
+		t.Helper()
+		pass := g.read("public.ecr.aws", "ws-a", "a")
+		if pass == nil {
+			t.Fatal("the read was turned away")
+		}
+		pass.leave(throttledFor(retryAfter))
+		return g.closedFor(registryRead{host: "public.ecr.aws", workspace: "ws-b"}, g.clock.now)
+	}
+	var waits []time.Duration
+	asks := 0
+	for start := g.clock.now; g.clock.now.Sub(start) < registryWaitBound; asks++ {
+		wait := throttle(0)
+		waits = append(waits, wait)
+		g.clock.Advance(wait)
+	}
+	want := []time.Duration{1, 2, 4, 8, 30, 60, 120, 240, 300, 300}
+	for i := range want {
+		want[i] *= time.Second
+	}
+	if fmt.Sprint(waits) != fmt.Sprint(want) {
+		t.Errorf("waits = %v, want %v", waits, want)
+	}
+	if most := 6 + registryQuickRetries; asks > most {
+		t.Errorf("a registry that answers only 429 was asked %d times in %v, want at most %d", asks, registryWaitBound, most)
+	}
+
+	g.answered(t, "public.ecr.aws")
+	g.clock.Advance(registryThrottledSpacing)
+	for _, tc := range []struct{ retryAfter, want time.Duration }{
+		{3 * time.Second, 3 * time.Second},
+		{time.Second, 2 * time.Second}, // the second in a row: no shorter than the schedule
+		{24 * time.Hour, imageRegistryRetryMax},
+	} {
+		if got := throttle(tc.retryAfter); got != tc.want {
+			t.Errorf("after Retry-After %v: closed for %v, want %v", tc.retryAfter, got, tc.want)
+		}
+		g.clock.Advance(tc.want)
+	}
+}
+
+// A registry that throttled is read one read at a time, a second apart, while
+// the gate remembers it, so the next burst does not meet the limit again.
+func TestAThrottledRegistryIsReadOneAtATime(t *testing.T) {
+	g := newGateWake()
+	g.answered(t, "public.ecr.aws")
+	a, b := g.read("public.ecr.aws", "ws-a", "a"), g.read("public.ecr.aws", "ws-a", "b")
+	a.leave(throttledFor(0))
+	b.leave(nil) // it ran beside the refused one: the limit stays closed
+	if wait := g.closedFor(a.read, g.clock.now); wait != time.Second {
+		t.Fatalf("closed for %v, want 1s", wait)
+	}
+	g.clock.Advance(time.Second)
+	a = g.read("public.ecr.aws", "ws-a", "a")
+	if a == nil || g.read("public.ecr.aws", "ws-b", "b") != nil {
+		t.Fatal("a registry that just throttled is not read one at a time")
+	}
+	a.leave(nil)
+	if g.clock.Advance(registryThrottledSpacing - time.Millisecond); g.read("public.ecr.aws", "ws-b", "b") != nil {
+		t.Error("two reads of a registry that just throttled are less than a second apart")
+	}
+	g.clock.Advance(time.Millisecond)
+	if b = g.read("public.ecr.aws", "ws-b", "b"); b == nil {
+		t.Fatal("a second after the last read the registry is still closed")
+	}
+	b.leave(nil)
+	g.clock.Advance(registryHostMemory + time.Second)
+	g.answered(t, "public.ecr.aws")
+	if g.read("public.ecr.aws", "ws-a", "a") == nil || g.read("public.ecr.aws", "ws-b", "b") == nil {
+		t.Error("a registry is still read one at a time long after its last 429")
+	}
+}
+
+// The read of an image's user streams layers for up to 90 s, and holds up no
+// other read of a registry that throttled.
+func TestAStreamedLayerHoldsUpNoThrottledRead(t *testing.T) {
+	g := newGateWake()
+	g.answered(t, "public.ecr.aws")
+	g.read("public.ecr.aws", "ws-a", "a").leave(throttledFor(0))
+	g.clock.Advance(time.Second)
+	stream, err := g.enter(registryRead{host: "public.ecr.aws", workspace: "ws-a", background: true})
+	if err != nil || stream.onWorker {
+		t.Fatalf("the image-user read: %+v, %v, want one off the worker", stream, err)
+	}
+	config := g.read("public.ecr.aws", "ws-b", "b")
+	if config == nil || g.read("public.ecr.aws", "ws-c", "c") != nil {
+		t.Fatal("beside a streamed layer a throttled registry is not read one at a time")
+	}
+	config.leave(nil)
+	g.clock.Advance(registryThrottledSpacing)
+	if g.read("public.ecr.aws", "ws-c", "c") == nil {
+		t.Fatal("the streamed layer holds up the next read")
+	}
+	stream.leave(nil)
+	if len(g.workspaces) != 1 || g.offWorker != 0 {
+		t.Errorf("reads left in the gate: %v, %d off the workers, want ws-c's", g.workspaces, g.offWorker)
+	}
+}
+
+// A 429 that took most of the read budget held its worker as long as a registry
+// that never answers, and closes the host as one.
+func TestASlow429CountsAsNoAnswer(t *testing.T) {
+	g := newGateWake()
+	pass := g.read("tarpit.example", "ws-a", "a")
+	g.clock.Advance(4 * time.Second)
+	pass.leave(throttledFor(0))
+	if wait := g.closedFor(pass.read, g.clock.now); wait != imageRegistryRetry {
+		t.Errorf("closed for %v, want %v", wait, imageRegistryRetry)
+	}
+}
+
+// A registry counts a credential's reads by its account: one workspace's
+// exhausted account is neither another workspace's wait nor that of the reads
+// that carry no credential.
+func TestOneWorkspacesRateLimitIsNotEveryones(t *testing.T) {
+	g := newGateWake()
+	g.answered(t, "registry-1.docker.io")
+	own := registryRead{host: "registry-1.docker.io", workspace: "ws-a", credentialed: true}
+	pass, err := g.enter(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass.leave(throttledFor(time.Hour))
+	if _, err := g.enter(own); err == nil {
+		t.Error("the account that is throttled is asked again")
+	}
+	for name, read := range map[string]registryRead{
+		"another workspace's credential": {host: own.host, workspace: "ws-b", credentialed: true},
+		"a read without a credential":    {host: own.host, workspace: "ws-a"},
+	} {
+		if _, err := g.enter(read); err != nil {
+			t.Errorf("%s waits: %v", name, err)
+		}
+	}
+}
+
+// Reads that ran together and failed together are one failure of their host.
+func TestABurstThatFailsIsOneFailure(t *testing.T) {
+	g := newGateWake()
+	g.answered(t, "tarpit.example")
+	burst := make([]*registryPass, 3)
+	for i := range burst {
+		burst[i] = g.read("tarpit.example", "ws-a", fmt.Sprint(i))
+	}
+	g.clock.Advance(5 * time.Second)
+	for _, pass := range burst {
+		pass.leave(errNoAnswer)
+	}
+	if wait := g.closedFor(burst[0].read, g.clock.now); wait != imageRegistryRetry {
+		t.Errorf("closed for %v, want one failure's %v", wait, imageRegistryRetry)
+	}
+}
+
+// An App whose read waits for a place is woken when there is one. Workspaces take
+// turns, and no more Apps are woken than there are places.
+func TestAFreePlaceWakesTheNextInLine(t *testing.T) {
+	g := newGateWake()
+	first := g.read("quay.io", "ws-a", "a0")
+	for _, app := range []string{"a1", "a2", "a3", "a1"} {
+		if g.read("quay.io", "ws-a", app) != nil {
+			t.Fatalf("%s was not turned away", app)
+		}
+	}
+	g.read("quay.io", "ws-b", "b1")
+	g.read("quay.io", "ws-b", "b2")
+	g.read("quay.io", "ws-c", "c1")
+
+	// The host got no answer: nobody is woken before it may be read again, and
+	// then one read shows whether it answers.
+	first.leave(errNoAnswer)
+	if len(g.woken) != 0 {
+		t.Fatalf("woke %v while the host is closed", g.woken)
+	}
+	g.clock.Advance(imageRegistryRetry)
+	g.after[0]()
+	if got := fmt.Sprint(g.woken); got != "[a1]" {
+		t.Fatalf("when the host reopened: woke %s, want [a1]", got)
+	}
+	// It answers, and the others follow together.
+	g.woken = nil
+	g.read("quay.io", "ws-a", "a1").leave(nil)
+	if got := fmt.Sprint(g.woken); got != "[b1 c1 a2 b2 a3]" {
+		t.Errorf("when the host answered: woke %s, want the workspaces in turn [b1 c1 a2 b2 a3]", got)
+	}
+	if len(g.waiting) != 0 {
+		t.Errorf("still in line: %+v", g.waiting)
+	}
+
+	// A throttled registry has one place, so each read's end wakes one.
+	g.woken = nil
+	g.read("quay.io", "ws-a", "a1").leave(throttledFor(0))
+	g.clock.Advance(time.Second)
+	reading := g.read("quay.io", "ws-a", "a1")
+	g.read("quay.io", "ws-a", "a2")
+	g.read("quay.io", "ws-b", "b1")
+	reading.leave(nil)
+	if len(g.woken) != 0 {
+		t.Errorf("woke %v at once, want a second between two reads of a throttled registry", g.woken)
+	}
+	g.clock.Advance(registryThrottledSpacing)
+	g.after[len(g.after)-1]()
+	if got := fmt.Sprint(g.woken); got != "[a2]" {
+		t.Errorf("when the one place was free: woke %s, want [a2]", got)
+	}
+}
+
+// An image read by five services at once is read by all five together: one holds
+// a worker, the others run off it and wake their Apps, whose next pass has the
+// answer without another read.
+func TestFiveReadsOfAHealthyRegistryRunTogether(t *testing.T) {
+	healthy := imageConfigRegistry(t, `"80/tcp":{}`).Transport
+	var hold atomic.Bool
+	var reading, requests atomic.Int32
+	release := make(chan struct{})
+	r := &AppReconciler{MaxConcurrentReconciles: 2, appWoken: make(chan event.GenericEvent, 16), HTTPClient: &http.Client{
+		Transport: imageNetworkTransport(func(req *http.Request) (*http.Response, error) {
+			requests.Add(1)
+			if hold.Load() {
+				reading.Add(1)
+				<-release
+				reading.Add(-1)
+			}
+			return healthy.RoundTrip(req)
+		}),
+	}}
+	resolve := func(app *appv1alpha1.App) error {
+		_, _, err := r.resolveImageNetwork(t.Context(), app, app.Spec.Image)
+		return err
+	}
+	if err := resolve(tarpitApp("ws-a", "first", "registry.example/img:1")); err != nil {
+		t.Fatal(err)
+	}
+	perRead := requests.Load()
+
+	hold.Store(true)
+	var held, off atomic.Int32
+	var wg sync.WaitGroup
+	apps := make([]*appv1alpha1.App, 5)
+	for i := range apps {
+		apps[i] = tarpitApp("ws-a", fmt.Sprintf("s%d", i), "registry.example/img:1")
+		wg.Go(func() {
+			err := resolve(apps[i])
+			if _, busy := errors.AsType[*registryBusyError](err); busy {
+				off.Add(1)
+			} else if err == nil {
+				held.Add(1)
+			} else {
+				t.Errorf("%s: %v", apps[i].Name, err)
+			}
+		})
+	}
+	g := NewWithT(t)
+	g.Eventually(reading.Load, 5*time.Second, time.Millisecond).Should(Equal(int32(5)), "five reads inside the registry at once")
+	g.Eventually(off.Load, 5*time.Second, time.Millisecond).Should(Equal(int32(4)), "all but one leave the worker at once")
+	hold.Store(false)
+	close(release)
+	wg.Wait()
+	if held.Load() != 1 {
+		t.Fatalf("%d reads held a worker, want 1", held.Load())
+	}
+	for range 4 {
+		select {
+		case <-r.appWoken:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a read that ended off the worker woke no App")
+		}
+	}
+	for _, app := range apps {
+		if err := resolve(app); err != nil || app.Status.ImageNetwork == nil {
+			t.Errorf("%s after its read: %v, network %+v", app.Name, err, app.Status.ImageNetwork)
+		}
+	}
+	if got := requests.Load(); got != 6*perRead {
+		t.Errorf("registry requests = %d, want %d: one read for each service", got, 6*perRead)
+	}
+}
+
+// A registry that answers once and then goes silent holds one worker, as one
+// that never answered does, however many services and workspaces read it and
+// however many such registries one workspace reads.
+func TestARegistryThatStopsAnsweringHoldsOneWorker(t *testing.T) {
+	for name, app := range map[string]func(i int) *appv1alpha1.App{
+		"one host, several workspaces": func(i int) *appv1alpha1.App {
+			return tarpitApp(fmt.Sprintf("ws-%d", i%3), fmt.Sprintf("t%d", i), "tarpit-0.example/img:1")
+		},
+		"one workspace, several hosts": func(i int) *appv1alpha1.App {
+			return tarpitApp("ws-attacker", fmt.Sprintf("t%d", i), fmt.Sprintf("tarpit-%d.example/img:1", i%3))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tp := &tarpitTransport{fast: imageConfigRegistry(t, `"80/tcp":{}`), release: make(chan struct{})}
+			r := &AppReconciler{HTTPClient: &http.Client{Transport: tp}, MaxConcurrentReconciles: 2}
+			for i := range 3 {
+				release, _, ok := r.registryReads().acquire(fmt.Sprintf("tarpit-%d.example", i), "ws-attacker")
+				if !ok {
+					t.Fatal("the read that answers was turned away")
+				}
+				release(nil)
+			}
+			const services = 12
+			var left atomic.Int32
+			var wg sync.WaitGroup
+			for i := range services {
+				wg.Go(func() {
+					app := app(i)
+					_, _, _ = r.resolveImageNetwork(t.Context(), app, app.Spec.Image)
+					left.Add(1)
+				})
+			}
+			g := NewWithT(t)
+			g.Eventually(left.Load, 2*time.Second, time.Millisecond).Should(Equal(int32(services-1)), "one worker is held, no more")
+			g.Expect(tp.inflight.Load()).To(BeNumerically(">", 1), "the other reads run off the workers")
+			g.Consistently(left.Load, 100*time.Millisecond).Should(Equal(int32(services - 1)))
+
+			other := tarpitApp("ws-other", "healthy", "fast.example/img:1")
+			if _, port, err := r.resolveImageNetwork(t.Context(), other, other.Spec.Image); err != nil || port == 0 {
+				t.Errorf("an unrelated tenant's read = port %d, %v", port, err)
+			}
+			close(tp.release)
+			wg.Wait()
+		})
+	}
+}
+
+// A config read off the worker is its release's: a newer one does not take its
+// answer, its failure waits as any read's does, and a panic in it fails the read
+// and not the manager.
+func TestAConfigReadOffTheWorkerBelongsToItsRelease(t *testing.T) {
+	r := &AppReconciler{}
+	app := tarpitApp("ws-a", "web", "registry.example/img:1")
+	start := func(ask func(context.Context) (registry.ImageConfig, error)) *imageRead[registry.ImageConfig] {
+		t.Helper()
+		startImageRead(t.Context(), r, &r.imageConfigReads, app, app.Spec.Image, ask)
+		return imageReadOf[registry.ImageConfig](&r.imageConfigReads, app, app.Spec.Image)
+	}
+	take := func() error {
+		_, err := r.readExternalImageConfig(t.Context(), app, app.Spec.Image, "registry.example", "img", "1", "")
+		return err
+	}
+	ended := func(read *imageRead[registry.ImageConfig]) {
+		t.Helper()
+		NewWithT(t).Eventually(read.done, 5*time.Second).Should(BeClosed())
+	}
+
+	refused := throttledFor(0)
+	ended(start(func(context.Context) (registry.ImageConfig, error) { return registry.ImageConfig{}, refused }))
+	if err := take(); !errors.Is(err, refused) {
+		t.Errorf("the pass after a refused read got %v, want the refusal", err)
+	}
+	ended(start(func(context.Context) (registry.ImageConfig, error) { panic("bad manifest") }))
+	if err := take(); err == nil {
+		t.Error("a read that panicked has an answer")
+	}
+
+	outrun := start(func(ctx context.Context) (registry.ImageConfig, error) {
+		<-ctx.Done()
+		return registry.ImageConfig{}, ctx.Err()
+	})
+	if _, busy := errors.AsType[*registryBusyError](take()); !busy {
+		t.Error("a pass during the read did not wait for it")
+	}
+	app.Status.ReleaseGeneration = 2
+	if read := imageReadOf[registry.ImageConfig](&r.imageConfigReads, app, app.Spec.Image); read != nil {
+		t.Error("a newer release has the older one's read")
+	}
+	ended(outrun)
+}
+
+// A panic in a read gives its place back.
+func TestAReadThatPanicsGivesItsPlaceBack(t *testing.T) {
+	g := newGateWake()
+	pass := g.read("registry.example", "ws-a", "a")
+	func() {
+		defer func() { _ = recover() }()
+		_ = pass.run(t.Context(), func() error { panic("bad manifest") })
+	}()
+	if g.read("registry.example", "ws-a", "b") == nil {
+		t.Error("the host's place is still taken")
+	}
+}
+
+// A service whose read was turned away is woken when the read before it ends,
+// and a 429 to one workspace's credential turns no other workspace's away.
+func TestAServiceTurnedAwayIsWokenWhenItsTurnComes(t *testing.T) {
+	healthy := imageConfigRegistry(t, `"80/tcp":{}`).Transport
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	r := &AppReconciler{appWoken: make(chan event.GenericEvent, 4), HTTPClient: &http.Client{
+		Transport: imageNetworkTransport(func(req *http.Request) (*http.Response, error) {
+			if req.Header.Get("Authorization") != "" {
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: http.NoBody}, nil
+			}
+			select {
+			case entered <- struct{}{}:
+				<-release
+			default:
+			}
+			return healthy.RoundTrip(req)
+		}),
+	}}
+	read := func(app *appv1alpha1.App, authorization string) error {
+		_, err := r.readExternalImageConfig(t.Context(), app, app.Spec.Image, "registry.example", "traefik/whoami", "1", authorization)
+		return err
+	}
+	first, second := tarpitApp("ws-a", "first", "registry.example/traefik/whoami:1"), tarpitApp("ws-b", "second", "registry.example/traefik/whoami:1")
+	done := make(chan error, 1)
+	go func() { done <- read(first, "") }()
+	<-entered
+	if _, busy := errors.AsType[*registryBusyError](read(second, "")); !busy {
+		t.Fatal("a host nobody has read before was read twice at once")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case wake := <-r.appWoken:
+		if wake.Object.GetName() != "second" {
+			t.Fatalf("woke %s, want second", wake.Object.GetName())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nobody was woken")
+	}
+
+	if transient, ok := errors.AsType[*registry.TransientError](read(first, "Bearer own")); !ok || transient.Status != http.StatusTooManyRequests {
+		t.Fatal("the credential was not throttled")
+	}
+	if err := read(second, ""); err != nil {
+		t.Errorf("another workspace waits for that account's limit: %v", err)
 	}
 }
