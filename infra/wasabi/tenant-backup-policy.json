@@ -7,7 +7,10 @@
       "Action": ["s3:ListBucket"],
       "Resource": "arn:aws:s3:::__BUCKET__",
       "Condition": {
-        "StringLike": { "s3:prefix": ["postgres/${aws:username}-*"] }
+        "StringLike": {
+          "aws:username": "tea-????????????????????",
+          "s3:prefix": ["postgres/${aws:username}-*"]
+        }
       }
     },
     {
@@ -20,7 +23,10 @@
         "s3:AbortMultipartUpload",
         "s3:ListMultipartUploadParts"
       ],
-      "Resource": ["arn:aws:s3:::__BUCKET__/postgres/${aws:username}-*"]
+      "Resource": ["arn:aws:s3:::__BUCKET__/postgres/${aws:username}-*"],
+      "Condition": {
+        "StringLike": { "aws:username": "tea-????????????????????" }
+      }
     }
   ]
 }

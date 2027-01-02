@@ -8,6 +8,7 @@
       "Resource": "arn:aws:s3:::__BUCKET__",
       "Condition": {
         "StringLike": {
+          "aws:username": "ea-????????????????????",
           "s3:prefix": [
             "postgres/logical-exports/t${aws:username}-*",
             "keyvalue/t${aws:username}-*"
@@ -28,7 +29,10 @@
       "Resource": [
         "arn:aws:s3:::__BUCKET__/postgres/logical-exports/t${aws:username}-*",
         "arn:aws:s3:::__BUCKET__/keyvalue/t${aws:username}-*"
-      ]
+      ],
+      "Condition": {
+        "StringLike": { "aws:username": "ea-????????????????????" }
+      }
     },
     {
       "Sid": "ListOwnDiskSnapshots",
@@ -36,7 +40,10 @@
       "Action": ["s3:ListBucket"],
       "Resource": "arn:aws:s3:::bex-disk-snapshots",
       "Condition": {
-        "StringLike": { "s3:prefix": ["disks/t${aws:username}/*"] }
+        "StringLike": {
+          "aws:username": "ea-????????????????????",
+          "s3:prefix": ["disks/t${aws:username}/*"]
+        }
       }
     },
     {
@@ -49,7 +56,10 @@
         "s3:AbortMultipartUpload",
         "s3:ListMultipartUploadParts"
       ],
-      "Resource": ["arn:aws:s3:::bex-disk-snapshots/disks/t${aws:username}/*"]
+      "Resource": ["arn:aws:s3:::bex-disk-snapshots/disks/t${aws:username}/*"],
+      "Condition": {
+        "StringLike": { "aws:username": "ea-????????????????????" }
+      }
     }
   ]
 }

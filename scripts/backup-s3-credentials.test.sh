@@ -86,7 +86,11 @@ EOF_STUB
 # STUB_VERSIONS the versions it has. STUB_JOBS_POLICY is that of the jobs policy,
 # by default the reviewed one, and "none" none. The keys "workspace" and "jobs"
 # are the two created users' own: each reaches its policy's objects and listings
-# of that workspace, or with STUB_WIDE everything.
+# of that workspace, or with STUB_WIDE or STUB_JOBS_WIDE what that names. With
+# STUB_MISREAD both are refused everything, as if the store read the policies'
+# condition on the user's name otherwise. The key "stray" is that of a user whose
+# name is no workspace's: it reaches the one object its policy names for it, and
+# everything when a statement asks for no such name, or what STUB_STRAY names.
 # The key "reader" is a store's reader: it gets, and lists its own prefix, or
 # with STUB_WIDE everything. Wasabi's root key puts what it is asked to. The key "barman" is bex-db's writer, which reads too.
 cat >"$STUBS/bin/docker" <<'EOF_STUB'
@@ -97,9 +101,10 @@ all="$*"
 # pipeline under pipefail.
 case "$all" in *" s3 cp - "*) cat >/dev/null ;; esac
 case "$all" in
-  *" list-policies "* | *"-polic"*" --policy-arn "* | *" create-user "* | *" delete-user "* | *" s3 "* | *" s3api "*)
+  *" list-policies "* | *" create-policy "* | *"-polic"*" --policy-arn "* | *" create-user "* | *" delete-user "* | *" s3 "* | *" s3api "*)
     echo "$AWS_ACCESS_KEY_ID ${all#*amazon/aws-cli*sha256:* }" >>"$STUB_CALLS" ;;
 esac
+if [ -n "${STUB_MISREAD:-}" ] && [[ "$AWS_ACCESS_KEY_ID" =~ ^(workspace|jobs)$ ]]; then echo 'An error occurred (AccessDenied)' >&2; exit 254; fi
 arn=arn:aws:iam::123456789012:policy/bex-tenant-backup
 published="$STUB_STATE/published"
 case "$all" in *"bex-tenant-backup-jobs "*) arn="$arn-jobs" published="$published-jobs" ;; esac
@@ -114,6 +119,12 @@ case "$AWS_ACCESS_KEY_ID $all" in
   "root "*" list-policy-versions "*) jq -cn --arg versions "$STUB_VERSIONS" \
     '{Versions: ($versions | split(" ") | map({VersionId: ., IsDefaultVersion: (. == "v7")}))}' ;;
   "root "*" delete-policy-version "*) ;;
+  # A policy the proof makes of a text, until it deletes it.
+  "root "*" create-policy --policy-name bex-probe-"*)
+    [[ "$all" =~ -v\ ([^ ]*):/policy.json:ro.*\ (bex-probe-[0-9a-f]+)\  ]] && cp "${BASH_REMATCH[1]}" "$STUB_STATE/${BASH_REMATCH[2]}"
+    jq -cn --arg name "${BASH_REMATCH[2]}" '{Policy: {Arn: "arn:aws:iam::123456789012:policy/\($name)"}}' ;;
+  "root "*" delete-policy --policy-arn "*) rm "$STUB_STATE/${all##*/}" ;;
+  "root "*" attach-user-policy --user-name "*-x" --policy-arn "*) echo "${all##*/}" >"$STUB_STATE/stray-policy" ;;
   "root "*" create-policy-version "* | "root "*" create-policy "*)
     [[ "$all" =~ -v\ ([^ ]*):/policy.json:ro ]] && cp "${BASH_REMATCH[1]}" "$published"
     jq -cn --arg arn "$arn" '{PolicyVersion: {VersionId: "v8"}, Policy: {Arn: $arn}}' ;;
@@ -121,6 +132,14 @@ case "$AWS_ACCESS_KEY_ID $all" in
     [[ "$all" =~ -v\ ([^ ]*):/policy.json:ro ]] && cp "${BASH_REMATCH[1]}" "$STUB_STATE/minter-policy" ;;
   "root "*" create-access-key --user-name bex-tenant-backup-minter") echo '{"AccessKey":{"AccessKeyId":"minter","SecretAccessKey":"stub-value"}}' ;;
   "minter "*" list-users "*) ;;
+  "root "*" create-user --user-name "*-x) ;;
+  "root "*" create-access-key --user-name "*-x) echo '{"AccessKey":{"AccessKeyId":"stray","SecretAccessKey":"stub-value"}}' ;;
+  "stray "*)
+    policy="$STUB_STATE/$(cat "$STUB_STATE/stray-policy")"
+    if [ -n "${STUB_STRAY:-}" ] && [[ "$all" == *$STUB_STRAY* ]]; then exit 0; fi
+    if [[ "$all" == *" s3 cp - s3://$(jq -r '.Statement[] | select(.Sid == "KeyIsKnown") | .Resource | sub("^arn:aws:s3:::"; "")' "$policy") "* ]]; then exit 0; fi
+    jq -e 'all(.Statement[] | select(.Sid != "KeyIsKnown"); .Condition.StringLike["aws:username"] // "" | test("^t?ea-[?]{20}$"))' "$policy" >/dev/null || exit 0
+    echo 'An error occurred (AccessDenied)' >&2; exit 254 ;;
   "root "*" create-user --user-name tea-"*) echo "${all##* }" >"$STUB_STATE/user" ;;
   "root "*" create-user --user-name ea-"*) echo "${all##* }" >"$STUB_STATE/jobs-user" ;;
   "root "*" create-access-key --user-name tea-"*) echo '{"AccessKey":{"AccessKeyId":"workspace","SecretAccessKey":"stub-value"}}' ;;
@@ -502,50 +521,66 @@ fi
 rendered() { sed 's|__BUCKET__|bex-tfstate|g' "infra/wasabi/$1-policy.json" | jq -cS .; }
 reviewed="$(rendered tenant-backup)"
 jobs_reviewed="$(rendered tenant-backup-jobs)"
-# What one key for all held before the split.
-jq -n --argjson postgres "$reviewed" --argjson jobs "$jobs_reviewed" \
-  '$postgres | .Statement += ($jobs.Statement | (.. | strings) |= sub("t\\$\\{aws:username\\}"; "${aws:username}"))' >"$STUBS/earlier.json"
+# The policy's text if it asked for no name, and what one key for all held before
+# the split, which did not either.
+jq 'del(.Statement[].Condition.StringLike["aws:username"])' <<<"$reviewed" >"$STUBS/any-name.json"
+jq --argjson jobs "$jobs_reviewed" '.Statement += ($jobs.Statement | (.. | strings) |= sub("t\\$\\{aws:username\\}"; "${aws:username}"))
+  | del(.Statement[].Condition.StringLike["aws:username"])' "$STUBS/any-name.json" >"$STUBS/earlier.json"
 jq . <<<"$reviewed" >"$STUBS/current.json"
 jq . <<<"$jobs_reviewed" >"$STUBS/jobs.json"
 jq 'del(.Statement[] | select(.Sid | test("Disk")))' <<<"$jobs_reviewed" >"$STUBS/earlier-jobs.json"
 published() { jq -cS . "$STUBS/state/published${1:-}" 2>/dev/null || true; }
-# grants <policy>: every object and every listing it allows, and nothing that
-# says more: no other statement, action or condition.
+# grants <policy> <prefix>: every object and every listing it allows, and nothing that
+# says more: no other statement, action or condition. Each statement asks for a
+# user named <prefix> and 20 characters, as a workspace's is, or it is unexpected.
 grants() {
-  jq -r 'def each: if type == "array" then .[] else . end;
+  jq -r --arg user "$2????????????????????" 'def each: if type == "array" then .[] else . end;
     .Statement[] | (.Action | [each] | sort | join(",")) as $actions
-    | if .Effect == "Allow" and $actions == "s3:ListBucket" and (.Condition | keys) == ["StringLike"] and (.Condition.StringLike | keys) == ["s3:prefix"]
+    | if .Effect == "Allow" and $actions == "s3:ListBucket" and (.Condition | keys) == ["StringLike"]
+          and (.Condition.StringLike | keys) == ["aws:username", "s3:prefix"] and .Condition.StringLike["aws:username"] == $user
       then "list \(.Resource)/\(.Condition.StringLike["s3:prefix"] | each)"
-      elif .Effect == "Allow" and .Condition == null and
+      elif .Effect == "Allow" and .Condition == {StringLike: {"aws:username": $user}} and
         $actions == "s3:AbortMultipartUpload,s3:DeleteObject,s3:GetObject,s3:ListMultipartUploadParts,s3:PutObject"
       then "objects \(.Resource | each)" else "unexpected \(tojson)" end' <<<"$1" | sed 's/arn:aws:s3::://' | LC_ALL=C sort
 }
 both() { for prefix in "$@"; do printf 'list %s\nobjects %s\n' "$prefix" "$prefix"; done | LC_ALL=C sort; }
 # shellcheck disable=SC2016 # ${aws:username} is the policies' own variable
 {
-  if [ "$(grants "$reviewed")" = "$(both 'bex-tfstate/postgres/${aws:username}-*')" ]; then
-    pass "the Postgres key's policy grants a workspace's own Postgres archives and nothing else"
+  if [ "$(grants "$reviewed" tea-)" = "$(both 'bex-tfstate/postgres/${aws:username}-*')" ]; then
+    pass "the Postgres key's policy grants a workspace's user its own Postgres archives and nothing else"
   else
-    fail "the Postgres key's policy grants: $(grants "$reviewed")"
+    fail "the Postgres key's policy grants: $(grants "$reviewed" tea-)"
   fi
-  if [ "$(grants "$jobs_reviewed")" = "$(both 'bex-tfstate/postgres/logical-exports/t${aws:username}-*' \
+  if [ "$(grants "$jobs_reviewed" ea-)" = "$(both 'bex-tfstate/postgres/logical-exports/t${aws:username}-*' \
        'bex-tfstate/keyvalue/t${aws:username}-*' 'bex-disk-snapshots/disks/t${aws:username}/*')" ]; then
-    pass "the jobs key's policy grants a workspace's own exports, Key Value backups and disk snapshots and nothing else"
+    pass "the jobs key's policy grants a workspace's jobs user its own exports, Key Value backups and disk snapshots and nothing else"
   else
-    fail "the jobs key's policy grants: $(grants "$jobs_reviewed")"
+    fail "the jobs key's policy grants: $(grants "$jobs_reviewed" ea-)"
   fi
 }
+# proven <policy name ...>: the run first tried each text with users and policies
+# of its own, all of which it deleted again, and printed no key.
+proven() {
+  local name made users
+  for name in "$@"; do
+    made="$(grep -En " create-policy --policy-name $name | create-policy-version --policy-arn [^ ]*/$name " <<<"$calls" | head -1)"
+    [ -n "$made" ] && [ "$(head -n "${made%%:*}" <<<"$calls" | grep -Ec ' create-policy --policy-name bex-probe-| delete-policy ')" -ge 4 ] || return 1
+  done
+  users="$(sed -n 's/^root .* create-user --user-name \(t*ea-.*\)$/\1/p' <<<"$calls" | LC_ALL=C sort)"
+  [ -n "$users" ] && [ "$users" = "$(sed -n 's/^root .* delete-user --user-name \(t*ea-.*\)$/\1/p' <<<"$calls" | LC_ALL=C sort)" ] &&
+    ! compgen -G "$STUBS/state/bex-probe-*" >/dev/null && ! grep -Eq 'FAIL|warning:|stub-value' <<<"$out"
+}
 run provision tenant-policy
-if [ "$rc" = 0 ] && [ "$(published)" = "$reviewed" ]; then
-  pass "a missing workspace policy is created as reviewed"
+if [ "$rc" = 0 ] && [ "$(published)" = "$reviewed" ] && proven bex-tenant-backup; then
+  pass "a missing workspace policy is created as reviewed, once its text is proven"
 else
   fail "provision tenant-policy without one (exit $rc): $out"
 fi
 run provision tenant-policy STUB_POLICY="$STUBS/earlier.json" STUB_VERSIONS="v2 v3 v5 v7"
 if [ "$rc" = 0 ] && [ "$(published)" = "$reviewed" ] && grep -q 'create-policy-version .* --set-as-default' <<<"$calls" &&
    ! grep -q delete-policy-version <<<"$calls" && grep -q '^-.*bex-disk-snapshots' <<<"$out" && ! grep -qx minted <<<"$calls" &&
-   grep -q 'already in use follows it after about 12 minutes' <<<"$out"; then
-  pass "a changed workspace policy becomes the default version, with the difference and the delay shown and no key minted"
+   grep -q 'already in use follows it after about 12 minutes' <<<"$out" && proven bex-tenant-backup; then
+  pass "a changed workspace policy becomes the default version once its text is proven, with the difference and the delay shown and no workspace's key minted"
 else
   fail "provision tenant-policy over an earlier one (exit $rc): $out"
 fi
@@ -557,13 +592,13 @@ else
   fail "provision tenant-policy at the version limit (exit $rc) called: $calls"
 fi
 run provision tenant-policy STUB_POLICY="$STUBS/earlier.json" STUB_VERSIONS="v7 v10 v2 v11 v3" DRY_RUN=1
-if [ "$rc" = 0 ] && [ -z "$(published)" ] && ! grep -q delete-policy-version <<<"$calls" && grep -q '^-.*bex-disk-snapshots' <<<"$out"; then
-  pass "DRY_RUN=1 shows the difference and publishes nothing"
+if [ "$rc" = 0 ] && [ -z "$(published)" ] && ! grep -Eq 'delete-policy-version|create-' <<<"$calls" && grep -q '^-.*bex-disk-snapshots' <<<"$out"; then
+  pass "DRY_RUN=1 shows the difference, and makes and publishes nothing"
 else
   fail "provision tenant-policy DRY_RUN (exit $rc): $out"
 fi
 run provision tenant-policy DRY_RUN=1
-if [ "$rc" = 0 ] && [ -z "$(published)" ] && ! grep -q create-policy <<<"$calls" && grep -q 'would create' <<<"$out"; then
+if [ "$rc" = 0 ] && [ -z "$(published)" ] && ! grep -q create- <<<"$calls" && grep -q '^DRY_RUN: would prove .* publish it as bex-tenant-backup$' <<<"$out"; then
   pass "DRY_RUN=1 creates no policy either"
 else
   fail "provision tenant-policy DRY_RUN without one (exit $rc): $out"
@@ -579,6 +614,31 @@ if [ "$rc" = 0 ] && [ -z "$(published)" ]; then
   pass "the reviewed policy is left as it is, in the form Wasabi returns it"
 else
   fail "provision tenant-policy with nothing to change (exit $rc): $out"
+fi
+
+# What the store makes of a text decides, and a text that fails changes nothing.
+another="FAIL  deny   a user with another name reads its own name's"
+for case in "the store reads the condition otherwise|$STUBS/earlier.json|STUB_MISREAD=1|FAIL  allow  Postgres key writes its workspace's Postgres backup" \
+  "there is no policy yet and the store reads the condition otherwise|none|STUB_MISREAD=1|FAIL  allow  Postgres key writes its workspace's Postgres backup" \
+  "a user with another name can read|$STUBS/earlier.json|STUB_STRAY=head-object|$another Postgres backup" \
+  "it asks for no name|$STUBS/earlier.json|TEXT=$STUBS/any-name.json|$another Postgres backup"; do
+  IFS='|' read -r what installed setting refusal <<<"$case"
+  [[ "$setting" != TEXT=* ]] || cp "${setting#TEXT=}" "$STUBS/repo/infra/wasabi/tenant-backup-policy.json"
+  run provision tenant-policy STUB_POLICY="$installed" STUB_VERSIONS="v7 v10 v2 v11 v3" "$setting"
+  cp infra/wasabi/tenant-backup-policy.json "$STUBS/repo/infra/wasabi/"
+  if [ "$rc" != 0 ] && [ -z "$(published)" ] && ! grep -Eq 'create-policy-version|delete-policy-version|--policy-name bex-tenant' <<<"$calls" &&
+     grep -qF "$refusal" <<<"$out" && grep -q '^error: infra/wasabi/tenant-backup-policy.json .* stays as it is$' <<<"$out" &&
+     ! compgen -G "$STUBS/state/bex-probe-*" >/dev/null && grep -q ' delete-user ' <<<"$calls"; then
+    pass "a text is not published when $what"
+  else
+    fail "provision tenant-policy when $what (exit $rc): $out"
+  fi
+done
+run provision tenant-policy STUB_POLICY="$STUBS/current.json" STUB_JOBS_POLICY="$STUBS/earlier-jobs.json" STUB_VERSIONS=v7 STUB_STRAY="--key disks/"
+if [ "$rc" != 0 ] && [ -z "$(published -jobs)" ] && grep -qF "$another disk snapshot" <<<"$out"; then
+  pass "nor is the jobs key's"
+else
+  fail "provision tenant-policy with a jobs policy that answers another name (exit $rc): $out"
 fi
 
 # A Cluster that still leaves the empty-archive test to Barman needs the whole
@@ -607,7 +667,7 @@ for case in "a changed policy|STUB_POLICY=$STUBS/earlier.json" "a changed policy
     # tenant-minter leaves an installed policy as it is.
     [[ "$target" = tenant-policy || "$case" != *STUB_POLICY=* ]] || continue
     run provision "$target" STUB_VERSIONS="v7 v10 v2 v11 v3" STUB_CLUSTERS="$STUBS/unmarked.json" ${settings[@]+"${settings[@]}"}
-    if [ "$rc" != 0 ] && [ -z "$(published)" ] && ! grep -Eq 'create-policy|delete-policy-version' <<<"$calls" &&
+    if [ "$rc" != 0 ] && [ -z "$(published)" ] && ! grep -Eq 'create-|delete-policy-version' <<<"$calls" &&
        [ "$(grep -E '^  [^ ]+/[^ ]+$' <<<"$out" | tr -d '\n')" = "  tea-b/dpg-unmarked  tea-c/dpg-off" ]; then
       pass "provision $target refuses ${case%%|*} while a Cluster is unmarked, and names it"
     else
@@ -632,7 +692,7 @@ for case in "without a minter|STUB_MINTER=none" "without a minter, DRY_RUN|STUB_
   read -ra settings <<<"${case#*|}"
   for changed in "STUB_POLICY=$STUBS/earlier.json" "STUB_JOBS_POLICY=$STUBS/earlier-jobs.json"; do
     run provision tenant-policy STUB_POLICY="$STUBS/current.json" "$changed" STUB_MINTER_JOBS="$other" STUB_VERSIONS="v7 v10 v2 v11 v3" "${settings[@]}"
-    if [ "$rc" != 0 ] && [ -z "$(published)$(published -jobs)" ] && ! grep -Eq 'create-policy|delete-policy-version|^minted$' <<<"$calls" &&
+    if [ "$rc" != 0 ] && [ -z "$(published)$(published -jobs)" ] && ! grep -Eq 'create-|delete-policy-version|^minted$' <<<"$calls" &&
        grep -q '^error: .*bex-system/bex-tenant-backup-minter' <<<"$out" && grep -q '^error: .*stub-context' <<<"$out"; then
       pass "provision tenant-policy publishes no ${changed%%=*} from a cluster ${case%%|*}"
     else
@@ -691,7 +751,7 @@ waits() {
   local what="$1" words="$2"
   shift 2
   narrow "$@"
-  if [ "$rc" != 0 ] && [ -z "$(published)" ] && ! grep -Eq 'create-policy|delete-policy-version' <<<"$calls" && grep -qF -- "$words" <<<"$out"; then
+  if [ "$rc" != 0 ] && [ -z "$(published)" ] && ! grep -Eq 'create-|delete-policy-version' <<<"$calls" && grep -qF -- "$words" <<<"$out"; then
     pass "the Postgres policy is not narrowed $what"
   else
     fail "provision tenant-policy $what (exit $rc), want the refusal '$words': $out"
@@ -720,8 +780,8 @@ for list in "secrets -A -l" "databases.app.bex.co -A" "jobs.batch -A"; do
 done
 
 run provision tenant-policy STUB_POLICY="$STUBS/current.json" STUB_JOBS_POLICY="$STUBS/earlier-jobs.json" STUB_VERSIONS=v7
-if [ "$rc" = 0 ] && [ -z "$(published)" ] && [ "$(published -jobs)" = "$jobs_reviewed" ]; then
-  pass "a changed jobs policy is published on its own"
+if [ "$rc" = 0 ] && [ -z "$(published)" ] && [ "$(published -jobs)" = "$jobs_reviewed" ] && proven bex-tenant-backup-jobs; then
+  pass "a changed jobs policy is published on its own, once its text is proven"
 else
   fail "provision tenant-policy over an earlier jobs policy (exit $rc): $out"
 fi
@@ -761,11 +821,9 @@ else
 fi
 
 run verify tenant-policy STUB_POLICY="$STUBS/current.json"
-if [ "$rc" = 0 ] && ! grep -q FAIL <<<"$out" && ! grep -q stub-value <<<"$out" &&
-   [ "t$(cat "$STUBS/state/jobs-user")" = "$(cat "$STUBS/state/user")" ] &&
-   grep -q "^root .*delete-user --user-name $(cat "$STUBS/state/user")\$" <<<"$calls" &&
-   grep -q "^root .*delete-user --user-name $(cat "$STUBS/state/jobs-user")\$" <<<"$calls"; then
-  pass "verify tenant-policy proves both keys of one workspace, and removes their users"
+if [ "$rc" = 0 ] && proven && ! grep -Eq 'create-policy-version|--policy-name bex-tenant' <<<"$calls" &&
+   [[ "$(cat "$STUBS/state/user") t$(cat "$STUBS/state/jobs-user")" =~ ^tea-.{20}\ tea-.{20}$ ]]; then
+  pass "verify tenant-policy proves both of a workspace's keys with users named as long as its own, and removes what it made"
 else
   fail "verify tenant-policy (exit $rc): $out"
 fi
@@ -774,7 +832,8 @@ for line in "allow  Postgres key writes its workspace's Postgres backup" "allow 
   "deny   Postgres key deletes its workspace's logical export" "deny   Postgres key reads another workspace's Postgres backup" \
   "allow  jobs key writes its workspace's Key Value backup" "allow  jobs key reads its workspace's disk snapshot" \
   "allow  jobs key deletes its workspace's logical export" "deny   jobs key reads its workspace's Postgres backup" \
-  "deny   jobs key overwrites another workspace's disk snapshot" "deny   jobs key asks for the bucket bex-tfstate (HeadBucket)"; do
+  "deny   jobs key overwrites another workspace's disk snapshot" "deny   jobs key asks for the bucket bex-tfstate (HeadBucket)" \
+  "allow  a user with another name has a key that works" "deny   a user with another name overwrites its own name's Key Value backup"; do
   grep -qxF "PASS  $line" <<<"$out" || fail "verify tenant-policy did not show: $line: $out"
 done
 # Each wider grant fails the verification by itself, the one key for all of
@@ -788,7 +847,8 @@ for wide in "STUB_WIDE=--bucket bex-tfstate --max-keys|Postgres key lists the bu
   "STUB_JOBS_WIDE=--prefix keyvalue/ |jobs key lists every workspace's Key Value backups" \
   "STUB_JOBS_WIDE=--prefix postgres/tea-|jobs key lists its workspace's Postgres backups" \
   "STUB_JOBS_WIDE=--key postgres/tea-|jobs key reads its workspace's Postgres backup" \
-  "STUB_JOBS_WIDE=s3|jobs key reads its workspace's Postgres backup"; do
+  "STUB_JOBS_WIDE=s3|jobs key reads its workspace's Postgres backup" \
+  "STUB_POLICY=$STUBS/any-name.json|a user with another name reads its own name's Postgres backup"; do
   run verify tenant-policy STUB_POLICY="$STUBS/current.json" "${wide%%|*}"
   if [ "$rc" != 0 ] && grep -qF "FAIL  deny   ${wide#*|}" <<<"$out" && grep -q ' delete-user ' <<<"$calls"; then
     pass "verify tenant-policy fails when the ${wide#*|}"

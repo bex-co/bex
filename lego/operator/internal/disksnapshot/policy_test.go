@@ -19,6 +19,7 @@ package disksnapshot
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -89,10 +90,14 @@ func policyAllows(t *testing.T, statements []policyStatement, user, action, reso
 		met := true
 		for operator, keys := range s.Condition {
 			for key, patterns := range keys {
-				if operator != "StringLike" || key != "s3:prefix" {
+				switch {
+				case operator == "StringLike" && key == "s3:prefix":
+					met = met && prefix != nil && matches(patterns, *prefix)
+				case operator == "StringLike" && key == "aws:username":
+					met = met && matches(patterns, user)
+				default:
 					t.Fatalf("the evaluator knows no condition %s on %s", operator, key)
 				}
-				met = met && prefix != nil && matches(patterns, *prefix)
 			}
 		}
 		if met {
@@ -102,24 +107,11 @@ func policyAllows(t *testing.T, statements []policyStatement, user, action, reso
 	return false
 }
 
-// wildcard matches value against an IAM pattern, whose * also crosses slashes.
+// wildcard matches value against an IAM pattern: * is any characters, slashes
+// too, and ? is one.
 func wildcard(pattern, value string) bool {
-	parts := strings.Split(pattern, "*")
-	if !strings.HasPrefix(value, parts[0]) {
-		return false
-	}
-	value = value[len(parts[0]):]
-	for i, part := range parts[1:] {
-		if i == len(parts)-2 {
-			return strings.HasSuffix(value, part)
-		}
-		at := strings.Index(value, part)
-		if at < 0 {
-			return false
-		}
-		value = value[at+len(part):]
-	}
-	return value == ""
+	expression := strings.NewReplacer(`\*`, `.*`, `\?`, `.`).Replace(regexp.QuoteMeta(pattern))
+	return regexp.MustCompile(`^(?s:` + expression + `)$`).MatchString(value)
 }
 
 // A workspace's jobs key does with its disks' snapshots everything their Jobs
@@ -174,6 +166,50 @@ func TestWorkspacePolicyReachesItsOwnSnapshotsAlone(t *testing.T) {
 	for _, action := range []string{"s3:DeleteBucket", "s3:PutBucketPolicy", "s3:ListBucketVersions", "s3:GetObjectVersion", "s3:PutObjectAcl"} {
 		if allows(action, bucket, &own) || allows(action, object(policyWorkspace), nil) {
 			t.Errorf("%s is allowed", action)
+		}
+	}
+}
+
+// Each policy answers only a user named exactly as its kind of workspace user is.
+func TestWorkspacePoliciesAnswerNoOtherUser(t *testing.T) {
+	const bucket = "arn:aws:s3:::__BUCKET__"
+	for _, c := range []struct {
+		policy, user string
+		// objects are the prefixes the policy spells with a user's name.
+		objects func(user string) []string
+	}{
+		{postgresPolicyPath, policyWorkspace, func(user string) []string {
+			return []string{bucket + "/postgres/" + user + "-"}
+		}},
+		{jobsPolicyPath, policyJobsUser, func(user string) []string {
+			return []string{
+				bucket + "/postgres/logical-exports/t" + user + "-", bucket + "/keyvalue/t" + user + "-",
+				"arn:aws:s3:::" + policyBucket + "/" + policyPrefix + "/t" + user + "/",
+			}
+		}},
+	} {
+		statements := readPolicy(t, c.policy)
+		// allowed is what the named user may read or list of its own prefixes.
+		allowed := func(user string) (requests []string) {
+			for _, object := range c.objects(user) {
+				if policyAllows(t, statements, user, "s3:GetObject", object+"x", nil) {
+					requests = append(requests, "read "+object)
+				}
+				in, prefix, _ := strings.Cut(strings.TrimPrefix(object, "arn:aws:s3:::"), "/")
+				if policyAllows(t, statements, user, "s3:ListBucket", "arn:aws:s3:::"+in, &prefix) {
+					requests = append(requests, "list "+object)
+				}
+			}
+			return requests
+		}
+		if got, want := allowed(c.user), 2*len(c.objects(c.user)); len(got) != want {
+			t.Errorf("%s: %s is allowed %v, want %d requests", c.policy, c.user, got, want)
+		}
+		kind, _, _ := strings.Cut(c.user, "-")
+		for _, user := range []string{kind, kind + "-", c.user + "-x", c.user + "0", strings.TrimSuffix(c.user, "1"), "x" + c.user} {
+			if got := allowed(user); len(got) != 0 {
+				t.Errorf("%s: a user named %s is allowed %v", c.policy, user, got)
+			}
 		}
 	}
 }
