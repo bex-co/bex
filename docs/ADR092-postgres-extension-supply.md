@@ -188,7 +188,7 @@ Required properties:
    - The schema PostGIS Topology or the tiger geocoder fixes in its control file is the superuser's from `CREATE EXTENSION` on. `extwlist/<extension>/before-create.sql` makes an empty one of the owner's anew, since a dump creates the schema before the extension, and refuses one that holds anything, naming what it holds.
    - Two lookups that `pg_duckdb`'s library runs in the session's own `search_path` name `pg_catalog`'s tables and operators (`pg_duckdb-qualify.pl`, which rewrites the two strings in place and fails the build when upstream words them otherwise).
    - pg_ivm 1.17 is built from upstream's source with one patch (`deploy/pg-operand/patches/`): `restore_immv()` analyzes a view's definition as the view's owner, as a security-restricted operation, not only when it fills the view. Its base script for version 1.0 is left out, so no version before 1.10 can be created.
-   - `check.sh` proves all of it on the built image, for every admitted extension and not only the PostGIS family: `owner_lures`, `fixed_schemas`, `owner_shadows` and `superuser_restore_pg_ivm` (README § The gate, § Qualifying the PostGIS scripts).
+   - `check.sh` proves all of it on the built image, for every admitted extension and not only the PostGIS family: `owner_lures`, `fixed_schemas`, `owner_types`, `owner_shadows` and `superuser_restore_pg_ivm` (README § The gate, § Qualifying the PostGIS scripts).
 3. The guardrails:
    - pg_partman's `pg_partman_bgw` is never preloaded.
    - pg_similarity is installed on 13–18 (19 held out per D1 § PostgreSQL 19), and pg_duckdb on 16–19.

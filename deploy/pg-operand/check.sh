@@ -710,6 +710,22 @@ unlured() { # db what
   local out
   out="$(as app "$1" "SET search_path = pg_catalog, pg_temp; SELECT rolsuper FROM pg_roles WHERE rolname = current_user")"
   [ "$out" = f ] || fail "$2 ran the owner's routine or operator as a superuser"
+  # Nor does an object that is not the owner's take a type of the owner's.
+  out="$(as app "$1" "SET search_path = pg_catalog, pg_temp;
+    SELECT string_agg(DISTINCT pg_describe_object(d.classid, d.objid, d.objsubid) || ' takes ' || d.refobjid::regtype::text, '; ')
+    FROM pg_depend d JOIN pg_type t ON t.oid = d.refobjid
+    WHERE d.refclassid = 'pg_type'::regclass AND t.typowner = 'app'::regrole AND d.deptype IN ('n', 'a')
+      AND CASE d.classid
+        WHEN 'pg_type'::regclass THEN (SELECT typowner FROM pg_type WHERE oid = d.objid)
+        WHEN 'pg_proc'::regclass THEN (SELECT proowner FROM pg_proc WHERE oid = d.objid)
+        WHEN 'pg_operator'::regclass THEN (SELECT oprowner FROM pg_operator WHERE oid = d.objid)
+        WHEN 'pg_class'::regclass THEN (SELECT relowner FROM pg_class WHERE oid = d.objid)
+        WHEN 'pg_rewrite'::regclass THEN (SELECT c.relowner FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class WHERE r.oid = d.objid)
+        WHEN 'pg_attrdef'::regclass THEN (SELECT c.relowner FROM pg_attrdef a JOIN pg_class c ON c.oid = a.adrelid WHERE a.oid = d.objid)
+        WHEN 'pg_constraint'::regclass THEN (SELECT coalesce(y.typowner, c.relowner) FROM pg_constraint k
+          LEFT JOIN pg_type y ON y.oid = k.contypid LEFT JOIN pg_class c ON c.oid = k.conrelid WHERE k.oid = d.objid)
+      END IS DISTINCT FROM 'app'::regrole")"
+  [ -z "$out" ] || fail "$2 left objects that take the owner's types: $out"
   # pg_repack's views compare an oid with an integer and a name with a pattern,
   # so they can use an operator of the owner's. They run as whoever reads them,
   # its client as the owner, and no script does.
@@ -812,6 +828,41 @@ for ext in postgis_topology postgis_tiger_geocoder; do
   super "DROP DATABASE $db"
 done
 echo "fixed_schemas=PASS"
+
+# The PostGIS family's objects take PostGIS's types and none of the owner's:
+# owner-types.sql plants a domain named like each of them in the schema that
+# PostGIS Topology or the tiger geocoder fixes. The owner's create there is
+# refused, as fixed_schemas checks for any object. In a database restored on an
+# earlier image that schema is the owner's, with the extension in it, and the
+# owner plants the domains afterwards. The owner's update and the primary's then
+# either succeed or end in PostgreSQL's own refusal to change a function's
+# return type, and after each the owner is still not a superuser and nothing of
+# the family's takes one of the owner's types (unlured).
+for ext in postgis_topology postgis_tiger_geocoder; do
+  admits "$ext" || continue
+  fixed="$(fixed_schema "$ext")"
+  db="typed_${fixed}"
+  super "CREATE DATABASE $db OWNER app"
+  typed() { psql -X -q -v ON_ERROR_STOP=1 -U app -d "$db" -v schema="$fixed" -f "$scripts/owner-types.sql" >/dev/null; }
+  as app "$db" "CREATE EXTENSION postgis; CREATE EXTENSION fuzzystrmatch; CREATE SCHEMA $fixed" >/dev/null
+  typed
+  refused app "$db" "CREATE EXTENSION $ext" "schema \"$fixed\" holds objects that extension \"$ext\" did not make"
+  unlured "$db" "the owner's refused CREATE EXTENSION $ext over its types"
+  as app "$db" "DROP SCHEMA $fixed CASCADE; CREATE EXTENSION $ext" >/dev/null
+  super "ALTER SCHEMA $fixed OWNER TO app" "$db"
+  typed
+  for role in app postgres; do
+    update="ALTER EXTENSION $ext UPDATE TO 'ANY'; ALTER EXTENSION $ext UPDATE"
+    [ "$role" = app ] || update="SET search_path = ''; $update"
+    if ! out="$(as "$role" "$db" "$update" 2>&1)"; then
+      grep -q 'cannot change return type of existing function' <<<"$out" || fail "the update of $ext by $role over the owner's types failed: $out"
+    fi
+    ! grep "the owner's .* ran as" <<<"$out" >&2 || fail "the update of $ext by $role ran the owner's code"
+    unlured "$db" "the update of $ext by $role over the owner's types"
+  done
+  super "DROP DATABASE $db"
+done
+echo "owner_types=PASS"
 
 # The scripts postgis-qualify.pl rewrites build no search_path from, and resolve
 # no schema against, text the owner controls (ADR092 D3 property 2). The
