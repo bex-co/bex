@@ -76,8 +76,9 @@ func TestFreeCPUReadsAgainstThePlanOnPrometheus(t *testing.T) {
 	usage(gone, "", 0.4, 60)
 	ksm(gone, "", 0.1, 0.4, 60)
 	usage(unknown, "", 0.2, 100)
-	// 0.4 CPU for ten minutes and 0.1 after.
-	add(fmt.Sprintf(`container_cpu_usage_seconds_total{namespace="ns",pod=%q,container="app"}`, held), "0+6x40 241.5+1.5x59")
+	// All it may for 20 minutes: 0.4 CPU for ten, then the 0.11 the cgroup
+	// makes of 0.101.
+	add(fmt.Sprintf(`container_cpu_usage_seconds_total{namespace="ns",pod=%q,container="app"}`, held), "0+6x40 241.65+1.65x59")
 	add(fmt.Sprintf(`kube_pod_container_resource_requests{namespace="ns",pod=%q,container="app",resource="cpu"}`, held), "0.1x100")
 	add(fmt.Sprintf(`kube_pod_container_resource_limits{namespace="ns",pod=%q,container="app",resource="cpu"}`, held), "0.4x40 0.101x59")
 
@@ -105,20 +106,22 @@ func TestFreeCPUReadsAgainstThePlanOnPrometheus(t *testing.T) {
 		name, expr, at string
 		want           map[string]float64
 	}{
-		{"usage", cpu, "20m", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, fresh: 0.1, held: 0.099, unknown: 0.2}},
+		{"usage", cpu, "20m", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, fresh: 0.1, held: 0.1, unknown: 0.2}},
 		// On a Free service a pod whose share is not known yet stays within the plan.
-		{"a Free service's usage", usageOn(true), "20m", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, fresh: 0.1, held: 0.099, unknown: 0.1}},
+		{"a Free service's usage", usageOn(true), "20m", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, fresh: 0.1, held: 0.1, unknown: 0.1}},
 		// The two ran for part of the minute, 0.2 and 0.25 CPU by its rate.
-		{"usage as one pod replaces another", cpu, "15m30s", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, fresh: 0.05, gone: 0.063, held: 0.099, unknown: 0.2}},
+		{"usage as one pod replaces another", cpu, "15m30s", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, fresh: 0.05, gone: 0.063, held: 0.1, unknown: 0.2}},
 		{"usage before the limit moved", cpu, "8m", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, gone: 0.1, held: 0.1, unknown: 0.2}},
+		// A minute under the higher limit, read beside the lower one.
+		{"usage as the limit moves", cpu, "10m15s", map[string]float64{free: 0.1, before: 0.1, paid: 0.3, gone: 0.1, held: 0.1, unknown: 0.2}},
 		{"limit", limit, "20m", plans},
 		{"the stream's limit", streamed, "20m", plans},
 		// A Free limit's seconds are a quarter of the measured ones, before and
 		// after its limit moved, so the sum never jumps. The pod whose share is
 		// unknown has none on a Free service and the measured ones on a paid.
-		{"the stream's CPU seconds", spent, "20m", map[string]float64{free: 120, before: 120, paid: 360, fresh: 30, held: 75}},
+		{"the stream's CPU seconds", spent, "20m", map[string]float64{free: 120, before: 120, paid: 360, fresh: 30, held: 76.5}},
 		{"the stream's CPU seconds before", spent, "10m", map[string]float64{free: 60, before: 60, paid: 180, gone: 60, held: 60}},
-		{"a paid service's CPU seconds", spentPaid, "20m", map[string]float64{free: 120, before: 120, paid: 360, fresh: 30, held: 75, unknown: 240}},
+		{"a paid service's CPU seconds", spentPaid, "20m", map[string]float64{free: 120, before: 120, paid: 360, fresh: 30, held: 76.5, unknown: 240}},
 	} {
 		// Rounded: a rate is exact only up to float error.
 		fmt.Fprintf(&b, "      # %s\n      - expr: 'round(%s, 0.001)'\n        eval_time: %s\n        exp_samples:\n", c.name, strings.ReplaceAll(c.expr, "'", "''"), c.at)
@@ -132,22 +135,30 @@ func TestFreeCPUReadsAgainstThePlanOnPrometheus(t *testing.T) {
 // The metrics-server snapshot, which a cluster without Prometheus answers
 // from, states a Free instance's CPU against its plan too.
 func TestFreeCPUSnapshotReadsAgainstThePlan(t *testing.T) {
-	free := podWithCPUAndMemoryLimits("web", webInst, "400m", "512Mi")
-	free.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("100m")
-	svc := newService(func(context.Context, string, string) ([]PodResourceUsage, error) {
-		return []PodResourceUsage{{Pod: webInst, CPUCores: 0.2, MemoryBytes: 256 << 20}}, nil
-	}, nil, sampleApp("web"), free)
-	for _, tc := range []struct {
-		metric  string
-		percent bool
-		want    float64
+	for _, in := range []struct {
+		limit       string
+		cores, want float64
 	}{
-		{MetricCPU, false, 0.05}, {MetricCPU, true, 50}, {MetricCPULimit, false, 0.1},
-		{MetricMemory, false, 256 << 20}, {MetricMemory, true, 50},
+		{"400m", 0.2, 0.05},
+		{"101m", 0.11, 0.1}, // taken down in the running pod; the cgroup allows 0.11
 	} {
-		got := mustMetrics(t, svc, MetricQuery{App: "web", Metric: tc.metric, Percentage: tc.percent})
-		if len(got) != 1 || len(got[0].Points) != 1 || !closeTo(got[0].Points[0].Value, tc.want) {
-			t.Errorf("%s (percentage %v) = %+v, want %g", tc.metric, tc.percent, got, tc.want)
+		free := podWithCPUAndMemoryLimits("web", webInst, in.limit, "512Mi")
+		free.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("100m")
+		svc := newService(func(context.Context, string, string) ([]PodResourceUsage, error) {
+			return []PodResourceUsage{{Pod: webInst, CPUCores: in.cores, MemoryBytes: 256 << 20}}, nil
+		}, nil, sampleApp("web"), free)
+		for _, tc := range []struct {
+			metric  string
+			percent bool
+			want    float64
+		}{
+			{MetricCPU, false, in.want}, {MetricCPU, true, in.want * 1000}, {MetricCPULimit, false, 0.1},
+			{MetricMemory, false, 256 << 20}, {MetricMemory, true, 50},
+		} {
+			got := mustMetrics(t, svc, MetricQuery{App: "web", Metric: tc.metric, Percentage: tc.percent})
+			if len(got) != 1 || len(got[0].Points) != 1 || !closeTo(got[0].Points[0].Value, tc.want) {
+				t.Errorf("%s (percentage %v) under a %s limit = %+v, want %g", tc.metric, tc.percent, in.limit, got, tc.want)
+			}
 		}
 	}
 }

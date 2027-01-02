@@ -1324,7 +1324,7 @@ func (s *Service) resourceMetric(ctx context.Context, q MetricQuery, app *appv1a
 		}
 		val := u.CPUCores
 		if share, known := shares[u.Pod]; known {
-			val *= share
+			val = min(val*share, limits[u.Pod]) // as planCPUUsage
 		}
 		if q.Metric == MetricMemory {
 			val = u.MemoryBytes
@@ -1928,7 +1928,8 @@ func podResourceLimits(pods []corev1.Pod, metric string) map[string]float64 {
 	return out
 }
 
-// podPlanCPUShares is planCPUShare read from the pod specs, by pod name.
+// podPlanCPUShares is the plan's share of each pod's CPU limit (planCPUUsage),
+// read from the pod specs, by pod name.
 func podPlanCPUShares(pods []corev1.Pod) map[string]float64 {
 	out := map[string]float64{}
 	for i := range pods {

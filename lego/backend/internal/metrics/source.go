@@ -361,30 +361,24 @@ func promResourceQueryFor(req ResourceMetricsRangeRequest) string {
 // planCPUUsage is a service's per-pod CPU usage stated against its plan
 // (w8-routine/m1009, ADR053 § What a plan's CPU is worth). A Free instance
 // runs under a CPU limit above the plan's figure, because a tenth of a CPU
-// does less work on bex's servers than on Render's. Its usage is scaled by the
-// share of that limit the plan names, so an instance at its limit reads the
-// plan's 0.1 CPU and 100%, as Render's chart never passes its own limit. A pod
-// whose limit is its request, any paid plan's, reads as it was measured, and
-// so does one kube-state-metrics has no series for yet, up to the plan's CPU
-// when the service is free.
+// does less work on bex's servers than on Render's. Its usage reads as the
+// plan's share of that limit, so an instance at its limit reads the plan's 0.1
+// CPU and 100%. A pod whose limit is its request, any paid plan's, reads as it
+// was measured.
+//
+// No point passes the plan's CPU, as none does on Render's chart. The operator
+// takes a Free instance's limit down in the running pod when its node is full
+// (controller.CPURoom), often seconds after its start. The minute that covers
+// both then sets usage under the higher limit against the lower one, which is
+// up to four times the plan without the bound. A pod kube-state-metrics has no
+// series for yet has the bound when the service is free.
 func planCPUUsage(perPod, containers string, free bool) string {
 	unknown := perPod
 	if free {
 		cpu := resource.MustParse(tiers.Compute.Default().CPU)
 		unknown = fmt.Sprintf(`clamp_max(%s, %g)`, perPod, cpu.AsApproximateFloat64())
 	}
-	return fmt.Sprintf(`%s * on(pod) %s or on(pod) %s`, perPod, planCPUShare(containers), unknown)
-}
-
-// planCPUShare is the plan's share of each pod's CPU limit: its request over
-// its limit, 1 for every pod but a Free service's. Both are read over
-// podCreatedLookback, because a deleted pod's last usage outlives its
-// kube-state-metrics series, and the newest counts, because the operator moves
-// a Free instance's limit when its node fills (controller.CPURoom). The window
-// ends a minute ahead: that scrape is once a minute, and a new pod's usage is
-// known sooner.
-func planCPUShare(containers string) string {
-	return fmt.Sprintf(`(%s / %s)`, podCPU(requestsSeries, containers), podCPU(limitsSeries, containers))
+	return fmt.Sprintf(`clamp_max(%s / on(pod) %s, 1) * on(pod) %s or on(pod) %s`, perPod, podCPU(limitsSeries, containers), podCPU(requestsSeries, containers), unknown)
 }
 
 // The kube-state-metrics series podCPU reads, each written whole:
@@ -394,8 +388,12 @@ const (
 	limitsSeries   = "kube_pod_container_resource_limits"
 )
 
-// podCPU is each pod's CPU in series, requestsSeries or limitsSeries, as
-// planCPUShare reads them.
+// podCPU is each pod's CPU in series, requestsSeries or limitsSeries, to state
+// usage against. It is read over podCreatedLookback, because a deleted pod's
+// last usage outlives its kube-state-metrics series, and the newest counts,
+// because a Free instance's limit moves (planCPUUsage). The window ends a
+// minute ahead: that scrape is once a minute, and a new pod's usage is known
+// sooner.
 func podCPU(series, containers string) string {
 	return fmt.Sprintf(`sum by (pod) (max by (pod, container) (last_over_time(%s{%s,resource="cpu"}[%s] offset -1m)))`, series, containers, podCreatedLookback)
 }

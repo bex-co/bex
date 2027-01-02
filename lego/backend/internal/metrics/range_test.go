@@ -184,7 +184,8 @@ func TestPromResourceQueryFor(t *testing.T) {
 	// CPU is stated against the plan (TestFreeCPUReadsAgainstThePlanOnPrometheus).
 	req.Metric = MetricCPU
 	measured := `sum by (pod) (max by (pod, container) (rate(container_cpu_usage_seconds_total{` + own + `}[60s])))`
-	if got, want := promResourceQueryFor(req), measured+` * on(pod) `+planCPUShare(own)+` or on(pod) `+measured; got != want {
+	plan := `clamp_max(` + measured + ` / on(pod) ` + podCPU(limitsSeries, own) + `, 1) * on(pod) ` + podCPU(requestsSeries, own)
+	if got, want := promResourceQueryFor(req), plan+` or on(pod) `+measured; got != want {
 		t.Errorf("cpu query:\n got %q\nwant %q", got, want)
 	}
 	req.Metric = MetricMemory
