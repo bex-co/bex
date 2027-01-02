@@ -384,12 +384,20 @@ func planCPUUsage(perPod, containers string, free bool) string {
 // ends a minute ahead: that scrape is once a minute, and a new pod's usage is
 // known sooner.
 func planCPUShare(containers string) string {
-	return fmt.Sprintf(`(%s / %s)`, podCPU("requests", containers), podCPU("limits", containers))
+	return fmt.Sprintf(`(%s / %s)`, podCPU(requestsSeries, containers), podCPU(limitsSeries, containers))
 }
 
-// podCPU is each pod's CPU requests or limits as planCPUShare reads them.
-func podCPU(side, containers string) string {
-	return fmt.Sprintf(`sum by (pod) (max by (pod, container) (last_over_time(kube_pod_container_resource_%s{%s,resource="cpu"}[%s] offset -1m)))`, side, containers, podCreatedLookback)
+// The kube-state-metrics series podCPU reads, each written whole:
+// scripts/obs-scrape-keep-check.sh finds a metric's readers by its name.
+const (
+	requestsSeries = "kube_pod_container_resource_requests"
+	limitsSeries   = "kube_pod_container_resource_limits"
+)
+
+// podCPU is each pod's CPU in series, requestsSeries or limitsSeries, as
+// planCPUShare reads them.
+func podCPU(series, containers string) string {
+	return fmt.Sprintf(`sum by (pod) (max by (pod, container) (last_over_time(%s{%s,resource="cpu"}[%s] offset -1m)))`, series, containers, podCreatedLookback)
 }
 
 // planCPUSeconds is a service's per-pod CPU seconds stated against its plan,
@@ -403,7 +411,7 @@ func planCPUSeconds(app *appv1alpha1.App, containers string) string {
 	cpu, limit := resource.MustParse(free.CPU), resource.MustParse(free.CPULimit)
 	share := cpu.AsApproximateFloat64() / limit.AsApproximateFloat64()
 	measured := fmt.Sprintf(`sum by (pod) (max by (pod, container) (container_cpu_usage_seconds_total{%s}))`, containers)
-	stated := fmt.Sprintf(`%s * on(pod) (%g + %g * (%s >= bool %s))`, measured, share, 1-share, podCPU("requests", containers), podCPU("limits", containers))
+	stated := fmt.Sprintf(`%s * on(pod) (%g + %g * (%s >= bool %s))`, measured, share, 1-share, podCPU(requestsSeries, containers), podCPU(limitsSeries, containers))
 	if !core.PaidPlan(app.RunningTier()) {
 		return stated
 	}
