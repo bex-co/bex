@@ -106,7 +106,6 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "project.$projectId.settings.tsx",
     "project.$projectId.tsx",
     "resource.$.tsx",
-    "router.tsx",
     "sandbox-group.new.tsx",
     "sandbox-groups.tsx",
     "sandbox-groups_.$sandboxGroupId.tsx",
