@@ -1531,7 +1531,7 @@ groups:
       # The S3 build cache failing to reach its store (w9/m492,
       # docs/ADR060 D3 S3 amendment). Every cache phase exits 0 by
       # design (the cache affects speed, never results), so a revoked
-      # credential, a missing bex-build-cache-s3 Secret or a Wasabi
+      # credential, a workspace key Wasabi refuses or a Wasabi
       # outage shows up only as builds quietly getting slower. Three
       # errors in 30 minutes is a burst no first build explains: a miss
       # is its own outcome, not an error.
@@ -1542,7 +1542,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $value | humanize }} S3 build-cache transfers failed in 30 minutes (builds are running uncached)"
-          description: "cache-restore, cache-purge or cache-save could not reach the bex-build-cache bucket, so builds fell back to building clean. Nothing has failed for tenants; their builds are only slower. Check that the bex-build/bex-build-cache-s3 Secret exists, then run scripts/build-cache-s3-credentials.sh verify against the cluster, then Wasabi's status. bex_build_cache_phase_seconds_count by phase and kind shows which direction, and which cache (the layer cache or a native build's $XDG_CACHE_HOME archive), is failing. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3."
+          description: "cache-restore, cache-purge or cache-save could not reach the bex-build-cache bucket, so builds fell back to building clean. Nothing has failed for tenants; their builds are only slower. Each build holds its workspace's own key, bex-build/build-cache-<workspace>: read the operator's build-cache-credentials errors (kubectl -n bex-system logs deploy/bex-controller-manager | grep build-cache-credentials), then check Wasabi's status. scripts/build-cache-s3-credentials.sh verify minter proves the minter and a key it mints, and needs a Wasabi key that administers IAM. bex_build_cache_phase_seconds_count by phase and kind shows which direction, and which cache (the layer cache or a native build's $XDG_CACHE_HOME archive), is failing. Runbook context: docs/ADR060-build-worker-reliability-and-performance.md D3."
 
       # Workspace build-cache keys (docs/ADR060 D3, the credential
       # boundary). With BEX_BUILD_CACHE_KEYS=workspace every build holds

@@ -101,6 +101,7 @@ network_failed() {
 . scripts/gitops-checks/vendored-barman-cloud-plugin-v0-13-0.sh
 . scripts/gitops-checks/local-clusterissuers-sign-own-certificates.sh
 . scripts/gitops-checks/tenant-backup-transport-is-production-only.sh
+. scripts/gitops-checks/production-builds-hold-workspace-cache-keys.sh
 . scripts/gitops-checks/persistent-disk-luks-class-contract.sh
 . scripts/gitops-checks/datastore-luks-class-contract.sh
 . scripts/gitops-checks/bex-base-domain-agrees-across-operator-bex.sh

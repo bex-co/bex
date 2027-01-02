@@ -71,11 +71,12 @@ patches:
       # layers across deploys through the bex-build-cache Wasabi bucket (30-day
       # expiry), off Zot's single PVC that the w7/047 registry trial would have
       # grown by ~0.5 GB per App (docs/ADR060 D3 S3 amendment). Render caches
-      # every workspace's builds, so there is no allowlist. The credential is
-      # bex-build/bex-build-cache-s3, installed out of band by
-      # scripts/build-cache-s3-credentials.sh provision; BuildKit never sees it.
-      # A missing Secret costs builds their cache, never the build. Rollback:
-      # remove these five; caches age out of the bucket on their own.
+      # every workspace's builds, so there is no allowlist. The bucket-wide
+      # credential is bex-build/bex-build-cache-s3, installed out of band by
+      # scripts/build-cache-s3-credentials.sh provision; BuildKit never sees a
+      # cache credential. A missing Secret costs builds their cache, never the
+      # build. Rollback: remove these five and BEX_BUILD_CACHE_KEYS, which needs
+      # them; caches age out of the bucket on their own.
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
@@ -101,6 +102,18 @@ patches:
         value:
           name: BEX_BUILD_CACHE_S3_SECRET
           value: bex-build-cache-s3
+      # w22/m1174: each workspace's builds and cache purges hold that
+      # workspace's own key (bex-build/build-cache-<workspace>), which the
+      # operator mints from bex-system/bex-build-cache-minter and which reaches
+      # only that workspace's caches (docs/ADR060 D3, the credential boundary).
+      # Without a key a build runs uncached and an App's deletion waits;
+      # BuildCacheMinterNotReady and BuildCacheKeyPending warn. Rollback: remove
+      # this one; builds hold the key above again, in the same cache roots.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_BUILD_CACHE_KEYS
+          value: workspace
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:
