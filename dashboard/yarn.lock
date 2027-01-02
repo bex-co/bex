@@ -12,16 +12,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@ai-sdk/gateway@npm:4.0.160":
-  version: 4.0.160
-  resolution: "@ai-sdk/gateway@npm:4.0.160"
+"@ai-sdk/gateway@npm:4.0.161":
+  version: 4.0.161
+  resolution: "@ai-sdk/gateway@npm:4.0.161"
   dependencies:
     "@ai-sdk/provider": "npm:4.0.40"
     "@ai-sdk/provider-utils": "npm:5.0.87"
     "@vercel/oidc": "npm:3.2.0"
   peerDependencies:
     zod: ^3.25.76 || ^4.1.8
-  checksum: 10c0/39ab52fba90c8621d8bbba3aea20956a7e7d964224f81bb97c9bbca99cca68ac143ab51df3243e80e83ed4d277d270dd30a3fcceda916d4cd56785b5d23993e1
+  checksum: 10c0/0fc90113745b48207921317fc97181dfd9ac5bfe8db5eb3aa3fb0a10426edf1f2566a56e50410bc42b365112feff925eaf7b588b33dd94003e6186fe930608fd
   languageName: node
   linkType: hard
 
@@ -5899,16 +5899,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ai@npm:7.0.187":
-  version: 7.0.187
-  resolution: "ai@npm:7.0.187"
+"ai@npm:7.0.188":
+  version: 7.0.188
+  resolution: "ai@npm:7.0.188"
   dependencies:
-    "@ai-sdk/gateway": "npm:4.0.160"
+    "@ai-sdk/gateway": "npm:4.0.161"
     "@ai-sdk/provider": "npm:4.0.40"
     "@ai-sdk/provider-utils": "npm:5.0.87"
   peerDependencies:
     zod: ^3.25.76 || ^4.1.8
-  checksum: 10c0/984cecddb5f3af1292fa32948195bc3c101f5031c22a0de8b958b1571e6fbd867a4955f99023f7ee6c2e57abdcef78740ca26bde01a89bf276b6ca9aca18667e
+  checksum: 10c0/800e3523e921b8f9523ed03737e1deca1f179573fdd15d21fef16374cf06b03e1f103d1aca18d49e7c0d137bff4431c69c098818c32181196659a87679163838
   languageName: node
   linkType: hard
 
@@ -6538,7 +6538,7 @@ __metadata:
     "@xterm/addon-unicode11": "npm:0.9.0"
     "@xterm/addon-webgl": "npm:0.19.0"
     "@xterm/xterm": "npm:^6.0.0"
-    ai: "npm:7.0.187"
+    ai: "npm:7.0.188"
     axe-core: "npm:4.14.1"
     class-variance-authority: "npm:^0.7.1"
     clsx: "npm:^2.1.1"
