@@ -10,7 +10,9 @@ const {
   capabilityData,
   datastoreAnswers,
   decisions,
+  deployRow,
   disabled,
+  eventRow,
   fixture,
   formatTime,
   h,
@@ -20,9 +22,11 @@ const {
   lines,
   lost,
   metricAnswer,
+  minuteOf,
   mockPollClock,
   oneSample,
   openApp,
+  openService,
   operations,
   pageText,
   pendingReads,
@@ -329,6 +333,53 @@ test("a missing service opens one not-found screen; an outage keeps the page and
       assert.ok(treeText(outage.root).includes(translate(key)), key);
   } finally {
     await outage.close();
+  }
+});
+test("every row of a deploy says its commit's subject alone, and the commit's id where there is none", async () => {
+  const f = await openService(["tea-a"], ["can_view_activity"]);
+  const fix = {
+    commitId: "c0ffee1",
+    commitMessage: "Fix the login page\r\n\r\nIt was blank.\n\nFixes: #12",
+  };
+  const unnamed = { commitId: "c0ffee2", commitMessage: "\nNo subject." };
+  const event = (minute, type, commit) => ({
+    ...eventRow(minute, type),
+    details: { __typename: "ServiceEventDetails", ...commit },
+  });
+  const { deploy_started: started, deploy_ended: ended } =
+    translations.en.events.types;
+  const { deploy } = translations.en.activity;
+  const { live } = translations.en.vocabulary.status;
+  const time = (minute) => formatTime(minuteOf(minute));
+  try {
+    await replyNotification(f, "MobileDeployHistory", {
+      deploys: [
+        { ...deployRow(20), ...unnamed },
+        { ...deployRow(10), ...fix },
+      ],
+    });
+    await replyNotification(f, "MobileServiceEvents", {
+      serviceEvents: [
+        event(22, "deploy_ended", unnamed),
+        event(21, "deploy_started", unnamed),
+        event(12, "deploy_ended", fix),
+        event(11, "deploy_started", fix),
+      ],
+    });
+    const page = lines(f.root.container);
+    assert.deepEqual(
+      page.slice(page.indexOf(translate("activity.timelineTitle")) + 1),
+      [
+        [ended, time(22), "c0ffee2"],
+        [started, time(21), "c0ffee2"],
+        [deploy, live, time(20), "c0ffee2"],
+        [ended, time(12), "Fix the login page"],
+        [started, time(11), "Fix the login page"],
+        [deploy, live, time(10), "Fix the login page"],
+      ].flat(),
+    );
+  } finally {
+    await f.close();
   }
 });
 test("a failed read keeps its notice, moves nothing and allows nothing while it is tried again", async (t) => {

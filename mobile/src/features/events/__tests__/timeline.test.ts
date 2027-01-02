@@ -40,9 +40,15 @@ describe("supervision timeline", () => {
     expect(
       deployVersion({ ...deploy, image, commitId: "abc", commitMessage }),
     ).toBe("Fix login");
-    expect(
-      deployVersion({ ...deploy, image, commitId: "abc", commitMessage: "" }),
-    ).toBe("abc");
+    for (const noSubject of ["", "\nIt was blank."])
+      expect(
+        deployVersion({
+          ...deploy,
+          image,
+          commitId: "abc",
+          commitMessage: noSubject,
+        }),
+      ).toBe("abc");
     expect(deployVersion({ ...deploy, image })).toBe(image);
     expect(deployVersion(deploy)).toBe(null);
   });

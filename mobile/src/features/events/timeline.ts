@@ -54,12 +54,15 @@ const validTimestamp = (value: string | null): string | null => {
 export const deployTime = (deploy: TimelineDeploy): string | null =>
   deploy.createdAt ?? deploy.updatedAt;
 
+/** A commit in one line: its message's subject, or its id when that is empty. */
+export const commitName = (
+  commit: { commitId?: string | null; commitMessage?: string | null } | null,
+): string | null =>
+  commit?.commitMessage?.split("\n")[0].trim() || commit?.commitId || null;
+
 /** What a deploy runs, in one line: its commit's subject or id, or its image. */
 export const deployVersion = (deploy: TimelineDeploy): string | null =>
-  deploy.commitMessage?.split("\n")[0].trim() ||
-  deploy.commitId ||
-  deploy.image ||
-  null;
+  commitName(deploy) || deploy.image || null;
 
 /**
  * One timeline, newest first. `completeFrom` is the oldest time both lists

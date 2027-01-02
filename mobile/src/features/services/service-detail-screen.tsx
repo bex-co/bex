@@ -39,6 +39,7 @@ import { cronRunStatusKey } from "@/features/cron/cron-history";
 import { deployFailure } from "@/features/deploys/reason";
 import { eventReason } from "@/features/events/reason";
 import {
+  commitName,
   knownEventType,
   type TimelineEvent,
   type TimelineItem,
@@ -348,9 +349,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
     : knownEventType(eventType)
       ? t(`events.types.${eventType}`)
       : t("events.unknown", { type: eventType || t("events.noType") });
-  const commit = isDeploy
-    ? item.deploy.commitMessage || item.deploy.commitId
-    : item.event.details?.commitMessage || item.event.details?.commitId;
+  const commit = commitName(isDeploy ? item.deploy : item.event.details);
   const image = isDeploy ? item.deploy.image : item.event.details?.image;
   const transition = isDeploy
     ? item.deploy.rollbackOf &&
