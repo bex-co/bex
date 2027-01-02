@@ -22,6 +22,7 @@ import {
   logTypes,
   RestLogTransport,
 } from "@/features/logs";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { shownName } from "@/common/shown-name";
 import { fontSizes, space, useTheme } from "@/common/theme";
@@ -110,6 +111,8 @@ function ServiceLogs({
     [ownerId],
   );
   const offered = logTypes(shown?.type);
+  const unread = !owned && !query.loading;
+  useAnnounced([unread && t("logs.unavailable")]);
   return (
     <SafeAreaView
       edges={["top", "bottom", "left", "right"]}

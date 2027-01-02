@@ -1,13 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  AccessibilityInfo,
-  ActivityIndicator,
-  StyleSheet,
-  View,
-} from "react-native";
-import { useIsFocused } from "expo-router";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { Text } from "@/components/text";
 import { Button } from "@/components/button";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { space, useTheme } from "@/common/theme";
 import { SafeActionExecutor, type SafeActionOutcome } from "./executor";
@@ -257,7 +252,14 @@ export function SafeActionPanel({
     ...feedbackMessages,
   };
 
-  useAnnouncedReasons(options);
+  // The reasons are there with the options, which a page may still have to read.
+  // Those that an action brings with it come after its result.
+  useAnnounced(
+    options.length && !pending
+      ? options.map(({ disabledReason }) => disabledReason)
+      : null,
+  );
+  useAnnounced([accepted && t("safeActions.accepted")]);
   const blockedOption = options.find(
     (option) => !access.isCurrent(access.key, option.definition.id),
   );
@@ -328,7 +330,7 @@ export function SafeActionPanel({
         onCancel={closeDialog}
       />
       {accepted ? (
-        <View accessibilityLiveRegion="polite" style={styles.progress}>
+        <View style={styles.progress}>
           <ActivityIndicator color={theme.primary} />
           <Text style={[styles.progressText, { color: theme.mutedForeground }]}>
             {t("safeActions.accepted")}
@@ -345,30 +347,6 @@ export function SafeActionPanel({
       />
     </View>
   );
-}
-
-/**
- * Says a reason that comes while the page is open: the role `alert` alone says
- * nothing. A live region would also read the reasons that a page opens with,
- * which are found on the way through it, and iOS has none.
- */
-function useAnnouncedReasons(options: MobileActionOption[]) {
-  // A page behind another one waits until it is in view.
-  const inView = useIsFocused();
-  const known = useRef<Set<string>>(null);
-  useEffect(() => {
-    if (!inView || !options.length) return;
-    const reasons = new Set(
-      options.flatMap(({ disabledReason }) => disabledReason ?? []),
-    );
-    const before = known.current;
-    known.current = reasons;
-    if (!before) return;
-    // Once, also when it blocks several actions.
-    const added = [...reasons].filter((reason) => !before.has(reason));
-    if (added.length)
-      AccessibilityInfo.announceForAccessibility(added.join(" "));
-  });
 }
 
 function isServerConfirmation(

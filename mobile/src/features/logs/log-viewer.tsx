@@ -10,6 +10,7 @@ import { FlatList, Keyboard, Pressable, StyleSheet, View } from "react-native";
 import { Text } from "@/components/text";
 import { TextInput } from "@/components/text-input";
 import { useLargeText } from "@/common/hooks/window-fit";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   fonts,
@@ -98,6 +99,24 @@ export function LogViewer({
   useLayoutEffect(() => {
     if (missing) onMissing?.(resource);
   }, [missing, onMissing, resource]);
+  const errorText =
+    state.error &&
+    t(
+      state.error.code === "store_unavailable"
+        ? "logs.storeUnavailable"
+        : isInvalidSearch(state.error)
+          ? "logs.invalidSearch"
+          : "logs.unavailable",
+    );
+  // A stream that was cut mostly follows again at the first try, and each try
+  // shows no error until it fails: said once, from the second try on.
+  const reconnecting = state.phase !== "error" && state.reconnectAttempt > 0;
+  useAnnounced([
+    state.skipped && t("logs.skipped"),
+    reconnecting
+      ? state.reconnectAttempt > 1 && t("logs.unavailable")
+      : errorText,
+  ]);
   const example = fields.includes("path") ? "path:/orders*" : "level:error";
   const noMatch = () => {
     const parts = [
@@ -201,24 +220,17 @@ export function LogViewer({
       </View>
 
       {state.skipped ? (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={[styles.notice, { color: theme.mutedForeground }]}
-        >
+        <Text style={[styles.notice, { color: theme.mutedForeground }]}>
           {t("logs.skipped")}
         </Text>
       ) : null}
 
-      {state.error ? (
+      {errorText ? (
         <Text
           accessibilityRole="alert"
           style={[styles.notice, { color: theme.error }]}
         >
-          {state.error.code === "store_unavailable"
-            ? t("logs.storeUnavailable")
-            : isInvalidSearch(state.error)
-              ? t("logs.invalidSearch")
-              : t("logs.unavailable")}
+          {errorText}
         </Text>
       ) : null}
 

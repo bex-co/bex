@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, View } from "react-native";
 import { Text } from "@/components/text";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { fontSizes, space, useTheme } from "@/common/theme";
 import type { ColorTheme } from "@/types/theme-props";
 import {
@@ -51,10 +52,12 @@ export function SafeActionFeedbackView({
 }: SafeActionFeedbackViewProps) {
   const theme = useTheme().colorTheme;
   const styles = stylesFor(theme);
+  const reason =
+    outcome && "error" in outcome ? serverReason(outcome.error) : null;
+  useAnnounced([outcome && messages[outcome.feedback], reason]);
   if (!outcome) return null;
-  const reason = "error" in outcome ? serverReason(outcome.error) : null;
   return (
-    <View accessibilityLiveRegion="polite" style={styles.container}>
+    <View style={styles.container}>
       <Text style={styles.message}>{messages[outcome.feedback]}</Text>
       {reason ? <Text style={styles.reason}>{reason}</Text> : null}
       <View style={styles.actions}>

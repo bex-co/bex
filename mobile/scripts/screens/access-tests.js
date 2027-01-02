@@ -1276,7 +1276,9 @@ test("a check without an answer is asked again soon, and covers the page only on
     await app.say("MobileViewerCapabilities", GRANTED);
     isOpen();
     assert.equal(taskInput(f).props.value, "fix it");
-    assert.deepEqual(announcements, []);
+    assert.deepEqual(announcements, [
+      `${unconfirmed()}, ${translate("access.unavailable")}`,
+    ]);
   } finally {
     await app.close();
   }

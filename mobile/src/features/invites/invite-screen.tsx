@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet } from "react-native";
 import { Button } from "@/components/button";
 import { MessageScreen, MessageText } from "@/components/message-screen";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { Translate } from "@/common/vocabulary";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
@@ -92,6 +93,19 @@ export function InviteScreen() {
         goToWorkspace !== null,
         t,
       );
+  const joinedNote =
+    !waiting &&
+    invite.state.status === "accepted" &&
+    invite.state.refreshFailed &&
+    !invite.state.alreadyMember
+      ? t("invite.refreshFailed")
+      : null;
+  // What came of Accept or of the sign-in, or that the link is not good.
+  const answered =
+    waiting ||
+    signInFailure !== null ||
+    !["loading", "ready", "accepting"].includes(invite.state.status);
+  useAnnounced([answered && content.body, joinedNote]);
   const busy =
     !waiting &&
     (invite.state.status === "loading" ||
@@ -141,15 +155,12 @@ export function InviteScreen() {
       <MessageText style={[styles.body, { color: theme.mutedForeground }]}>
         {content.body}
       </MessageText>
-      {!waiting &&
-      invite.state.status === "accepted" &&
-      invite.state.refreshFailed &&
-      !invite.state.alreadyMember ? (
+      {joinedNote ? (
         <MessageText
           accessibilityRole="alert"
           style={[styles.note, { color: theme.warning }]}
         >
-          {t("invite.refreshFailed")}
+          {joinedNote}
         </MessageText>
       ) : null}
       {content.action && action ? (

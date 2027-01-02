@@ -7,6 +7,7 @@ import { Covered } from "@/components/covered";
 import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { DetailHeader } from "@/components/detail-header";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, space, useTheme } from "@/common/theme";
 import { RecoveryHoldContext } from "@/common/hooks/use-recovery";
@@ -31,11 +32,23 @@ export function AccessBoundary({
   action?: CapabilityAction;
   fallback?: ReactNode;
 }) {
-  const { generation, rechecking } = useCapabilities();
+  const { t } = useTranslations();
+  const { generation, rechecking, state, offline } = useCapabilities();
   const { open, active } = useHeldAccess(action);
   // Once covered it stays covered until a grant: a retry must not flash it.
   const covered = useRef(false);
   covered.current = open && !active && (covered.current || !rechecking);
+  // Nothing else says that the page is gone: the focus moves to the first button.
+  useAnnounced(
+    open
+      ? covered.current
+        ? [
+            `${t("access.unconfirmedTitle")},`,
+            t(accessMessage(state, offline, false)),
+          ]
+        : []
+      : null,
+  );
   if (!open) return fallback;
   return (
     <Fragment key={generation}>

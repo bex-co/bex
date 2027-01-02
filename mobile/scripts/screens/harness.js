@@ -657,6 +657,14 @@ async function refuse(f, name, error) {
     }
   });
 }
+/**
+ * What a screen reader was given to say since the last call. A text is said a
+ * second after it came, so this passes that second of the mock clock.
+ */
+async function heard(t) {
+  await React.act(async () => t.mock.timers.tick(1_000));
+  return announcements.splice(0);
+}
 /** The mock clock of the poll tests, from a time that is the same in every run. */
 const mockPollClock = (t) => mockClock(t, 1_800_000_000_000);
 /** Answers every outstanding decision read with the state the server is in. */
@@ -1900,6 +1908,7 @@ module.exports = {
   h,
   headings,
   healthyAnswers,
+  heard,
   inboxData,
   inputs,
   itemRow,

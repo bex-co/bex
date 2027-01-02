@@ -10,6 +10,7 @@ const {
   capabilityData,
   fixture,
   healthyAnswers,
+  heard,
   inputs,
   leaveAndReturn,
   lines,
@@ -367,6 +368,7 @@ test("log search waits for a pause in typing and keeps the lines until the resul
     await last("fail");
     assert.ok(!shows("build result"));
     assert.ok(shows(translate("logs.unavailable")));
+    assert.deepEqual(await heard(t), [translate("logs.unavailable")]);
 
     await type("late");
     await React.act(async () => dataBoundary.reset("tea-a"));
@@ -626,7 +628,7 @@ test("a service's log search takes the operators of its type and its workspace's
     globalThis.fetch = realFetch;
   }
 });
-test("a service's logs carry its name, and offer no filter that its type leaves empty", async () => {
+test("a service's logs carry its name, and offer no filter that its type leaves empty", async (t) => {
   const realFetch = globalThis.fetch;
   let read;
   globalThis.fetch = async (url) => {
@@ -668,6 +670,7 @@ test("a service's logs carry its name, and offer no filter that its type leaves 
         await layout.close();
       }
     }
+    mockPollClock(t);
     const unread = await openLayout({
       ...healthyAnswers(),
       MobileServiceSupervision: lost,
@@ -676,6 +679,7 @@ test("a service's logs carry its name, and offer no filter that its type leaves 
       await unread.link("/services/srv-a/logs");
       await unread.answer();
       assert.equal(subtitle(unread), "srv-a", "its id until the name is read");
+      assert.deepEqual(await heard(t), [translate("logs.unavailable")]);
     } finally {
       await unread.close();
     }
@@ -732,7 +736,9 @@ test("the logs of a service that was deleted say so after one retry, and a lost 
       says: (key) => layout.text().includes(translate(key)),
     };
   };
-  const assertMissing = (page) => {
+  const assertMissing = async (page) => {
+    // The message takes the page's place: its own error was never in view.
+    assert.deepEqual(await heard(t), []);
     assert.ok(page.says("service.notFoundTitle"), page.text());
     assert.ok(page.says("common.backToStatus"));
     assert.ok(!page.says("logs.title"));
@@ -745,7 +751,7 @@ test("the logs of a service that was deleted say so after one retry, and a lost 
       assert.ok(followed.says("logs.phase.reconnecting"));
       await wait(1_000);
       await Stream.opened[1].end(404, gone);
-      assertMissing(followed);
+      await assertMissing(followed);
       await wait(60_000);
       assert.equal(Stream.opened.length, 2, "nothing asks again");
     } finally {
@@ -759,7 +765,7 @@ test("the logs of a service that was deleted say so after one retry, and a lost 
       assert.ok(read.says("logs.phase.polling"));
       history = deleted;
       await wait(5_000);
-      assertMissing(read);
+      await assertMissing(read);
     } finally {
       await read.close();
     }
@@ -769,7 +775,7 @@ test("the logs of a service that was deleted say so after one retry, and a lost 
     try {
       history = deleted;
       await press(late, translate("logs.type.all"));
-      assertMissing(late);
+      await assertMissing(late);
     } finally {
       await late.close();
     }
@@ -786,7 +792,12 @@ test("the logs of a service that was deleted say so after one retry, and a lost 
         assert.ok(cut.says("logs.phase.reconnecting"), cut.text());
         assert.ok(cut.says("logs.unavailable"));
         assert.ok(!cut.says("service.notFoundTitle"));
-        await wait(1_000 * 2 ** attempt);
+        // Not when the stream breaks: it mostly follows again at once.
+        assert.deepEqual(
+          await heard(t),
+          attempt === 1 ? [translate("logs.unavailable")] : [],
+        );
+        await wait(1_000 * 2 ** attempt - 1_000);
         assert.equal(Stream.opened.length, attempt + 2);
       }
       assert.ok(cut.says("logs.phase.live"));

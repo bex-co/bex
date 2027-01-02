@@ -1,6 +1,7 @@
 // The Sessions list and a session's page: what each session is about, and all of them.
 const {
   world,
+  announcements,
   appState,
   button,
   countdown,
@@ -258,11 +259,13 @@ test("Load more reaches the sessions after the fiftieth, and a refresh keeps the
       () => ({ data: null, errors: [refusal("agentSessions", "INTERNAL")] }),
     ]) {
       answers.MobileAgentSessions = failure;
+      announcements.length = 0;
       await press(f, loadMore);
       assert.ok(!treeText(f.root).includes(failed));
       await app.run(5);
       assert.deepEqual(shown(), countdown(120, 71));
       assert.ok(treeText(f.root).includes(`${failed} ${loadMore}`));
+      assert.deepEqual(announcements, [failed]);
       assert.equal(disabled(f, loadMore), false);
     }
     answers.MobileAgentSessions = read;

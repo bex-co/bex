@@ -12,6 +12,7 @@ import { DetailHeader } from "@/components/detail-header";
 import { LoadMore } from "@/components/load-more";
 import { Button } from "@/components/button";
 import { useLargeText } from "@/common/hooks/window-fit";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useLastAnswer } from "@/common/apollo/use-last-answer";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
@@ -139,6 +140,12 @@ function ServiceDetail({
     !anyError &&
     !service &&
     timeline.length === 0;
+  const errorText =
+    anyError &&
+    t(
+      service || timeline.length ? "service.partialError" : "service.loadError",
+    );
+  useAnnounced([errorText]);
 
   return (
     <SafeAreaView
@@ -158,16 +165,12 @@ function ServiceDetail({
         onRefresh={() => void recovery.manualRetry()}
         contentContainerStyle={styles.content}
       >
-        {anyError ? (
+        {errorText ? (
           <View
             accessibilityRole="alert"
             style={[styles.notice, { borderColor: theme.warning }]}
           >
-            <Text style={{ color: theme.warning }}>
-              {service || timeline.length
-                ? t("service.partialError")
-                : t("service.loadError")}
-            </Text>
+            <Text style={{ color: theme.warning }}>{errorText}</Text>
           </View>
         ) : null}
 

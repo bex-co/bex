@@ -163,6 +163,8 @@ const StyleSheet = {
   hairlineWidth: 1,
 };
 const Platform = { OS: "ios", select: (values) => values.ios };
+/** What a screen reader was given to say. */
+const spoken = [];
 /** Who hears that the keyboard has stopped moving. */
 const keyboard = { keyboardDidShow: new Set(), keyboardDidHide: new Set() };
 const reactNative = {
@@ -188,6 +190,7 @@ const reactNative = {
   },
   I18nManager: { isRTL: false },
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale }),
+  AccessibilityInfo: { announceForAccessibility: (said) => spoken.push(said) },
 };
 loadAppWith({
   "react-native": reactNative,
@@ -408,6 +411,8 @@ test("a paused list keeps its rows, and following again shows the newest", async
   await until(() => viewer.shown().includes(249), "the newest line");
   assert.ok(!viewer.shown().includes(149), "older than the newest 100");
   assert.ok(viewer.screen().includes("logs.skipped"));
+  await until(() => spoken.length, "what a screen reader says of it");
+  assert.deepEqual(spoken, ["logs.skipped"]);
   viewer.root.unmount();
 });
 

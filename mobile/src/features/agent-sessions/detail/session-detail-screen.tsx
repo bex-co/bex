@@ -13,6 +13,7 @@ import {
   defineSafeAction,
   type MobileActionOption,
 } from "@/components/safe-action";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   useForegroundPollInterval,
@@ -136,6 +137,23 @@ function SessionDetail({
   const staleCached =
     recovery.phase === "failed" && session != null && !refreshFailed;
 
+  const notice = refreshFailed
+    ? t("agentSessions.detail.refreshError")
+    : staleCached
+      ? t("agentSessions.detail.stale")
+      : null;
+  const unavailable =
+    !session && (error || !loading)
+      ? t("agentSessions.detail.unavailable")
+      : null;
+  useAnnounced([notice, unavailable]);
+  const failure =
+    session?.phase === "failed" && session.failureReason
+      ? sessionFailure(t, session)
+      : null;
+  // A session that had failed before it was opened has nothing new to say.
+  useAnnounced(session ? [failure] : null);
+
   const options: MobileActionOption[] =
     session && isCancelablePhase(session.phase)
       ? [
@@ -171,28 +189,24 @@ function SessionDetail({
         onRefresh={() => void recovery.manualRetry()}
         contentContainerStyle={styles.content}
       >
-        {refreshFailed || staleCached ? (
+        {notice ? (
           <Text
             accessibilityRole="alert"
             style={[styles.notice, { color: theme.warning }]}
           >
-            {t(
-              refreshFailed
-                ? "agentSessions.detail.refreshError"
-                : "agentSessions.detail.stale",
-            )}
+            {notice}
           </Text>
         ) : null}
-        {loading && !error && !session ? null : !session ? (
+        {unavailable ? (
           <DashboardCard>
             <Text
               accessibilityRole="alert"
               style={[styles.body, { color: theme.mutedForeground }]}
             >
-              {t("agentSessions.detail.unavailable")}
+              {unavailable}
             </Text>
           </DashboardCard>
-        ) : (
+        ) : session ? (
           <>
             <View style={styles.intro}>
               <Text
@@ -227,13 +241,13 @@ function SessionDetail({
               </Text>
             </DashboardCard>
 
-            {session.phase === "failed" && session.failureReason ? (
+            {failure ? (
               <DashboardCard title={t("agentSessions.detail.failure")}>
                 <Text
                   accessibilityRole="alert"
                   style={[styles.body, { color: theme.error }]}
                 >
-                  {sessionFailure(t, session)}
+                  {failure}
                 </Text>
               </DashboardCard>
             ) : null}
@@ -270,7 +284,7 @@ function SessionDetail({
 
             <SafeActionPanel options={options} />
           </>
-        )}
+        ) : null}
       </DashboardScrollView>
     </SafeAreaView>
   );

@@ -8,6 +8,7 @@ import { DashboardCard } from "@/components/dashboard-card";
 import { DashboardScrollView } from "@/components/dashboard-scroll-view";
 import { Label } from "@/components/label";
 import { TopBar } from "@/components/top-bar";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   fontSizes,
@@ -37,6 +38,7 @@ export function NotificationInboxScreen() {
     setRefreshing(true);
     void refresh().finally(() => setRefreshing(false));
   };
+  useAnnounced([inboxState === "error" && t("notifications.inboxError")]);
   const stateColor =
     state === "enabled"
       ? theme.success
@@ -94,10 +96,7 @@ export function NotificationInboxScreen() {
         ) : null}
         {inboxState !== "ready" ? (
           <DashboardCard>
-            <Text
-              accessibilityLiveRegion="polite"
-              style={[styles.body, { color: theme.mutedForeground }]}
-            >
+            <Text style={[styles.body, { color: theme.mutedForeground }]}>
               {t(
                 inboxState === "checking"
                   ? "notifications.inboxChecking"

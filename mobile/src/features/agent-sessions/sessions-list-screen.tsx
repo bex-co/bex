@@ -22,6 +22,7 @@ import {
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { openPage } from "@/features/navigation/open-page";
 import { useWorkspace } from "@/features/workspaces/workspace-provider";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useScreenRecovery } from "@/common/hooks/use-recovery";
 import { useLargeText } from "@/common/hooks/window-fit";
@@ -84,6 +85,10 @@ function SessionsList() {
   });
 
   const initialLoading = list.loading && !error && !loaded;
+  const errorText =
+    error &&
+    t(loaded ? "agentSessions.refreshError" : "agentSessions.unavailable");
+  useAnnounced([errorText]);
 
   return (
     <SafeAreaView
@@ -142,7 +147,7 @@ function SessionsList() {
             accessibilityRole="alert"
             style={[styles.notice, { color: theme.warning }]}
           >
-            {t("agentSessions.refreshError")}
+            {errorText}
           </Text>
         ) : null}
         {initialLoading ? (
@@ -165,7 +170,7 @@ function SessionsList() {
               accessibilityRole="alert"
               style={[styles.notice, { color: theme.mutedForeground }]}
             >
-              {t("agentSessions.unavailable")}
+              {errorText}
             </Text>
             <Button
               type="outline"

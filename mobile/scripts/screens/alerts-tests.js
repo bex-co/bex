@@ -13,6 +13,7 @@ const {
   formatTime,
   headings,
   healthyAnswers,
+  heard,
   inboxData,
   notificationBadges,
   notificationReceived,
@@ -20,8 +21,10 @@ const {
   openLayout,
   operations,
   press,
+  lost,
   pushResponse,
   readyInvite,
+  refuse,
   replyNotification,
   retryButton,
   routes,
@@ -365,6 +368,35 @@ test("an empty Alerts list does not say that alerts need push notifications", as
       await f.close();
       mobileConfig.easProjectId = null;
     }
+  }
+});
+test("Alerts says once that it could not be refreshed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const {
+    NotificationInboxScreen,
+  } = require("../../src/features/notifications/notifications-screen");
+  world.initialNotification = null;
+  const f = await fixture(
+    () => React.createElement(NotificationInboxScreen),
+    true,
+  );
+  const pull = async () => {
+    const [list] = f.root.container.queryAll(
+      (node) => node.type === "ScrollView",
+    );
+    await React.act(async () => list.props.refreshControl.props.onRefresh());
+  };
+  try {
+    await f.reply("MobileWorkspaces", workspaceData());
+    await f.reply("MobileViewerCapabilities", capabilityData());
+    await replyNotification(f, "MobileNotificationInbox", inboxData());
+    assert.deepEqual(await heard(t), []);
+    await pull();
+    await refuse(f, "MobileNotificationInbox", lost());
+    assert.deepEqual(await heard(t), [translate("notifications.inboxError")]);
+    assert.deepEqual(await heard(t), []);
+  } finally {
+    await f.close();
   }
 });
 // On Android a row that loses a border width shows no content (w42-routine/074).

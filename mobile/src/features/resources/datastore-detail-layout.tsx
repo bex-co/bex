@@ -9,6 +9,7 @@ import {
   SafeActionPanel,
   type MobileActionOption,
 } from "@/components/safe-action";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { space, useTheme } from "@/common/theme";
@@ -43,6 +44,7 @@ export function DatastoreDetailLayout({
   const operate = useHeldAccess("can_operate");
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
+  useAnnounced([error && t("datastores.loadError")]);
   return (
     <SafeAreaView
       edges={["top", "bottom", "left", "right"]}

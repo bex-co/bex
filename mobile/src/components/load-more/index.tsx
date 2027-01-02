@@ -2,6 +2,7 @@ import { useState } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { Button } from "@/components/button";
 import { Label } from "@/components/label";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { fontSizes, space, useTheme } from "@/common/theme";
 
@@ -25,6 +26,7 @@ export function LoadMore({
   const { t } = useTranslations();
   const theme = useTheme().colorTheme;
   const [failed, setFailed] = useState(false);
+  useAnnounced([failed && t("common.olderNotLoaded")]);
 
   function press() {
     setFailed(false);

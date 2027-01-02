@@ -13,6 +13,7 @@ const {
   grantsWith,
   h,
   headings,
+  heard,
   inputs,
   leaveAndReturn,
   lost,
@@ -173,6 +174,7 @@ test("the answer to a new session closes its confirmation and shows the result, 
       await React.act(async () => taskInput(f).props.onChangeText("fix it"));
       const { confirm } = await confirmSession(f);
       assert.ok(action(f, translate("safeActions.pending")), feedback);
+      assert.deepEqual(await heard(t), []);
 
       await React.act(async () => {
         await answer(f);
@@ -190,6 +192,7 @@ test("the answer to a new session closes its confirmation and shows the result, 
         results.filter((key) => shown.includes(translate(key))),
         [feedback],
       );
+      assert.deepEqual(await heard(t), [translate(feedback)]);
       // The card that says so has a title, which a screen reader can jump to.
       const [form] = f.root.container.queryAll((node) => node.type === "Modal");
       const titles = ["agentSessions.composer.title"];
@@ -284,6 +287,7 @@ test("a session composer whose setup cannot be read says so, and reads it again 
   try {
     const failed = app.form();
     assert.ok(failed.includes(composerText("setupError")), failed);
+    assert.deepEqual(await heard(t), [composerText("setupError")]);
     for (const key of ["setupTitle", "needGithub", "connectGithub"])
       assert.ok(!failed.includes(composerText(key)), key);
 
@@ -451,6 +455,7 @@ test("a session composer keeps its task and choices when a later read fails, and
       await app.answer();
       const failed = { ...kept, note: true };
       assert.deepEqual(shown(), failed, name);
+      assert.deepEqual(await heard(t), [composerText("refreshError")], name);
       answers[name] = read;
       await app.readAgain();
       assert.deepEqual(shown(), failed, `${name}, reading`);

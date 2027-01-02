@@ -38,6 +38,7 @@ import {
   useForegroundPollInterval,
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { usePageOpened } from "@/common/hooks/use-page-opened";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { FILLS_ROW, useShortWindow } from "@/common/hooks/window-fit";
@@ -299,6 +300,13 @@ export function SessionComposer({ onClose }: { onClose: () => void }) {
     (setup.error || repoRead.error
       ? t("agentSessions.composer.refreshError")
       : null);
+
+  // A failed create is said by the view that shows it.
+  useAnnounced([
+    createdId && t("agentSessions.composer.submitted"),
+    !caps && !loadingCaps && t("agentSessions.composer.setupError"),
+    composing && note,
+  ]);
 
   const agentLabel = !agentTouched
     ? t("agentSessions.composer.agentAuto")

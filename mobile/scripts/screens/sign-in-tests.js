@@ -8,6 +8,7 @@ const {
   followRedirects,
   headings,
   healthyAnswers,
+  heard,
   linking,
   openLayout,
   press,
@@ -22,7 +23,8 @@ const assert = require("node:assert/strict");
 const React = require("react");
 const { getStateFromPath } = require("expo-router/build/fork/getStateFromPath");
 
-test("canceling sign-in returns to the plain screen; a failure still says so", async () => {
+test("canceling sign-in returns to the plain screen; a failure still says so", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const { default: SignInScreen } = require("../../app/sign-in");
   const { InviteScreen } = require("../../src/features/invites/invite-screen");
   const { AuthFailure } = require("../../src/features/auth/errors");
@@ -45,6 +47,7 @@ test("canceling sign-in returns to the plain screen; a failure still says so", a
     try {
       const body = `${area}.signInBody`;
       const failed = `${area}.signInError`;
+      let before = body;
       for (const [error, shown] of [
         [new AuthFailure("cancelled"), body],
         // The invitation is still there, whatever went wrong.
@@ -58,6 +61,12 @@ test("canceling sign-in returns to the plain screen; a failure still says so", a
         [new AuthFailure("cancelled"), body],
       ]) {
         const text = await attempt(error);
+        // Here a failure follows its press at once, so the same one again is no news.
+        assert.deepEqual(
+          await heard(t),
+          [body, before].includes(shown) ? [] : [translate(shown)],
+        );
+        before = shown;
         for (const key of [body, failed, "auth.signInUnsaved"])
           assert.equal(text.includes(translate(key)), key === shown, text);
         assert.ok(text.includes(translate(shown)), text);
@@ -160,6 +169,44 @@ test("a full-screen message scrolls between margins, and every invitation has a 
   } finally {
     world.auth = {};
     world.inviteState = readyInvite;
+  }
+});
+test("an invitation's screen says once what came of it, and not what it opens with", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { InviteScreen } = require("../../src/features/invites/invite-screen");
+  const membership = { kind: "workspace", id: "tea-b", name: "Acme" };
+  const accepted = { status: "accepted", membership };
+  const joined = translate("invite.acceptedBody", { name: "Acme" });
+  const screen = () => React.createElement(InviteScreen);
+  for (const [state, texts] of [
+    [
+      { status: "terminal", failure: "invalid" },
+      [translate("invite.failures.invalid")],
+    ],
+    [
+      { status: "retryable", kind: "workspace", failure: "expired" },
+      [translate("invite.failures.expired")],
+    ],
+    [accepted, [joined]],
+    [
+      { ...accepted, refreshFailed: true },
+      [joined, translate("invite.refreshFailed")],
+    ],
+  ]) {
+    world.inviteState = readyInvite;
+    const f = await fixture(screen);
+    try {
+      for (const status of ["accepting", state.status]) {
+        assert.deepEqual(await heard(t), [], status);
+        world.inviteState = status === "accepting" ? { status } : state;
+        await f.update(() => screen());
+      }
+      assert.deepEqual(await heard(t), [texts.join(" ")]);
+      const shown = stops(f.root.container);
+      for (const text of texts) assert.ok(shown.includes(text), text);
+    } finally {
+      await f.close();
+    }
   }
 });
 test("the router opens the invite screen for an invite link and never holds its token", () => {

@@ -8,6 +8,7 @@ import {
   useForegroundPollInterval,
   useScreenRecovery,
 } from "@/common/hooks/use-recovery";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withinTimeLimit } from "@/common/time-limit";
 import { fontSizes, fontWeights, space, useTheme } from "@/common/theme";
@@ -59,6 +60,9 @@ export function ReceivedInvites() {
   );
   const [joined, setJoined] = useState<AcceptedMembership[]>([]);
   const invites = receivedInvites(data);
+  const joinedText = (membership: AcceptedMembership) =>
+    t("invite.acceptedBody", { name: membershipName(membership) });
+  useAnnounced([...joined.map(joinedText), failure && t(failure.key)]);
 
   const join = async (invite: ReceivedInvite) => {
     if (joiningRef.current) return;
@@ -103,15 +107,9 @@ export function ReceivedInvites() {
     <DashboardCard title={t("invite.received.title")}>
       <View style={styles.list}>
         {joined.map((membership) => (
-          <View
-            key={membership.id}
-            accessibilityLiveRegion="polite"
-            style={styles.row}
-          >
+          <View key={membership.id} style={styles.row}>
             <Text style={[styles.name, { color: theme.foreground }]}>
-              {t("invite.acceptedBody", {
-                name: membershipName(membership),
-              })}
+              {joinedText(membership)}
             </Text>
             {openable(membership) ? (
               <Button

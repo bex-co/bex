@@ -21,6 +21,7 @@ import { useWorkspace } from "@/features/workspaces/workspace-provider";
 import { useHeldAccess } from "@/features/capabilities/use-held-access";
 import { openPage } from "@/features/navigation/open-page";
 import { FILLS_ROW, useLargeText } from "@/common/hooks/window-fit";
+import { useAnnounced } from "@/common/hooks/use-announced";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useFreshness } from "@/common/hooks/freshness";
 import {
@@ -248,7 +249,9 @@ export function ResourceStatusScreen({
   const hasFilters =
     Boolean(search.trim()) || (!activityOnly && filter !== "all");
   const initialLoading = loading && !error && !data;
-  const errorText = t(data ? "resources.partialError" : "resources.loadError");
+  const errorText =
+    error && t(data ? "resources.partialError" : "resources.loadError");
+  useAnnounced([errorText]);
   // Activity names only what the caller's role can open on a service's page.
   const [titleKey, bodyKey] = !activityOnly
     ? ["status.overview", "status.body"]
@@ -380,7 +383,7 @@ export function ResourceStatusScreen({
                 inset={CARD_INSET + FRESHNESS_ICON + space.sm}
                 style={[styles.freshness, { color: theme.mutedForeground }]}
               >
-                {error
+                {errorText
                   ? errorText
                   : freshAt
                     ? `${t(freshness.label)} · ${t("resources.updatedAt", {
@@ -470,7 +473,7 @@ export function ResourceStatusScreen({
           </View>
         ) : null}
 
-        {error ? (
+        {errorText ? (
           <View
             accessibilityRole="alert"
             style={[styles.notice, { borderColor: theme.warning }]}

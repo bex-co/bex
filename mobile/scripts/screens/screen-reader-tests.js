@@ -4,15 +4,22 @@ const {
   actionRows,
   announcements,
   answerAll,
+  appState,
+  confirmAction,
+  connection,
   datastoreAnswers,
   formatTime,
   headings,
+  heard,
   label,
   lifecycleRows,
   lost,
   metricAnswer,
   oneSample,
   openApp,
+  press,
+  refusal,
+  retryButton,
   serviceRow,
   sessionRow,
   stops,
@@ -20,11 +27,15 @@ const {
 } = require("./harness");
 const { test } = require("../harness");
 const assert = require("node:assert/strict");
+const React = require("react");
 
 const words = (...keys) => keys.map((key) => translate(key));
 /** The stops after the text of `from` and before that of `to`. */
 const between = (all, from, to) =>
   all.slice(all.indexOf(translate(from)) + 1, all.indexOf(translate(to)));
+
+/** What was said since the last call. */
+const said = () => announcements.splice(0);
 
 /** Answers all that is asked except `held`, which waits for `app.answer()`. */
 async function answerAllBut(app, held) {
@@ -268,8 +279,6 @@ test("a blocked action's reason is said below its button, and once when it comes
   ].map(label);
   const actions = () =>
     between(app.read(stops), "safeActions.cardTitle", "metrics.title");
-  /** What was said since the last call. */
-  const said = () => announcements.splice(0);
   try {
     assert.deepEqual(actions(), [deploy, restart, suspend, resume, running]);
     assert.deepEqual(said(), []);
@@ -284,7 +293,7 @@ test("a blocked action's reason is said below its button, and once when it comes
     assert.deepEqual(said(), []);
 
     await app.back();
-    await app.run(1);
+    await app.run(3);
     assert.deepEqual(actions(), [
       deploy,
       waits,
@@ -315,5 +324,272 @@ test("a datastore page says nothing by itself about an action that was blocked b
     } finally {
       await app.close();
     }
+  }
+});
+
+test("the result of an action is said once, and so is that the server took it", async (t) => {
+  let suspended = false;
+  let blocked = false;
+  const refuses = () => ({
+    data: null,
+    errors: [refusal("suspendService", "CONFLICT")],
+  });
+  const accepts = () => ({ suspendService: serviceRow().service });
+  const app = await openPage(t, "service", {
+    MobileServiceSupervision: () =>
+      serviceRow(suspended ? { suspended: "suspended" } : {}),
+    MobileServerActions: () => ({ serverActions: lifecycleRows(blocked) }),
+  });
+  const suspend = async (answer) => {
+    app.answers.MobileSuspendService = answer;
+    await confirmAction(app.f, "suspendService");
+    assert.deepEqual(said(), []);
+    await app.run(5);
+    return said();
+  };
+  const [failed, unanswered, waiting, success, already, waits] = words(
+    "safeActions.feedback.conflict",
+    "safeActions.feedback.timeoutUnknown",
+    "safeActions.accepted",
+    "safeActions.feedback.success",
+    "resourceActions.blocked.alreadySuspended",
+    "resourceActions.blocked.suspended",
+  );
+  try {
+    // The same result twice is two results. The server's own reason is part of it.
+    for (const [answer, result] of [
+      [refuses, `${failed} refused`],
+      [refuses, `${failed} refused`],
+      [lost, unanswered],
+    ])
+      assert.deepEqual(await suspend(answer), [result]);
+    assert.deepEqual(await suspend(accepts), [waiting]);
+    // The result comes first, also when the reasons that come of it are there sooner.
+    blocked = true;
+    await app.run(15);
+    assert.ok(app.read(stops).includes(already));
+    suspended = true;
+    await app.run(40);
+    assert.deepEqual(said(), [success, `${waits} ${already}`]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a notice that covers the page is said once, by the page in front", async (t) => {
+  const app = await openPage(t, "service", {
+    MobileServiceSupervision: () => serviceRow(),
+  });
+  const [title, offline, silent, checking] = words(
+    "access.unconfirmedTitle",
+    "access.offline",
+    "access.unavailable",
+    "access.checking",
+  );
+  const access = app.answers.MobileViewerCapabilities;
+  const opened = app.answers.MobileWorkspaceAccess;
+  try {
+    // Status lies behind the page, and has the same notice. TalkBack speaks of the
+    // notice's first button at once, which would cut the announcement off.
+    await connection("offline");
+    await app.run(0.5);
+    assert.deepEqual(said(), []);
+    await app.run(40);
+    assert.deepEqual(said(), [`${title}, ${offline}`]);
+    await connection("online");
+    await app.run(5);
+    assert.deepEqual(said(), []);
+
+    app.answers.MobileViewerCapabilities = lost;
+    app.answers.MobileWorkspaceAccess = lost;
+    await app.run(90);
+    assert.deepEqual(said(), [`${title}, ${silent}`]);
+    await React.act(async () => retryButton(app.f).props.onPress());
+    assert.deepEqual(await heard(t), [checking]);
+    await app.run(2);
+    assert.deepEqual(said(), [silent]);
+
+    // The reads that ended below the notice show as failed until they are
+    // repeated. Only what fails then too is said.
+    app.answers.MobileWorkspaceAccess = opened;
+    app.answers.MobileViewerCapabilities = access;
+    await React.act(async () => retryButton(app.f).props.onPress());
+    await app.run(10);
+    assert.deepEqual(said(), []);
+    app.answers.MobileServiceSupervision = lost;
+    await connection("offline");
+    await connection("online");
+    await app.run(10);
+    assert.deepEqual(said(), words("service.partialError"));
+  } finally {
+    await app.close();
+  }
+});
+
+test("a page says once that it could not be read, and again when that happens again", async (t) => {
+  const session = { ...sessionRow("acme/web"), phase: "running" };
+  const pages = {
+    index: ["MobileResourceStatus", "resources"],
+    sessions: [
+      "MobileAgentSessions",
+      "agentSessions",
+      "refreshError",
+      "unavailable",
+    ],
+    service: ["MobileServiceSupervision", "service"],
+    session: [
+      "MobileAgentSession",
+      "agentSessions.detail",
+      "refreshError",
+      "unavailable",
+    ],
+    database: ["MobilePostgresLifecycle", "datastores", "loadError"],
+    keyValue: ["MobileKeyValueLifecycle", "datastores", "loadError"],
+  };
+  const isTab = (name) => ["index", "sessions"].includes(name);
+  for (const [name, page] of Object.entries(pages)) {
+    const [read, area, later = "partialError", first = "loadError"] = page;
+    const app = await openApp(t, {
+      changes: {
+        ...datastoreAnswers(),
+        MobileServiceSupervision: () => serviceRow(),
+        MobileAgentSession: () => ({ agentSession: session }),
+      },
+    });
+    const answer = app.answers[read];
+    const open = async () => {
+      await (isTab(name) ? app.tab(name) : app.push(name));
+      await app.run(1);
+    };
+    try {
+      if (name !== "index") {
+        app.answers[read] = lost;
+        await open();
+        assert.deepEqual(said(), words(`${area}.${first}`), `${name}, first`);
+        app.answers[read] = answer;
+        await app.run(40);
+      }
+      for (const time of ["once", "again"]) {
+        app.answers[read] = lost;
+        await app.run(70);
+        assert.deepEqual(said(), words(`${area}.${later}`), `${name}, ${time}`);
+        app.answers[read] = answer;
+        await app.run(70);
+        assert.deepEqual(said(), [], `${name}, read`);
+      }
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("a page whose item is gone says no error of its own, because the message takes its place", async (t) => {
+  const pages = {
+    service: ["MobileServiceSupervision", "service"],
+    database: ["MobilePostgresLifecycle", "database"],
+    keyValue: ["MobileKeyValueLifecycle", "keyValue"],
+    session: ["MobileAgentSession", "agentSession"],
+  };
+  for (const [name, [read, field]] of Object.entries(pages)) {
+    const app = await openPage(t, name, {
+      ...datastoreAnswers(),
+      MobileServiceSupervision: () => serviceRow(),
+      MobileAgentSession: () => ({
+        agentSession: { ...sessionRow("acme/web"), phase: "running" },
+      }),
+    });
+    try {
+      app.answers[read] = () => ({
+        data: null,
+        errors: [refusal(field, "NOT_FOUND")],
+      });
+      await app.run(40);
+      assert.ok(
+        app.read(stops).includes(translate("common.backToStatus")),
+        app.read(stops).join("\n"),
+      );
+      assert.deepEqual(said(), [], name);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("a session that fails while its page is open says why, and one that had failed does not", async (t) => {
+  let phase = "running";
+  const app = await openPage(t, "session", {
+    MobileAgentSession: () => ({
+      agentSession: {
+        ...sessionRow("acme/web"),
+        phase,
+        failureReason: phase === "failed" ? "The repository is gone." : null,
+      },
+    }),
+  });
+  try {
+    await app.run(20);
+    assert.deepEqual(said(), []);
+    phase = "failed";
+    await app.run(20);
+    assert.deepEqual(said(), ["The repository is gone."]);
+    await app.back();
+    await app.push("session");
+    await app.run(20);
+    assert.deepEqual(said(), []);
+  } finally {
+    await app.close();
+  }
+});
+
+test("what came of an invitation on Status is said once", async (t) => {
+  let invites = [
+    {
+      __typename: "ReceivedWorkspaceInvite",
+      id: "inv-b",
+      workspaceId: "tea-b",
+      workspaceName: "Second",
+      inviterName: "Ann",
+      inviterEmail: "ann@example.com",
+    },
+  ];
+  const app = await openApp(t, {
+    changes: {
+      MobileReceivedInvites: () => ({
+        viewerWorkspaceInvites: invites,
+        viewerOrganizationInvites: [],
+      }),
+      MobileAcceptWorkspaceInvite: () => ({
+        data: null,
+        errors: [refusal("acceptWorkspaceInvite", "INTERNAL")],
+      }),
+    },
+  });
+  const accept = async () => {
+    await press(app.f, `${translate("invite.accept")}: Second`);
+    await app.run(3);
+    return said();
+  };
+  try {
+    assert.deepEqual(said(), []);
+    const refused = await accept();
+    assert.equal(refused.length, 1, refused.join("\n"));
+    assert.ok(stops(app.f.root.container).includes(refused[0]));
+    assert.deepEqual(await accept(), refused);
+    app.answers.MobileAcceptWorkspaceInvite = () => {
+      invites = [];
+      return {
+        acceptWorkspaceInvite: {
+          __typename: "AcceptedWorkspaceInvite",
+          workspaceId: "tea-b",
+          workspaceName: "Second",
+          role: "Member",
+        },
+      };
+    };
+    assert.deepEqual(await accept(), [
+      translate("invite.acceptedBody", { name: "Second" }),
+    ]);
+  } finally {
+    await app.close();
   }
 });
