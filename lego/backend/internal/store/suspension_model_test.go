@@ -39,7 +39,10 @@ type operatorSecond struct {
 // Resumes that alternate from a Suspend at the given seconds: a Suspend stops
 // the instance dPark seconds later unless a Resume comes first, and a Resume of
 // a stopped service wakes it dWake seconds later unless a Suspend comes first.
-func playOperator(actions []int, seconds int, dPark, dWake []int) []operatorSecond {
+// unseen marks the Resumes that find the instance already stopped although the
+// operator had not reported it yet: they start another all the same
+// (w8-routine/649).
+func playOperator(actions []int, seconds int, dPark, dWake []int, unseen []bool) []operatorSecond {
 	out := make([]operatorSecond, seconds+1)
 	phase := appv1alpha1.PhaseRunning
 	parkAt, wakeAt, ready := -1, -1, 0
@@ -59,6 +62,10 @@ func playOperator(actions []int, seconds int, dPark, dWake []int) []operatorSeco
 				case appv1alpha1.PhaseDeploying:
 					// A Suspend stopped its wake; this Resume starts it again.
 					wakeAt = t + dWake[next]
+				case appv1alpha1.PhaseRunning:
+					if unseen[next] {
+						phase, wakeAt = appv1alpha1.PhaseDeploying, t+dWake[next]
+					}
 				}
 			}
 			next++
@@ -78,7 +85,9 @@ func playOperator(actions []int, seconds int, dPark, dWake []int) []operatorSeco
 // projector with random Suspend/Resume series, an operator that stops and wakes
 // the instance in between, and passes at random times that read the spec before
 // they record. Each action must have its own event, in order (w21/065):
-// service_suspended and service_resumed alternate, once per action. The model
+// service_suspended and service_resumed alternate, once per action. Nothing else
+// happened, so no other event may be recorded: an instance that a Resume started
+// and that is not ready yet has not failed (w8-routine/649). The model
 // does not cover a service that sleeps from idleness, or one whose spec changes
 // by anything but these two verbs.
 func TestSuspensionReplayReportsEveryActionUnderAnyInterleaving(t *testing.T) {
@@ -89,15 +98,18 @@ func TestSuspensionReplayReportsEveryActionUnderAnyInterleaving(t *testing.T) {
 		rng := rand.New(rand.NewPCG(seed, 65))
 		n := 1 + rng.IntN(10)
 		actions := make([]int, n)
-		dPark, dWake := make([]int, n), make([]int, n)
+		dPark, dWake, unseen := make([]int, n), make([]int, n), make([]bool, n)
 		clock := 5
 		for i := range actions {
 			clock += 1 + rng.IntN(30)
 			actions[i] = clock
-			dPark[i], dWake[i] = 1+rng.IntN(12), 5+rng.IntN(36)
+			dPark[i], dWake[i], unseen[i] = 1+rng.IntN(12), 5+rng.IntN(36), rng.IntN(2) == 0
 		}
 		end := clock + 150
-		operator := playOperator(actions, end, dPark, dWake)
+		operator := playOperator(actions, end, dPark, dWake, unseen)
+		// The operator acts on a change, and then reports it, a little late.
+		lag := int(seed % 3)
+		reported := func(second int) operatorSecond { return operator[max(second-lag, 0)] }
 		flagAt := func(second int) bool {
 			flag := false
 			for i, a := range actions {
@@ -150,13 +162,17 @@ func TestSuspensionReplayReportsEveryActionUnderAnyInterleaving(t *testing.T) {
 				}
 				continue
 			}
-			state := operator[s.status]
+			state := reported(s.status)
 			obs := ObservedServiceState{
 				AppID: appID, At: at(s.second), SpecReadAt: at(s.read), StatusReadAt: at(s.status),
 				ServicePhase: string(state.phase), Suspended: flagAt(s.read), AvailabilityObserved: true,
 			}
-			if state.phase == appv1alpha1.PhaseRunning {
+			switch state.phase {
+			case appv1alpha1.PhaseDeploying:
+				obs.Availability, obs.ReasonCode = "unhealthy", EventReasonReadinessFailed
+			case appv1alpha1.PhaseRunning:
 				obs.Availability = "healthy"
+				obs.ReadyUnconfirmed = slices.ContainsFunc(actions, func(a int) bool { return a > s.status-lag && a <= s.status })
 				// Half the scenarios give the pass no Ready time to place a wake by.
 				if state.ready > 0 && seed%2 == 0 {
 					obs.ReadyTransitionAt = at(state.ready)
@@ -169,15 +185,9 @@ func TestSuspensionReplayReportsEveryActionUnderAnyInterleaving(t *testing.T) {
 			got = append(got, facts...)
 		}
 
-		var lifecycle []ServiceEventFact
-		for _, f := range got {
-			if f.Type == EventFactServiceSuspended || f.Type == EventFactServiceResumed {
-				lifecycle = append(lifecycle, f)
-			}
-		}
-		slices.SortStableFunc(lifecycle, func(a, b ServiceEventFact) int { return a.At.Compare(b.At) })
+		slices.SortStableFunc(got, func(a, b ServiceEventFact) int { return a.At.Compare(b.At) })
 		var types []ServiceEventFactType
-		for _, f := range lifecycle {
+		for _, f := range got {
 			types = append(types, f.Type)
 		}
 		var wanted []ServiceEventFactType
@@ -186,7 +196,7 @@ func TestSuspensionReplayReportsEveryActionUnderAnyInterleaving(t *testing.T) {
 		}
 		if !slices.Equal(types, wanted) {
 			var timed []string
-			for _, f := range lifecycle {
+			for _, f := range got {
 				timed = append(timed, fmt.Sprintf("%s@%d", f.Type, int(f.At.Sub(base)/time.Second)))
 			}
 			var order []string
@@ -194,7 +204,7 @@ func TestSuspensionReplayReportsEveryActionUnderAnyInterleaving(t *testing.T) {
 				if st.log >= 0 {
 					order = append(order, fmt.Sprintf("log(%d)@%d", st.log, st.second))
 				} else {
-					order = append(order, fmt.Sprintf("pass@%d(read %d,status %d %s)", st.second, st.read, st.status, operator[st.status].phase))
+					order = append(order, fmt.Sprintf("pass@%d(read %d,status %d %s)", st.second, st.read, st.status, reported(st.status).phase))
 				}
 			}
 			t.Fatalf("seed %d: actions at %v (park delays %v, wake delays %v) reported %v, want one event per action: %v\nphases: %v\nevents: %v\nsteps: %v",

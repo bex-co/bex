@@ -58,6 +58,8 @@ type memStore struct {
 	// eventChangedAt mirrors service_event_checkpoints.updated_at: the last
 	// unsuppressed pass that changed the checkpoint, not merely the last pass.
 	eventChangedAt map[string]time.Time
+	// eventStartingSince mirrors service_event_checkpoints.starting_since.
+	eventStartingSince map[string]time.Time
 	// suspensionChanges mirrors service_suspension_changes: the logged Suspends and
 	// Resumes no pass has replayed yet, oldest first.
 	suspensionChanges map[string][]suspensionChange
@@ -79,21 +81,22 @@ type memberKey struct{ tenant, subject string }
 
 func newMemStore() *memStore {
 	return &memStore{
-		tenants:           map[string]Tenant{},
-		apps:              map[string]App{},
-		slugs:             map[string]bool{},
-		domains:           map[string]Domain{},
-		disks:             map[string]Disk{},
-		members:           map[memberKey]string{},
-		ownerOf:           map[string]string{},
-		usage:             map[usageKey]HourlyRow{},
-		monthly:           map[monthKey]monthlyRow{},
-		deploys:           map[string]Deploy{},
-		stallReadAt:       map[string]time.Time{},
-		eventFacts:        map[string]ServiceEventFact{},
-		eventCheckpoints:  map[string]ObservedServiceState{},
-		eventChangedAt:    map[string]time.Time{},
-		suspensionChanges: map[string][]suspensionChange{},
+		tenants:            map[string]Tenant{},
+		apps:               map[string]App{},
+		slugs:              map[string]bool{},
+		domains:            map[string]Domain{},
+		disks:              map[string]Disk{},
+		members:            map[memberKey]string{},
+		ownerOf:            map[string]string{},
+		usage:              map[usageKey]HourlyRow{},
+		monthly:            map[monthKey]monthlyRow{},
+		deploys:            map[string]Deploy{},
+		stallReadAt:        map[string]time.Time{},
+		eventFacts:         map[string]ServiceEventFact{},
+		eventCheckpoints:   map[string]ObservedServiceState{},
+		eventChangedAt:     map[string]time.Time{},
+		eventStartingSince: map[string]time.Time{},
+		suspensionChanges:  map[string][]suspensionChange{},
 
 		datastoreFacts:       map[string]DatastoreEventFact{},
 		datastoreCheckpoints: map[string]ObservedDatastoreState{},
@@ -1264,7 +1267,7 @@ func (m *memStore) RecordObservedServiceState(_ context.Context, obs ObservedSer
 	checkpoint := func() serviceCheckpoint {
 		previous := m.eventCheckpoints[obs.AppID]
 		return serviceCheckpoint{Phase: previous.ServicePhase, Availability: previous.Availability, Suspended: previous.Suspended,
-			ChangedAt: m.eventChangedAt[obs.AppID], StatusReadAt: previous.StatusReadAt}
+			ChangedAt: m.eventChangedAt[obs.AppID], StatusReadAt: previous.StatusReadAt, StartingSince: m.eventStartingSince[obs.AppID]}
 	}
 	if staleStatus(obs, checkpoint()) {
 		return nil, nil
@@ -1272,13 +1275,13 @@ func (m *memStore) RecordObservedServiceState(_ context.Context, obs ObservedSer
 	var recorded []ServiceEventFact
 	// apply mirrors PGStore's: one observation against the checkpoint.
 	apply := func(o ObservedServiceState) {
-		previous := m.eventCheckpoints[o.AppID]
-		o = deferStaleSuspension(o, previous.Suspended, m.eventChangedAt[o.AppID])
-		o = heldAvailability(previous.ServicePhase, previous.Availability, o)
-		if !o.AvailabilityObserved {
-			o.Availability = previous.Availability
+		previous, cp := m.eventCheckpoints[o.AppID], checkpoint()
+		step := nextServiceStep(cp, o)
+		o = step.obs
+		for _, fact := range step.facts {
+			m.eventFacts[fact.SourceKey] = fact
 		}
-		facts := observedStateFacts(o, previous.ServicePhase, previous.Availability, previous.Suspended, m.eventChangedAt[o.AppID])
+		recorded = append(recorded, step.facts...)
 		// Only an observed, timestamped healthy conclusion advances the recorded
 		// healthy-transition reference (PG: the change-guarded UPDATE's
 		// COALESCE($5, healthy_transition_at)); every other observation carries
@@ -1286,22 +1289,17 @@ func (m *memStore) RecordObservedServiceState(_ context.Context, obs ObservedSer
 		if !(o.AvailabilityObserved && o.Availability == "healthy" && !o.ReadyTransitionAt.IsZero()) {
 			o.ReadyTransitionAt = previous.ReadyTransitionAt
 		}
-		for _, fact := range facts {
-			m.eventFacts[fact.SourceKey] = fact
-		}
-		recorded = append(recorded, facts...)
-		o.Suspended = checkpointServiceSuspended(previous.ServicePhase, o.ServicePhase, previous.Suspended, o.Suspended, o.Asleep)
-		o.ServicePhase = checkpointServicePhase(previous.ServicePhase, o.ServicePhase)
-		changed := o.ServicePhase != previous.ServicePhase || o.Availability != previous.Availability || o.Suspended != previous.Suspended
-		if changed && !o.AvailabilitySuppressed {
+		if step.movesState(cp) && !o.AvailabilitySuppressed {
 			m.eventChangedAt[o.AppID] = o.At
 		}
 		// PG: status_read_at = GREATEST(status_read_at, the pass's) with every
 		// change the pass writes.
 		o.StatusReadAt = previous.StatusReadAt
-		if changed && obs.StatusReadAt.After(o.StatusReadAt) {
+		if step.moves(cp) && obs.StatusReadAt.After(o.StatusReadAt) {
 			o.StatusReadAt = obs.StatusReadAt
 		}
+		o.ServicePhase, o.Availability, o.Suspended = step.next.Phase, step.next.Availability, step.next.Suspended
+		m.eventStartingSince[o.AppID] = step.next.StartingSince
 		m.eventCheckpoints[o.AppID] = o
 	}
 	changes := m.suspensionChanges[obs.AppID]

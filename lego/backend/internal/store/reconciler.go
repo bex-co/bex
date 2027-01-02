@@ -471,6 +471,7 @@ func clearAvailability(obs ObservedServiceState) ObservedServiceState {
 	obs.ExitCode = nil
 	obs.MemoryLimit = ""
 	obs.ConcreteFailure = false
+	obs.ReadyUnconfirmed = false
 	obs.NodeLost = false
 	obs.NodeUnreachable = false
 	obs.ReadyTransitionAt = time.Time{}
@@ -3876,6 +3877,7 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 			if app.Status.Phase == appv1alpha1.PhaseRunning {
 				obs.Availability = "healthy"
 				obs.AvailabilityObserved = true
+				obs.ReadyUnconfirmed = condition.ObservedGeneration != app.Generation
 				obs.ReadyTransitionAt = condition.LastTransitionTime.Time
 			}
 		case metav1.ConditionFalse:
@@ -3890,6 +3892,7 @@ func observedServiceStateFor(appID string, app *appv1alpha1.App, hasOpenDeploy b
 			if servingRevisionUp(app, serving) {
 				obs.Availability = "healthy"
 				obs.AvailabilityObserved = true
+				obs.ReadyUnconfirmed = true
 				obs.ReadyTransitionAt = serving.LastTransitionTime.Time
 				break
 			}

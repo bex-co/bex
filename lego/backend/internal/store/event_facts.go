@@ -680,6 +680,12 @@ type ObservedServiceState struct {
 	// that is still starting. Only a concrete failure is an availability
 	// conclusion while a service comes up from Hibernated (heldAvailability).
 	ConcreteFailure bool
+	// ReadyUnconfirmed marks a healthy conclusion that may describe the
+	// instance a Suspend just stopped: Ready was written for an earlier
+	// generation of the App, or only Serving says so, whose pod listing can
+	// still hold an instance about to go. It ends a resumed start only when its
+	// transition is newer than the Resume (resumedStart).
+	ReadyUnconfirmed bool
 	// NodeLost marks an unhealthy conclusion whose Ready reason is NodeLost
 	// or NodeUnreachable: the instance went down with its node, so the edge
 	// is server_hardware_failure rather than server_failed.
@@ -728,7 +734,7 @@ type ObservedServiceState struct {
 // Suspends or Resumes await replay: the steady state has none, and then the
 // pass costs no extra query.
 const serviceCheckpointSQL = `SELECT service_phase, availability, suspended, updated_at,
-	status_read_at,
+	status_read_at, starting_since,
 	EXISTS (SELECT 1 FROM service_suspension_changes c WHERE c.app_id = $1)
 FROM service_event_checkpoints WHERE app_id = $1`
 
@@ -741,10 +747,13 @@ const selectServiceCheckpointSQL = serviceCheckpointSQL + ` FOR UPDATE`
 // readServiceCheckpoint reads appID's checkpoint with query, one of the two
 // above.
 func readServiceCheckpoint(ctx context.Context, q rowQuerier, query, appID string) (cp serviceCheckpoint, logged bool, err error) {
-	var statusReadAt *time.Time
-	err = q.QueryRow(ctx, query, appID).Scan(&cp.Phase, &cp.Availability, &cp.Suspended, &cp.ChangedAt, &statusReadAt, &logged)
+	var statusReadAt, startingSince *time.Time
+	err = q.QueryRow(ctx, query, appID).Scan(&cp.Phase, &cp.Availability, &cp.Suspended, &cp.ChangedAt, &statusReadAt, &startingSince, &logged)
 	if statusReadAt != nil {
 		cp.StatusReadAt = *statusReadAt
+	}
+	if startingSince != nil {
+		cp.StartingSince = *startingSince
 	}
 	return cp, logged, err
 }
@@ -772,6 +781,10 @@ type serviceCheckpoint struct {
 	Suspended    bool
 	ChangedAt    time.Time
 	StatusReadAt time.Time
+	// StartingSince is when a Resume undid a Suspend that no pass had seen stop
+	// the service, until a pass sees the instance it started (resumedStart).
+	// Zero means no such start.
+	StartingSince time.Time
 }
 
 // serviceStep is what one observation records against a checkpoint: the
@@ -788,20 +801,29 @@ type serviceStep struct {
 // decide through it, so the check cannot skip what the write would record.
 func nextServiceStep(cp serviceCheckpoint, o ObservedServiceState) serviceStep {
 	o = deferStaleSuspension(o, cp.Suspended, cp.ChangedAt)
+	o, startingSince := resumedStart(cp, o)
 	o = heldAvailability(cp.Phase, cp.Availability, o)
 	if !o.AvailabilityObserved {
 		o.Availability = cp.Availability
 	}
 	next := cp
+	next.StartingSince = startingSince
 	next.Phase = checkpointServicePhase(cp.Phase, o.ServicePhase)
 	next.Availability = o.Availability
 	next.Suspended = checkpointServiceSuspended(cp.Phase, o.ServicePhase, cp.Suspended, o.Suspended, o.Asleep)
 	return serviceStep{obs: o, facts: observedStateFacts(o, cp.Phase, cp.Availability, cp.Suspended, cp.ChangedAt), next: next}
 }
 
-// moves reports whether the step changes cp's phase, availability or
-// suspension: what the checkpoint's UPDATE guards on.
+// moves reports whether the step changes cp's phase, availability, suspension
+// or resumed start: what the checkpoint's UPDATE guards on.
 func (s serviceStep) moves(cp serviceCheckpoint) bool {
+	return s.movesState(cp) || !s.next.StartingSince.Equal(cp.StartingSince)
+}
+
+// movesState reports whether the step changes cp's phase, availability or
+// suspension, the changes cp.ChangedAt dates. The end of a resumed start is not
+// one: a Suspend recorded during it keeps its time (quickSuspendPair).
+func (s serviceStep) movesState(cp serviceCheckpoint) bool {
 	return s.next.Phase != cp.Phase || s.next.Availability != cp.Availability || s.next.Suspended != cp.Suspended
 }
 
@@ -946,10 +968,11 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 			// guard in store.go.
 			//
 			// updated_at is the floor availabilityEdgeAt orders the next edge
-			// after, so it moves with every recorded change except a suppressed
-			// pass's (w5/m113): on a readiness loss the debounced first pass still
-			// records Running → Deploying, and that write must not lift the floor
-			// past the Ready transition the confirmed server_failed carries.
+			// after, so it moves with every recorded change of state (movesState)
+			// except a suppressed pass's (w5/m113): on a readiness loss the
+			// debounced first pass still records Running → Deploying, and that
+			// write must not lift the floor past the Ready transition the
+			// confirmed server_failed carries.
 			//
 			// healthy_transition_at moves only inside this change-guarded write, so
 			// a healthy conclusion re-observed with an older or missing timestamp
@@ -967,23 +990,24 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 			if !step.moves(cp) {
 				return nil
 			}
+			dated := step.movesState(cp) && !o.AvailabilitySuppressed
 			if _, err := tx.Exec(ctx,
 				`UPDATE service_event_checkpoints
 				 SET service_phase = $2, availability = $3, suspended = $4,
-				     updated_at = CASE WHEN $7 THEN updated_at ELSE $5 END,
+				     updated_at = CASE WHEN $7 THEN $5 ELSE updated_at END,
 				     healthy_transition_at = COALESCE($6, healthy_transition_at),
-				     status_read_at = GREATEST(status_read_at, $8)
+				     status_read_at = GREATEST(status_read_at, $8),
+				     starting_since = $9
 				 WHERE app_id = $1
-				   AND (service_phase, availability, suspended) IS DISTINCT FROM ($2, $3, $4)`,
-				o.AppID, step.next.Phase, step.next.Availability, step.next.Suspended, o.At, healthyTransitionAt(o), o.AvailabilitySuppressed, nullTime(obs.StatusReadAt)); err != nil {
+				   AND (service_phase, availability, suspended, starting_since) IS DISTINCT FROM ($2, $3, $4, $9::timestamptz)`,
+				o.AppID, step.next.Phase, step.next.Availability, step.next.Suspended, o.At, healthyTransitionAt(o), dated, nullTime(obs.StatusReadAt), nullTime(step.next.StartingSince)); err != nil {
 				return err
 			}
-			// Mirrors the UPDATE: updated_at moves with a change, except a
-			// suppressed pass's.
-			if !o.AvailabilitySuppressed {
+			// Mirrors the UPDATE.
+			cp = step.next
+			if dated {
 				cp.ChangedAt = o.At
 			}
-			cp.Phase, cp.Availability, cp.Suspended = step.next.Phase, step.next.Availability, step.next.Suspended
 			return nil
 		}
 
@@ -1094,6 +1118,79 @@ func heldAvailability(previousPhase, previousAvailability string, obs ObservedSe
 		obs = clearAvailability(obs)
 	}
 	return obs
+}
+
+// resumedStartBudget is how long an instance that a Resume started right after
+// its Suspend may take to be seen ready before an unready reading of it is an
+// outage. The operator gives a served release the same five minutes to come
+// back after a wake or a resume (servedWakeBudget, release_plan.go).
+const resumedStartBudget = 5 * time.Minute
+
+// resumedStart is o as the edge rules should read it over cp while the instance
+// of a Resume that undid its Suspend starts, and the checkpoint's StartingSince
+// after it (w8-routine/649).
+//
+// A Suspend undone before any pass saw the service stopped leaves the checkpoint
+// Running and healthy (quickSuspendPair), though the operator did stop the
+// instance and starts another. What the passes read until it is ready is that
+// start, and not an event of its own:
+//
+//   - Not ready yet. The suspend canceled any deploy, so no open one explains
+//     Ready=False, and it read as an outage: server_failed, then
+//     server_available. It is held as a wake from Hibernated is
+//     (heldAvailability).
+//   - Stopped. A pass can read the stop only after the Resume, which read as a
+//     service that fell asleep and then woke.
+//
+// Whatever names a failure still counts at once: a concrete container failure,
+// a lost node, a failed disk restore. So does the reading that the instance is
+// not ready once resumedStartBudget has passed, whether or not a pass ever saw
+// it ready. Ready has been False since the stop, so a failure of this start is
+// dated by the pass that records it, as a failed wake's is.
+//
+// The start ends with the first healthy reading of the new instance, a recorded
+// failure, or the service going down again. A healthy reading the operator may
+// have written before it acted on the Resume ends nothing (ReadyUnconfirmed).
+// One that reports an earlier Resume's wake begins a start instead: a pair right
+// after that wake may have stopped the instance it shows.
+func resumedStart(cp serviceCheckpoint, o ObservedServiceState) (ObservedServiceState, time.Time) {
+	hibernated, running := string(appv1alpha1.PhaseHibernated), string(appv1alpha1.PhaseRunning)
+	since := cp.StartingSince
+	wokeUnconfirmed := cp.hibernated() && cp.Suspended && !o.Suspended && o.ServicePhase == running && o.ReadyUnconfirmed
+	if suspendUndone(cp.Phase, cp.Suspended, o) || wokeUnconfirmed {
+		since = o.At
+	}
+	if since.IsZero() {
+		return o, since
+	}
+	spent := !o.At.Before(since.Add(resumedStartBudget))
+	if o.ServicePhase == hibernated {
+		if spent || o.Suspended || o.Asleep {
+			return o, time.Time{}
+		}
+		o.ServicePhase = cp.Phase
+		return clearAvailability(o), since
+	}
+	switch {
+	case !o.AvailabilityObserved:
+		return o, since
+	case o.Availability == "healthy":
+		if spent || !o.ReadyUnconfirmed || o.ReadyTransitionAt.After(since) {
+			since = time.Time{}
+		}
+		return o, since
+	case !spent && !o.ConcreteFailure && o.ReasonCode == EventReasonReadinessFailed:
+		return clearAvailability(o), since
+	}
+	o.ReadyTransitionAt = time.Time{}
+	return o, time.Time{}
+}
+
+// suspendUndone reports that o undoes a recorded suspension over a service that
+// no pass saw stopped.
+func suspendUndone(previousPhase string, previousSuspended bool, o ObservedServiceState) bool {
+	hibernated := string(appv1alpha1.PhaseHibernated)
+	return previousSuspended && !o.Suspended && previousPhase != hibernated && o.ServicePhase != hibernated
 }
 
 // checkpointServiceSuspended pins the recorded suspend reason to whatever phase
@@ -1530,7 +1627,7 @@ func observedStateFacts(obs ObservedServiceState, previousPhase, previousAvailab
 	// and fell while the phase stayed up, so no phase edge will report it.
 	// Render records both actions however quickly they follow each other.
 	hibernated := string(appv1alpha1.PhaseHibernated)
-	if previousSuspended && !obs.Suspended && previousPhase != hibernated && obs.ServicePhase != hibernated {
+	if suspendUndone(previousPhase, previousSuspended, obs) {
 		facts = append(facts, quickSuspendPair(makeFact("suspended", EventFactServiceSuspended), makeFact("resumed", EventFactServiceResumed), previousChangedAt)...)
 	}
 	// A sleeping Free service has no phase edge to report either action
