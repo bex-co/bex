@@ -1,21 +1,21 @@
 name: sync plugin repositories
 
 # Each coding agent's plugin, and the skills pack that `npx skills add` reads,
-# has a public repository of its own, as Render's do (w4/785, w4/802): this job
-# fills them from the trees packgen writes and the pack's directory. bex-co/bex
-# stays the source, and a change made in a plugin repository is overwritten by
-# the next sync.
+# has a public repository of its own, as Render's do (w4/785, w4/802): this
+# workflow fills them from the trees packgen writes and the pack's directory.
+# bex-co/bex stays the source, and a change made in a plugin repository is
+# overwritten by the next sync.
 #
 # To add a repository (public, empty, default branch main):
 #   1. give it a write deploy key; put the private half in production-release
 #      as BEX_<NAME>_PUSH_KEY, that name in scripts/production-secrets.txt and
 #      BEX_<NAME>_PUSH_KEY_FILE in infra/ops.conf;
-#   2. add one step below that writes its tree and runs
+#   2. add a step to `trees` that writes its tree, and one to `sync` that runs
 #      scripts/ops/sync-plugin-repo.sh.
 
 on:
   # Only a commit whose plugin tests passed on main is published. workflow_run
-  # runs main's copy of this file, and the job's `if` admits push runs only: a
+  # runs main's copy of this file, and `source`'s `if` admits push runs only: a
   # fork's pull request from a branch named main would match `branches`.
   workflow_run:
     workflows: ["test (bex CLI)"]
@@ -27,12 +27,87 @@ on:
 permissions: {}
 
 jobs:
-  sync:
+  # Names the commit both jobs below read, and runs no file of the repository.
+  source:
     if: >-
       github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository))
-    # On the job, not the workflow: a run the `if` skips must not take the
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: read # the newest passing run, for workflow_dispatch
+    outputs:
+      sha: ${{ steps.find.outputs.sha }}
+    steps:
+      - name: find the tested commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -z "$TESTED_SHA" ]; then
+            TESTED_SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cli-test.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')"
+          fi
+          [[ "$TESTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "no commit on main has passed cli-test.yml" >&2; exit 1; }
+          echo "sha=$TESTED_SHA" >> "$GITHUB_OUTPUT"
+
+  # Writes the trees, which takes code from lego/, so it holds no credential.
+  # Each one is an archive, which keeps the executable bit and the dot files an
+  # artifact drops. One that fails must not leave the next repository stale.
+  trees:
+    needs: source
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # w6/m157: .pm is 93% of the tree (board evidence); skip it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.pm/
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lego/cli/go.mod
+          cache: false
+      - run: mkdir "$RUNNER_TEMP/trees"
+      - name: Pi
+        working-directory: lego/cli
+        run: |
+          go run ./hack/plugins -pi-package "$RUNNER_TEMP/pi" -pi-source https://github.com/bex-co/bex-pi-plugin
+          tar -czf "$RUNNER_TEMP/trees/pi.tgz" -C "$RUNNER_TEMP/pi" .
+      - name: Claude Code
+        if: ${{ !cancelled() }}
+        working-directory: lego/cli
+        run: |
+          go run ./hack/plugins -claude-code-marketplace "$RUNNER_TEMP/claude-code" -claude-code-source bex-co/bex-plugin-claude-code
+          tar -czf "$RUNNER_TEMP/trees/claude-code.tgz" -C "$RUNNER_TEMP/claude-code" .
+      - name: OpenCode
+        if: ${{ !cancelled() }}
+        working-directory: lego/cli
+        run: |
+          go run ./hack/plugins -opencode-plugin "$RUNNER_TEMP/opencode" -opencode-source bex-co/bex-opencode-plugin
+          tar -czf "$RUNNER_TEMP/trees/opencode.tgz" -C "$RUNNER_TEMP/opencode" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: plugin-trees
+          path: ${{ runner.temp }}/trees
+          overwrite: true # a rerun of this job
+          retention-days: 1
+
+  # Holds each repository's deploy key, so it only commits and pushes what
+  # `trees` wrote. A tree that is missing fails its own step alone.
+  sync:
+    needs: [source, trees]
+    if: ${{ !cancelled() && needs.source.result == 'success' }}
+    # On the job, not the workflow: a run that `source` skips must not take the
     # place of a waiting sync. A newer sync may.
     concurrency:
       group: sync-plugins
@@ -44,18 +119,9 @@ jobs:
     environment: production-release
     permissions:
       contents: read
-      actions: read # the newest passing run, for workflow_dispatch
+    env:
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
     steps:
-      - name: find the tested commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          if [ -z "$TESTED_SHA" ]; then
-            TESTED_SHA="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cli-test.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')"
-          fi
-          [[ "$TESTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "no commit on main has passed cli-test.yml" >&2; exit 1; }
-          echo "SOURCE_SHA=$TESTED_SHA" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # w6/m157: .pm is 93% of the tree (board evidence); skip it.
@@ -64,21 +130,23 @@ jobs:
           sparse-checkout: |
             /*
             !/.pm/
-          ref: ${{ env.SOURCE_SHA }}
+          ref: ${{ needs.source.outputs.sha }}
           # The sync compares this commit with the one published last.
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
         with:
-          go-version-file: lego/cli/go.mod
-          cache: false
+          name: plugin-trees
+          path: ${{ runner.temp }}/trees
 
       - name: Pi (bex-co/bex-pi-plugin)
         env:
           PUSH_KEY: ${{ secrets.BEX_PI_PLUGIN_PUSH_KEY }}
         run: |
           tree="$RUNNER_TEMP/pi"
-          (unset PUSH_KEY; cd lego/cli && go run ./hack/plugins -pi-package "$tree" -pi-source https://github.com/bex-co/bex-pi-plugin)
+          mkdir "$tree"
+          tar -xzf "$RUNNER_TEMP/trees/pi.tgz" -C "$tree"
           VERSION="$(jq -er .version "$tree/package.json")" bash scripts/ops/sync-plugin-repo.sh bex-co/bex-pi-plugin "$tree"
 
       # No VERSION, so no tags, as Render's repository has none: the plugin's
@@ -90,7 +158,8 @@ jobs:
           PUSH_KEY: ${{ secrets.BEX_CLAUDE_CODE_PLUGIN_PUSH_KEY }}
         run: |
           tree="$RUNNER_TEMP/claude-code"
-          (unset PUSH_KEY; cd lego/cli && go run ./hack/plugins -claude-code-marketplace "$tree" -claude-code-source bex-co/bex-plugin-claude-code)
+          mkdir "$tree"
+          tar -xzf "$RUNNER_TEMP/trees/claude-code.tgz" -C "$tree"
           bash scripts/ops/sync-plugin-repo.sh bex-co/bex-plugin-claude-code "$tree"
 
       # No tags, as Render's repository has none: the installer downloads
@@ -101,7 +170,8 @@ jobs:
           PUSH_KEY: ${{ secrets.BEX_OPENCODE_PLUGIN_PUSH_KEY }}
         run: |
           tree="$RUNNER_TEMP/opencode"
-          (unset PUSH_KEY; cd lego/cli && go run ./hack/plugins -opencode-plugin "$tree" -opencode-source bex-co/bex-opencode-plugin)
+          mkdir "$tree"
+          tar -xzf "$RUNNER_TEMP/trees/opencode.tgz" -C "$tree"
           bash scripts/ops/sync-plugin-repo.sh bex-co/bex-opencode-plugin "$tree"
 
       # No tags: `npx skills add` and `npx skills update` clone main.

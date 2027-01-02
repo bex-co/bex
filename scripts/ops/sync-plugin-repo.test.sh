@@ -30,6 +30,14 @@ echo one > "$tree/src/a"
 echo hidden > "$tree/.dotfile"
 sync() { SOURCE_SHA="$1" VERSION="${2:-}" bash "$script" bex-co/example "$tree"; }
 
+# Every sync below clones with these hooks, and none may run.
+export GIT_TEMPLATE_DIR="$tmp/template"
+mkdir -p "$GIT_TEMPLATE_DIR/hooks"
+for hook in post-checkout pre-commit prepare-commit-msg commit-msg post-commit pre-push; do
+  printf '#!/bin/sh\necho %s >> "%s/hooks-run"\n' "$hook" "$tmp" > "$GIT_TEMPLATE_DIR/hooks/$hook"
+  chmod +x "$GIT_TEMPLATE_DIR/hooks/$hook"
+done
+
 # The first sync fills an empty repository and tags the version.
 sync "$old" 1.0.0 >/dev/null
 [ "$(remote log -1 --format='%s|%an|%ae|%cn|%ce' main)" = "Sync from bex-co/bex@$old|bex-release-bot|noreply@bex.co|bex-release-bot|noreply@bex.co" ] \
@@ -67,9 +75,26 @@ refuse "an empty key" env PUSH_KEY= SOURCE_SHA="$new" bash "$script" bex-co/exam
 refuse "a short commit id" env SOURCE_SHA=abc1234 bash "$script" bex-co/example "$tree"
 refuse "a version that is not X.Y.Z" env SOURCE_SHA="$new" VERSION=latest bash "$script" bex-co/example "$tree"
 refuse "a repository that is a URL" env SOURCE_SHA="$new" bash "$script" https://example.com/x "$tree"
+# plant <what> <command that puts it in a copy of the tree, as $odd>
+plant() {
+  odd="$tmp/odd"
+  rm -rf -- "$odd"
+  cp -R "$tree" "$odd"
+  eval "$2"
+  said="$(SOURCE_SHA="$new" bash "$script" bex-co/example "$odd" 2>&1 >/dev/null)" && fail "accepted a tree with $1"
+  [[ "$said" == *"holds more than plain files and directories: $odd/"* ]] || fail "a tree with $1 was not refused for it: $said"
+}
+plant "a .git directory" 'cp -R "$tmp/source/.git" "$odd/.git"'
+plant "a .git directory below its top" 'mkdir "$odd/src/.git"'
+plant "a .git file" 'echo "gitdir: $tmp/source/.git" > "$odd/.git"'
+plant "a .GIT directory" 'mkdir "$odd/.GIT"'
+plant "a link to a file" 'ln -s "$tmp/source/.git/config" "$odd/src/link"'
+plant "a link to a directory" 'ln -s "$tmp/source" "$odd/link"'
+plant "a pipe" 'mkfifo "$odd/src/pipe"'
 rm "$tree/LICENSE"
 refuse "a tree with no LICENSE" env SOURCE_SHA="$new" bash "$script" bex-co/example "$tree"
 [ "$(remote rev-parse main)" = "$second" ] || fail "a refused sync pushed"
+[ ! -e "$tmp/hooks-run" ] || fail "a sync ran hooks: $(tr '\n' ' ' < "$tmp/hooks-run")"
 
 # The key and the clone are gone.
 [ -z "$(ls -A "$RUNNER_TEMP")" ] || fail "left behind: $(ls -A "$RUNNER_TEMP")"

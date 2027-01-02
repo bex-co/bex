@@ -8,6 +8,7 @@
 # bex-co/bex@<sha>`, and pushes nothing when the tree is unchanged or the
 # repository already holds a later commit's. VERSION also tags v<VERSION>, for
 # pinned installs, the first time that version is published; a tag never moves.
+# The tree holds plain files and directories only, and none is named .git.
 set -euo pipefail
 
 repo="${1:?usage: sync-plugin-repo.sh <owner>/<repo> <tree>}"
@@ -24,7 +25,11 @@ for f in LICENSE README.md; do
   [ -s "$tree/$f" ] || fail "$tree has no $f"
 done
 tree="$(cd "$tree" && pwd)"
+odd="$(find "$tree" -iname .git -o ! -type d ! -type f)"
+[ -z "$odd" ] || fail "$tree holds more than plain files and directories: ${odd%%$'\n'*}"
 
+# The commit holds the tree and runs no hook.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null
 umask 077
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sync-plugin-repo.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
