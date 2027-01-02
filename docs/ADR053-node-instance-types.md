@@ -191,7 +191,7 @@ A plan's CPU is a share of whatever processor the node has, and the kernel stops
 
 **Decision: a Free instance may use 0.4 CPU and still requests 0.1.** `cpuLimit: 400m` in [`tiers.yaml`](../lego/types/tiers/tiers.yaml); `resourcesForTier` gives it to every container that runs on the plan.
 
-- **One figure for both processors**, because the node is not known before the pod is scheduled. By the app's CPU seconds it starts in about 22 s on Rome and 50 s on Skylake.
+- **One figure for both processors**, because the node is not known before the pod is scheduled. By the app's CPU seconds it starts in about 22 s on Rome and 50 s on Skylake; on production it took 14 and 22 (below).
 - **Free alone.** Only web services can be Free, and they run one instance. Paid plans keep their limit at their CPU: the autoscaler counts usage against the plan, so usage above it would add instances that are billed (the catalog refuses a `cpuLimit` on a plan that scales), and one thread cannot use more than one CPU. What that leaves is in [ADR018](ADR018/services-lifecycle.md) for the user.
 - **Below Starter's 0.5 CPU**, and it is no promise. Starter's half is its own, whatever its neighbors do.
 - **Visible processors do not change.** Runtimes that size themselves by the limit (the JVM, Go, .NET) round one below a CPU up, so they start as many threads at 0.4 as at 0.1.
@@ -223,7 +223,17 @@ Measured on 2027-01-01 on a kind node with Kubernetes 1.35.8, held to eight equa
 - A platform pod such as the log shipper (0.025 CPU requested, 0.5 at most) got 0.04 to 0.10 CPU on these saturated nodes, where it had 0.06 to 0.5 before. It keeps more than its request and loses its burst, so logs of a burst take longer to become readable while a node is saturated.
 - A program with one thread on a one-CPU plan needs a core to itself. On a saturated node it got 95 to 97% of one before (two runs) and 92 to 97% after (two runs).
 
-**What a customer reads is the plan's CPU.** The CPU limit on every surface is the container's request. CPU usage is stated against the plan: multiplied by the plan's share of the limit the instance runs under, so an instance that uses all it may reads 0.1 CPU and 100%, and the chart never passes its limit, as Render's does not (`planCPUUsage`, [ADR010](ADR010-observability.md)). `RENDER_CPU_COUNT`, `WEB_CONCURRENCY`, the plan pickers and every bill read the catalog, as before.
+**On production (2027-01-02, pin `c711b4595f5b`).** The same app as a Free service, 28 starts on Rome nodes and four on a Skylake one, every one under `cpu.max` `40000 100000`:
+
+| Processor | `process running for` | CPU time | At 0.1 CPU, before |
+| --- | --- | --- | --- |
+| EPYC Rome | 13.2 to 14.7 s | 5.3 to 5.9 s | 91 to 97 s, of 9.1 to 9.7 s CPU |
+| Xeon Skylake | 20.4 to 23.4 s | 8.2 to 9.4 s | 214 s, of 21.3 s CPU |
+
+- **The start needs about half the CPU time at 0.4 CPU that it needs at 0.1.** Why was not looked into. So a time computed from the first table for a plan with more CPU, as the paid plans' in [ADR018](ADR018/services-lifecycle.md) are, comes out too long.
+- **Every node was full.** The limit was read again after the start on thirteen instances, on two Rome nodes and the Skylake one. `CPURoom` had taken each back to the plan's CPU within 30 s, and none got the 0.4 back in up to four minutes. So for now the higher limit is a faster start, and a Free service answers requests on its plan's 0.1. [w8-routine/643](../.pm/w8-routine/643.md) has what may change that. How many of the eight nodes are as full was not read.
+
+**What a customer reads is the plan's CPU.** The CPU limit on every surface is the container's request. CPU usage is stated against the plan: multiplied by the plan's share of the limit the instance runs under, so an instance that uses all it may reads 0.1 CPU and 100%, and no point passes the limit, as Render's chart never does (`planCPUUsage`, [ADR010](ADR010-observability.md)). `RENDER_CPU_COUNT`, `WEB_CONCURRENCY`, the plan pickers and every bill read the catalog, as before.
 
 **What a Free service can burn.** Free is open to anyone with a card on file, so the higher limit also serves a miner.
 
