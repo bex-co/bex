@@ -139,6 +139,19 @@ So a proxy behind Cloudflare that forwards every header to a Render service work
 
 **bex** replaces the header on every row and refuses only the last. Its access log records which of the others Render refuses ([ADR022](../ADR022-tenant-isolation.md#client-identity-headers-a-tenant-app-receives-w8-routinem123), w4/m687/t004).
 
+### A caller's header in another punctuation
+
+**Captured:** 2027-01-02 01:21 UTC, on `httpbin.onrender.com/headers`, every header below in one HTTP/1.1 request.
+
+| Sent by the caller | What the app reads |
+| --- | --- |
+| `X_Forwarded_For`, `X_Forwarded_Proto`, `X_Real_IP` | nothing, as for `CF_Connecting_IP` above |
+| `X_Forwarded_Host`, `True_Client_IP`, `X_Request_Start`, `CDN_Loop` | the caller's header |
+| `X.Forwarded.For`, `X.Forwarded.Proto`, `X.Real.IP`, `True.Client.IP`, `X.Request.Start`, `CF.Connecting.IP`, `CF.IPCountry`, `CDN.Loop` | the caller's header |
+| `X_Custom_App`, `X.Custom.App` | the caller's header |
+
+**bex** passes the last row and removes the others: a header the edge sets, removes or reads reaches an app in its hyphenated spelling alone ([ADR022](../ADR022-tenant-isolation.md#client-identity-headers-a-tenant-app-receives-w8-routinem123)). The user signed that difference off on 2027-01-01.
+
 ### A caller's `Forwarded`
 
 **Captured:** 2026-12-31 01:08 UTC and the minutes after, on `httpbin.onrender.com/headers`, over HTTP/1.1 and HTTP/2, each request sent twice beside one without the field.
