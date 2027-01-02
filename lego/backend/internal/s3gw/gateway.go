@@ -268,9 +268,6 @@ func (g *Gateway) dispatch(rq *request) *Error {
 		return e
 	}
 	rq.route = rt
-	if e := refuseUnimplementedHeaders(rq.r, rt); e != nil {
-		return e
-	}
 	verb := rt.verb
 	switch op := rt.operation(rq.r); op {
 	case "CreateBucket":
@@ -294,6 +291,13 @@ func (g *Gateway) dispatch(rq *request) *Error {
 		rq.ctx = core.WithDeferredAllowedWriteAudit(rq.ctx)
 	}
 	if e := rq.authorize(rt.relation, verb, rq.target()); e != nil {
+		return e
+	}
+	// The unimplemented-header refusal is pure request validation, so it runs
+	// after authorization, as name validation below does: a caller with no
+	// write meets its audited denial, never a 501 that skips the authorize
+	// call (and its denial row) altogether.
+	if e := refuseUnimplementedHeaders(rq.r, rt); e != nil {
 		return e
 	}
 	// Names are validated after the caller is authorized, so a refused caller's
