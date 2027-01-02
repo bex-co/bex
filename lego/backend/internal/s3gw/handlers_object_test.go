@@ -496,14 +496,14 @@ func TestAHeadWithRangeAnswersAsS3Does(t *testing.T) {
 		{"an open range", [][2]string{{"Range", "bytes=990-"}}, 206, "bytes 990-999/1000", "10"},
 		{"a suffix range", [][2]string{{"Range", "bytes=-16"}}, 206, "bytes 984-999/1000", "16"},
 		{"a range clamped", [][2]string{{"Range", "bytes=99-5000"}}, 206, "bytes 99-999/1000", "901"},
-		{"a range past the end", [][2]string{{"Range", "bytes=1000-"}}, 416, "", ""},
-		{"a zero suffix", [][2]string{{"Range", "bytes=-0"}}, 416, "", ""},
+		{"a range past the end", [][2]string{{"Range", "bytes=1000-"}}, 416, "bytes */1000", ""},
+		{"a zero suffix", [][2]string{{"Range", "bytes=-0"}}, 416, "bytes */1000", ""},
 		{"several ranges", [][2]string{{"Range", "bytes=0-9,20-29"}}, 200, "", "1000"},
 		{"what is no range", [][2]string{{"Range", "bytes=abc"}}, 200, "", "1000"},
 		{"a matching If-Range", [][2]string{{"Range", "bytes=0-9"}, {"If-Range", etag}}, 206, "bytes 0-9/1000", "10"},
 		{"a stale If-Range", [][2]string{{"Range", "bytes=0-9"}, {"If-Range", `"other"`}}, 200, "", "1000"},
 		{"a stale If-Range past the end", [][2]string{{"Range", "bytes=1000-"}, {"If-Range", `"other"`}}, 200, "", "1000"},
-		{"a matching If-Range past the end", [][2]string{{"Range", "bytes=1000-"}, {"If-Range", etag}}, 416, "", ""},
+		{"a matching If-Range past the end", [][2]string{{"Range", "bytes=1000-"}, {"If-Range", etag}}, 416, "bytes */1000", ""},
 		{"a failed If-Match with a range", [][2]string{{"Range", "bytes=0-9"}, {"If-Match", `"other"`}}, 412, "", ""},
 		{"a matching If-None-Match with a range", [][2]string{{"Range", "bytes=0-9"}, {"If-None-Match", etag}}, 304, "", ""},
 	} {
@@ -526,6 +526,124 @@ func TestAHeadWithRangeAnswersAsS3Does(t *testing.T) {
 		rec, _ := p.do(p.signed(k, "HEAD", "/bkt/empty", nil, func(r *http.Request) { r.Header.Set("Range", c.rng) }))
 		if rec.Code != c.want || rec.Header().Get("Content-Length") != c.wantLength {
 			t.Errorf("an empty object's %s: HEAD = %d length %q, want %d %q", c.rng, rec.Code, rec.Header().Get("Content-Length"), c.want, c.wantLength)
+		}
+	}
+}
+
+// TestAHeadAnswersAsItsGetDoesOnEveryConditionalAndRange is the class guard for
+// #778, #780, #781 and #789: each of those fixed one surface where a conditional
+// or ranged answer differed from S3's, and #789 left HEAD's headers behind its
+// status codes. The invariant, as the public gateway's agreement rows pin it
+// (objectgw TestConditionalAndRangeAnswersDoNotDependOnTheCache): a HEAD answers
+// as its GET does — same status, same validators and range headers, and a 416
+// names the object's size — on every condition and range, alone and combined.
+func TestAHeadAnswersAsItsGetDoesOnEveryConditionalAndRange(t *testing.T) {
+	p := newPGRig(t)
+	k := p.newKey(objectstorage.KeyPermissionReadWrite, 0)
+	p.bucket("bkt", objectstorage.Oregon)
+	p.Fakes[objectstorage.Oregon].SetRangeQuirk(true)
+	p.Fakes[objectstorage.Oregon].SetConditionQuirk(true)
+	p.do(p.signed(k, "PUT", "/bkt/o", bytes.NewReader(payload(1000)), func(r *http.Request) { r.ContentLength = 1000 }))
+	stored, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil))
+	tag, modified := stored.Header().Get("ETag"), stored.Header().Get("Last-Modified")
+	lm, err := http.ParseTime(modified)
+	if err != nil || tag == "" {
+		t.Fatalf("HEAD validators = %q %q (%v)", tag, modified, err)
+	}
+	past := lm.Add(-time.Hour).Format(http.TimeFormat)
+	rows := []struct {
+		name    string
+		headers [][2]string
+	}{
+		{"plain", nil},
+		{"If-Match matches", [][2]string{{"If-Match", tag}}},
+		{"If-Match differs", [][2]string{{"If-Match", `"other"`}}},
+		{"If-None-Match matches", [][2]string{{"If-None-Match", tag}}},
+		{"If-Modified-Since", [][2]string{{"If-Modified-Since", modified}}},
+		{"If-Unmodified-Since past", [][2]string{{"If-Unmodified-Since", past}}},
+		{"a range", [][2]string{{"Range", "bytes=0-9"}}},
+		{"a range past the end", [][2]string{{"Range", "bytes=1000-"}}},
+		{"a range with its condition kept", [][2]string{{"Range", "bytes=0-9"}, {"If-None-Match", tag}}},
+		{"a range with its condition refused", [][2]string{{"Range", "bytes=0-9"}, {"If-Match", `"other"`}}},
+		{"a range past the end with its condition kept", [][2]string{{"Range", "bytes=1000-"}, {"If-None-Match", tag}}},
+		{"a stale If-Range", [][2]string{{"Range", "bytes=0-9"}, {"If-Range", `"other"`}}},
+		{"a matching If-Range past the end", [][2]string{{"Range", "bytes=1000-"}, {"If-Range", tag}}},
+		{"a stale If-Range past the end", [][2]string{{"Range", "bytes=1000-"}, {"If-Range", `"other"`}}},
+	}
+	for _, c := range rows {
+		send := func(r *http.Request) {
+			for _, h := range c.headers {
+				r.Header.Set(h[0], h[1])
+			}
+		}
+		get, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, send))
+		head, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil, send))
+		if head.Code != get.Code {
+			t.Errorf("%s: HEAD = %d, GET = %d", c.name, head.Code, get.Code)
+			continue
+		}
+		for _, name := range []string{"ETag", "Last-Modified", "Content-Range"} {
+			if g, h := get.Header().Get(name), head.Header().Get(name); g != h {
+				t.Errorf("%s: %s GET %q, HEAD %q (both %d)", c.name, name, g, h, get.Code)
+			}
+		}
+		switch get.Code {
+		case http.StatusOK, http.StatusPartialContent:
+			if get.Header().Get("Content-Length") != head.Header().Get("Content-Length") || get.Header().Get("Content-Type") != head.Header().Get("Content-Type") {
+				t.Errorf("%s: GET length %q type %q, HEAD length %q type %q", c.name,
+					get.Header().Get("Content-Length"), get.Header().Get("Content-Type"),
+					head.Header().Get("Content-Length"), head.Header().Get("Content-Type"))
+			}
+		case http.StatusNotModified:
+			for _, name := range []string{"Content-Type", "Content-Length", "Content-Range", "Content-Disposition"} {
+				if get.Header().Get(name) != "" || head.Header().Get(name) != "" {
+					t.Errorf("%s: a 304 carries %s on GET %q, HEAD %q", c.name, name, get.Header().Get(name), head.Header().Get(name))
+				}
+			}
+			if get.Header().Get("ETag") != tag || head.Header().Get("ETag") != tag {
+				t.Errorf("%s: a 304 without its ETag on GET %q, HEAD %q", c.name, get.Header().Get("ETag"), head.Header().Get("ETag"))
+			}
+		case http.StatusRequestedRangeNotSatisfiable:
+			for _, rec := range []*httptest.ResponseRecorder{get, head} {
+				if rec.Header().Get("Content-Range") != "bytes */1000" {
+					t.Errorf("%s: a 416 with Content-Range %q, want bytes */1000", c.name, rec.Header().Get("Content-Range"))
+				}
+			}
+			fallthrough
+		case http.StatusPreconditionFailed:
+			for _, rec := range []*httptest.ResponseRecorder{get, head} {
+				if rec.Header().Get("ETag") != "" {
+					t.Errorf("%s: a %d carrying the object's ETag %q", c.name, get.Code, rec.Header().Get("ETag"))
+				}
+			}
+		}
+		if head.Body.Len() != 0 {
+			t.Errorf("%s: HEAD carried %d body bytes", c.name, head.Body.Len())
+		}
+	}
+	// A missing object names no size and no validators on either method,
+	// whatever the conditions: there is nothing for a 416 to name.
+	for _, c := range [][][2]string{
+		nil,
+		{{"If-Match", "*"}},
+		{{"If-None-Match", "*"}},
+		{{"Range", "bytes=0-9"}},
+		{{"Range", "bytes=0-9"}, {"If-Range", `"other"`}},
+	} {
+		send := func(r *http.Request) {
+			for _, h := range c {
+				r.Header.Set(h[0], h[1])
+			}
+		}
+		get, _ := p.do(p.signed(k, "GET", "/bkt/missing", nil, send))
+		head, _ := p.do(p.signed(k, "HEAD", "/bkt/missing", nil, send))
+		if get.Code != http.StatusNotFound || head.Code != http.StatusNotFound {
+			t.Errorf("missing %v: GET %d, HEAD %d, want both 404", c, get.Code, head.Code)
+		}
+		for _, rec := range []*httptest.ResponseRecorder{get, head} {
+			if rec.Header().Get("Content-Range") != "" || rec.Header().Get("ETag") != "" {
+				t.Errorf("missing %v: a 404 with Content-Range %q, ETag %q", c, rec.Header().Get("Content-Range"), rec.Header().Get("ETag"))
+			}
 		}
 	}
 }

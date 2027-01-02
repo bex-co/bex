@@ -46,6 +46,12 @@ type ObjectOpen struct {
 	// ETag and LastModified name the object that ErrNotModified held back: a 304 carries them.
 	ETag         string
 	LastModified time.Time
+	// Size is the object's size when ErrRangeNotSatisfiable held the answer
+	// back: a 416 names it ("bytes */size"), as the public gateway answers.
+	// SizeKnown is false when the object could not be named again after the
+	// store answered 416 (it vanished in between), and no size is named then.
+	Size      int64
+	SizeKnown bool
 }
 
 // OpenObjectWith opens key of bucket b with the caller's range and conditions, taking
@@ -72,13 +78,17 @@ func (s *Service) OpenObjectWith(ctx context.Context, workspaceID string, b stor
 	if err != nil {
 		cancel()
 		release()
-		return nil, ObjectOpen{ETag: obj.ETag, LastModified: obj.LastModified}, err
+		open := ObjectOpen{ETag: obj.ETag, LastModified: obj.LastModified}
+		if errors.Is(err, ErrRangeNotSatisfiable) && obj.SizeKnown {
+			open.Size, open.SizeKnown = obj.Size, true
+		}
+		return nil, open, err
 	}
 	if opts.Range != "" && obj.ContentRange == "" && !RangeSatisfiable(opts.Range, obj.Size) {
 		_ = obj.Body.Close()
 		cancel()
 		release()
-		return nil, ObjectOpen{}, ErrRangeNotSatisfiable
+		return nil, ObjectOpen{Size: obj.Size, SizeKnown: true}, ErrRangeNotSatisfiable
 	}
 	obj.ObjectInfo.Key = key
 	return &ObjectReader{Info: obj.ObjectInfo, body: obj.Body, done: func(bytes int64) {
@@ -95,7 +105,17 @@ func (s *Service) OpenObjectWith(ctx context.Context, workspaceID string, b stor
 // that was judged is opened. An object replaced in between is judged from the start.
 func getJudged(ctx context.Context, st Store, key string, opts GetOptions) (ObjectBody, error) {
 	if send, ok := opts.StoreConditions(); ok {
-		return st.GetObjectWith(ctx, key, send)
+		obj, err := st.GetObjectWith(ctx, key, send)
+		if errors.Is(err, ErrRangeNotSatisfiable) {
+			// A 416 names no size, and the answer must ("bytes */size"): name
+			// the object once more. Wasabi's presigned reads answer a range
+			// past the end with the whole object instead, so this is the
+			// store that answered 416 itself, not the common path.
+			if info, herr := st.Head(ctx, key); herr == nil {
+				obj, obj.SizeKnown = ObjectBody{ObjectInfo: info}, true
+			}
+		}
+		return obj, err
 	}
 	for range copySourceTries {
 		info, err := st.Head(ctx, key)
@@ -109,6 +129,9 @@ func getJudged(ctx context.Context, st Store, key string, opts GetOptions) (Obje
 			return ObjectBody{}, ErrPreconditionFailed
 		}
 		obj, err := st.GetObjectWith(ctx, key, GetOptions{Range: opts.Range, IfMatch: info.ETag})
+		if errors.Is(err, ErrRangeNotSatisfiable) {
+			return ObjectBody{ObjectInfo: info, SizeKnown: true}, err
+		}
 		if !errors.Is(err, ErrPreconditionFailed) {
 			return obj, err
 		}

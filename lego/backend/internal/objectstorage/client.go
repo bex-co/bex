@@ -88,6 +88,11 @@ type ObjectBody struct {
 	// ContentRange is the Content-Range of a partial answer ("bytes 0-9/100"),
 	// empty when the whole object is being read.
 	ContentRange string
+	// SizeKnown says Size (in ObjectInfo) names the object: a 416 answer
+	// carries no size of its own, so getJudged names the object again to one
+	// it can report. False when it could not, or on a served body, whose Size
+	// is the answer's own.
+	SizeKnown bool
 }
 
 // GetOptions are the range and conditions of a read, passed to the store as the

@@ -185,6 +185,9 @@ func (rq *request) getObject() *Error {
 	case errors.Is(err, objectstorage.ErrPreconditionFailed):
 		return newError(http.StatusPreconditionFailed, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold")
 	case errors.Is(err, objectstorage.ErrRangeNotSatisfiable):
+		if open.SizeKnown {
+			rq.w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", open.Size))
+		}
 		return newError(http.StatusRequestedRangeNotSatisfiable, "InvalidRange", "The requested range is not satisfiable")
 	case err != nil:
 		return rq.putError(err)
@@ -256,12 +259,22 @@ func (rq *request) headObject() *Error {
 	if err != nil {
 		return serviceError(err)
 	}
-	rq.objectHeaders(info)
-	rq.addCORS(b)
+	// The conditions are judged before the object's headers are set, as on a
+	// GET: a 412 carries none of them, and a 304 only its validators (and CORS,
+	// for a presigned read), never the headers that describe a body it has not
+	// got. A HEAD answers as its GET does, headers included (#789 fixed the
+	// status codes; this keeps the headers with them).
 	switch conditionsFrom(rq.r.Header, "").ConditionStatus(info.ETag, info.LastModified) {
 	case http.StatusPreconditionFailed:
 		return newError(http.StatusPreconditionFailed, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold")
 	case http.StatusNotModified:
+		rq.addCORS(b)
+		if info.ETag != "" {
+			rq.w.Header().Set("ETag", info.ETag)
+		}
+		if !info.LastModified.IsZero() {
+			rq.w.Header().Set("Last-Modified", info.LastModified.UTC().Format(http.TimeFormat))
+		}
 		rq.w.WriteHeader(http.StatusNotModified)
 		return nil
 	}
@@ -269,12 +282,17 @@ func (rq *request) headObject() *Error {
 	// S3, as the public gateway answers): a matching If-Range keeps it, a stale one
 	// drops it, a single range in the object is 206 with its clamped part named, one
 	// past its end is 416, and no single range is ignored. The conditions above are
-	// judged first, in their order, as on a GET.
-	if rng := objectstorage.SingleRange(rq.r.Header.Get("Range")); rng != "" &&
-		!staleIfRange(rq.r.Header.Get("If-Range"), info.ETag, info.LastModified) {
-		if !objectstorage.RangeSatisfiable(rng, info.Size) {
-			return newError(http.StatusRequestedRangeNotSatisfiable, "InvalidRange", "The requested range is not satisfiable")
-		}
+	// judged first, in their order, as on a GET. A range past the end is refused
+	// before the object's headers are set, as on a GET, and names the size.
+	rng := objectstorage.SingleRange(rq.r.Header.Get("Range"))
+	if rng != "" && !staleIfRange(rq.r.Header.Get("If-Range"), info.ETag, info.LastModified) &&
+		!objectstorage.RangeSatisfiable(rng, info.Size) {
+		rq.w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", info.Size))
+		return newError(http.StatusRequestedRangeNotSatisfiable, "InvalidRange", "The requested range is not satisfiable")
+	}
+	rq.objectHeaders(info)
+	rq.addCORS(b)
+	if rng != "" && !staleIfRange(rq.r.Header.Get("If-Range"), info.ETag, info.LastModified) {
 		if first, last, ok := objectstorage.RangeBounds(rng, info.Size); ok {
 			rq.w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, info.Size))
 			rq.w.Header().Set("Content-Length", strconv.FormatInt(last-first+1, 10))
