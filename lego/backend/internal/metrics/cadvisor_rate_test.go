@@ -31,18 +31,43 @@ import (
 // 32 is a scrape that found no newer reading.
 var cadvisorStamps = []int{14, 19, 11, 18, 17, 32, 16, 15, 12, 17, 17, 14, 11, 18, 17, 18, 20, 15}
 
-// steadySamples is a counter that rises by perSecond from second 0 to until,
-// sampled at cadvisorStamps, as promtool reads it at an interval of a second.
-func steadySamples(perSecond float64, until int) string {
+// stretch is a part of a container's life in which its counter rises by
+// perSecond, and of which no sample comes in where it is unread.
+type stretch struct {
+	seconds   int
+	perSecond float64
+	unread    bool
+}
+
+// counterSamples is a counter that stands at from in second 0 and rises through
+// the stretches, sampled gaps apart, as promtool reads it at an interval of a
+// second.
+func counterSamples(from float64, gaps []int, stretches ...stretch) string {
 	var b strings.Builder
-	b.WriteString("0")
-	for at, i := 0, 0; ; i++ {
-		gap := cadvisorStamps[i%len(cadvisorStamps)]
-		if at += gap; at > until {
-			return b.String()
+	next, due, i := 0, 0, 0 // the second the next value stands for, and that of the next sample
+	begin := 0
+	for _, s := range stretches {
+		end := begin + s.seconds
+		for ; due <= end; i++ {
+			if !s.unread {
+				if due > next {
+					fmt.Fprintf(&b, "_x%d ", due-next)
+				}
+				fmt.Fprintf(&b, "%g ", from+s.perSecond*float64(due-begin))
+				next = due + 1
+			}
+			due += gaps[i%len(gaps)]
 		}
-		fmt.Fprintf(&b, " _x%d %g", gap-1, perSecond*float64(at))
+		from += s.perSecond * float64(s.seconds)
+		begin = end
 	}
+	return strings.TrimSpace(b.String())
+}
+
+// steadySamples is a counter that rises by perSecond from second 0 to until,
+// sampled at cadvisorStamps.
+func steadySamples(perSecond float64, until int) string {
+	return counterSamples(0, cadvisorStamps, stretch{seconds: until, perSecond: perSecond})
 }
 
 // A steady load charts as a steady line, whichever moments a read asks for and

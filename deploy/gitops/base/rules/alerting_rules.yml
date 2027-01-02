@@ -4284,13 +4284,21 @@ groups:
           min by (namespace, pod) (min_over_time(kube_pod_container_resource_limits{namespace=~"tea-[0-9a-z]+",container="app",resource="cpu"}[3m]))
             > on (namespace, pod)
           max by (namespace, pod) (kube_pod_container_resource_requests{namespace=~"tea-[0-9a-z]+",container="app",resource="cpu"})
-      # The sum so far, and what the last minute added to it: never more than
-      # the plan's CPU. The usage is read 30 seconds late, when every sample of
-      # its window has come in. A minute that cannot be read adds nothing, and
+      # The sum so far, and what the minute before the last added to it: never
+      # more than the plan's CPU. A minute that cannot be read adds nothing, and
       # a sum goes on after up to a day without Prometheus. It begins at a
-      # quarter of the seconds the instance had used, by the 0.4 CPU every
-      # start runs under, and only where its usage can be read now: that is
-      # where a sum that exists goes on instead.
+      # quarter of the seconds the instance had used a minute ago, by the 0.4
+      # CPU every start runs under, and only where its usage can be read now:
+      # that is where a sum that exists goes on instead.
+      #
+      # cAdvisor stamps its samples 10 to 42 seconds apart, and a rate() over
+      # them reads a steady load low, a loss the sum would keep
+      # (w8-routine/647). So the rise between the samples that were newest two
+      # minutes and one minute ago is divided by the time between them, as
+      # cadvisorRate does (lego/backend/internal/metrics/source.go). One minute
+      # late, because a sample since then tells a container that runs from one
+      # that stopped. That one adds the rise it has, and not a whole minute at
+      # its last rate. rate() answers for a container that began in between.
       - record: bex:free_cpu_seconds_total
         expr: |
           last_over_time(bex:free_cpu_seconds_total[1d])
@@ -4299,7 +4307,15 @@ groups:
             60 * max by (namespace, pod) (kube_pod_container_resource_requests{namespace=~"tea-[0-9a-z]+",container="app",resource="cpu"})
               * on (namespace, pod)
             clamp_max(
-              sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"}[2m] offset 30s))
+              sum by (namespace, pod) (
+                (container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"} offset 1m - container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"} offset 2m >= 0)
+                  / (timestamp(container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"} offset 1m) - timestamp(container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"} offset 2m) > 0)
+                  and count_over_time(container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"}[1m])
+                  or
+                (container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"} offset 1m - container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"} offset 2m >= 0) / 60
+                  or
+                rate(container_cpu_usage_seconds_total{namespace=~"tea-[0-9a-z]+",container="app"}[1m] offset 1m)
+              )
                 / on (namespace, pod) bex:free_cpu_limit,
               1
             )
