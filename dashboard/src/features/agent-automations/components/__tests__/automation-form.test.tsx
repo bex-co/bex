@@ -1,13 +1,22 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "@/i18n/init";
 import { codedGraphQLError } from "@/test/mocks/apollo";
+import { loadLanguagesBeforeAll } from "@/test/languages";
 import type { AgentAutomationInput } from "@/graphql/definitions";
 import { AutomationForm } from "@/features/agent-automations/components/automation-form";
 import {
   emptyFormValues,
   valuesFromAutomation,
+  type AutomationFormValues,
 } from "@/features/agent-automations/lib/form";
 import type { AgentTemplateOffer } from "@/features/agent-sessions/types";
 import type { AgentEnvironmentView } from "@/features/agent-environment/lib/environment";
@@ -33,8 +42,10 @@ const capabilitiesState: {
     models: Record<string, { model: string | null; models: string[] }>;
     sandbox?: AgentTemplateOffer;
   } | null;
+  refetch: () => Promise<unknown>;
 } = {
   capabilities: null,
+  refetch: vi.fn(async () => undefined),
 };
 vi.mock(
   "@/features/agent-sessions/hooks/use-agent-session-capabilities",
@@ -84,12 +95,15 @@ vi.mock("@/features/agent-sessions/components/composer-skills", () => ({
   ComposerSkillChips: () => null,
 }));
 
-function setup(onSave = vi.fn(async () => undefined)) {
+function setup(
+  onSave = vi.fn(async () => undefined),
+  over: Partial<AutomationFormValues> = {},
+) {
   const user = userEvent.setup();
   render(
     <AutomationForm
       mode="create"
-      initial={emptyFormValues("Europe/Berlin")}
+      initial={{ ...emptyFormValues("Europe/Berlin"), ...over }}
       onSave={onSave}
       cancelTo={{ to: "/automations" }}
     />,
@@ -343,27 +357,6 @@ describe("AutomationForm", () => {
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 
-  it("shows the server's spend-limit refusal under the spend field and clears it on edit", async () => {
-    const onSave = vi.fn(async () => {
-      throw codedGraphQLError(
-        "AGENT_AUTOMATION_SPEND_LIMIT_REQUIRED",
-        { field: "template.maxSpendUSD" },
-        "a template on the platform model needs maxSpendUSD",
-      );
-    });
-    const { user } = setup(onSave);
-    await fillValid(user);
-    await user.click(screen.getByRole("button", { name: "Create automation" }));
-
-    const spend = screen.getByLabelText(/Spend limit/);
-    await waitFor(() => expect(spend).toHaveAttribute("aria-invalid", "true"));
-    expect(spend).toHaveAccessibleDescription(
-      /A template on the platform model needs maxSpendUSD/,
-    );
-    await user.type(spend, "3");
-    expect(spend).not.toHaveAttribute("aria-invalid", "true");
-  });
-
   it("shows a too-frequent cron refusal under the schedule", async () => {
     const onSave = vi.fn(async () => {
       throw codedGraphQLError(
@@ -428,6 +421,190 @@ describe("AutomationForm", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       'Egress allowlist entry "http://x" is invalid: not_a_hostname',
     );
+  });
+});
+
+// w3-routine/390: a refusal that belongs to a field reads in the page's
+// language, without the API's names, and leaves the keyboard in that field.
+describe("AutomationForm after a refusal", () => {
+  loadLanguagesBeforeAll(["de"]);
+  afterEach(() => i18n.changeLanguage("en"));
+
+  const filled = { name: "nightly-deps", task: "Update the dependencies" };
+  const refusing = (...refusal: Parameters<typeof codedGraphQLError>) =>
+    vi.fn(async () => {
+      throw codedGraphQLError(...refusal);
+    });
+
+  const SPEND = [
+    "AGENT_AUTOMATION_SPEND_LIMIT_REQUIRED",
+    { field: "template.maxSpendUSD" },
+    "a template on the platform model needs maxSpendUSD: a recurring run with no spend ceiling is refused",
+  ] as const;
+  const TAKEN = [
+    "AGENT_AUTOMATION_CONFLICT",
+    {},
+    "the workspace already has an automation with this name",
+  ] as const;
+  const PRESS = { en: "Create automation", de: "Automatisierung erstellen" };
+
+  it.each([
+    {
+      lang: "en",
+      refusal: SPEND,
+      label: "Spend limit per run (USD)",
+      says: "Enter an amount above 0 and up to 100000. Runs on the platform model need a spend limit.",
+    },
+    {
+      lang: "de",
+      refusal: SPEND,
+      label: "Ausgabenlimit pro Lauf (USD)",
+      says: "Gib einen Betrag über 0 und bis zu 100000 ein. Läufe mit dem Plattformmodell brauchen ein Ausgabenlimit.",
+    },
+    {
+      lang: "en",
+      refusal: TAKEN,
+      label: "Name",
+      says: "This workspace already has an automation with this name. Choose another name.",
+    },
+    {
+      lang: "de",
+      refusal: TAKEN,
+      label: "Name",
+      says: "In diesem Workspace gibt es bereits eine Automatisierung mit diesem Namen. Wähle einen anderen Namen.",
+    },
+  ] as const)(
+    "says in $lang what is wrong with $label, in that field",
+    async ({ lang, refusal, label, says }) => {
+      await i18n.changeLanguage(lang);
+      const { user } = setup(refusing(...refusal), filled);
+      const field = screen.getByLabelText(label);
+      const button = screen.getByRole("button", { name: PRESS[lang] });
+
+      for (const press of [
+        () => user.click(button),
+        async () => {
+          button.focus();
+          await user.keyboard("{Enter}");
+        },
+      ]) {
+        await press();
+        expect(await screen.findByRole("alert")).toHaveTextContent(says);
+        expect(field).toHaveFocus();
+        expect(field).toHaveAccessibleDescription(
+          expect.stringContaining(says),
+        );
+        await user.keyboard("3");
+        expect(field).not.toHaveAttribute("aria-invalid", "true");
+      }
+    },
+  );
+
+  it.each([
+    {
+      what: "a repository",
+      refusal: ["AGENT_SESSION_REPO_NOT_CONNECTED", { field: "repo" }, "no"],
+      focused: () => screen.getByRole("combobox", { name: "Repository" }),
+    },
+    {
+      what: "the schedule as a whole",
+      refusal: ["AGENT_AUTOMATION_INVALID", { field: "triggers" }, "no"],
+      focused: () => screen.getByRole("combobox", { name: "Repeat" }),
+    },
+    {
+      what: "no field",
+      refusal: ["AGENT_AUTOMATION_LIMIT", {}, "no"],
+      focused: () => screen.getByRole("alert"),
+    },
+  ] as const)(
+    "puts the focus where a refusal of $what is corrected",
+    async ({ refusal, focused }) => {
+      const { user } = setup(refusing(...refusal), filled);
+      await user.click(screen.getByRole("button", { name: PRESS.en }));
+      await screen.findByRole("alert");
+      expect(focused()).toHaveFocus();
+    },
+  );
+
+  it("puts the focus on the days when none is chosen", async () => {
+    const { user, onSave } = setup(undefined, {
+      ...filled,
+      schedule: {
+        ...emptyFormValues("Europe/Berlin").schedule,
+        frequency: "week",
+        weekdays: [],
+      },
+    });
+    await user.click(screen.getByRole("button", { name: PRESS.en }));
+    const days = screen.getByRole("group", { name: "Days" });
+    await waitFor(() =>
+      expect(within(days).getAllByRole("button")[0]).toHaveFocus(),
+    );
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});
+
+// w3-routine/390: the offer lists models on the platform model alone.
+describe("AutomationForm spend limit", () => {
+  const offer = (models: string[]) => ({
+    agents: ["claude"],
+    models: { claude: { model: models[0] ?? null, models } },
+  });
+  const spend = () => screen.getByLabelText("Spend limit per run (USD)");
+  const create = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole("button", { name: "Create automation" }));
+  afterEach(() => {
+    capabilitiesState.capabilities = null;
+  });
+
+  it("is marked with the other empty fields on the platform model", async () => {
+    capabilitiesState.capabilities = offer(["anthropic/claude-opus-5.5"]);
+    const { user, onSave } = setup(undefined, { task: "Update" });
+    await create(user);
+    expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
+      "Enter a name.",
+      "Enter an amount above 0 and up to 100000. Runs on the platform model need a spend limit.",
+    ]);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("may be left empty on the workspace's own key", async () => {
+    capabilitiesState.capabilities = offer([]);
+    const { user, onSave } = setup(undefined, { name: "a", task: "Update" });
+    await user.type(spend(), "0");
+    await create(user);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Enter an amount above 0 and up to 100000, or leave it empty.",
+    );
+    expect(onSave).not.toHaveBeenCalled();
+    await user.clear(spend());
+    await create(user);
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  // Another member gave the workspace its own key after the form had read the
+  // offer: without a new read the form and the server would contradict.
+  it("reads the offer again when the server refuses the limit", async () => {
+    capabilitiesState.capabilities = offer(["anthropic/claude-opus-5.5"]);
+    const refetch = vi.spyOn(capabilitiesState, "refetch");
+    const onSave = vi.fn(async () => {
+      throw codedGraphQLError(
+        "AGENT_SESSION_SPEND_LIMIT_UNAVAILABLE",
+        { field: "maxSpendUSD" },
+        "maxSpendUSD needs the platform model route",
+      );
+    });
+    const { user } = setup(onSave, {
+      name: "a",
+      task: "Update",
+      spendLimit: "5",
+    });
+    await create(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^A spend limit only applies to sessions on the bex-provided model\./,
+    );
+    expect(spend()).toHaveFocus();
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -723,6 +723,12 @@ const enAgentAutomations: Record<string, TranslationEntry> = {
       "Use lowercase letters, digits and single hyphens, up to 64 characters.",
     description: "Form validation",
   },
+  "agentAutomations.problem.nameTaken": {
+    message:
+      "This workspace already has an automation with this name. Choose another name.",
+    description:
+      "Automation form — under Name, when the server refuses a taken name (w3-routine/390)",
+  },
   "agentAutomations.problem.taskRequired": {
     message: "Describe the task.",
     description: "Form validation",
@@ -730,6 +736,12 @@ const enAgentAutomations: Record<string, TranslationEntry> = {
   "agentAutomations.problem.spendLimit": {
     message: "Enter an amount above 0 and up to 100000, or leave it empty.",
     description: "Form validation",
+  },
+  "agentAutomations.problem.spendLimitRequired": {
+    message:
+      "Enter an amount above 0 and up to 100000. Runs on the platform model need a spend limit.",
+    description:
+      "Automation form — under Spend limit, when it is empty or wrong and the runs use the platform model (w3-routine/390)",
   },
   "agentAutomations.problem.skills": {
     message: "A skill's arguments must be one line of at most 4 KB.",

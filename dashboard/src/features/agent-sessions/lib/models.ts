@@ -25,6 +25,14 @@ export function shownModel(
 }
 
 /**
+ * Whether the agent runs on the platform model, whose spend bex meters: the
+ * offer lists its models, and lists none on the workspace's own key.
+ */
+export function platformModel(offer: AgentModelOffer | undefined): boolean {
+  return offer != null && offer.models.length > 0;
+}
+
+/**
  * Whether a saved model is one the agent's catalog no longer offers
  * (w10/m527): an admin turned it off in Settings → Agents, or it left the
  * platform catalog. False with nothing saved, and where the offer lists no

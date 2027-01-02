@@ -60,7 +60,10 @@ export function SchedulePicker({
   const id = (name: string) => `${base}-${name}`;
 
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4"
+      data-invalid={serverScheduleError ? "" : undefined}
+    >
       <FormField
         id={id("frequency")}
         label={t("agentAutomations.field.frequency")}
@@ -287,6 +290,7 @@ function WeekdayToggles({
         role="group"
         aria-labelledby={`${id}-label`}
         aria-describedby={error ? `${id}-error` : undefined}
+        data-invalid={error ? "" : undefined}
         className="flex flex-wrap gap-1.5"
       >
         {WEEKDAYS.map((day) => {

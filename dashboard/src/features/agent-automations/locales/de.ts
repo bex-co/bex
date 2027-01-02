@@ -209,9 +209,13 @@ const deAgentAutomations: Record<string, string> = {
   "agentAutomations.problem.nameRequired": "Gib einen Namen ein.",
   "agentAutomations.problem.nameInvalid":
     "Verwende Kleinbuchstaben, Ziffern und einzelne Bindestriche, bis zu 64 Zeichen.",
+  "agentAutomations.problem.nameTaken":
+    "In diesem Workspace gibt es bereits eine Automatisierung mit diesem Namen. Wähle einen anderen Namen.",
   "agentAutomations.problem.taskRequired": "Beschreibe die Aufgabe.",
   "agentAutomations.problem.spendLimit":
     "Gib einen Betrag über 0 und bis zu 100000 ein oder lass das Feld leer.",
+  "agentAutomations.problem.spendLimitRequired":
+    "Gib einen Betrag über 0 und bis zu 100000 ein. Läufe mit dem Plattformmodell brauchen ein Ausgabenlimit.",
   "agentAutomations.problem.skills":
     "Die Argumente eines Skills müssen eine einzelne Zeile mit höchstens 4 KB sein.",
   "agentAutomations.problem.githubCliMandatory":

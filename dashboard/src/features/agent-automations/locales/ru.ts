@@ -211,9 +211,13 @@ const ruAgentAutomations: Record<string, string> = {
   "agentAutomations.problem.nameRequired": "Введите название.",
   "agentAutomations.problem.nameInvalid":
     "Используйте строчные буквы, цифры и одиночные дефисы, до 64 символов.",
+  "agentAutomations.problem.nameTaken":
+    "Автоматизация с таким названием уже существует в этом рабочем пространстве. Выберите другое название.",
   "agentAutomations.problem.taskRequired": "Опишите задачу.",
   "agentAutomations.problem.spendLimit":
     "Введите сумму больше 0 и не более 100000 или оставьте поле пустым.",
+  "agentAutomations.problem.spendLimitRequired":
+    "Введите сумму больше 0 и не более 100000. Для запусков на модели платформы нужен лимит расходов.",
   "agentAutomations.problem.skills":
     "Аргументы навыка должны быть одной строкой не длиннее 4 КБ.",
   "agentAutomations.problem.githubCliMandatory":

@@ -69,7 +69,7 @@ export interface AutomationFormValues {
    * workspace's automations default, on or off binds it.
    */
   githubCli: GithubCliChoice;
-  /** Typed as-is; blank means no ceiling (the server requires one on the platform model). */
+  /** Typed as-is; blank means no ceiling, which the platform model needs. */
   spendLimit: string;
   secretNames: string[];
   skills: ComposerSkill[];
@@ -175,10 +175,20 @@ export function hasProblems(p: FormProblems): boolean {
   return Object.keys(p.fields).length > 0 || Object.keys(p.schedule).length > 0;
 }
 
-/** Client-side checks, as locale keys. The server stays the authority. */
+/** A spend limit that is missing or wrong where the platform model needs one. */
+const SPEND_LIMIT_REQUIRED = "agentAutomations.problem.spendLimitRequired";
+
+/**
+ * Client-side checks, as locale keys. The server stays the authority.
+ * `platform` says that the chosen agent is known to run on the platform model,
+ * which needs a spend limit.
+ */
 export function validateForm(
   values: AutomationFormValues,
-  now: number = Date.now(),
+  {
+    platform = false,
+    now = Date.now(),
+  }: { platform?: boolean; now?: number } = {},
 ): FormProblems {
   const fields: FormProblems["fields"] = {};
   const name = values.name.trim();
@@ -189,7 +199,10 @@ export function validateForm(
   if (values.task.trim() === "") {
     fields.task = "agentAutomations.problem.taskRequired";
   }
-  if (!parseSpendLimit(values.spendLimit).ok) {
+  const spend = parseSpendLimit(values.spendLimit);
+  if (platform && (!spend.ok || spend.value == null)) {
+    fields.spendLimit = SPEND_LIMIT_REQUIRED;
+  } else if (!spend.ok) {
     fields.spendLimit = "agentAutomations.problem.spendLimit";
   }
   if (!composerSkillsValid(values.skills)) {
@@ -246,8 +259,8 @@ export interface MappedError {
   message: string;
   /**
    * The form's own copy for a refusal it words itself (the gh binding's,
-   * w10/m561, and an unconnected repository's, w9-routine/175), shown instead
-   * of `message`.
+   * w10/m561, an unconnected repository's, w9-routine/175, a spend limit's and
+   * a taken name's, w3-routine/390), shown instead of `message`.
    */
   messageKey?: string;
   /** The params `messageKey` interpolates. */
@@ -314,11 +327,26 @@ const CODE_TARGETS: Record<string, ErrorTarget> = {
   AGENT_AUTOMATION_SCHEDULE_INVALID: "schedule",
   AGENT_AUTOMATION_SCHEDULE_PAST: "schedule",
   AGENT_AUTOMATION_SCHEDULE_TOO_FREQUENT: "schedule",
-  AGENT_AUTOMATION_SPEND_LIMIT_REQUIRED: "spendLimit",
   AGENT_SESSION_SPEND_LIMIT_INVALID: "spendLimit",
-  AGENT_AUTOMATION_CONFLICT: "name",
   AGENT_SESSION_MODEL_NOT_OFFERED: "model",
   AGENT_SESSION_MODEL_PINNED: "model",
+};
+
+/** The refusals the form words itself, two of them as the session composer. */
+const OWN_COPY: Record<string, Pick<MappedError, "target" | "messageKey">> = {
+  AGENT_AUTOMATION_SPEND_LIMIT_REQUIRED: {
+    target: "spendLimit",
+    messageKey: SPEND_LIMIT_REQUIRED,
+  },
+  // A limit on a workspace that runs on its own model key.
+  AGENT_SESSION_SPEND_LIMIT_UNAVAILABLE: {
+    target: "spendLimit",
+    messageKey: "agentSessions.errors.AGENT_SESSION_SPEND_LIMIT_UNAVAILABLE",
+  },
+  [AGENT_SESSION_REPO_NOT_CONNECTED]: {
+    target: "repo",
+    messageKey: "agentSessions.errors.AGENT_SESSION_REPO_NOT_CONNECTED",
+  },
 };
 
 /**
@@ -376,11 +404,14 @@ export function mapAutomationError(
         code,
       };
     }
-    if (code === AGENT_SESSION_REPO_NOT_CONNECTED) {
+    if (code && OWN_COPY[code]) return { ...OWN_COPY[code], message, code };
+    // A stale version shares the code. It is not the name's fault, and stays a
+    // general message.
+    if (code === "AGENT_AUTOMATION_CONFLICT" && /\bname\b/i.test(message)) {
       return {
-        target: "repo",
+        target: "name",
         message,
-        messageKey: new AgentSessionError(code, message, {}).messageKey,
+        messageKey: "agentAutomations.problem.nameTaken",
         code,
       };
     }
@@ -389,14 +420,6 @@ export function mapAutomationError(
       if (mapped.target !== "general") return { ...mapped, message, code };
     }
     if (code && CODE_TARGETS[code]) {
-      // A name collision is the only conflict that is the name's fault; a
-      // stale-version conflict is a general message.
-      if (
-        code === "AGENT_AUTOMATION_CONFLICT" &&
-        /version|changed/i.test(message)
-      ) {
-        return { target: "general", message, code };
-      }
       return { target: CODE_TARGETS[code], message, code };
     }
     return { target: "general", message, code };

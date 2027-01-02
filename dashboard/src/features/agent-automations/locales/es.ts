@@ -207,9 +207,13 @@ const esAgentAutomations: Record<string, string> = {
   "agentAutomations.problem.nameRequired": "Escribe un nombre.",
   "agentAutomations.problem.nameInvalid":
     "Usa letras minúsculas, dígitos y guiones simples, hasta 64 caracteres.",
+  "agentAutomations.problem.nameTaken":
+    "Ya existe una automatización con este nombre en este espacio de trabajo. Elige otro nombre.",
   "agentAutomations.problem.taskRequired": "Describe la tarea.",
   "agentAutomations.problem.spendLimit":
     "Escribe una cantidad mayor que 0 y hasta 100000, o déjalo vacío.",
+  "agentAutomations.problem.spendLimitRequired":
+    "Escribe una cantidad mayor que 0 y hasta 100000. Las ejecuciones con el modelo de la plataforma necesitan un límite de gasto.",
   "agentAutomations.problem.skills":
     "Los argumentos de un skill deben ser una sola línea de 4 KB como máximo.",
   "agentAutomations.problem.githubCliMandatory":

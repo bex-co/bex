@@ -193,9 +193,13 @@ const zhAgentAutomations: Record<string, string> = {
   "agentAutomations.problem.nameRequired": "请输入名称。",
   "agentAutomations.problem.nameInvalid":
     "请使用小写字母、数字和单个连字符，最多 64 个字符。",
+  "agentAutomations.problem.nameTaken":
+    "此工作区中已有同名的自动化。请换一个名称。",
   "agentAutomations.problem.taskRequired": "请描述任务。",
   "agentAutomations.problem.spendLimit":
     "请输入大于 0 且不超过 100000 的金额，或留空。",
+  "agentAutomations.problem.spendLimitRequired":
+    "请输入大于 0 且不超过 100000 的金额。使用平台模型的运行必须设置花费上限。",
   "agentAutomations.problem.skills": "技能参数必须是单行，且不超过 4 KB。",
   "agentAutomations.problem.githubCliMandatory":
     "此工作区已强制保持 GitHub CLI 关闭，因此自动化无法开启 gh。请选择“关闭”或“继承”。",

@@ -207,9 +207,13 @@ const koAgentAutomations: Record<string, string> = {
   "agentAutomations.problem.nameRequired": "이름을 입력하세요.",
   "agentAutomations.problem.nameInvalid":
     "소문자, 숫자, 단일 하이픈만 사용하세요. 최대 64자입니다.",
+  "agentAutomations.problem.nameTaken":
+    "이 워크스페이스에 같은 이름의 자동화가 이미 있습니다. 다른 이름을 선택하세요.",
   "agentAutomations.problem.taskRequired": "작업을 설명하세요.",
   "agentAutomations.problem.spendLimit":
     "0보다 크고 100000 이하인 금액을 입력하거나 비워 두세요.",
+  "agentAutomations.problem.spendLimitRequired":
+    "0보다 크고 100000 이하인 금액을 입력하세요. 플랫폼 모델을 사용하는 실행에는 지출 한도가 필요합니다.",
   "agentAutomations.problem.skills":
     "스킬의 인수는 최대 4 KB의 한 줄이어야 합니다.",
   "agentAutomations.problem.githubCliMandatory":

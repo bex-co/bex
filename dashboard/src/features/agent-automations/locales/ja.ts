@@ -207,9 +207,13 @@ const jaAgentAutomations: Record<string, string> = {
   "agentAutomations.problem.nameRequired": "名前を入力してください。",
   "agentAutomations.problem.nameInvalid":
     "小文字の英字、数字、単一のハイフンのみを使用し、64 文字以内にしてください。",
+  "agentAutomations.problem.nameTaken":
+    "この名前のオートメーションは、このワークスペースにすでに存在します。別の名前を選択してください。",
   "agentAutomations.problem.taskRequired": "タスクを記述してください。",
   "agentAutomations.problem.spendLimit":
     "0 より大きく 100000 以下の金額を入力するか、空のままにしてください。",
+  "agentAutomations.problem.spendLimitRequired":
+    "0 より大きく 100000 以下の金額を入力してください。プラットフォームのモデルを使う実行には支出上限が必要です。",
   "agentAutomations.problem.skills":
     "スキルの引数は、4 KB 以内の 1 行にしてください。",
   "agentAutomations.problem.githubCliMandatory":

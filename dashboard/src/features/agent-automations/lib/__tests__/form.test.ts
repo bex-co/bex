@@ -27,7 +27,7 @@ function valid(over: Partial<AutomationFormValues> = {}): AutomationFormValues {
 
 describe("validateForm", () => {
   it("passes a complete form", () => {
-    expect(hasProblems(validateForm(valid(), NOW))).toBe(false);
+    expect(hasProblems(validateForm(valid(), { now: NOW }))).toBe(false);
   });
 
   it("requires a slug name, a task, a sane spend limit and valid skill arguments", () => {
@@ -38,7 +38,7 @@ describe("validateForm", () => {
         spendLimit: "-3",
         skills: [{ name: "run-tests", arguments: "a\nb" }],
       }),
-      NOW,
+      { now: NOW },
     );
     expect(problems.fields).toEqual({
       name: "agentAutomations.problem.nameInvalid",
@@ -46,22 +46,38 @@ describe("validateForm", () => {
       spendLimit: "agentAutomations.problem.spendLimit",
       skills: "agentAutomations.problem.skills",
     });
-    expect(validateForm(valid({ name: "" }), NOW).fields.name).toBe(
+    expect(validateForm(valid({ name: "" }), { now: NOW }).fields.name).toBe(
       "agentAutomations.problem.nameRequired",
     );
-    expect(validateForm(valid({ name: "a".repeat(65) }), NOW).fields.name).toBe(
-      "agentAutomations.problem.nameInvalid",
-    );
+    expect(
+      validateForm(valid({ name: "a".repeat(65) }), { now: NOW }).fields.name,
+    ).toBe("agentAutomations.problem.nameInvalid");
   });
 
   it("accepts an empty spend limit (the server decides whether one is required)", () => {
-    expect(validateForm(valid({ spendLimit: "" }), NOW).fields).toEqual({});
+    expect(
+      validateForm(valid({ spendLimit: "" }), { now: NOW }).fields,
+    ).toEqual({});
+  });
+
+  it("needs a spend limit on the platform model, and does not offer to leave it empty", () => {
+    for (const spendLimit of ["", "  ", "0", "-3", "100001", "five"]) {
+      expect(
+        validateForm(valid({ spendLimit }), { platform: true, now: NOW })
+          .fields,
+      ).toEqual({
+        spendLimit: "agentAutomations.problem.spendLimitRequired",
+      });
+    }
+    expect(validateForm(valid(), { platform: true, now: NOW }).fields).toEqual(
+      {},
+    );
   });
 
   it("carries the schedule's own problems", () => {
     const values = valid();
     values.schedule = { ...values.schedule, frequency: "custom", cron: "" };
-    const problems = validateForm(values, NOW);
+    const problems = validateForm(values, { now: NOW });
     expect(problems.schedule).toEqual({
       cron: "agentAutomations.problem.cron",
     });
@@ -270,15 +286,30 @@ describe("mapAutomationError (server refusals placed on their field)", () => {
     });
   });
 
-  it("places the missing spend ceiling on the spend field", () => {
+  // w3-routine/390: the server's sentences name the API's field.
+  it.each([
+    [
+      "AGENT_AUTOMATION_SPEND_LIMIT_REQUIRED",
+      "template.maxSpendUSD",
+      "agentAutomations.problem.spendLimitRequired",
+    ],
+    [
+      "AGENT_SESSION_SPEND_LIMIT_UNAVAILABLE",
+      "maxSpendUSD",
+      "agentSessions.errors.AGENT_SESSION_SPEND_LIMIT_UNAVAILABLE",
+    ],
+  ])("places %s on the spend field with its own copy", (code, field, key) => {
     expect(
       mapAutomationError(
-        codedGraphQLError("AGENT_AUTOMATION_SPEND_LIMIT_REQUIRED", {
-          field: "template.maxSpendUSD",
-        }),
+        codedGraphQLError(code, { field }, "server wording"),
         fallback,
-      ).target,
-    ).toBe("spendLimit");
+      ),
+    ).toEqual({
+      target: "spendLimit",
+      message: "Server wording",
+      messageKey: key,
+      code,
+    });
   });
 
   it("places name and template-field refusals", () => {
@@ -324,7 +355,7 @@ describe("mapAutomationError (server refusals placed on their field)", () => {
     });
   });
 
-  it("puts a taken name on the name but a stale version in the general slot", () => {
+  it("puts a taken name on the name in the form's words, but a stale version in the general slot", () => {
     expect(
       mapAutomationError(
         codedGraphQLError(
@@ -333,8 +364,11 @@ describe("mapAutomationError (server refusals placed on their field)", () => {
           "the workspace already has an automation with this name",
         ),
         fallback,
-      ).target,
-    ).toBe("name");
+      ),
+    ).toMatchObject({
+      target: "name",
+      messageKey: "agentAutomations.problem.nameTaken",
+    });
     expect(
       mapAutomationError(
         codedGraphQLError(
@@ -343,8 +377,12 @@ describe("mapAutomationError (server refusals placed on their field)", () => {
           "the automation changed since that version; read it again",
         ),
         fallback,
-      ).target,
-    ).toBe("general");
+      ),
+    ).toEqual({
+      target: "general",
+      message: "The automation changed since that version; read it again",
+      code: "AGENT_AUTOMATION_CONFLICT",
+    });
   });
 
   it("shows an unplaced refusal in general and a transport failure as the fallback", () => {

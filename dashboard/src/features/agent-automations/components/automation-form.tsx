@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
   type FormEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
@@ -24,6 +25,7 @@ import {
 } from "@/common/components/ui/select";
 import { Textarea } from "@/common/components/ui/textarea";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { focusRefusedField } from "@/common/lib/focus-refused-field";
 import type { AgentAutomationInput } from "@/graphql/definitions";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useRepos } from "@/features/services/hooks/use-repos";
@@ -36,6 +38,7 @@ import { selectableAgents } from "@/features/agent-sessions/lib/composer";
 import { ModelPicker } from "@/features/agent-sessions/components/model-picker";
 import {
   modelUnoffered,
+  platformModel,
   shownModel,
 } from "@/features/agent-sessions/lib/models";
 import { SandboxPicker } from "@/features/agent-sessions/components/sandbox-picker";
@@ -97,10 +100,18 @@ interface AutomationFormProps {
  * caught here and shown beside their field; the server's named refusals (a
  * schedule too frequent, a missing spend limit, a taken name, a bad email
  * setting, an unknown sandbox template) are shown beside the field they name,
- * with the server's own wording, and a gh binding refused as on with the
- * form's own.
+ * with the server's own wording or, where that names the API's field
+ * (`mapAutomationError`), the form's. Either way the focus goes to the field.
  */
 const subscribeNever = () => () => {};
+
+/**
+ * What a refused form has to correct, the first in page order: the alert of a
+ * refusal that is no field's, a marked control, or the first button of a
+ * group, which cannot carry `aria-invalid` itself.
+ */
+const TO_CORRECT =
+  '[data-form-error], [aria-invalid="true"], [data-invalid] button';
 
 export function AutomationForm({
   mode,
@@ -114,7 +125,8 @@ export function AutomationForm({
   const id = (name: string) => `${base}-${name}`;
   const formRef = useRef<HTMLFormElement>(null);
   const { currentWorkspaceId } = useWorkspace();
-  const { capabilities } = useAgentSessionCapabilities();
+  const { capabilities, refetch: refetchCapabilities } =
+    useAgentSessionCapabilities();
   // The workspace's gh chain (w10/m561): what inherit resolves to, and
   // which choices are locked: every change for a creator who is not an admin
   // (w10/044), and "on" under a mandatory off. The stored binding stays
@@ -154,7 +166,14 @@ export function AutomationForm({
     () => repos.map((r) => ({ value: r.fullName, label: r.fullName })),
     [repos],
   );
-  const problems = useMemo(() => validateForm(values), [values]);
+  // The agent's model offer (w10/m516): the platform catalog to pick from, a
+  // fixed model, or none (the workspace's own key: any model id).
+  const modelOffer = capabilities?.models[values.agent];
+  const platform = platformModel(modelOffer);
+  const problems = useMemo(
+    () => validateForm(values, { platform }),
+    [values, platform],
+  );
   const shown = attempted ? problems : { fields: {}, schedule: {} };
 
   function change(patch: Partial<AutomationFormValues>) {
@@ -186,18 +205,18 @@ export function AutomationForm({
   const scheduleWideError =
     refusal?.target === "schedule" && !namedField ? refusal.message : null;
 
+  const toCorrect = () =>
+    formRef.current?.querySelector<HTMLElement>(TO_CORRECT) ?? null;
+
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const focusedAtSubmit = document.activeElement;
     setRefusal(null);
     setAttempted(true);
     if (hasProblems(problems)) {
       // Move focus to the first invalid control so a keyboard or screen-reader
       // user lands on what to fix.
-      queueMicrotask(() =>
-        formRef.current
-          ?.querySelector<HTMLElement>('[aria-invalid="true"]')
-          ?.focus(),
-      );
+      queueMicrotask(() => toCorrect()?.focus());
       return;
     }
     setSaving(true);
@@ -210,17 +229,20 @@ export function AutomationForm({
         t("agentAutomations.saveFailed"),
         input,
       );
-      setRefusal(mapped);
-      if (mapped.target === "general") {
-        queueMicrotask(() =>
-          formRef.current
-            ?.querySelector<HTMLElement>("[data-form-error]")
-            ?.focus(),
-        );
-      }
-    } finally {
-      setSaving(false);
+      // Drawn at once: a field takes no focus while the save holds it
+      // disabled, nor does an alert that is not on the page yet.
+      flushSync(() => {
+        setRefusal(mapped);
+        setSaving(false);
+      });
+      focusRefusedField(toCorrect(), focusedAtSubmit);
+      // The workspace may have gone to its own model key, or from it, since
+      // the offer was read. An old offer would go on asking for a limit that
+      // the server refuses.
+      if (mapped.target === "spendLimit") void refetchCapabilities();
+      return;
     }
+    setSaving(false);
   }
 
   const nameError = fieldError("name");
@@ -228,9 +250,6 @@ export function AutomationForm({
   const repoError = fieldError("repo");
   const spendError = fieldError("spendLimit");
   const modelError = fieldError("model");
-  // The agent's model offer (w10/m516): the platform catalog to pick from, a
-  // fixed model, or none (the workspace's own key: any model id).
-  const modelOffer = capabilities?.models[values.agent];
   // A saved model an admin turned off or the catalog dropped (w10/m527)
   // stays the value, with a note that runs use the workspace default.
   const unofferedModel =
@@ -346,6 +365,11 @@ export function AutomationForm({
             onValueChange={(repo) => change({ repo })}
             disabled={saving}
             ariaLabel={t("agentAutomations.field.repo")}
+            ariaInvalid={repoError != null}
+            ariaDescribedBy={describedBy(id("repo"), {
+              hasError: repoError != null,
+              hasHelp: true,
+            })}
             placeholder={t("agentAutomations.placeholder.repo")}
           />
         </FormField>
@@ -597,6 +621,7 @@ export function AutomationForm({
             className="flex flex-wrap items-center gap-2"
             role="group"
             aria-labelledby={id("skills-label")}
+            data-invalid={skillsError ? "" : undefined}
           >
             <ComposerSkills
               ownerId={currentWorkspaceId ?? null}

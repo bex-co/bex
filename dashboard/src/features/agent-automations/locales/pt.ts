@@ -205,9 +205,13 @@ const ptAgentAutomations: Record<string, string> = {
   "agentAutomations.problem.nameRequired": "Insira um nome.",
   "agentAutomations.problem.nameInvalid":
     "Use letras minúsculas, dígitos e hifens simples, até 64 caracteres.",
+  "agentAutomations.problem.nameTaken":
+    "Já existe uma automação com este nome neste workspace. Escolha outro nome.",
   "agentAutomations.problem.taskRequired": "Descreva a tarefa.",
   "agentAutomations.problem.spendLimit":
     "Insira um valor acima de 0 e até 100000, ou deixe vazio.",
+  "agentAutomations.problem.spendLimitRequired":
+    "Insira um valor acima de 0 e até 100000. As execuções com o modelo da plataforma precisam de um limite de gastos.",
   "agentAutomations.problem.skills":
     "Os argumentos de uma skill devem ter uma linha de no máximo 4 KB.",
   "agentAutomations.problem.githubCliMandatory":
