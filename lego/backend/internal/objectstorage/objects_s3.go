@@ -89,12 +89,12 @@ func (s *Service) OpenObjectWith(ctx context.Context, workspaceID string, b stor
 }
 
 // getJudged opens an object if its conditions let it, as S3 judges them. Almost every read
-// is one GET: Wasabi judges the conditions it answers as S3 does (storeConditions), which
+// is one GET: Wasabi judges the conditions it answers as S3 does (StoreConditions), which
 // include the If-Match that `aws s3 cp` and boto3 send with each part of a download. The rest
 // (a list of tags, or a 412 condition beside a 304 one) is judged by a HEAD, and the version
 // that was judged is opened. An object replaced in between is judged from the start.
 func getJudged(ctx context.Context, st Store, key string, opts GetOptions) (ObjectBody, error) {
-	if send, ok := opts.storeConditions(); ok {
+	if send, ok := opts.StoreConditions(); ok {
 		return st.GetObjectWith(ctx, key, send)
 	}
 	for range copySourceTries {
@@ -117,31 +117,62 @@ func getJudged(ctx context.Context, st Store, key string, opts GetOptions) (Obje
 }
 
 // RangeSatisfiable reports whether an HTTP Range header can be answered for an object
-// of size bytes: its first byte is inside the object. A header that is not a single
-// byte range is one S3 ignores, so it is satisfiable (the whole object is served).
+// of size bytes: its first byte is inside the object, or it asks for the last n bytes, which
+// S3 answers for an empty object too. A header S3 ignores is satisfiable (the whole object
+// is served).
 func RangeSatisfiable(header string, size int64) bool {
+	first, last, ok := singleRange(header)
+	switch {
+	case !ok:
+		return true
+	case first < 0:
+		return last > 0
+	}
+	return first < size
+}
+
+// SingleRange returns a Range header that asks for one range of bytes, in its shortest form,
+// and "" for any other. S3 ignores those and serves the whole object (measured on 2027-01-01):
+// several ranges, another unit, a range that ends before it starts, and what is no range at all.
+func SingleRange(header string) string {
+	first, last, ok := singleRange(header)
+	switch {
+	case !ok:
+		return ""
+	case first < 0:
+		return fmt.Sprintf("bytes=-%d", last)
+	case last < 0:
+		return fmt.Sprintf("bytes=%d-", first)
+	}
+	return fmt.Sprintf("bytes=%d-%d", first, last)
+}
+
+// singleRange parses a Range header that asks for one range of bytes. first is -1 when it
+// asks for the last bytes of the object, and last is then how many; last is -1 when the range
+// has no end.
+func singleRange(header string) (first, last int64, ok bool) {
 	spec, ok := strings.CutPrefix(strings.TrimSpace(header), "bytes=")
-	if !ok || strings.Contains(spec, ",") {
-		return true
+	if !ok {
+		return 0, 0, false
 	}
-	from, to, found := strings.Cut(spec, "-")
-	if !found {
-		return true
+	from, to, ok := strings.Cut(spec, "-")
+	if !ok {
+		return 0, 0, false
 	}
+	// Digits only: ParseUint takes no sign, and a comma makes it fail.
 	if from == "" {
-		n, err := strconv.ParseInt(to, 10, 64)
-		return err != nil || (n > 0 && size > 0)
+		n, err := strconv.ParseUint(to, 10, 63)
+		return -1, int64(n), err == nil
 	}
-	start, err := strconv.ParseInt(from, 10, 64)
+	start, err := strconv.ParseUint(from, 10, 63)
 	if err != nil {
-		return true
+		return 0, 0, false
 	}
-	if to != "" {
-		if end, err := strconv.ParseInt(to, 10, 64); err == nil && end < start {
-			return true // malformed: S3 ignores it
-		}
+	if to == "" {
+		return int64(start), -1, true
 	}
-	return start < size
+	end, err := strconv.ParseUint(to, 10, 63)
+	return int64(start), int64(end), err == nil && end >= start
 }
 
 // copySourceTries is how often a copy, or a read bex judges itself, is judged and sent while

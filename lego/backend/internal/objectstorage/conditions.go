@@ -67,17 +67,12 @@ func httpTime(v string) time.Time {
 	return t
 }
 
-// StoreConditions is storeConditions, exported for the public gateway, which forwards
-// headers over HTTP instead of through this client but must put them in the form
-// Wasabi answers as S3 does.
-func (o GetOptions) StoreConditions() (GetOptions, bool) { return o.storeConditions() }
-
-// storeConditions returns o with its conditions in a form Wasabi answers as S3 does, so one
+// StoreConditions returns o with its conditions in a form Wasabi answers as S3 does, so one
 // GET carries them, or false when there is none and bex has to judge them (getJudged).
 // Measured on both stores on 2027-01-01 (#771, #780): Wasabi matches a single tag, quoted or
 // not, and "If-None-Match: *", but never a weak tag, a list or "If-Match: *", and it does not
 // judge a condition that answers 412 and one that answers 304 in S3's order when both are sent.
-func (o GetOptions) storeConditions() (GetOptions, bool) {
+func (o GetOptions) StoreConditions() (GetOptions, bool) {
 	out := GetOptions{Range: o.Range}
 	if o.IfMatch != "" {
 		tag, single := singleTag(o.IfMatch)

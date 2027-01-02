@@ -52,7 +52,7 @@ type cachedObject struct {
 
 // objectCache is a size-bounded LRU of whole small objects, keyed by bucket id
 // and object key. A hit costs no Wasabi request: the gateway evaluates Range and
-// the conditional headers itself (http.ServeContent).
+// the conditional headers itself (serveCached).
 type objectCache struct {
 	maxBytes   int64
 	maxObject  int64
