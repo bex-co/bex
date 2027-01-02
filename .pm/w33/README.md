@@ -103,6 +103,8 @@
 
 ## Inbox
 
+- [ ] **050** — [An exact Python, Node or Ruby version bex does not pin builds from the slim image](050.md) (~1h, minor) ← from `/recap-fix-by-the-way` 2027-01-01, measured and corrected by two independent verifiers; such a build downloads about 380 MB to use 25
+
 - [x] **047** — [A cached native build downloads about 1 GB of platform layers that its node's ready copy already holds](done/047.md) — **promoted to w33/m1200 2026-12-29** ← from w33/m984/t008's production walk, 2026-12-29; 7 to 8 s of every cached native build
 
 - [x] **046** — [Setting up OpenBao on a local cluster never replaces the unseal keys already in `.env`](done/046.md) (~20m) — **DONE 2026-12-28**: an init stops when `.env` or the environment already has a key, `BAO_KEYS_FILE` names another file, and a port-forward that dies is opened again ← found by the w33/040 worker 2026-12-28; the first init of a throwaway store writes over a real one's keys
