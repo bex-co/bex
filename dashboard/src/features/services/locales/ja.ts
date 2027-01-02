@@ -1305,6 +1305,8 @@ const jaServices: Record<string, string> = {
     "https:// の URL、または GitHub の SSH URL（git@github.com:owner/repo.git）を入力してください。",
   "services.createPublicUrlFileError":
     "ファイルのページではなく、リポジトリの URL を使用してください。",
+  "services.createPublicRepoNotFound":
+    "このリポジトリは存在しないか、公開されていません。URL を確認するか、公開リポジトリを使用してください。",
   "services.createImageLabel": "イメージ URL",
   "services.createImagePlaceholder": "docker.io/library/nginx:latest",
   "services.imageCheckFullName": "イメージの完全な名前を入力してください。",

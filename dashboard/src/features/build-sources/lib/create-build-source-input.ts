@@ -194,6 +194,17 @@ function nonEmpty(value: string): string | undefined {
   return trimmed || undefined;
 }
 
+/** The repository the create sends; null while the open tab holds none. */
+export function repoToSend({
+  tab,
+  selectedRepo,
+  gitUrl,
+}: Pick<CreateBuildSourceFormState, "tab" | "selectedRepo" | "gitUrl">):
+  string | null {
+  if (tab === "github") return selectedRepo?.htmlUrl ?? null;
+  return tab === "git" ? gitUrl.trim() : null;
+}
+
 /**
  * Builds the exact GraphQL `CreateBuildSource` mutation variables matching
  * Render's `POST /v1/build-sources` contract:
@@ -223,10 +234,6 @@ export function buildCreateBuildSourceParams(
     };
   }
 
-  const repoUrl =
-    form.tab === "github"
-      ? (form.selectedRepo?.htmlUrl ?? "")
-      : form.gitUrl.trim();
   const isDocker = form.runtime === "docker";
   const paths = form.buildFilterPaths.map((p) => p.trim()).filter(Boolean);
   const ignoredPaths = form.buildFilterIgnored
@@ -238,7 +245,7 @@ export function buildCreateBuildSourceParams(
   return {
     ...base,
     git: {
-      repoUrl,
+      repoUrl: repoToSend(form) ?? "",
       runtime: form.runtime,
       ...(nonEmpty(form.branch) ? { branch: form.branch.trim() } : {}),
       ...(nonEmpty(form.rootDir) ? { rootDir: form.rootDir.trim() } : {}),

@@ -1335,6 +1335,8 @@ const esServices: Record<string, string> = {
     "Introduce una URL https:// o una URL SSH de GitHub (git@github.com:owner/repo.git).",
   "services.createPublicUrlFileError":
     "Usa la URL del repositorio, no la de una página de archivo.",
+  "services.createPublicRepoNotFound":
+    "Este repositorio no existe o no es público. Comprueba su URL o usa un repositorio público.",
   "services.createImageLabel": "URL de la imagen",
   "services.createImagePlaceholder": "docker.io/library/nginx:latest",
   "services.imageCheckFullName": "Indica el nombre completo de la imagen.",

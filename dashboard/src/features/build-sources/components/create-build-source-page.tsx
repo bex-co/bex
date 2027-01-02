@@ -76,6 +76,7 @@ import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { CreateBuildSourceRouteSkeleton } from "@/features/build-sources/components/build-source-skeletons";
 import { useCreateBuildSource } from "@/features/build-sources/hooks/use-create-build-source";
 import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
+import { useRepoRefusal } from "@/features/services/hooks/use-repo-refusal";
 import { branchToCheck } from "@/features/git/lib/branch-lookup";
 import {
   buildCreateBuildSourceParams,
@@ -84,6 +85,7 @@ import {
   isBuildSourceSourceChosen,
   isCreateBuildSourceSubmittable,
   isGitCreateTab,
+  repoToSend,
   suggestBuildSourceName,
   type CreateBuildSourceFormState,
 } from "@/features/build-sources/lib/create-build-source-input";
@@ -175,6 +177,7 @@ export function CreateBuildSourcePage({
     busy,
     nameTaken,
     clearNameTaken,
+    refusedRepo,
     partiallyLinked,
     clearPartiallyLinked,
   } = useCreateBuildSource();
@@ -211,6 +214,11 @@ export function CreateBuildSourcePage({
   // Render looks a typed branch up before it creates (w2/m863).
   const branchTarget = branchToCheck(form);
   const branchCheck = useBranchCheck(branchTarget);
+  const repoError = useRepoRefusal({
+    refusedRepo,
+    repo: repoToSend(form),
+    errorId: "bds-repo-error",
+  });
   const press = useCreatePress(
     !showNameTaken && isCreateBuildSourceSubmittable(form),
   );
@@ -378,7 +386,7 @@ export function CreateBuildSourcePage({
               onCancel={() => void navigate({ to: "/build-sources" })}
               blocked={blocked}
               errors={
-                press.failed || branchCheck.error
+                press.failed || branchCheck.error || repoError
                   ? t("common.createErrors")
                   : null
               }
@@ -449,6 +457,8 @@ export function CreateBuildSourcePage({
                     repo={form.selectedRepo}
                     branch={form.branch || form.selectedRepo.defaultBranch}
                     onEdit={() => setEditingSource(true)}
+                    error={repoError}
+                    errorId="bds-repo-error"
                   />
                 ) : (
                   <ServiceSourcePicker
@@ -467,6 +477,7 @@ export function CreateBuildSourcePage({
                       setSource({ gitUrl, linkReading })
                     }
                     onGitHubPage={fillFromPage}
+                    repoError={repoError}
                     image={{
                       value: form.imageUrl,
                       onChange: (imageUrl) => setSource({ imageUrl }),

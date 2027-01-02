@@ -143,6 +143,19 @@ Read in the chunks named below, not seen signed in. On each form the button is o
 - **New Build Source's Branch** may stay empty: it then means the repository's default branch, as the field says. Render's opens on that branch.
 - **What differs** is in [ADR018](../ADR018/services-lifecycle.md), for the user's sign-off.
 
+## A repository that cannot be read (read 2027-01-02, w3-routine/401)
+
+Read in Render's public bundle (`NewServiceSourceCode-yGIp3FAK.js`, `NewArtifactSource-jAKLV6KW.js`), not seen signed in. **Connect** reads the repository. If that fails, the form goes back to its source step, the Repository URL field reads `Repository not found: <url>`, and typing takes that away.
+
+bex has no **Connect**, so its two forms say it after the press, when bex-api refuses the repository (`dashboard/src/features/services/hooks/use-repo-refusal.ts`):
+
+- **A Public Git URL:** the field is marked, has the reason under it and gets the focus. Typing takes the mark away.
+- **A repository picked from the list:** the reason stands under its row, and the focus goes to **Edit**.
+- **The reason** is New Blueprint's for a GitHub repository. Both it and the one for other hosts say that the repository is missing or cannot be accessed, never which of the two.
+- **The button stays on,** unlike after a refused branch, and the next press asks again: the repository's owner may have been connected meanwhile.
+
+Update Source says the same at the field in its dialog. Saying it before the press, as Render does, is filed as w3-routine/408.
+
 ## The Advanced section (read 2026-11-25, w4/m651 t001)
 
 **Method.** Read without sign-in from Render's public dashboard bundle on 2026-11-25 (no Render session was available to the run): `https://dashboard.render.com/` loads `assets/index-D5V4ZgbE.js`, and following its imports fetches 459 chunks (the method of [project-observability.md § Operators per field](project-observability.md#operators-per-field-read-from-the-bundle-2026-11-19-w3-routinem523)). The service create form's Advanced card is one component in `index-*.js`; find it by its `Advanced Button Clicked` event next to the `Secret Files` heading (the other `Advanced` card in the same chunk is the Workflow create form's). `NewServiceSourceCode-*.js` holds the form's initial values and submit. The hashes change with every Render deploy. Nothing was submitted.

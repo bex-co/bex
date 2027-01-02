@@ -180,6 +180,7 @@ A service's, a Postgres's and a Key Value's name is any text but an empty one, k
 - The 400 `WORKSPACE_RESOURCE_LIMIT`, with param `limit`: a create past the workspace's count cap.
 - The 400 `LAST_ADMIN`: removing or demoting a workspace's last admin.
 - The 409 `SSH_KEY_EXISTS`: an SSH public key registered twice. A name taken in its workspace keeps the shared `CONFLICT` code (w6/m49).
+- The 400 `REPOSITORY_NOT_ACCESSIBLE`: a source repository that does not exist, or that the workspace may not read. Neither the code nor the message says which, as GitHub answers both alike (w3-routine/401).
 
 `api/refusal_codes_test.go` pins each code on every surface.
 

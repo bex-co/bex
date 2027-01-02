@@ -1330,6 +1330,8 @@ const ptServices: Record<string, string> = {
     "Informe uma URL https:// ou uma URL SSH do GitHub (git@github.com:owner/repo.git).",
   "services.createPublicUrlFileError":
     "Use a URL do repositório, não a de uma página de arquivo.",
+  "services.createPublicRepoNotFound":
+    "Este repositório não existe ou não é público. Verifique a URL ou use um repositório público.",
   "services.createImageLabel": "URL da imagem",
   "services.createImagePlaceholder": "docker.io/library/nginx:latest",
   "services.imageCheckFullName": "Informe o nome completo da imagem.",

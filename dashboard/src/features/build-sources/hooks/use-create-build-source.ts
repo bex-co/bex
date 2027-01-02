@@ -14,6 +14,10 @@ import {
 } from "@/common/lib/graphql-error";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
+  isRepoRefusal,
+  type RefusedRepo,
+} from "@/features/services/hooks/use-repo-refusal";
+import {
   BUILD_SOURCE_NAME_TAKEN_CODE,
   extractPartiallyLinkedError,
 } from "@/features/build-sources/lib/create-build-source-input";
@@ -34,6 +38,8 @@ export interface UseCreateBuildSourceResult {
   /** True when the last submit was refused with `BUILD_SOURCE_NAME_TAKEN`. */
   nameTaken: boolean;
   clearNameTaken: () => void;
+  /** The repository the last submit was refused for (`useRepoRefusal`). */
+  refusedRepo: RefusedRepo | null;
   /** Non-null when `409 BUILD_SOURCE_PARTIALLY_LINKED` created the source and linked some services before failing. */
   partiallyLinked: BuildSourcePartiallyLinked | null;
   clearPartiallyLinked: () => void;
@@ -51,6 +57,7 @@ export function useCreateBuildSource(): UseCreateBuildSourceResult {
   const [mutate] = useMutation(CreateBuildSourceDocument);
   const [busy, setBusy] = useState(false);
   const [nameTaken, setNameTaken] = useState(false);
+  const [refusedRepo, setRefusedRepo] = useState<RefusedRepo | null>(null);
   const [partiallyLinked, setPartiallyLinked] =
     useState<BuildSourcePartiallyLinked | null>(null);
 
@@ -75,6 +82,7 @@ export function useCreateBuildSource(): UseCreateBuildSourceResult {
       }
       setBusy(true);
       setNameTaken(false);
+      setRefusedRepo(null);
       setPartiallyLinked(null);
       const hasServices = (params.serviceIds?.length ?? 0) > 0;
       try {
@@ -85,15 +93,18 @@ export function useCreateBuildSource(): UseCreateBuildSourceResult {
           },
         });
         const created = mapBuildSource(res.data?.createBuildSource);
-        if (!created) throw new Error("createBuildSource returned no build source");
+        if (!created)
+          throw new Error("createBuildSource returned no build source");
         await refreshCaches(hasServices);
-        toast.success(
-          t("buildSources.createSuccess", { name: created.name }),
-        );
+        toast.success(t("buildSources.createSuccess", { name: created.name }));
         return created;
       } catch (err) {
         if (hasGraphQLErrorCode(err, BUILD_SOURCE_NAME_TAKEN_CODE)) {
           setNameTaken(true);
+          return null;
+        }
+        if (params.git?.repoUrl && isRepoRefusal(err)) {
+          setRefusedRepo({ repo: params.git.repoUrl });
           return null;
         }
         const partial = extractPartiallyLinkedError(err);
@@ -118,6 +129,7 @@ export function useCreateBuildSource(): UseCreateBuildSourceResult {
     busy,
     nameTaken,
     clearNameTaken,
+    refusedRepo,
     partiallyLinked,
     clearPartiallyLinked,
   };

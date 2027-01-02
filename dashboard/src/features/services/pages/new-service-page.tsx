@@ -73,6 +73,7 @@ import {
   createFormErrors,
   emptyFields,
   isSubmittable,
+  repoToSend,
   secretFilesInvalid,
   sourceChosen,
   type BuildShape,
@@ -97,6 +98,7 @@ import type {
 } from "@/features/services/hooks/use-image-check";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
+import { useRepoRefusal } from "@/features/services/hooks/use-repo-refusal";
 import { branchToCheck } from "@/features/git/lib/branch-lookup";
 
 /** The create form's state and setters, as useNewServiceForm hands them out. */
@@ -134,6 +136,7 @@ export function NewServicePage({
     clearNameConflict,
     imageRefusal,
     clearImageRefusal,
+    refusedRepo,
   } = useCreateService();
   // The spent-Free-hours refusal answers the Deploy click at the foot of the
   // form, so it is brought into view above the sticky action bar when it
@@ -167,6 +170,11 @@ export function NewServicePage({
   // Render looks a typed branch up before it creates (w2/m863).
   const branchTarget = branchToCheck(form);
   const branchCheck = useBranchCheck(branchTarget);
+  const repoError = useRepoRefusal({
+    refusedRepo,
+    repo: repoToSend(form),
+    errorId: "svc-repo-error",
+  });
   const busy = creating || firstProject.busy || branchCheck.checking;
 
   // The breadcrumb's type switcher moves between the five create paths, which
@@ -271,7 +279,7 @@ export function NewServicePage({
                 }
                 blocked={blocked}
                 errors={
-                  press.failed || branchCheck.error
+                  press.failed || branchCheck.error || repoError
                     ? t("common.createErrors")
                     : null
                 }
@@ -303,6 +311,7 @@ export function NewServicePage({
               buildSources={buildSources}
               shape={shape}
               imageCheck={imageCheck}
+              repoError={repoError}
               imageRefusal={imageRefusal}
               clearImageRefusal={clearImageRefusal}
             />
@@ -439,6 +448,7 @@ function ServiceSourceField({
   buildSources,
   shape,
   imageCheck,
+  repoError,
   imageRefusal,
   clearImageRefusal,
 }: {
@@ -449,6 +459,7 @@ function ServiceSourceField({
   buildSources: NewServiceFormState["buildSources"];
   shape: BuildShape;
   imageCheck: ImageCheck;
+  repoError: string | null;
   imageRefusal: string | null;
   clearImageRefusal: () => void;
 }) {
@@ -461,6 +472,8 @@ function ServiceSourceField({
           repo={form.selectedRepo}
           branch={form.branch || form.selectedRepo.defaultBranch}
           onEdit={() => setEditingSource(true)}
+          error={repoError}
+          errorId="svc-repo-error"
         />
       ) : (
         <ServiceSourcePicker
@@ -478,6 +491,7 @@ function ServiceSourceField({
             setSource({ gitUrl, linkReading })
           }
           onGitHubPage={fillFromPage}
+          repoError={repoError}
           // A static site has no image source (ADR029): omitting the
           // prop is what removes the Existing Image tab, same as the
           // Blueprint caller.

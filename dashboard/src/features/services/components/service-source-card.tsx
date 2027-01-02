@@ -65,6 +65,10 @@ import {
 } from "@/features/services/hooks/use-build-sources";
 import { useLinkBuildSource } from "@/features/services/hooks/use-link-build-source";
 import { useRepoBranches } from "@/features/services/hooks/use-repo-branches";
+import {
+  useRepoRefusal,
+  type RefusedRepo,
+} from "@/features/services/hooks/use-repo-refusal";
 import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import { useSetImage } from "@/features/services/hooks/use-set-image";
@@ -874,6 +878,7 @@ function SourceEditDialog(props: SourceEditDialogProps) {
   // The value the server last refused; editing away from it clears the
   // under-field message (w4/406).
   const [refusedImage, setRefusedImage] = useState<string | null>(null);
+  const [refusedRepo, setRefusedRepo] = useState<RefusedRepo | null>(null);
   const [open, setOpen] = useState(false);
   const draft = useSourceDraft(props, opening);
   const {
@@ -924,6 +929,12 @@ function SourceEditDialog(props: SourceEditDialogProps) {
     opening,
     repo,
   );
+
+  const repoRefusal = useRepoRefusal({
+    refusedRepo,
+    repo: gitTab ? sourceRepo.trim() : null,
+    errorId: "update-source-repo-error",
+  });
 
   const { branches } = useRepoBranches(
     open && gitTab ? sourceRepo || null : null,
@@ -985,6 +996,7 @@ function SourceEditDialog(props: SourceEditDialogProps) {
     if (next) {
       draft.reset();
       branchCheck.reset();
+      setRefusedRepo(null);
     }
     setOpen(next);
   }
@@ -1046,6 +1058,7 @@ function SourceEditDialog(props: SourceEditDialogProps) {
 
   async function save() {
     setShowError(false);
+    setRefusedRepo(null);
     let branchToSave = savedBranch;
     if (branchTarget) {
       const checked = await branchCheck.check(branches);
@@ -1089,7 +1102,8 @@ function SourceEditDialog(props: SourceEditDialogProps) {
                   }),
             });
     if (!result.ok) {
-      if (tab === "image") setRefusedImage(image.trim());
+      if (result.repoRefused) setRefusedRepo({ repo: sourceRepo.trim() });
+      else if (tab === "image") setRefusedImage(image.trim());
       else setShowError(true);
       return;
     }
@@ -1176,6 +1190,7 @@ function SourceEditDialog(props: SourceEditDialogProps) {
                 setBranch(page.branch);
               }
             }}
+            repoError={repoRefusal}
             image={
               staticSite
                 ? undefined

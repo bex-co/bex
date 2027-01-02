@@ -42,6 +42,7 @@ import { useBranchLookup } from "@/features/git/hooks/use-branch-lookup";
 import { splitRef } from "@/features/git/lib/branch-lookup";
 import { RegistryCredentialSelect } from "@/features/services/components/registry-credential-select";
 import { ImageCheckIcon } from "@/features/services/components/image-check-icon";
+import { RepoError } from "@/features/services/components/repo-error";
 import {
   imageFieldMessage,
   imageMessageSizerKeys,
@@ -109,6 +110,7 @@ const RepoRow = memo(function RepoRow({
   revealRef,
   privateLabel,
   currentLabel,
+  describedBy,
   onFocusRepo,
   onSelect,
 }: {
@@ -120,6 +122,7 @@ const RepoRow = memo(function RepoRow({
   revealRef: ((row: HTMLButtonElement | null) => void) | undefined;
   privateLabel: string;
   currentLabel: string;
+  describedBy: string | undefined;
   onFocusRepo: (id: number) => void;
   onSelect: (repo: RepoView) => void;
 }) {
@@ -129,6 +132,7 @@ const RepoRow = memo(function RepoRow({
       type="button"
       data-repo-row
       aria-pressed={selected}
+      aria-describedby={describedBy}
       tabIndex={tabStop ? 0 : -1}
       onFocus={() => onFocusRepo(repo.id)}
       onClick={() => onSelect(repo)}
@@ -238,6 +242,17 @@ const REPO_KEY_STEPS: Record<string, number | "first" | "last" | undefined> = {
   End: "last",
 };
 
+/** Why a typed URL cannot be a repository's. Where GitHub's pages are read
+ *  (`onGitHubPage`), a file's page names no repository to build (w4/576). */
+function gitUrlProblemKey(gitUrl: string, readsPages: boolean) {
+  if (readsPages && parseGitHubPage(gitUrl)?.file) {
+    return "services.createPublicUrlFileError";
+  }
+  return gitUrl === "" || isValidGitUrl(gitUrl)
+    ? null
+    : "services.createPublicUrlError";
+}
+
 /**
  * Source selection shared by create-service, create-Blueprint, and Update
  * Source: a connected GitHub repo, a public git URL, and — for services — a
@@ -263,6 +278,7 @@ export function ServiceSourcePicker({
   onGitUrlChange,
   onGitUrlEnter,
   onGitHubPage,
+  repoError = null,
   image,
   buildSource,
   titleKey = "services.createSourceTitle",
@@ -298,6 +314,9 @@ export function ServiceSourcePicker({
    * at the first segment. Without it the field takes the URL as typed.
    */
   onGitHubPage?: (page: GitHubPage) => void;
+  /** Why bex-api refused the repository the picker now holds
+   *  (`useRepoRefusal`, whose `errorId` is `<idPrefix>-repo-error`). */
+  repoError?: string | null;
   image?: ImageSourceOption;
   buildSource?: ReactNode;
   /** The picker's own heading; null when a create row's label names it. */
@@ -370,11 +389,9 @@ export function ServiceSourcePicker({
     image?.check?.state.status === "failed" &&
     image.registryCredentialId !== "";
   // The Git URL is marked and announced like the image reference (w21/052).
-  // A file page names no repository to build (w4/576).
-  const gitUrlFilePage =
-    onGitHubPage !== undefined && parseGitHubPage(gitUrl)?.file === true;
-  const gitUrlInvalid =
-    gitUrl !== "" && (!isValidGitUrl(gitUrl) || gitUrlFilePage);
+  const gitUrlProblem = gitUrlProblemKey(gitUrl, onGitHubPage !== undefined);
+  const gitUrlError = gitUrlProblem ? t(gitUrlProblem) : repoError;
+  const repoErrorId = `${idPrefix}-repo-error`;
 
   /** Reads which branch and folder a pasted folder page names; false when the
    *  field holds none. */
@@ -684,6 +701,9 @@ export function ServiceSourcePicker({
                             revealRef={selected ? revealSelected : undefined}
                             privateLabel={privateLabel}
                             currentLabel={currentLabel}
+                            describedBy={
+                              selected && repoError ? repoErrorId : undefined
+                            }
                             onFocusRepo={setFocusedRepoId}
                             onSelect={selectRepoRow}
                           />
@@ -720,6 +740,7 @@ export function ServiceSourcePicker({
               </Button>
             </div>
           )}
+          <RepoError id={repoErrorId} error={repoError} />
         </TabsContent>
 
         <TabsContent value="git" {...TAB_CONTENT_PROPS}>
@@ -744,7 +765,7 @@ export function ServiceSourcePicker({
                   event.preventDefault();
                 } else if (
                   onGitUrlEnter &&
-                  !gitUrlInvalid &&
+                  !gitUrlProblem &&
                   sameRepo(gitUrl, gitUrl)
                 ) {
                   // The key's own action would land where the focus goes.
@@ -754,24 +775,10 @@ export function ServiceSourcePicker({
               }}
               placeholder={t("services.createPublicUrlPlaceholder")}
               autoComplete="off"
-              aria-invalid={gitUrlInvalid}
-              aria-describedby={
-                gitUrlInvalid ? `${idPrefix}-git-url-error` : undefined
-              }
+              aria-invalid={gitUrlError !== null}
+              aria-describedby={gitUrlError !== null ? repoErrorId : undefined}
             />
-            {gitUrlInvalid ? (
-              <p
-                id={`${idPrefix}-git-url-error`}
-                role="alert"
-                className="text-sm text-destructive"
-              >
-                {t(
-                  gitUrlFilePage
-                    ? "services.createPublicUrlFileError"
-                    : "services.createPublicUrlError",
-                )}
-              </p>
-            ) : null}
+            <RepoError id={repoErrorId} error={gitUrlError} />
           </div>
         </TabsContent>
 

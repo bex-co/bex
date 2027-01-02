@@ -1145,6 +1145,8 @@ const zhServices: Record<string, string> = {
   "services.createPublicUrlError":
     "请输入 https:// URL，或 GitHub SSH URL（git@github.com:owner/repo.git）。",
   "services.createPublicUrlFileError": "请使用仓库 URL，而不是文件页面。",
+  "services.createPublicRepoNotFound":
+    "此仓库不存在，或者不是公开仓库。请检查 URL，或使用公开仓库。",
   "services.createImageLabel": "镜像 URL",
   "services.createImagePlaceholder": "docker.io/library/nginx:latest",
   "services.imageCheckFullName": "请提供镜像的完整名称。",

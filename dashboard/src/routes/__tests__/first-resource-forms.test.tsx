@@ -221,6 +221,7 @@ vi.mock("@/features/services/hooks/use-create-service", () => ({
     clearNameConflict: vi.fn(),
     imageRefusal: null,
     clearImageRefusal: vi.fn(),
+    refusedRepo: null,
   }),
 }));
 vi.mock("@/features/databases/hooks/use-create-database", () => ({

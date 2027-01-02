@@ -247,8 +247,8 @@ func TestValidateRepoReportsTheRepositoryDefaultBranch(t *testing.T) {
 // while checking a repository was an unclassified 500 "internal error". A rate
 // limit (including a secondary-limit 403 without rate-limit headers) or an
 // outage is a coded 503 (with Retry-After when GitHub gave one), an
-// installation GitHub no longer authorizes a coded 400, and no upstream text
-// reaches the client.
+// installation GitHub no longer authorizes and a repository nobody here can
+// read a coded 400 each, and no upstream text reaches the client.
 func TestValidateRepoClassifiesGitHubRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -266,6 +266,7 @@ func TestValidateRepoClassifiesGitHubRefusals(t *testing.T) {
 		{name: "upstream 502", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: &APIError{Status: 502, Body: "bad gateway"}}, status: 503, code: CodeGitHubUnavailable},
 		{name: "transport error", repo: "https://github.com/stranger/app", client: fakeClient{repoErr: errors.New("dial tcp: i/o timeout")}, status: 503, code: CodeGitHubUnavailable},
 		{name: "installation no longer authorized", repo: "https://github.com/octo/app", client: fakeClient{token: "installation", repoErr: &APIError{Status: 401}}, status: 400, code: CodeGitHubAccessDenied},
+		{name: "missing, or private and not granted here", repo: "https://github.com/stranger/app", status: 400, code: CodeRepositoryNotAccessible},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()

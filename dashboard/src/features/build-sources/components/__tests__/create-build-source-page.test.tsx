@@ -91,6 +91,7 @@ vi.mock("@/features/build-sources/hooks/use-create-build-source", () => ({
     busy: createHookState.busy,
     nameTaken: createHookState.nameTaken,
     clearNameTaken: mockClearNameTaken,
+    refusedRepo: null,
     partiallyLinked: createHookState.partiallyLinked,
     clearPartiallyLinked: mockClearPartiallyLinked,
   }),

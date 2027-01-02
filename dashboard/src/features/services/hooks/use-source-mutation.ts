@@ -9,9 +9,12 @@ import {
   ProtectedConfirmationDismissed,
   withProtectedRetry,
 } from "@/features/services/lib/protected-confirmation";
+import { isRepoRefusal } from "@/features/services/hooks/use-repo-refusal";
 
 export type SourceMutationResult =
-  { ok: true; deployId: string | null } | { ok: false; error?: string };
+  | { ok: true; deployId: string | null }
+  /** `repoRefused`: the dialog alone says it, at the repository. */
+  | { ok: false; error?: string; repoRefused?: boolean };
 
 /**
  * Shared mutation runner for Settings → Update Source (w4/m593): executes a
@@ -67,6 +70,7 @@ export function useSourceMutation<
         return { ok: true, deployId };
       } catch (err) {
         if (err instanceof ProtectedConfirmationDismissed) return { ok: false };
+        if (isRepoRefusal(err)) return { ok: false, repoRefused: true };
         const fallback = t("services.sourceUpdateError");
         const message = mutationErrorMessage(err, fallback);
         setLastError(message);

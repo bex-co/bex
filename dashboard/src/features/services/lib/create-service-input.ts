@@ -379,6 +379,16 @@ export function isSubmittable(form: NewServiceForm): boolean {
   );
 }
 
+/** The repository the create sends; null while the open tab holds none. */
+export function repoToSend({
+  tab,
+  selectedRepo,
+  gitUrl,
+}: Pick<NewServiceForm, "tab" | "selectedRepo" | "gitUrl">): string | null {
+  if (tab === "github") return selectedRepo?.cloneUrl ?? null;
+  return tab === "git" ? gitUrl.trim() : null;
+}
+
 /**
  * The one place the build shapes decide which fields ship. Every field the
  * current shape does not own is omitted rather than sent empty.
@@ -397,13 +407,13 @@ export function buildCreateServiceInput(
       ? { buildSourceId: form.selectedBuildSource.id }
       : shape.isImageSource
         ? { image: form.image.trim() }
-        : form.tab === "github" && form.selectedRepo
-          ? {
-              repo: form.selectedRepo.cloneUrl,
-              branch:
-                form.branch || form.selectedRepo.defaultBranch || undefined,
-            }
-          : { repo: form.gitUrl.trim(), branch: form.branch || undefined };
+        : {
+            repo: repoToSend(form) ?? undefined,
+            branch:
+              form.branch ||
+              (form.tab === "github" && form.selectedRepo?.defaultBranch) ||
+              undefined,
+          };
 
   return {
     ...source,

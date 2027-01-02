@@ -148,6 +148,7 @@ vi.mock("@/features/services/hooks/use-create-service", () => ({
     clearNameConflict,
     imageRefusal: null,
     clearImageRefusal: vi.fn(),
+    refusedRepo: null,
   }),
 }));
 

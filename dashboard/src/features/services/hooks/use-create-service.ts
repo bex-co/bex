@@ -13,6 +13,10 @@ import {
 import { usePaymentRequiredGate } from "@/features/usage/context/payment-required-context";
 import { isPaymentOnboardingCancelled } from "@/features/usage/context/payment-required-error";
 import { placementErrorMessage } from "@/features/environments/lib/placement";
+import {
+  isRepoRefusal,
+  type RefusedRepo,
+} from "@/features/services/hooks/use-repo-refusal";
 
 export interface EnvVarEntry {
   key: string;
@@ -116,6 +120,12 @@ export interface UseCreateServiceResult {
   imageRefusal: string | null;
   /** Clears imageRefusal — call when the user edits the image. */
   clearImageRefusal: () => void;
+  /**
+   * The repository bex-api refused on the last attempt, for the form to say so
+   * at its own (`useRepoRefusal`). Null when it failed for another reason or
+   * hasn't failed.
+   */
+  refusedRepo: RefusedRepo | null;
 }
 
 function wireVariables(input: CreateServiceInput, ownerId: string) {
@@ -145,6 +155,7 @@ export function useCreateService(): UseCreateServiceResult {
   const [freeHoursExhausted, setFreeHoursExhausted] = useState(false);
   const [nameConflict, setNameConflict] = useState(false);
   const [imageRefusal, setImageRefusal] = useState<string | null>(null);
+  const [refusedRepo, setRefusedRepo] = useState<RefusedRepo | null>(null);
   const paymentGate = usePaymentRequiredGate();
 
   const create = useCallback(
@@ -157,6 +168,7 @@ export function useCreateService(): UseCreateServiceResult {
       setFreeHoursExhausted(false);
       setNameConflict(false);
       setImageRefusal(null);
+      setRefusedRepo(null);
       try {
         const res = await paymentGate.run(() =>
           mutate({ variables: wireVariables(input, currentWorkspaceId) }),
@@ -184,6 +196,8 @@ export function useCreateService(): UseCreateServiceResult {
           setFreeHoursExhausted(true);
         } else if (isNameConflictError(err)) {
           setNameConflict(true);
+        } else if (input.repo && isRepoRefusal(err)) {
+          setRefusedRepo({ repo: input.repo });
         } else if (
           input.image &&
           /image/i.test(err instanceof Error ? err.message : "")
@@ -239,5 +253,6 @@ export function useCreateService(): UseCreateServiceResult {
     clearNameConflict,
     imageRefusal,
     clearImageRefusal,
+    refusedRepo,
   };
 }

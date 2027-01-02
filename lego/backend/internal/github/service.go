@@ -1370,7 +1370,8 @@ func (t tokenSource) RepoGranted(ctx context.Context, workspaceID, repoURL strin
 
 // ErrRepoNotGranted refuses a GitHub repository the workspace's connections do
 // not grant and no anonymous read can see: one that is missing, or private.
-var ErrRepoNotGranted = fmt.Errorf("%w: repository is not accessible through this workspace's GitHub connections or as public Git; connect its owner and grant repository access, or use a public repository", core.ErrBadRequest)
+var ErrRepoNotGranted = core.NewBadRequestError(CodeRepositoryNotAccessible,
+	"repository is not accessible through this workspace's GitHub connections or as public Git; connect its owner and grant repository access, or use a public repository", nil)
 
 // ValidateRepo checks a source before any App or clone Secret is changed, and
 // returns the default branch GitHub reported in that same read (w8/m76), as
@@ -2227,6 +2228,12 @@ const (
 	CodeGitHubUnavailable  = "GITHUB_UNAVAILABLE"
 	CodeGitHubAccessDenied = "GITHUB_ACCESS_DENIED"
 )
+
+// CodeRepositoryNotAccessible is the code of ErrRepoNotGranted and
+// ErrNotPublicGit, by which a form marks its repository field
+// (w3-routine/401). As their sentences, it does not say whether the repository
+// is missing or private.
+const CodeRepositoryNotAccessible = "REPOSITORY_NOT_ACCESSIBLE"
 
 // classifyRepoCheckError turns a GitHub failure while checking a repository
 // into a coded bex error, as APIError's contract asks, instead of an

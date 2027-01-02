@@ -1282,6 +1282,8 @@ const koServices: Record<string, string> = {
     "https:// URL 또는 GitHub SSH URL(git@github.com:owner/repo.git)을 입력하세요.",
   "services.createPublicUrlFileError":
     "파일 페이지가 아닌 저장소 URL을 사용하세요.",
+  "services.createPublicRepoNotFound":
+    "이 저장소가 존재하지 않거나 공개되어 있지 않습니다. URL을 확인하거나 공개 저장소를 사용하세요.",
   "services.createImageLabel": "이미지 URL",
   "services.createImagePlaceholder": "docker.io/library/nginx:latest",
   "services.imageCheckFullName": "이미지의 전체 이름을 입력하세요.",

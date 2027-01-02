@@ -59,6 +59,12 @@ function repoKey(repo: string): string | null {
   return host && path ? `${host}/${path}`.toLowerCase() : null;
 }
 
+/** Whether a clone URL is on github.com, whose repositories a workspace can
+ *  connect. */
+export function isGitHubRepo(repo: string): boolean {
+  return repoHost(repo.trim())?.toLowerCase() === "github.com";
+}
+
 /** Host of a clone URL — "github.com" for both https:// and git@ spellings. */
 function repoHost(repo: string): string | null {
   const http = httpRepo(repo);

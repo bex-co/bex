@@ -1331,6 +1331,8 @@ const deServices: Record<string, string> = {
     "Gib eine URL mit https:// oder eine GitHub-SSH-URL (git@github.com:owner/repo.git) ein.",
   "services.createPublicUrlFileError":
     "Verwende die Repository-URL, nicht die URL einer Dateiseite.",
+  "services.createPublicRepoNotFound":
+    "Dieses Repository existiert nicht oder ist nicht öffentlich. Prüfe die URL oder verwende ein öffentliches Repository.",
   "services.createImageLabel": "Image-URL",
   "services.createImagePlaceholder": "docker.io/library/nginx:latest",
   "services.imageCheckFullName":

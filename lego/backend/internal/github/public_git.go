@@ -107,7 +107,8 @@ func (s *Service) lookupPublicGitCommit(ctx context.Context, endpoint, ref strin
 
 // ErrNotPublicGit refuses a source whose host answered that no public Git
 // repository is there, in ValidateRepo's GitHub refusal's terms.
-var ErrNotPublicGit = fmt.Errorf("%w: repository is not accessible as public Git; check its URL, or use a public repository", core.ErrBadRequest)
+var ErrNotPublicGit = core.NewBadRequestError(CodeRepositoryNotAccessible,
+	"repository is not accessible as public Git; check its URL, or use a public repository", nil)
 
 // publicGitDefaultBranch is ValidateRepo for a repository on another HTTPS Git
 // host (w8/343): one anonymous advertisement read, the request a clone's

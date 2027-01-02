@@ -4573,6 +4573,12 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Create-wizard Public Git URL: a GitHub file (blob) page was pasted, which names no repository to build (w4/576)",
   },
+  "services.createPublicRepoNotFound": {
+    message:
+      "This repository does not exist, or it is not public. Check its URL, or use a public repository.",
+    description:
+      "Create-wizard and Update Source: the API refused a repository on GitLab, Bitbucket or another host. It does not say which of the two is true. A GitHub repository gets blueprints.previewRepoNotFoundBody",
+  },
   "services.createImageLabel": {
     message: "Image URL",
     description:

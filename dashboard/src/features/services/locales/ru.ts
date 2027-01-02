@@ -1301,6 +1301,8 @@ const ruServices: Record<string, string> = {
     "Введите URL с https:// или SSH-URL GitHub (git@github.com:owner/repo.git).",
   "services.createPublicUrlFileError":
     "Укажите URL репозитория, а не страницы файла.",
+  "services.createPublicRepoNotFound":
+    "Этот репозиторий не существует или не является публичным. Проверьте URL или укажите публичный репозиторий.",
   "services.createImageLabel": "URL образа",
   "services.createImagePlaceholder": "docker.io/library/nginx:latest",
   "services.imageCheckFullName": "Укажите полное имя образа.",

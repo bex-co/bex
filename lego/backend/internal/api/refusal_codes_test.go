@@ -29,6 +29,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	"github.com/bex-co/bex/lego/backend/internal/github"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -114,6 +115,11 @@ func (want codedRefusal) carries(got map[string]any) bool {
 		}
 	}
 	return true
+}
+
+// noRepository gives the server a Git source that refuses every repository.
+func noRepository(refusal error) func(*Server) {
+	return func(srv *Server) { srv.Apps.GitHub = unreadableRepos{err: refusal} }
 }
 
 // TestTheDashboardsRefusalsAreCodedOnEverySurface (w5/m128, w5/m130): the
@@ -227,6 +233,36 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 		},
 		query: `mutation { createService(name: "web2", image: "nginx") { id } }`,
 		tool:  "create_web_service", args: map[string]any{"name": "web2", "image": "nginx", "runtime": "image"},
+	}, {
+		name:   "a service's repository on GitHub that is not there",
+		setup:  noRepository(github.ErrRepoNotGranted),
+		method: http.MethodPost, path: "/v1/services", body: `{"type":"web_service","name":"web2","ownerId":"default","repo":"https://github.com/acme/missing","serviceDetails":{"runtime":"docker"}}`,
+		want: codedRefusal{
+			status: http.StatusBadRequest, code: "REPOSITORY_NOT_ACCESSIBLE",
+			msg: "repository is not accessible through this workspace's GitHub connections or as public Git; connect its owner and grant repository access, or use a public repository",
+		},
+		query: `mutation { createService(name: "web2", repo: "https://github.com/acme/missing") { id } }`,
+		// On MCP it goes on to say how to grant one (mcp_repo_access_hint_test.go).
+	}, {
+		name:   "a service's repository on another host that is not there",
+		setup:  noRepository(github.ErrNotPublicGit),
+		method: http.MethodPost, path: "/v1/services", body: `{"type":"web_service","name":"web2","ownerId":"default","repo":"https://gitlab.com/acme/missing","serviceDetails":{"runtime":"docker"}}`,
+		want: codedRefusal{
+			status: http.StatusBadRequest, code: "REPOSITORY_NOT_ACCESSIBLE",
+			msg: "repository is not accessible as public Git; check its URL, or use a public repository",
+		},
+		query: `mutation { createService(name: "web2", repo: "https://gitlab.com/acme/missing") { id } }`,
+		tool:  "create_web_service", args: map[string]any{"name": "web2", "repo": "https://gitlab.com/acme/missing", "runtime": "docker"},
+	}, {
+		name:   "a build source's repository that is not there",
+		setup:  noRepository(github.ErrRepoNotGranted),
+		method: http.MethodPost, path: "/v1/build-sources", body: `{"name":"api","ownerId":"default","git":{"repoUrl":"https://github.com/acme/missing","runtime":"docker"}}`,
+		want: codedRefusal{
+			status: http.StatusBadRequest, code: "REPOSITORY_NOT_ACCESSIBLE",
+			msg: "repository is not accessible through this workspace's GitHub connections or as public Git; connect its owner and grant repository access, or use a public repository",
+		},
+		query: `mutation { createBuildSource(name: "api", ownerId: "default", git: {repoUrl: "https://github.com/acme/missing", runtime: "docker"}) { id } }`,
+		tool:  "create_build_source", args: map[string]any{"name": "api", "git": map[string]any{"repoUrl": "https://github.com/acme/missing", "runtime": "docker"}},
 	}, {
 		name: "GitHub integration unconfigured", native: true, method: http.MethodGet, path: "/v1/git/connections?ownerId=default",
 		want:  unavailable("GITHUB_UNAVAILABLE", "github integration not configured"),
