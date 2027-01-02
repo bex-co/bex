@@ -102,7 +102,7 @@ async (page) => {
 Expected in the log, so not a finding:
 
 - `400` from `/self-service/registration`, `/login` and `/settings`: Kratos answers so for the next step and for a refused value. `422` is its redirect.
-- `401` from `/sessions/whoami` once signed out. The CORS error on the fetch of `/self-service/logout` at sign-out and after a deletion, which the log cuts at the address and follows with `failed: GET https://dashboard.bex.co/`, or there a `401` from `/self-service/logout/browser`.
+- `401` from `/sessions/whoami` once signed out, and after a deletion from `/self-service/logout/browser`.
 - `404` from gravatar.com, `failed` for google-analytics.com, and requests a page change cancelled.
 - `409` from `/graphql` just after a deletion.
 
@@ -129,7 +129,7 @@ Each width is one account, from `qaFresh` to its deletion in step 3.
 | Reload, then open `/` | Both come back to the password step |
 | The password `password`, refused | The error says why |
 | The generated password | The payment step, which names the workspace and offers **Delete this account and self-host** and **Sign out** |
-| **Sign out**, and again on the page that asks | The sign-in page, and no `ory_kratos_session` cookie in the window |
+| **Sign out**, and again on the page that asks | The sign-in page, and no session cookie in the window: neither `__Host-ory_kratos_session`, which production sets, nor the older `ory_kratos_session` |
 | Sign in with a wrong password | An error that does not say whether the account exists |
 | Sign in with the right one | The payment step again |
 

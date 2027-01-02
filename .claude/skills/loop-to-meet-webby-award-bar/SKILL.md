@@ -27,12 +27,28 @@ Parse `$ARGUMENTS`:
    ```bash
    cd dashboard && VITE_KRATOS_PUBLIC_URL=http://localhost:<P>/kratos \
      VITE_API_URL=http://localhost:<P>/graphql \
-     VITE_KRATOS_SSR_URL=https://auth.bex.co \
+     VITE_KRATOS_SSR_URL=https://dashboard.bex.co/kratos \
      VITE_SSR_API_URL=https://api.bex.co/graphql \
      yarn dev --port <P> --strictPort
    ```
 
-   The two `SSR` variables are required: `dashboard/.env` points the server-side calls at the local stub, and without them every page redirects to login. Then copy the browser context's `bex.co` cookies onto `localhost` (`context.cookies()` → `addCookies` with `domain: "localhost"`, `secure: false`) and open the page. If production data cannot be reached from the dev server, fall back to `yarn local-bex` + `yarn dev:local` (synthetic data, no auth) and say in the report that the page was judged on stub data.
+   The two `SSR` variables are required: `dashboard/.env` points the server-side calls at the local stub, and without them every page redirects to login. `VITE_KRATOS_SSR_URL` is the address Kratos writes into its own URLs: the dev proxy moves only those to `localhost`, so with another one a form on `/settings` posts to production.
+
+   Then copy the cookies the browser sends to the dashboard onto `localhost`, and open the page:
+
+   ```js
+   async (page) => {
+     const ctx = page.context();
+     const cookies = await ctx.cookies("https://dashboard.bex.co");
+     await ctx.addCookies(cookies.map((c) => ({ ...c, domain: "localhost" })));
+     await page.goto("http://localhost:<P>/");
+     return page.url();
+   };
+   ```
+
+   Change only the domain. The session cookie, `__Host-ory_kratos_session`, must stay `Secure`: without it the browser refuses every cookie of the call (`Invalid cookie fields`), and Chromium sends a `Secure` cookie to `http://localhost` too.
+
+   If production data cannot be reached from the dev server, fall back to `yarn local-bex` + `yarn dev:local` (synthetic data, no auth) and say in the report that the page was judged on stub data.
 
 ## Phase 1 — Capture
 
