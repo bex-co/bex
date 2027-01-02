@@ -50,8 +50,13 @@ exports.nativeText = {
 
 let addedWeight = 0;
 const boldTextListeners = new Set();
-/** Android's bold text, as modules/bex-launcher tells it. `turn` is the phone's. */
+/**
+ * Android's bold text, as modules/bex-launcher tells it. `turn` is the phone's,
+ * and `redrawn` the fields that were drawn again for it.
+ */
 const boldText = {
+  redrawn: [],
+  redraw: async (view) => void boldText.redrawn.push(view),
   addedWeight: () => addedWeight,
   addListener: (event, listener) => {
     assert.equal(event, "onChange");

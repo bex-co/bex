@@ -15,12 +15,13 @@ const world = { focusedField: null, touched: true };
 loadApp({
   "react-native": {
     Platform,
-    StyleSheet: { create: (styles) => styles },
+    StyleSheet: { create: (styles) => styles, flatten: (style) => style },
     View: "View",
     TextInput: nativeTextInput(world),
     findNodeHandle: (field) => (field ? 7 : null),
-    useWindowDimensions: () => ({ fontScale: 1 }),
+    useWindowDimensions: () => ({ fontScale: 1, scale: 1 }),
   },
+  "@/components/text": { useBoldText: () => undefined },
   expo: {
     requireNativeView: (name) => name,
     requireNativeModule: (name) => {

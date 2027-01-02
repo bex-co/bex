@@ -612,6 +612,77 @@ test("a change of the text size reaches every input field, also one that is out 
     await app.close();
   }
 });
+// Android keeps a field's padding in the pixels of the display size before, which
+// cuts its text, and tells a field under another page neither that nor bold text.
+test("on Android a new display size and bold text reach every input field", async (t) => {
+  const { TextSizeProvider } = require("../../src/components/text");
+  const { TextInput } = require("../../src/components/text-input");
+  const native = adapters["react-native"];
+  native.Platform.OS = "android";
+  native.findNodeHandle = (field) => field && "a field";
+  const root = createRoot();
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    boldText.turn(0);
+    native.Platform.OS = "ios";
+    delete native.findNodeHandle;
+  });
+  // What each leaves at its right side, where Android's own theme leaves 4.
+  const styles = [
+    [undefined, 4],
+    [{ paddingVertical: 12 }, 4],
+    [{ paddingHorizontal: 12 }, 12],
+    [[{ padding: 20 }, { color: "black" }], 20],
+    [{ paddingHorizontal: 12, paddingRight: 30 }, 30],
+  ];
+  await React.act(async () =>
+    root.render(
+      h(
+        TextSizeProvider,
+        null,
+        styles.map(([style], key) => h(TextInput, { key, style })),
+      ),
+    ),
+  );
+  const fields = () =>
+    root.container.queryAll((node) => node.type === "TextInput");
+  const first = fields();
+  assert.equal(first.length, styles.length);
+  const earlier = [];
+  for (const scale of [3.375, 2.625, 2.3375, 2]) {
+    await turn({ ...UPRIGHT, scale });
+    const now = fields().map((field, index) => {
+      // A new one would lose its cursor and close the keyboard.
+      assert.equal(field, first[index]);
+      const { paddingRight } = styleOf(field);
+      const [style, points] = styles[index];
+      // Less than a pixel more than was asked for, and nothing else.
+      assert.ok(paddingRight >= points && paddingRight - points < 0.01);
+      assert.deepEqual(
+        styleOf(field),
+        styleOf({ props: { style: [style, { paddingRight }] } }),
+      );
+      return [paddingRight, field.props.maxFontSizeMultiplier];
+    });
+    // React Native takes two that are closer for the same.
+    for (const before of earlier)
+      for (const [index, [padding, limit]] of now.entries()) {
+        assert.ok(Math.abs(padding - before[index][0]) > 0.0001);
+        assert.ok(Math.abs(limit - before[index][1]) > 0.005);
+      }
+    earlier.push(now);
+  }
+
+  assert.deepEqual(boldText.redrawn, []);
+  for (const weight of [300, 0]) {
+    await React.act(async () => boldText.turn(weight));
+    assert.deepEqual(
+      boldText.redrawn.splice(0),
+      styles.map(() => "a field"),
+    );
+  }
+  assert.deepEqual(fields(), first);
+});
 test("the header shows the workspace's whole name at the largest text size, beside New too", async (t) => {
   t.after(() => (world.fontScale = 1));
   const name = "acme-platform";
@@ -920,6 +991,43 @@ test("a new display size makes each text, icon and chart of an open page anew, a
   } finally {
     await app.close();
   }
+});
+// Expo Router draws the number on Alerts, not with the app's `Text`.
+test("a new display size makes what a tab shows anew, and keeps its button", async (t) => {
+  const native = adapters["react-native"];
+  const { Animated } = native;
+  const root = createRoot();
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    native.Animated = Animated;
+  });
+  native.Animated = {
+    Value: class {
+      interpolate = () => 1;
+      setValue = () => undefined;
+      stopAnimation = () => undefined;
+    },
+    View: "View",
+    spring: () => ({ start: () => undefined, stop: () => undefined }),
+  };
+  const listen = () => ({ remove: () => undefined });
+  native.AccessibilityInfo.addEventListener = listen;
+  adapters["expo-haptics"] = {};
+  adapters["expo-router/react-navigation"] = { PlatformPressable: "Pressable" };
+  const { TextSizeProvider } = require("../../src/components/text");
+  const { HapticTab } = require("../../src/components/haptic-tab");
+  await React.act(async () =>
+    root.render(h(TextSizeProvider, null, h(HapticTab, null, h("Badge")))),
+  );
+  const shown = (type) => {
+    const [node, ...others] = root.container.queryAll((it) => it.type === type);
+    assert.deepEqual(others, []);
+    return node;
+  };
+  const [button, badge] = [shown("Pressable"), shown("Badge")];
+  await turn({ ...UPRIGHT, scale: 2.6 });
+  assert.equal(shown("Pressable"), button);
+  assert.notEqual(shown("Badge"), badge);
 });
 test("a label and its value share a row at the normal text size", async (t) => {
   const app = await openApp(t);

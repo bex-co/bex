@@ -4,6 +4,8 @@ import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.view.View
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -29,6 +31,12 @@ class BoldTextModule : Module() {
     OnCreate { app.registerComponentCallbacks(changes) }
     OnDestroy { app.unregisterComponentCallbacks(changes) }
     Function("addedWeight") { addedWeight(app.resources.configuration) }
+    // As Android does with a view in a window. The app's own configuration: behind
+    // Android's settings the activity still has the old one.
+    AsyncFunction("redraw") { view: View ->
+        view.dispatchConfigurationChanged(app.resources.configuration)
+      }
+      .runOnQueue(Queues.MAIN)
   }
 }
 

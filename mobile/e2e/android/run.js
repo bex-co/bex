@@ -190,6 +190,54 @@ const journeys = {
     await tap("Close");
     await tapTab("Status");
   },
+  // React Native sent Android no new padding for a new display size, and the tab
+  // bar's badge kept its letters too. A page under another one missed more: the
+  // size of a field's letters, and bold text.
+  "smaller display size": async () => {
+    const open = async (density) => {
+      await device.setDensity(density);
+      await device.restartApp();
+      await seeStatus();
+    };
+    const texts = ["Search resources", "1"];
+    await open(374);
+    const fresh = [];
+    for (const text of texts) fresh.push(await device.lettersOf(text));
+    const whole = async () => {
+      for (const [index, { high, pixels }] of fresh.entries())
+        await device.seeLetters(
+          texts[index],
+          (now) =>
+            Math.abs(now.high - high) <= 2 &&
+            Math.abs(now.pixels / pixels - 1) < 0.1,
+        );
+    };
+
+    const underService = async (change) => {
+      await tapAt(await reach(SERVICE_ROW));
+      await see("Current state");
+      await change();
+      await see("Current state");
+      await back();
+    };
+
+    await open(540);
+    await device.keepWith(async () => {
+      await underService(() => device.setDensity(374));
+      await whole();
+      await device.setDensity(540);
+      await see("Resource health");
+      await device.setDensity(374);
+      await whole();
+
+      await underService(() => device.setBoldText(true));
+      const [{ pixels }] = fresh;
+      await device.seeLetters(texts[0], (now) => now.pixels > pixels * 1.1);
+      await device.setBoldText(false);
+      await whole();
+      await device.setDensity();
+    });
+  },
   // Android still builds the app again in its process for what bex does not handle
   // itself. A session restored a second time once left "Workspace unavailable",
   // in most tries but not all.

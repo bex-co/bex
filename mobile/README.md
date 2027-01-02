@@ -118,8 +118,9 @@ so a change there reaches customers only with a new build.
   being typed there, when the phone gets another font size, display size or bold
   text, and tells the JavaScript a new font size at once. It also tells how much
   bolder the letters are with bold text on, which React Native leaves out when it
-  measures a text (`src/components/text`). Its config plugin, named in `app.json`,
-  changes the project that `expo prebuild` generates.
+  measures a text (`src/components/text`), and draws the fields of a page under
+  another one in bold, which Android leaves out. Its config plugin, named in
+  `app.json`, changes the project that `expo prebuild` generates.
   `scripts/launcher-tests.js` runs it on Expo's template, and the nightly
   workflow walks the result.
 

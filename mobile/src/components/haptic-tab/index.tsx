@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 import { Animated, Platform, StyleSheet } from "react-native";
 import { useTheme } from "@/common/theme";
 import { useReducedMotion } from "@/common/hooks/use-reduced-motion";
+import { useTextSizeKey } from "@/components/text";
 // BottomTabBarButtonProps is not re-exported from expo-router/react-navigation;
 // type-only import from the vendored module — erased at compile time.
 import type { BottomTabBarButtonProps } from "expo-router/build/react-navigation/bottom-tabs";
@@ -94,6 +95,9 @@ export function HapticTab({
         ]}
       />
       <Animated.View
+        // Expo Router's badge is not the app's `Text`: in a new display size it
+        // would keep its letters and its padding in the pixels of the old one.
+        key={useTextSizeKey()}
         style={[styles.content, { transform: [{ scale: press }] }]}
       >
         {children}

@@ -5,6 +5,7 @@ const { writeFileSync } = require("node:fs");
 const path = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { promisify } = require("node:util");
+const { gunzipSync } = require("node:zlib");
 
 const PACKAGE = "co.bex.mobile";
 
@@ -47,6 +48,7 @@ function parseNodes(xml) {
           x: Math.round((left + right) / 2),
           y: Math.round((top + bottom) / 2),
           width: right - left,
+          height: bottom - top,
         },
       ];
     },
@@ -124,6 +126,47 @@ const seeWidth = (wanted, fits) =>
     (nodes) => nodes.some((node) => matches(wanted)(node) && fits(node.width)),
     30,
   );
+
+/**
+ * How high the letters in the middle of `wanted` are, and how many pixels they
+ * take. The screen's text says a text that is cut as if it were whole.
+ */
+async function lettersOf(wanted) {
+  const { x, y, width, height } = await see(wanted);
+  // As it is, 10 MB, it once broke adb's connection, and the app lost the fixture.
+  const raw = gunzipSync(
+    await run("buffer", ["exec-out", "screencap | gzip -1"]),
+  );
+  const row = raw.readUInt32LE(0);
+  // Four bytes for each pixel, after a header.
+  const start = raw.length - 4 * row * raw.readUInt32LE(4);
+  const colorAt = (right, down) => {
+    const at = start + 4 * ((y + down) * row + x + right);
+    return raw.subarray(at, at + 3);
+  };
+  const [side, half] = [width, height].map((all) => Math.floor(all * 0.35));
+  const paper = colorAt(-side, -half);
+  const rows = [];
+  for (let down = -half; down <= half; down++)
+    for (let right = -side; right <= side; right++)
+      if (colorAt(right, down).some((it, i) => Math.abs(it - paper[i]) > 60))
+        rows.push(down);
+  return {
+    high: rows.length && rows.at(-1) - rows[0] + 1,
+    pixels: rows.length,
+  };
+}
+
+/** Until the letters of `wanted` are as `fits` asks. */
+async function seeLetters(wanted, fits) {
+  const deadline = Date.now() + 30_000;
+  let letters;
+  do {
+    letters = await lettersOf(wanted);
+    if (fits(letters)) return;
+  } while (Date.now() < deadline);
+  throw new Error(`${wanted} has letters of ${JSON.stringify(letters)}`);
+}
 
 async function tap(wanted, seconds) {
   await tapAt(await see(wanted, seconds));
@@ -391,6 +434,7 @@ module.exports = {
   keepEvidence,
   keepWith,
   keyboardOpen,
+  lettersOf,
   openLink,
   prepare,
   pressDone,
@@ -400,6 +444,7 @@ module.exports = {
   reopen,
   restartApp,
   see,
+  seeLetters,
   seeWidth,
   stacked,
   sessionId,

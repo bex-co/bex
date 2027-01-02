@@ -2,11 +2,15 @@ import { requireNativeModule } from "expo";
 import {
   createContext,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
+  findNodeHandle,
   Platform,
   StyleSheet,
   // eslint-disable-next-line no-restricted-imports -- the one place that wraps it
@@ -28,6 +32,7 @@ const TextSize = createContext({ fontScale: 1, scale: 1, addedWeight: 0 });
 const boldText = () =>
   requireNativeModule<{
     addedWeight(): number;
+    redraw(view: number | null): Promise<void>;
     addListener(event: "onChange", listener: () => void): { remove(): void };
   }>("BexBoldText");
 
@@ -54,6 +59,23 @@ export function TextSizeProvider({ children }: { children: ReactNode }) {
 export function useTextSizeKey(): string {
   const { fontScale, scale } = useContext(TextSize);
   return `${fontScale} ${scale}`;
+}
+
+/**
+ * Draws a field's text in the phone's bold text, or no longer, with its page
+ * under another one too. Android tells only the views in a window, and the page
+ * is in none then.
+ */
+export function useBoldText(
+  field: RefObject<Parameters<typeof findNodeHandle>[0]>,
+) {
+  const { addedWeight } = useContext(TextSize);
+  const drawn = useRef(addedWeight);
+  useEffect(() => {
+    if (drawn.current === addedWeight) return;
+    drawn.current = addedWeight;
+    void boldText().redraw(findNodeHandle(field.current));
+  }, [addedWeight, field]);
 }
 
 // What a line of each font needs, in font sizes.
