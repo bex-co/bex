@@ -86,28 +86,6 @@ user_s3() {
     --endpoint-url "$S3_ENDPOINT" "$@"
 }
 
-upsert_env() {
-  local key="$1" value="$2"
-  [ -f "$ENV_FILE" ] || touch "$ENV_FILE"
-  chmod 600 "$ENV_FILE"
-  ENV_PATH="$ENV_FILE" KEY="$key" VALUE="$value" python3 - <<'PY'
-import os
-path, key, value = os.environ["ENV_PATH"], os.environ["KEY"], os.environ["VALUE"]
-lines = open(path).read().splitlines(True)
-found = False
-out = []
-for line in lines:
-    if line.startswith(key + "="):
-        out.append(f"{key}={value}\n")
-        found = True
-    else:
-        out.append(line)
-if not found:
-    out.append(f"{key}={value}\n")
-open(path, "w").write("".join(out))
-PY
-}
-
 provision() {
   bex_prove_wasabi_root
   require_nonempty "S3 endpoint (BEX_AGENT_ATTACHMENTS_S3_ENDPOINT or TF_STATE_ENDPOINT)" "$S3_ENDPOINT"
@@ -141,8 +119,8 @@ provision() {
   keys="$(iam list-access-keys --user-name "$IAM_USER" | jq '.AccessKeyMetadata | length')"
   if [ "$keys" = "0" ]; then
     key_json="$(iam create-access-key --user-name "$IAM_USER")"
-    upsert_env BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY "$(jq -r '.AccessKey.AccessKeyId' <<<"$key_json")"
-    upsert_env BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY "$(jq -r '.AccessKey.SecretAccessKey' <<<"$key_json")"
+    bex_set_env "$ENV_FILE" "BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY=$(jq -r '.AccessKey.AccessKeyId' <<<"$key_json")" \
+      "BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY=$(jq -r '.AccessKey.SecretAccessKey' <<<"$key_json")"
     echo "minted access key for $IAM_USER (stored in $ENV_FILE)"
   else
     [ -n "${BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY:-}" ] && [ -n "${BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY:-}" ] || {

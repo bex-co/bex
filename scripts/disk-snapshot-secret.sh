@@ -43,9 +43,9 @@ case "$COMMAND" in
 esac
 
 # BEX_ENV_FILE lets the offline guard tests (disk-snapshot-secret.test.sh)
-# point this at /dev/null: after a real provision has upserted values into the
-# operator's .env, sourcing it here would satisfy every refusal the tests
-# assert. Operators never set it.
+# point this at a file of their own, or at /dev/null: after a real provision has
+# recorded values in the operator's .env, sourcing it here would satisfy every
+# refusal the tests assert. Operators never set it.
 ENV_FILE="${BEX_ENV_FILE:-.env}"
 . scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
 
@@ -273,8 +273,7 @@ ensure_user_and_keys() {
     printf -v "$access_var" '%s' "$(jq -r '.AccessKey.AccessKeyId' <<<"$key_json")"
     printf -v "$secret_var" '%s' "$(jq -r '.AccessKey.SecretAccessKey' <<<"$key_json")"
     # Recorded at once: Wasabi never shows it again.
-    upsert_env "$access_var" "${!access_var}"
-    upsert_env "$secret_var" "${!secret_var}"
+    bex_set_env "$ENV_FILE" "$access_var=${!access_var}" "$secret_var=${!secret_var}"
     echo "minted access key for $user"
   else
     # Wasabi shows a secret once. If .env already carries a matching pair, keep
@@ -536,8 +535,8 @@ rotate_s3_key() {
     echo "error: the new key could not write, so it was deleted; the old one is still installed" >&2
     exit 1
   }
-  upsert_env BEX_DISK_SNAPSHOT_ACCESS_KEY "$BEX_DISK_SNAPSHOT_ACCESS_KEY"
-  upsert_env BEX_DISK_SNAPSHOT_SECRET_KEY "$BEX_DISK_SNAPSHOT_SECRET_KEY"
+  bex_set_env "$ENV_FILE" "BEX_DISK_SNAPSHOT_ACCESS_KEY=$BEX_DISK_SNAPSHOT_ACCESS_KEY" \
+    "BEX_DISK_SNAPSHOT_SECRET_KEY=$BEX_DISK_SNAPSHOT_SECRET_KEY"
   credential_s3 "$BEX_DISK_SNAPSHOT_ACCESS_KEY" "$BEX_DISK_SNAPSHOT_SECRET_KEY" s3 rm "$probe" >/dev/null 2>&1 || true
   install_write_secret
   iam delete-access-key --user-name "$WRITE_IAM_USER" --access-key-id "$installed" >/dev/null
@@ -659,25 +658,6 @@ install_secrets() {
   report_sandbox_copies
 }
 
-upsert_env() {
-  local key="$1" value="$2"
-  [ -f .env ] || touch .env
-  chmod 600 .env
-  if grep -q "^${key}=" .env; then
-    # In-place without a temp file that could outlive a failure, and the value
-    # in the environment, not in an argument ps shows.
-    KEY="$key" VALUE="$value" python3 - <<'PY'
-import os
-key, value = os.environ["KEY"], os.environ["VALUE"]
-lines = open(".env").read().splitlines(True)
-out = [f"{key}={value}\n" if l.startswith(f"{key}=") else l for l in lines]
-open(".env", "w").write("".join(out))
-PY
-  else
-    printf '%s=%s\n' "$key" "$value" >>.env
-  fi
-}
-
 case "$COMMAND" in
   provision)
     bex_prove_wasabi_root
@@ -692,10 +672,10 @@ case "$COMMAND" in
     ensure_user_and_keys "$READ_IAM_USER" "$READ_POLICY_NAME" disk-snapshot-read-s3-policy.json \
       BEX_DISK_SNAPSHOT_READ_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_SECRET_KEY
 
-    upsert_env BEX_DISK_SNAPSHOT_ACCESS_KEY "${BEX_DISK_SNAPSHOT_ACCESS_KEY:-}"
-    upsert_env BEX_DISK_SNAPSHOT_SECRET_KEY "${BEX_DISK_SNAPSHOT_SECRET_KEY:-}"
-    upsert_env BEX_DISK_SNAPSHOT_READ_ACCESS_KEY "${BEX_DISK_SNAPSHOT_READ_ACCESS_KEY:-}"
-    upsert_env BEX_DISK_SNAPSHOT_READ_SECRET_KEY "${BEX_DISK_SNAPSHOT_READ_SECRET_KEY:-}"
+    bex_set_env "$ENV_FILE" "BEX_DISK_SNAPSHOT_ACCESS_KEY=${BEX_DISK_SNAPSHOT_ACCESS_KEY:-}" \
+      "BEX_DISK_SNAPSHOT_SECRET_KEY=${BEX_DISK_SNAPSHOT_SECRET_KEY:-}" \
+      "BEX_DISK_SNAPSHOT_READ_ACCESS_KEY=${BEX_DISK_SNAPSHOT_READ_ACCESS_KEY:-}" \
+      "BEX_DISK_SNAPSHOT_READ_SECRET_KEY=${BEX_DISK_SNAPSHOT_READ_SECRET_KEY:-}"
 
     install_secrets
     echo

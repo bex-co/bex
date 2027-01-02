@@ -60,7 +60,8 @@
 #
 # Tenant Postgres needs read/write for archiving, recovery, and logical exports,
 # so its restores use the key the cluster holds and it has no reader.
-# Every other store's reader goes to ./.backup-reader-creds.env (mode 0600).
+# Every other store's reader goes to ./.backup-reader-creds.env (mode 0600), where
+# a later run replaces only its own stores' lines.
 # `provision` mints a writer and a reader, but for Key Value the writer alone.
 # `provision-reader` mints a reader and leaves the writer and the cluster as they
 # are: for Key Value, and for a checkout whose .env lacks a store's reader.
@@ -315,10 +316,8 @@ writer_secret_uses_state_key() {
 record_reader() {
   local store="$1" access="$2" secret="$3" up
   up="$(printf '%s' "$store" | tr '[:lower:]-' '[:upper:]_')"
-  {
-    printf 'BEX_BACKUP_READER_%s_ACCESS_KEY_ID=%s\n' "$up" "$access"
-    printf 'BEX_BACKUP_READER_%s_SECRET_ACCESS_KEY=%s\n' "$up" "$secret"
-  } >>"$READER_FILE"
+  bex_set_env "$READER_FILE" "BEX_BACKUP_READER_${up}_ACCESS_KEY_ID=$access" \
+    "BEX_BACKUP_READER_${up}_SECRET_ACCESS_KEY=$secret"
 }
 
 tenant_store() { [ -n "${TENANT_KIND[$1]:-}" ]; }
@@ -892,15 +891,15 @@ case "$COMMAND" in
         wanted+=("$store")
       fi
     done <<<"$stores"
-    reader_file_created=false
+    readers=false
     for store in ${wanted[@]+"${wanted[@]}"}; do
-      if ! tenant_store "$store" && [ "$reader_file_created" = false ]; then
-        : >"$READER_FILE"
-        reader_file_created=true
+      if ! tenant_store "$store" && [ "$readers" = false ]; then
+        bex_set_env "$READER_FILE" # it can be written, before a key is minted
+        readers=true
       fi
       provision_store "$store" </dev/null
     done
-    if [ "$reader_file_created" = true ]; then
+    if [ "$readers" = true ]; then
       echo "reader credentials written to $READER_FILE (mode 0600); merge into .env and delete the file"
     fi
     ;;
@@ -914,7 +913,7 @@ case "$COMMAND" in
     while IFS= read -r store; do
       has_reader "$store" || { echo "error: $store has no reader: its restores use the key the cluster holds" >&2; exit 1; }
     done <<<"$stores"
-    : >"$READER_FILE"
+    bex_set_env "$READER_FILE" # it can be written, before a key is minted
     while IFS= read -r store; do provision_reader "$store" </dev/null; done <<<"$stores"
     ;;
   verify)

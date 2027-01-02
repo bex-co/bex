@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Self-test for scripts/ops/lib/env-file.sh (w3/m173 t006, ADR079 finding 1): a
 # group- or world-readable .env must be refused with the fix named, a 0600 file
-# and a missing file must pass, and no script may source .env unguarded.
+# and a missing file must pass, a change that fails must leave the file as it was,
+# and no script may source .env unguarded or write it in place.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib/env-file.sh
@@ -84,6 +85,99 @@ else echo "FAIL: the refusal does not name the line, or prints it: $err" >&2; fa
 if (bex_load_config) && ! grep -nE "^[^#].*[\"'\$\`]" "$here/../../infra/ops.conf"; then echo "ok: infra/ops.conf loads"; else
   echo "FAIL: infra/ops.conf does not load, or has the line above" >&2; fails=$((fails + 1)); fi
 
+# bex_set_env, which writes the only copy of some keys.
+mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+expect() { # <label> <got> <want>
+  if [ "$2" = "$3" ]; then echo "ok: $1"; else
+    printf 'FAIL: %s\n--- got\n%s\n--- want\n%s\n' "$1" "$2" "$3" >&2; fails=$((fails + 1)); fi
+}
+for shell in bash zsh; do
+  command -v "$shell" >/dev/null || continue
+  dir="$(mktemp -d "$tmp/XXXXXX")"
+  printf '# A_KEY=comment\nA_KEY_ID=longer\nA_KEY=old\nLAST=no newline' >"$dir/.env"
+  chmod 644 "$dir/.env"
+  out="$("$shell" -euc '. "$1"; umask 022
+    bex_set_env "$2/.env" "A_KEY=a=b/c+d\n \$x" B_KEY=b C_KEY=; bex_set_env "$2/.env" B_KEY=new; bex_set_env "$2/.env"
+    bex_set_env "$2/fresh" D_KEY=d; bex_set_env "$2/empty"' _ "$here/lib/env-file.sh" "$dir" 2>&1)" || out="$out (exit $?)"
+  expect "bex_set_env replaces or appends a name, changes no other line and prints nothing ($shell)" "$out$(cat "$dir/.env")" \
+    "$(printf '%s\n' '# A_KEY=comment' A_KEY_ID=longer 'A_KEY=a=b/c+d\n $x' 'LAST=no newline' B_KEY=new C_KEY=)"
+  expect "bex_set_env leaves every file it writes 0600 under umask 022, and no copy ($shell)" \
+    "$(mode_of "$dir/.env") $(mode_of "$dir/fresh") $(mode_of "$dir/empty") $(cat "$dir/fresh") $(LC_ALL=C ls -A "$dir" | paste -sd ' ' -)" \
+    "600 600 600 D_KEY=d .env empty fresh"
+done
+
+dir="$(mktemp -d "$tmp/XXXXXX")"
+mkdir "$dir/bin" "$dir/kept"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >>%q\nexec %q "$@"\n' "$dir/argv" "$(command -v python3)" >"$dir/bin/python3"
+chmod +x "$dir/bin/python3"
+(PATH="$dir/bin:$PATH"; bex_set_env "$dir/kept/.env" A_KEY=argv-check)
+if [ -s "$dir/argv" ] && ! grep -q argv-check "$dir/argv"; then echo "ok: bex_set_env puts no value in a command's arguments"; else
+  echo "FAIL: bex_set_env put a value in a command's arguments, or ran no python3" >&2; fails=$((fails + 1)); fi
+
+# A limit on the size of a file stands in for a full disk: the write fails midway.
+{ printf 'A_KEY=old\n'; for i in {1..400}; do echo "# line $i of a long file"; done; } >"$dir/kept/.env"
+cp "$dir/kept/.env" "$dir/before"
+for args in A_KEY=new Z_KEY=new ""; do
+  rc=0
+  err="$(ulimit -f 1; bex_set_env "$dir/kept/.env" ${args:+"$args"} 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ] && cmp -s "$dir/kept/.env" "$dir/before" && [ "$(ls -A "$dir/kept")" = .env ] &&
+     grep -qF "cannot write $dir/kept/.env, which stays as it was" <<<"$err"; then
+    echo "ok: a write that fails midway leaves the file byte for byte as it was (${args:-no name})"
+  else
+    echo "FAIL: a write that fails midway (${args:-no name}, exit $rc): $err" >&2; fails=$((fails + 1))
+  fi
+done
+
+ln -s kept/.env "$dir/.env"
+ln -s ../.env "$dir/kept/again"
+bex_set_env "$dir/kept/again" A_KEY=linked
+expect "a linked file stays a link, and the file it points to changes" \
+  "$(readlink "$dir/kept/again") $(readlink "$dir/.env") $(head -1 "$dir/kept/.env") $(mode_of "$dir/kept/.env")" "../.env kept/.env A_KEY=linked 600"
+ln -s kept/later "$dir/dangling"
+bex_set_env "$dir/dangling" A_KEY=first
+expect "a link to a missing file makes that file" "$(readlink "$dir/dangling") $(cat "$dir/kept/later")" "kept/later A_KEY=first"
+ln -s loop "$dir/loop"
+for path in /dev/null "$dir/kept" "$dir/loop" "$dir/missing/.env"; do
+  if err="$(bex_set_env "$path" A_KEY=refused 2>&1)" || ! grep -q '^ERROR: ' <<<"$err" || grep -q refused <<<"$err"; then
+    echo "FAIL: bex_set_env ${path#"$dir/"} was not refused: $err" >&2; fails=$((fails + 1))
+  else echo "ok: bex_set_env refuses ${path#"$dir/"}"; fi
+done
+
+# Two scripts that mint a key record it in the file they read, here a link.
+# disk-snapshot-secret.test.sh, backup-s3-credentials.test.sh and
+# test_bao_init.py run the others. Wasabi is a stub.
+mint="$tmp/mint"
+mkdir -p "$mint/scripts/ops" "$mint/infra" "$mint/bin"
+cp -R "$here/lib" "$mint/scripts/ops/"
+cp -R "$here/../lib" "$mint/scripts/"
+cp -R "$here/../../infra/wasabi" "$mint/infra/"
+cat >"$mint/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *" create-access-key --user-name "*) printf '{"AccessKey":{"AccessKeyId":"id-of-%s","SecretAccessKey":"stub-value"}}' "${!#}" ;;
+  *" put-bucket-logging "*) printf '%s' "${!#}" >"$STUB_LOGGING" ;;
+  *" get-bucket-logging "*) cat "$STUB_LOGGING" ;;
+  *) echo '{"PolicyNames":[],"AttachedPolicies":[],"Groups":[],"AccessKeyMetadata":[]}' ;;
+esac
+EOF
+chmod +x "$mint/bin/docker"
+records() { # <script> <the lines it adds, in order>
+  local script="$1" want="$2" out
+  cp "$here/../$script.sh" "$mint/scripts/"
+  (umask 077; echo KEPT=1 >"$mint/$script.env")
+  ln -s "$mint/$script.env" "$mint/$script.link"
+  out="$(env -i PATH="$mint/bin:$PATH" HOME="$mint" STUB_LOGGING="$mint/logging" BEX_ENV_FILE="$mint/$script.link" \
+    WASABI_ROOT_ACCESS_KEY=root WASABI_ROOT_SECRET_KEY=root-value TF_STATE_ENDPOINT=https://s3.example.test TF_STATE_REGION=r \
+    bash "$mint/scripts/$script.sh" provision 2>&1)" || out="$out (exit $?)"
+  expect "$script provision records what it mints, in the file it read" \
+    "$(readlink "$mint/$script.link") $(sed -E 's/=[0-9a-f]{64}$/=minted/' "$mint/$script.env" | paste -sd ' ' -) $(grep -E 'stub-value|\(exit' <<<"$out")" \
+    "$mint/$script.env KEPT=1 $want "
+}
+records agent-attachments-s3-credentials \
+  "BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY=id-of-bex-agent-attachments BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY=stub-value"
+records object-storage-s3-credentials \
+  "BEX_OBJECT_STORAGE_ACCESS_KEY=id-of-bex-object-storage BEX_OBJECT_STORAGE_SECRET_KEY=stub-value BEX_OBJECT_STORAGE_READ_ACCESS_KEY=id-of-bex-object-storage-read BEX_OBJECT_STORAGE_READ_SECRET_KEY=stub-value BEX_OBJECT_STORAGE_GATEWAY_TOKEN=minted"
+
 # No script loads .env except through bex_load_env.
 #
 # direct_loads FILE...: "<file> <argument>" for each `.` or `source` that starts
@@ -161,5 +255,16 @@ if printf '%s\n' "${reviewed[@]}" | diff - "$tmp/direct" >"$tmp/diff"; then echo
   echo "FAIL: the files that scripts source directly differ from the reviewed list above:" >&2
   sed -n 's/^> /  new, use bex_load_env from scripts\/ops\/lib\/env-file.sh for .env: /p; s/^< /  gone, drop it from the list: /p' "$tmp/diff" >&2
   fails=$((fails + 1)); fi
+
+# No script writes .env, or a file that stands in for it, except through
+# bex_set_env: a write in place loses what it held when the disk is full.
+in_place='(>|\btee( -a)?|\btouch|\bopen\() *["'\'']?(\./)?(\.env\b|\$\{?(ENV|READER)_FILE)'
+printf '%s\n' 'echo A=1 >>.env' ': >"$ENV_FILE"' 'open(".env", "w")' 'touch "./.env"' '} >>"$READER_FILE"' 'printf x | tee -a "${ENV_FILE}"' >"$tmp/writes.sh"
+printf '%s\n' 'bex_set_env "$ENV_FILE" A=1' 'cat .env >copy' '} >"$env_file"' 'cp a "$dir/.env"' >"$tmp/reads.sh"
+if [ "$(grep -cE "$in_place" "$tmp/writes.sh")" = 6 ] && ! grep -E "$in_place" "$tmp/reads.sh" >&2; then echo "ok: the check sees each way to write in place"; else
+  echo "FAIL: the check misses a write in place, or takes something else for one" >&2; fails=$((fails + 1)); fi
+if found="$(grep -nE "$in_place" "${scripts[@]}" | grep -vE '^[^:]*:[0-9]+: *(#|echo )')"; then
+  printf 'FAIL: .env is written in place; use bex_set_env from scripts/ops/lib/env-file.sh:\n%s\n' "$found" >&2; fails=$((fails + 1))
+else echo "ok: every .env write goes through bex_set_env"; fi
 
 [ "$fails" -eq 0 ] && echo "PASS: env-file.sh" || { echo "FAIL: $fails case(s)" >&2; exit 1; }

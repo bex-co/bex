@@ -141,7 +141,7 @@ run() {
   while [ "$#" -gt 0 ] && [[ "$1" != *=* ]]; do args+=("$1"); shift; done
   : >"$STUBS/calls"
   : >"$STUBS/written"
-  rm -rf "$STUBS/state"
+  rm -rf "$STUBS/state" "$STUBS/readers"
   mkdir "$STUBS/state"
   rc=0
   out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" TMPDIR="$STUBS/tmp" STUB_CALLS="$STUBS/calls" STUB_WRITTEN="$STUBS/written" STUB_STATE="$STUBS/state" BEX_RETRY_SECONDS=0 \
@@ -202,7 +202,7 @@ else
   fail "provision prometheus loki (exit $rc) wrote '$(jq -c '.metadata' <<<"$written")' and the readers $(cut -d= -f1 "$STUBS/readers" | paste -sd ' ' -): $out"
 fi
 
-readers() { sed -n 's/^BEX_BACKUP_READER_\([A-Z_]*\)_ACCESS_KEY_ID=minted$/\1/p' "$STUBS/readers" | paste -sd ' ' -; }
+readers() { sed -n 's/^BEX_BACKUP_READER_\([A-Z_]*\)_ACCESS_KEY_ID=minted$/\1/p' "${1:-$STUBS/readers}" | paste -sd ' ' -; }
 run provision-reader keyvalue STUB_INSTALLED=active
 if [ "$rc" = 0 ] && [ "$(readers)" = KEYVALUE ] && [ "$(grep -cx minted <<<"$calls")" = 1 ] &&
    grep -qx 'applied prefix-scoped policy: bex-backup-reader-keyvalue/BexBackupRead (keyvalue)' <<<"$out" &&
@@ -223,6 +223,26 @@ if [ "$rc" != 0 ] && ! grep -qx minted <<<"$calls" && grep -q 'tenant-postgres h
 else
   fail "provision-reader keyvalue tenant-postgres (exit $rc) called: $calls; $out"
 fi
+# A reader that is not merged into .env yet outlives the next run, and a file
+# someone made wider is narrowed.
+unmerged="$STUBS/unmerged"
+mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+run provision-reader etcd BACKUP_READER_CREDS_FILE="$unmerged"
+chmod 644 "$unmerged"
+run provision-reader openbao BACKUP_READER_CREDS_FILE="$unmerged"
+pair() { printf 'BEX_BACKUP_READER_%s_ACCESS_KEY_ID=%s\nBEX_BACKUP_READER_%s_SECRET_ACCESS_KEY=%s\n' "$1" "$2" "$1" "$3"; }
+if [ "$rc" = 0 ] && [ "$(cat "$unmerged")" = "$(pair ETCD minted stub-value; pair OPENBAO minted stub-value)" ] && [ "$(mode_of "$unmerged")" = 600 ]; then
+  pass "two provision-reader runs keep both stores' readers, in a 0600 file"
+else
+  fail "provision-reader etcd, then openbao (exit $rc) recorded '$(readers "$unmerged")', mode $(mode_of "$unmerged"): $out"
+fi
+{ pair ETCD older older-value; pair OPENBAO older older-value; } >"$unmerged"
+run provision-reader etcd BACKUP_READER_CREDS_FILE="$unmerged"
+[ "$rc" = 0 ] && [ "$(cat "$unmerged")" = "$(pair ETCD minted stub-value; pair OPENBAO older older-value)" ] &&
+  pass "a store's new reader replaces its own old one alone" || fail "provision-reader etcd again (exit $rc) recorded '$(readers "$unmerged")': $out"
+run provision-reader etcd BACKUP_READER_CREDS_FILE="$STUBS/missing/readers"
+[ "$rc" != 0 ] && ! grep -qx minted <<<"$calls" && pass "provision-reader mints nothing when it cannot write the file" ||
+  fail "provision-reader with no place for the key (exit $rc) called: $calls; $out"
 # Each reader provision-reader can mint has its two names in .env.example.
 for store in $(sed -n 's/^ALL_STORES=(\(.*\))$/\1/p' scripts/backup-s3-credentials.sh); do
   [ "$store" != tenant-postgres ] || continue

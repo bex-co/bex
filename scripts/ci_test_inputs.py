@@ -140,7 +140,6 @@ SUITES = {
         "dashboard/tsconfig.test.json": "a changed-path input test_dashboard_test_selection.py hands the selector",
         "dashboard/vitest.config.ts": "a changed-path input test_dashboard_test_selection.py hands the selector",
         "dashboard/yarn.lock": "a changed-path input test_dashboard_test_selection.py hands the selector",
-        "docs/ADR013-secrets.md": "named in bao-init.sh's failure message",
         "docs/ADR018-render-parity.md": "the ledger whose anchors docs-links-validate.sh checks, which test_loopx_guard.py names in a fixture",
         "docs/ADR018/surface-pins-and-corrections.md": "named in render-schema-drift.sh's drift report",
         "docs/ADR019-infra-credentials.md": "named in the kubeconfig and public-log helpers' messages",

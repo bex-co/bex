@@ -28,34 +28,10 @@
 #        BAO_ADDR=http://... ...         # use an already-reachable OpenBao endpoint
 #        BAO_KEYS_FILE=/abs/path ...     # keep this store's keys there, not in .env
 #        DRY_RUN=1 scripts/ops/bao-init.sh   # print intent, change nothing
-# Requires: kubectl (respects $KUBECONFIG) unless BAO_ADDR is set, curl, yq v4.
+# Requires: kubectl (respects $KUBECONFIG) unless BAO_ADDR is set, curl, yq v4, python3.
 set -euo pipefail
 
 NS=secrets
-
-# set_env_var NAME VALUE — set/replace a key in .env, or in the file BAO_KEYS_FILE
-# names, without ever printing VALUE.
-# Pure function (no cd, no .env read at define-time) so it is unit-testable via
-# `source scripts/ops/bao-init.sh` (the main guard below keeps sourcing side-effect-free).
-# .env aggregates the platform's most privileged material (cloud, registry,
-# OpenBao root + unseal quorum — codex-security round-18 #1), so the file is
-# owner-only 0600 from its first byte, and so is the copy that replaces it; a
-# file that was wider is narrowed before the write. awk reads VALUE from its
-# environment, which no other user can read, not from its arguments, which ps
-# shows. A subshell, so the umask and the trap stay in it.
-set_env_var() (
-  name="$1" val="$2" file="${BAO_KEYS_FILE:-.env}" copy=""
-  umask 077
-  if [ -f "$file" ]; then chmod 600 "$file" || exit 1; fi
-  if [ -f "$file" ] && grep -q "^${name}=" "$file"; then
-    trap 'rm -f "$copy"' EXIT
-    copy="$(mktemp "$file.XXXXXX")" &&
-      NEW_VALUE="$val" awk -F= -v n="$name" 'BEGIN{OFS="="} $1==n{print n,ENVIRON["NEW_VALUE"]; next} {print}' "$file" >"$copy" &&
-      mv "$copy" "$file"
-  else
-    printf '%s=%s\n' "$name" "$val" >>"$file"
-  fi
-)
 
 # held_keys FILE — the keys that already have a value, one per line: on any line
 # of FILE that assigns one, or in the environment unless BAO_KEYS_FILE says to
@@ -78,6 +54,8 @@ main() {
   cd "$here/../.."
   # shellcheck disable=SC1091 # defines bao_load_keys, bao_resolve_endpoints and pf_stop_all
   source "$here/bao-endpoints.sh"
+  # shellcheck source=scripts/ops/lib/env-file.sh
+  source "$here/lib/env-file.sh" # bex_set_env
 
   local keys_file="${BAO_KEYS_FILE:-.env}" held
   # Before the load, which replaces a key the caller exported with .env's line.
@@ -123,13 +101,13 @@ main() {
       echo "  or run from a copy of the checkout whose .env leaves the four blank, with none exported." >&2
       exit 1
     fi
-    (umask 077 && : >>"$keys_file") || { echo "error: cannot write $keys_file, where the new store's keys go — refusing to init." >&2; exit 1; }
+    bex_set_env "$keys_file" || { echo "error: cannot write $keys_file, where the new store's keys go — refusing to init." >&2; exit 1; }
     echo "==> initializing (5 shares / 3 threshold)"
     init_resp="$(curl -sf -X PUT "$leader/v1/sys/init" -d '{"secret_shares":5,"secret_threshold":3}')"
-    set_env_var BAO_UNSEAL_KEY_1 "$(printf '%s' "$init_resp" | yq '.keys_base64[0]' -)"
-    set_env_var BAO_UNSEAL_KEY_2 "$(printf '%s' "$init_resp" | yq '.keys_base64[1]' -)"
-    set_env_var BAO_UNSEAL_KEY_3 "$(printf '%s' "$init_resp" | yq '.keys_base64[2]' -)"
-    set_env_var BAO_ROOT_TOKEN "$(printf '%s' "$init_resp" | yq '.root_token' -)"
+    bex_set_env "$keys_file" "BAO_UNSEAL_KEY_1=$(printf '%s' "$init_resp" | yq '.keys_base64[0]' -)" \
+      "BAO_UNSEAL_KEY_2=$(printf '%s' "$init_resp" | yq '.keys_base64[1]' -)" \
+      "BAO_UNSEAL_KEY_3=$(printf '%s' "$init_resp" | yq '.keys_base64[2]' -)" \
+      "BAO_ROOT_TOKEN=$(printf '%s' "$init_resp" | yq '.root_token' -)"
     echo "initialized — unseal keys + root token written to $keys_file (never printed)"
     bao_load_keys || exit 1
   else
@@ -194,7 +172,4 @@ main() {
   fi
 }
 
-# Run only when executed, not when sourced (for unit tests of set_env_var).
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-  main "$@"
-fi
+main "$@"

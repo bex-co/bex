@@ -124,11 +124,12 @@ class BaoInitTest(unittest.TestCase):
         self.dotenv.write_text(text)
         self.dotenv.chmod(0o600)
 
-    def run_init(self, bao, **env):
-        """Runs the script; no run may print a key."""
+    def run_init(self, bao, limit=None, **env):
+        """Runs the script, which can write no file above limit bytes; no run may print a key."""
         env = {"BAO_ADDR": f"http://127.0.0.1:{bao.server_address[1]}", **env}
+        script = ["bash", str(self.repo / "scripts/ops/bao-init.sh")]
         proc = subprocess.run(
-            ["bash", str(self.repo / "scripts/ops/bao-init.sh")],
+            ["bash", "-c", f'ulimit -f {limit // 1024}; exec "$@"', "_", *script] if limit else script,
             env={"PATH": f"{self.tools}:{os.environ['PATH']}", "HOME": str(self.tmp), "TMPDIR": str(self.tmp),
                  **{name: value for name, value in env.items() if value is not None}},
             capture_output=True, text=True, timeout=120, check=False,
@@ -207,6 +208,16 @@ class BaoInitTest(unittest.TestCase):
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn(said, proc.stderr)
                 self.assertNotIn(INIT, bao.requests)
+
+    def test_no_init_when_the_disk_has_no_room_for_the_keys(self):
+        # A limit on the size of a file stands in for a full disk.
+        bao, text = self.store(), BLANK + "# a line of a long file\n" * 400
+        self.write_env(text)
+        proc = self.run_init(bao, limit=1024, BAO_ALLOW_INIT="1")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("refusing to init", proc.stderr)
+        self.assertNotIn(INIT, bao.requests)
+        self.assertEqual(self.dotenv.read_text(), text)
 
     def test_an_initialized_store_is_unsealed_with_the_keys_it_is_given(self):
         # deploy.yml passes the four in the environment and has no .env; an

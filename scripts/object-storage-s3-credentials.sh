@@ -136,28 +136,6 @@ ro_s3() { local r="$1"; shift; aws_as "${BEX_OBJECT_STORAGE_READ_ACCESS_KEY:-}" 
 rw_platform_s3() { aws_as "${BEX_OBJECT_STORAGE_ACCESS_KEY:-}" "${BEX_OBJECT_STORAGE_SECRET_KEY:-}" "$PLATFORM_REGION" "$PLATFORM_ENDPOINT" "$@"; }
 ro_platform_s3() { aws_as "${BEX_OBJECT_STORAGE_READ_ACCESS_KEY:-}" "${BEX_OBJECT_STORAGE_READ_SECRET_KEY:-}" "$PLATFORM_REGION" "$PLATFORM_ENDPOINT" "$@"; }
 
-upsert_env() {
-  local key="$1" value="$2"
-  [ -f "$ENV_FILE" ] || touch "$ENV_FILE"
-  chmod 600 "$ENV_FILE"
-  ENV_PATH="$ENV_FILE" KEY="$key" VALUE="$value" python3 - <<'PY'
-import os
-path, key, value = os.environ["ENV_PATH"], os.environ["KEY"], os.environ["VALUE"]
-lines = open(path).read().splitlines(True)
-found = False
-out = []
-for line in lines:
-    if line.startswith(key + "="):
-        out.append(f"{key}={value}\n")
-        found = True
-    else:
-        out.append(line)
-if not found:
-    out.append(f"{key}={value}\n")
-open(path, "w").write("".join(out))
-PY
-}
-
 # ensure_bucket <region-spec> <bucket>
 ensure_bucket() {
   local region_spec="$1" bucket="$2"
@@ -199,8 +177,8 @@ ensure_user_and_keys() {
   keys="$(iam list-access-keys --user-name "$user" | jq '.AccessKeyMetadata | length')"
   if [ "$keys" = "0" ]; then
     key_json="$(iam create-access-key --user-name "$user")"
-    upsert_env "$access_var" "$(jq -r '.AccessKey.AccessKeyId' <<<"$key_json")"
-    upsert_env "$secret_var" "$(jq -r '.AccessKey.SecretAccessKey' <<<"$key_json")"
+    bex_set_env "$ENV_FILE" "$access_var=$(jq -r '.AccessKey.AccessKeyId' <<<"$key_json")" \
+      "$secret_var=$(jq -r '.AccessKey.SecretAccessKey' <<<"$key_json")"
     echo "minted access key for $user (stored in $ENV_FILE)"
   else
     [ -n "${!access_var:-}" ] && [ -n "${!secret_var:-}" ] || {
@@ -254,7 +232,7 @@ ensure_gateway_token() {
     echo "kept gateway token (BEX_OBJECT_STORAGE_GATEWAY_TOKEN)"
     return
   fi
-  upsert_env BEX_OBJECT_STORAGE_GATEWAY_TOKEN "$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+  bex_set_env "$ENV_FILE" "BEX_OBJECT_STORAGE_GATEWAY_TOKEN=$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
   echo "minted gateway token (stored in $ENV_FILE)"
 }
 

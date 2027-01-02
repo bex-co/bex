@@ -53,10 +53,9 @@ BAO_TOKEN="${new_root_token:?}" bao secrets list >/dev/null && echo "new root to
 ```
 
 ```sh
-# 4. Write it to .env with bao-init.sh's own function: never printed, and .env
-#    stays 0600 throughout. The parentheses matter: sourcing the script turns on
-#    `set -euo pipefail`.
-(source scripts/ops/bao-init.sh; set_env_var BAO_ROOT_TOKEN "${new_root_token:?}")
+# 4. Write it to .env: never printed, and .env stays 0600 throughout. A write
+#    that fails leaves .env as it was.
+bex_set_env ./.env "BAO_ROOT_TOKEN=${new_root_token:?}"
 
 # 5. Once .env holds the new token, revoke the old one, which BAO_TOKEN still has.
 bex_load_env ./.env
@@ -129,18 +128,15 @@ done
 ```
 
 ```sh
-# 3. Write the new unseal keys to .env with bao-init.sh's own function: never
-#    printed, and .env stays 0600 throughout. The parentheses matter: sourcing
-#    the script turns on `set -euo pipefail`, so a missing key stops the block
+# 3. Write the new unseal keys to .env, all three or none: never printed, and
+#    .env stays 0600 throughout. In the parentheses a missing key stops the block
 #    before it writes.
 (
-  source scripts/ops/bao-init.sh
+  set -euo pipefail
   new_key1="$(printf '%s' "$new_keys" | jq -er '.keys_base64[0]')"
   new_key2="$(printf '%s' "$new_keys" | jq -er '.keys_base64[1]')"
   new_key3="$(printf '%s' "$new_keys" | jq -er '.keys_base64[2]')"
-  set_env_var BAO_UNSEAL_KEY_1 "$new_key1"
-  set_env_var BAO_UNSEAL_KEY_2 "$new_key2"
-  set_env_var BAO_UNSEAL_KEY_3 "$new_key3"
+  bex_set_env ./.env "BAO_UNSEAL_KEY_1=$new_key1" "BAO_UNSEAL_KEY_2=$new_key2" "BAO_UNSEAL_KEY_3=$new_key3"
   echo "new unseal keys written to .env"
 )
 bex_load_env ./.env  # this shell still has the old ones

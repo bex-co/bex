@@ -125,9 +125,8 @@ fi
 #    workspace namespace minted after this script ran never got the credential
 #    and its backups died in CreateContainerConfigError). The operator copies it
 #    from there into a disk's namespace while disk Jobs hold the shared key; the
-#    script writes into no workspace's namespace. It runs from a copy, because
-#    provision writes .env beside it, with kubectl, docker and age-keygen
-#    stubbed.
+#    script writes into no workspace's namespace. It runs from a copy, with an
+#    env file of its own, and with kubectl, docker and age-keygen stubbed.
 STUBS="$(mktemp -d)"
 trap 'rm -rf "$STUBS"' EXIT
 mkdir -p "$STUBS/bin" "$STUBS/repo/scripts/ops/lib"
@@ -238,10 +237,11 @@ seed() {
   local command="$1" file
   shift
   for file in applied labeled deleted patched private recipients calls; do : >"$STUBS/$file"; done
+  rm -f "$STUBS/repo/.env"
   # One key is recorded already, so that a new value replaces one.
-  (umask 077 && echo BEX_DISK_SNAPSHOT_SECRET_KEY=old-value >"$STUBS/repo/.env")
+  (umask 077 && echo BEX_DISK_SNAPSHOT_SECRET_KEY=old-value >"$STUBS/operator.env")
   rc=0
-  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" BEX_ENV_FILE=/dev/null BEX_RETRY_SECONDS=0 \
+  out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" BEX_ENV_FILE="$STUBS/operator.env" BEX_RETRY_SECONDS=0 \
     STUB_APPLIED="$STUBS/applied" STUB_LABELED="$STUBS/labeled" STUB_DELETED="$STUBS/deleted" \
     STUB_PATCHED="$STUBS/patched" STUB_PRIVATE="$STUBS/private" STUB_RECIPIENTS="$STUBS/recipients" STUB_CALLS="$STUBS/calls" "$@" \
     bash "$STUBS/repo/scripts/disk-snapshot-secret.sh" "$command" 2>&1)" || rc=$?
@@ -252,7 +252,8 @@ seed() {
   private="$(cat "$STUBS/private")"
   recipients="$(LC_ALL=C sort "$STUBS/recipients" | paste -sd ' ' -)"
   calls="$(cat "$STUBS/calls")"
-  env_file="$(grep -v '=old-value$' "$STUBS/repo/.env" || true)"
+  env_file="$(grep -v '=old-value$' "$STUBS/operator.env" || true)"
+  [ ! -e "$STUBS/repo/.env" ] || fail "$command wrote .env, not the file BEX_ENV_FILE names"
   if grep -Eq 'AGE-SECRET-KEY|stub-value' <<<"$out$calls"; then fail "$command printed a key or passed one as an argument"; fi
 }
 # bex-api's read-only Secret is in bex-system alone, where no service runs.
@@ -313,7 +314,7 @@ for command in install provision rotate; do
 done
 seed provision "${root[@]}" "${pair[@]}" STUB_AGE="$two_keys" STUB_IAM_KEYS="a c" BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1old
 if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && [ "$recipients" = "bex-system age1new default age1new" ] &&
-   [ "$(cut -d= -f1 <<<"$env_file" | LC_ALL=C sort | paste -sd ' ' -)" = "BEX_DISK_SNAPSHOT_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_SECRET_KEY BEX_DISK_SNAPSHOT_SECRET_KEY" ]; then
+   [ "$(cut -d= -f1 "$STUBS/operator.env" | LC_ALL=C sort | paste -sd ' ' -)" = "BEX_DISK_SNAPSHOT_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_SECRET_KEY BEX_DISK_SNAPSHOT_SECRET_KEY" ]; then
   pass "provision takes the recipient from the installed key, and records the credentials alone in .env"
 else
   fail "provision with a stale recipient (exit $rc) applied '$applied': $out"
