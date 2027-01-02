@@ -1,4 +1,11 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { requireNativeModule } from "expo";
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   Platform,
   StyleSheet,
@@ -7,14 +14,39 @@ import {
   unstable_TextAncestorContext as TextAncestor,
   useWindowDimensions,
   type TextProps,
+  type TextStyle,
 } from "react-native";
+import { fonts } from "@/common/theme";
 
-/** The phone's text size, and the pixels in a point: Android's display size. */
-const TextSize = createContext({ fontScale: 1, scale: 1 });
+/**
+ * The phone's text size, the pixels in a point (Android's display size), and what
+ * Android's bold text adds to each weight.
+ */
+const TextSize = createContext({ fontScale: 1, scale: 1, addedWeight: 0 });
+
+// modules/bex-launcher
+const boldText = () =>
+  requireNativeModule<{
+    addedWeight(): number;
+    addListener(event: "onChange", listener: () => void): { remove(): void };
+  }>("BexBoldText");
+
+const readAddedWeight = () =>
+  Platform.OS === "android" ? boldText().addedWeight() : 0;
+
+function onBoldText(listener: () => void) {
+  if (Platform.OS !== "android") return () => undefined;
+  const subscription = boldText().addListener("onChange", listener);
+  return () => subscription.remove();
+}
 
 export function TextSizeProvider({ children }: { children: ReactNode }) {
   const { fontScale, scale } = useWindowDimensions();
-  const size = useMemo(() => ({ fontScale, scale }), [fontScale, scale]);
+  const addedWeight = useSyncExternalStore(onBoldText, readAddedWeight);
+  const size = useMemo(
+    () => ({ fontScale, scale, addedWeight }),
+    [fontScale, scale, addedWeight],
+  );
   return <TextSize value={size}>{children}</TextSize>;
 }
 
@@ -51,6 +83,25 @@ function wholeLines(style: TextProps["style"], fontScale: number) {
 }
 
 /**
+ * The weight that Android's bold text makes of a text's own.
+ *
+ * With bold text on, Android draws a text without a weight bolder by itself, and
+ * React Native 0.86 measures it as if it did not: the text loses its last word.
+ * One that has a weight is drawn as it was measured, and stays thin. So each gets
+ * a weight here. The mono font has its bolder letters, as wide, under a name of
+ * their own: for a weight from 700 on, React Native would take the phone's font.
+ */
+function bolder(style: TextProps["style"], addedWeight: number) {
+  if (!addedWeight) return null;
+  const { fontFamily, fontWeight } = StyleSheet.flatten(style) ?? {};
+  if (fontFamily === fonts.mono) return { fontFamily: fonts.monoMedium };
+  const weight = (Number(fontWeight) || 400) + addedWeight;
+  // React Native knows whole hundreds only, and none above 900.
+  const hundreds = Math.min(Math.max(Math.round(weight / 100), 1), 9);
+  return { fontWeight: `${hundreds}00` as TextStyle["fontWeight"] };
+}
+
+/**
  * React Native's `Text`, made anew when the phone's text size changes, or on
  * Android its display size.
  *
@@ -65,20 +116,22 @@ function wholeLines(style: TextProps["style"], fontScale: number) {
  * it, and on Android draws nothing by it.
  */
 export function Text(props: TextProps) {
-  const { fontScale, scale } = useContext(TextSize);
+  const { fontScale, scale, addedWeight } = useContext(TextSize);
   const key = useTextSizeKey();
   const inText = useContext(TextAncestor);
   const { numberOfLines, style } = props;
+  let fit: TextStyle | null = null;
+  // A text in another one has the line and the font of that one.
+  if (!inText) {
+    if (Platform.OS === "android") fit = bolder(style, addedWeight);
+    else if (numberOfLines !== 1) fit = wholeLines(style, fontScale);
+  }
   return (
     <NativeText
       key={key}
       minimumFontScale={Platform.OS === "android" ? scale : undefined}
       {...props}
-      style={
-        Platform.OS === "ios" && numberOfLines !== 1 && !inText
-          ? [style, wholeLines(style, fontScale)]
-          : style
-      }
+      style={fit ? [style, fit] : style}
     />
   );
 }

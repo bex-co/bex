@@ -11,6 +11,7 @@ const { ApolloProvider } = require("@apollo/client/react");
 const { Observable } = require("rxjs");
 const {
   compileReactNative,
+  expoWithBoldText,
   focusEffect,
   nativeText,
   nativeTextInput,
@@ -233,7 +234,7 @@ const adapters = {
     CryptoDigestAlgorithm: { SHA256: "SHA-256" },
     digestStringAsync: async (_, value) => `digest-of-${value}`,
   },
-  expo: { requireOptionalNativeModule: () => null },
+  expo: { ...expoWithBoldText, requireOptionalNativeModule: () => null },
   "expo-notifications": {
     setNotificationHandler: () => undefined,
     setBadgeCountAsync: async (count) => {

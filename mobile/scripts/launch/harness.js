@@ -12,7 +12,12 @@ const React = require("react");
 // Before `loadApp`, whose "./config" would also replace rxjs's own.
 require("@apollo/client/react");
 const { expoFetch } = require("../expo-fetch");
-const { focusEffect, nativeText, nativeTextInput } = require("../load-app");
+const {
+  boldText,
+  focusEffect,
+  nativeText,
+  nativeTextInput,
+} = require("../load-app");
 const {
   clearTimers,
   createRoot,
@@ -57,6 +62,7 @@ const Platform = {
 const FOREIGN = "expo-notifications://foreign_notifications";
 /** The native modules behind push, with the argument types they declare. */
 const nativeModules = {
+  BexBoldText: boldText,
   NotificationsServerRegistrationModule: {
     getInstallationIdAsync: async () => "installation",
     getRegistrationInfoAsync: async () => world.push.info,

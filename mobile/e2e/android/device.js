@@ -46,6 +46,7 @@ function parseNodes(xml) {
           focused: attributes.focused === "true",
           x: Math.round((left + right) / 2),
           y: Math.round((top + bottom) / 2),
+          width: right - left,
         },
       ];
     },
@@ -113,6 +114,14 @@ const stacked = (upper, lower, wanted) =>
       );
       return above && below && below.y - above.y > 20 === wanted;
     },
+    30,
+  );
+
+/** Until what is drawn of `wanted` is as wide as `fits` asks. */
+const seeWidth = (wanted, fits) =>
+  until(
+    `${wanted} with a width of ${fits}`,
+    (nodes) => nodes.some((node) => matches(wanted)(node) && fits(node.width)),
     30,
   );
 
@@ -391,6 +400,7 @@ module.exports = {
   reopen,
   restartApp,
   see,
+  seeWidth,
   stacked,
   sessionId,
   setBoldText,

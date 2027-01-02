@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { test, beforeEach } = require("node:test");
 const React = require("react");
 const { createRoot } = require("test-renderer");
-const { loadAppWith, nativeText } = require("./load-app");
+const { expoWithBoldText, loadAppWith, nativeText } = require("./load-app");
 const h = React.createElement;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.__DEV__ = false;
@@ -64,6 +64,7 @@ const storage = new Map();
 let locale = "en";
 const WINDOW = { width: 390, height: 844, fontScale: 1 };
 const adapters = {
+  expo: expoWithBoldText,
   "react-native": {
     Platform,
     AppState: { addEventListener: () => ({ remove: () => undefined }) },

@@ -7,7 +7,12 @@ const { test } = require("node:test");
 const Module = require("node:module");
 const React = require("react");
 const { createRoot } = require("test-renderer");
-const { compileReactNative, loadAppWith, nativeText } = require("./load-app");
+const {
+  compileReactNative,
+  expoWithBoldText,
+  loadAppWith,
+  nativeText,
+} = require("./load-app");
 const h = React.createElement;
 globalThis.__DEV__ = false;
 
@@ -194,7 +199,7 @@ const reactNative = {
 };
 loadAppWith({
   "react-native": reactNative,
-  expo: {},
+  expo: expoWithBoldText,
   "expo-router": { useIsFocused: () => true },
   "@/common/hooks/use-translations": {
     useTranslations: () => ({ t: (key) => key, formatLogTime: String }),

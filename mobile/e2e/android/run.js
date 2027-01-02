@@ -163,9 +163,14 @@ const journeys = {
       await device.setDensity();
       await device.reopen();
       await stacked(false);
+      // Android drew the bold letters in the box of the thin ones, which cut off
+      // the last word. The screen's text says that word all the same.
+      const { width } = await see("Data center");
       await device.setBoldText(true);
+      await device.seeWidth("Data center", (bold) => bold > width);
       await stacked(false);
       await device.setBoldText(false);
+      await device.seeWidth("Data center", (thin) => thin === width);
     });
     await back();
 

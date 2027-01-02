@@ -116,7 +116,9 @@ so a change there reaches customers only with a new build.
   tapped alert opens once, as does a link that started the app
   ([ADR048](../docs/ADR048-mobile.md)). It also keeps the open page, and what is
   being typed there, when the phone gets another font size, display size or bold
-  text, and tells the JavaScript a new font size at once. Its config plugin, named in `app.json`,
+  text, and tells the JavaScript a new font size at once. It also tells how much
+  bolder the letters are with bold text on, which React Native leaves out when it
+  measures a text (`src/components/text`). Its config plugin, named in `app.json`,
   changes the project that `expo prebuild` generates.
   `scripts/launcher-tests.js` runs it on Expo's template, and the nightly
   workflow walks the result.

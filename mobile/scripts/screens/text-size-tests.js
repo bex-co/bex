@@ -43,6 +43,7 @@ const {
   workspaceData,
 } = require("./harness");
 const { createRoot, enableMockTimers, test } = require("../harness");
+const { boldText } = require("../load-app");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const React = require("react");
@@ -1012,6 +1013,91 @@ test("on iOS a text of several lines gets a line height that leaves its box room
       Platform.OS = "ios";
     }
   }
+});
+// Android draws a text without a weight bolder by itself, in the box of a thin one.
+test("Android's bold text gives every text a bolder weight, and takes it back", async (t) => {
+  const { TextSizeProvider, Text } = require("../../src/components/text");
+  const { fonts } = require("../../src/common/theme");
+  const { Platform } = adapters["react-native"];
+  const root = createRoot();
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    boldText.turn(0);
+    Platform.OS = "ios";
+  });
+  const styles = {
+    plain: { fontSize: 14 },
+    medium: { fontWeight: "500" },
+    semibold: [{ fontWeight: "400" }, { fontWeight: "600" }],
+    mono: { fontFamily: fonts.mono },
+  };
+  const letters = () =>
+    Object.fromEntries(
+      root.container
+        .queryAll((node) => node.type === "Text")
+        .map((text) => {
+          const { fontFamily, fontWeight } = styleOf(text);
+          return [text.props.testID, fontFamily ?? fontWeight];
+        }),
+    );
+  const open = (os) => {
+    Platform.OS = os;
+    return React.act(async () =>
+      root.render(
+        h(
+          TextSizeProvider,
+          { key: os },
+          Object.entries(styles).map(([testID, style]) =>
+            h(Text, { key: testID, testID, style }, testID),
+          ),
+          // A colored word of a log line: it keeps the font of the line.
+          h(
+            Text,
+            { testID: "line", style: styles.mono },
+            h(Text, { testID: "word", style: { fontWeight: "600" } }, "word"),
+          ),
+        ),
+      ),
+    );
+  };
+  const turn = (weight) => React.act(async () => boldText.turn(weight));
+  const thin = {
+    plain: undefined,
+    medium: "500",
+    semibold: "600",
+    mono: fonts.mono,
+    line: fonts.mono,
+    word: "600",
+  };
+
+  await open("android");
+  assert.deepEqual(letters(), thin);
+  // With the page open.
+  await turn(300);
+  const bold = {
+    plain: "700",
+    medium: "800",
+    semibold: "900",
+    // From 700 on React Native would draw it in the phone's font.
+    mono: fonts.monoMedium,
+    line: fonts.monoMedium,
+    word: "600",
+  };
+  assert.deepEqual(letters(), bold);
+  // React Native knows no other than whole hundreds, up to 900.
+  await turn(340);
+  assert.deepEqual(letters(), bold);
+  await turn(500);
+  assert.deepEqual(letters(), { ...bold, plain: "900", medium: "900" });
+  await turn(0);
+  assert.deepEqual(letters(), thin);
+
+  // A start with it on.
+  await turn(300);
+  await open("ios");
+  assert.deepEqual(letters(), thin);
+  await open("android");
+  assert.deepEqual(letters(), bold);
 });
 test("on Alerts the link that marks all read goes below a heading it does not fit beside", async (t) => {
   const {
