@@ -98,6 +98,8 @@ func serviceError(err error) *Error {
 		return errMalformedXML("The XML you provided was not well-formed or did not validate against our published schema: a CompleteMultipartUpload lists at least one part.")
 	case errors.Is(err, objectstorage.ErrCopySourceChanged):
 		return errSlowDown("The copy source was overwritten each time it was about to be copied; retry shortly.")
+	case errors.Is(err, objectstorage.ErrObjectChanging):
+		return errSlowDown("The object was overwritten each time it was about to be read; retry shortly.")
 	case errors.Is(err, objectstorage.ErrCopyAcrossRegions):
 		return errNotImplemented("Copying between regions is not implemented")
 	case errors.Is(err, objectstorage.ErrInvalidCopyRange):

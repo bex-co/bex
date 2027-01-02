@@ -35,20 +35,23 @@ import (
 // copies inside one Wasabi bucket (ADR112 D3, D10).
 var ErrCopyAcrossRegions = errors.New("copying between regions is not implemented")
 
+// ErrObjectChanging is a conditional read whose object was replaced each time it was about
+// to be opened (getJudged).
+var ErrObjectChanging = errors.New("the object changed each time it was about to be read")
+
 // ObjectOpen says how an opened read answers: the whole object or a range of it.
 type ObjectOpen struct {
 	// ContentRange is "bytes a-b/size" for a partial answer, "" for the whole object.
 	ContentRange string
-	// ETag and LastModified name the version judged or opened, so a 304 answer
-	// carries the validators its 200 would have, as a HEAD 304 does.
+	// ETag and LastModified name the object that ErrNotModified held back: a 304 carries them.
 	ETag         string
 	LastModified time.Time
 }
 
 // OpenObjectWith opens key of bucket b with the caller's range and conditions, taking
 // a stream slot that Close gives back. A condition that holds the object back is
-// ErrNotModified or ErrPreconditionFailed, and a range past its end
-// ErrRangeNotSatisfiable. Wasabi answers a presigned Range past the end with the whole
+// ErrNotModified or ErrPreconditionFailed, as S3 answers it (getJudged), and a range past
+// its end ErrRangeNotSatisfiable. Wasabi answers a presigned Range past the end with the whole
 // object and a 200 (ADR112 § Not verified), so a 200 to a ranged read is checked
 // against the object's size here: a resume at bytes=<size>- would otherwise download
 // everything again.
@@ -65,63 +68,52 @@ func (s *Service) OpenObjectWith(ctx context.Context, workspaceID string, b stor
 		return nil, ObjectOpen{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.streamDeadline)
-	fail := func(open ObjectOpen, err error) (*ObjectReader, ObjectOpen, error) {
+	obj, err := getJudged(ctx, st, wasabiKey, opts)
+	if err != nil {
 		cancel()
 		release()
-		return nil, open, err
+		return nil, ObjectOpen{ETag: obj.ETag, LastModified: obj.LastModified}, err
 	}
-	// A conditional read is judged here, as a HEAD is, not by the store: Wasabi
-	// refuses a weak, list, star or unquoted validator S3 takes (measured
-	// 2027-01-01, #771), so handing the conditions to a GET split it from its
-	// HEAD. Judge the version a HEAD names, then open that version pinned by
-	// its ETag, as a copy pins its judged source; a source that changed under
-	// the pin is judged again, so the answer is for the object the key holds.
-	conditional := opts.hasConditions()
-	send := opts
-	for try := range copySourceTries {
-		open := ObjectOpen{}
-		if conditional {
-			info, err := st.Head(ctx, wasabiKey)
-			if err != nil {
-				return fail(open, err)
-			}
-			open.ETag, open.LastModified = info.ETag, info.LastModified
-			switch opts.ConditionStatus(info.ETag, info.LastModified) {
-			case http.StatusNotModified:
-				return fail(open, ErrNotModified)
-			case http.StatusPreconditionFailed:
-				return fail(open, ErrPreconditionFailed)
-			}
-			send = GetOptions{Range: opts.Range}
-			if info.ETag != "" {
-				send.IfMatch = info.ETag
-			}
-		}
-		obj, err := st.GetObjectWith(ctx, wasabiKey, send)
-		if conditional && send.IfMatch != "" && errors.Is(err, ErrPreconditionFailed) && try < copySourceTries-1 {
-			continue
-		}
-		if err != nil {
-			return fail(open, err)
-		}
-		if send.Range != "" && obj.ContentRange == "" && !RangeSatisfiable(send.Range, obj.Size) {
-			_ = obj.Body.Close()
-			open.ETag, open.LastModified = obj.ETag, obj.LastModified
-			return fail(open, ErrRangeNotSatisfiable)
-		}
-		obj.ObjectInfo.Key = key
-		return &ObjectReader{Info: obj.ObjectInfo, body: obj.Body, done: func(bytes int64) {
-			cancel()
-			release()
-			s.RecordEgress(ctx, workspaceID, bytes)
-		}}, ObjectOpen{ContentRange: obj.ContentRange, ETag: obj.ETag, LastModified: obj.LastModified}, nil
+	if opts.Range != "" && obj.ContentRange == "" && !RangeSatisfiable(opts.Range, obj.Size) {
+		_ = obj.Body.Close()
+		cancel()
+		release()
+		return nil, ObjectOpen{}, ErrRangeNotSatisfiable
 	}
-	return fail(ObjectOpen{}, ErrPreconditionFailed)
+	obj.ObjectInfo.Key = key
+	return &ObjectReader{Info: obj.ObjectInfo, body: obj.Body, done: func(bytes int64) {
+		cancel()
+		release()
+		s.RecordEgress(ctx, workspaceID, bytes)
+	}}, ObjectOpen{ContentRange: obj.ContentRange}, nil
 }
 
-// hasConditions reports whether opts carries any of the four conditional fields.
-func (o GetOptions) hasConditions() bool {
-	return o.IfMatch != "" || o.IfNoneMatch != "" || !o.IfModifiedSince.IsZero() || !o.IfUnmodifiedSince.IsZero()
+// getJudged opens an object if its conditions let it, as S3 judges them. Almost every read
+// is one GET: Wasabi judges the conditions it answers as S3 does (storeConditions), which
+// include the If-Match that `aws s3 cp` and boto3 send with each part of a download. The rest
+// (a list of tags, or a 412 condition beside a 304 one) is judged by a HEAD, and the version
+// that was judged is opened. An object replaced in between is judged from the start.
+func getJudged(ctx context.Context, st Store, key string, opts GetOptions) (ObjectBody, error) {
+	if send, ok := opts.storeConditions(); ok {
+		return st.GetObjectWith(ctx, key, send)
+	}
+	for range copySourceTries {
+		info, err := st.Head(ctx, key)
+		if err != nil {
+			return ObjectBody{}, err
+		}
+		switch opts.ConditionStatus(info.ETag, info.LastModified) {
+		case http.StatusNotModified:
+			return ObjectBody{ObjectInfo: info}, ErrNotModified
+		case http.StatusPreconditionFailed:
+			return ObjectBody{}, ErrPreconditionFailed
+		}
+		obj, err := st.GetObjectWith(ctx, key, GetOptions{Range: opts.Range, IfMatch: info.ETag})
+		if !errors.Is(err, ErrPreconditionFailed) {
+			return obj, err
+		}
+	}
+	return ObjectBody{}, ErrObjectChanging
 }
 
 // RangeSatisfiable reports whether an HTTP Range header can be answered for an object
@@ -152,7 +144,8 @@ func RangeSatisfiable(header string, size int64) bool {
 	return start < size
 }
 
-// copySourceTries is how often a copy is judged and sent while its source keeps changing.
+// copySourceTries is how often a copy, or a read bex judges itself, is judged and sent while
+// its source keeps changing.
 const copySourceTries = 3
 
 // copyJudged copies the version of a source that was judged, for CopyObject and
