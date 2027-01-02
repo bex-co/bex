@@ -745,7 +745,7 @@ func (s *Service) FinalizeWorkspaceCreation(ctx context.Context, attemptID strin
 				return WorkspaceView{}, verifyErr
 			}
 			if billing.IsInputError(verifyErr) {
-				return WorkspaceView{}, core.NewPaymentRequiredError()
+				return WorkspaceView{}, core.NewWorkspaceFinalizePaymentRequiredError()
 			}
 			return WorkspaceView{}, core.HideCause(core.ErrBillingUnavailable, fmt.Errorf("workspace %s payment verification: %w", attempt.WorkspaceID, verifyErr))
 		}
@@ -755,7 +755,7 @@ func (s *Service) FinalizeWorkspaceCreation(ctx context.Context, attemptID strin
 		}
 	}
 	if attempt.PaymentRequired && attempt.State != store.WorkspaceCreationSetupSucceeded {
-		return WorkspaceView{}, core.NewPaymentRequiredError()
+		return WorkspaceView{}, core.NewWorkspaceFinalizePaymentRequiredError()
 	}
 	if attempt.State == store.WorkspaceCreationSetupSucceeded && attempt.ProviderSubscriptionID == "" {
 		if s.CreationBilling == nil {
@@ -1322,7 +1322,7 @@ func (s *Service) Create(ctx context.Context, name, plan string) (WorkspaceView,
 		// The legacy plan-only mutation cannot prove a payment method for the
 		// workspace it has not created. Never borrow another workspace's marker;
 		// interactive clients must use prepareWorkspaceCreation/finalize.
-		return WorkspaceView{}, core.NewPaymentRequiredError()
+		return WorkspaceView{}, core.NewWorkspaceCreatePaymentRequiredError()
 	}
 	// Per-user plan cap (Render allows five free Hobby workspaces, unlimited
 	// paid). Checked before the write; a race past it is bounded and benign

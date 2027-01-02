@@ -822,7 +822,7 @@ func (b *Base) RequirePaymentMethod(ctx context.Context, workspaceID string) err
 	}
 	err := b.Payment.RequirePaymentMethod(ctx, workspaceID)
 	if offersCheckout(err) && b.ConnectedApp(ctx) {
-		return newPaymentRequiredWithoutCheckoutError()
+		return newPaymentRequiredWithoutCheckoutError(PaymentRequiredMessage)
 	}
 	return err
 }

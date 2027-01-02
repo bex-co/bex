@@ -827,11 +827,26 @@ func NewPaymentRequiredError() *CodedError {
 	}
 }
 
-// newPaymentRequiredWithoutCheckoutError is NewPaymentRequiredError for an app
-// a person connected over OAuth, which Checkout refuses (ADR012 §7): the same
-// code and message, offering no Checkout tool.
-func newPaymentRequiredWithoutCheckoutError() *CodedError {
-	return &CodedError{Code: PaymentRequiredCode, sentinel: ErrPaymentRequired, msg: PaymentRequiredMessage}
+// newPaymentRequiredWithoutCheckoutError is NewPaymentRequiredError with msg,
+// for a caller Checkout cannot help: the same code, offering no Checkout tool.
+func newPaymentRequiredWithoutCheckoutError(msg string) *CodedError {
+	return &CodedError{Code: PaymentRequiredCode, sentinel: ErrPaymentRequired, msg: msg}
+}
+
+// NewWorkspaceCreatePaymentRequiredError refuses creating, in one call, a
+// workspace that needs a payment method. A new workspace never uses another
+// workspace's, and Checkout needs a workspace that exists, so this and
+// NewWorkspaceFinalizePaymentRequiredError name the New Workspace page instead.
+func NewWorkspaceCreatePaymentRequiredError() *CodedError {
+	return newPaymentRequiredWithoutCheckoutError(paymentInformationRequired +
+		" A new workspace needs its own payment method. Create the workspace on the New Workspace page of the bex dashboard, which asks for one.")
+}
+
+// NewWorkspaceFinalizePaymentRequiredError refuses finalizing a workspace whose
+// payment method is not saved.
+func NewWorkspaceFinalizePaymentRequiredError() *CodedError {
+	return newPaymentRequiredWithoutCheckoutError(paymentInformationRequired +
+		" The new workspace's payment method is not saved yet. Save one under Payment Method on the New Workspace page of the bex dashboard, then create the workspace.")
 }
 
 // offersCheckout reports whether err is the paid-intent refusal that offers the

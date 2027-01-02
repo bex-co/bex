@@ -19,10 +19,15 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/billing"
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -345,6 +350,91 @@ func TestLegacyWorkspaceCreateNeverBorrowsAnotherWorkspacePayment(t *testing.T) 
 	}
 	if len(baseStore.tenants) != 1 {
 		t.Fatalf("legacy create wrote a tenant: %v", baseStore.tenants)
+	}
+}
+
+// unsavedCard is Stripe while the attempt's card form is open and no payment
+// method has been saved in it.
+type unsavedCard struct{}
+
+func (unsavedCard) RoundTrip(req *http.Request) (*http.Response, error) {
+	const metadata = `"livemode":false,"metadata":{"bex_workspace":"tea-reserved","bex_workspace_creation_attempt":"wca-attempt"}`
+	body := `{"id":"seti_new","object":"setup_intent","status":"requires_payment_method","client_secret":"seti_secret","customer":{"id":"cus_new"},` + metadata + `}`
+	if req.URL.Path == "/v1/customers" {
+		body = `{"id":"cus_new","object":"customer","email":"billing@example.com",` + metadata + `}`
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+}
+
+// A new workspace never uses another workspace's payment method, and Checkout
+// needs a workspace that exists. So a create or a finalize refused for payment
+// sends the caller to the New Workspace page, never to the Billing page or the
+// Checkout tool. GraphQL is the one surface with either.
+func TestAWorkspaceCreationRefusedForPaymentNamesTheNewWorkspacePage(t *testing.T) {
+	const (
+		create   = "You must enter payment information to perform this request. A new workspace needs its own payment method. Create the workspace on the New Workspace page of the bex dashboard, which asks for one."
+		finalize = "You must enter payment information to perform this request. The new workspace's payment method is not saved yet. Save one under Payment Method on the New Workspace page of the bex dashboard, then create the workspace."
+	)
+	for name, tc := range map[string]struct {
+		allPlans bool
+		plan     string
+		finalize bool
+		want     string
+	}{
+		"create, paid plan":                               {plan: "pro", want: create},
+		"create, Hobby where every plan needs one":        {allPlans: true, plan: "hobby", want: create},
+		"finalize, paid plan":                             {plan: "pro", finalize: true, want: finalize},
+		"finalize, Hobby where every plan needs one":      {allPlans: true, plan: "hobby", finalize: true, want: finalize},
+		"finalize, Hobby with an optional one left unset": {plan: "hobby", finalize: true, want: finalize},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := ctxAs("user-a")
+			st := newFakeStore()
+			// The caller already has a workspace, whose card does not count.
+			if _, err := st.CreateWorkspace(ctx, "old", "hobby", "user-a"); err != nil {
+				t.Fatal(err)
+			}
+			svc := allowSvc(st, &fakeGranter{}, &fakeRevoker{}, nil)
+			svc.CreationStore = newCreationStoreFake(st)
+			svc.CreationBilling = billing.NewStripe(billing.StripeConfig{
+				SecretKey: "rk_test_server", PublishableKey: "pk_test_browser", HTTPClient: &http.Client{Transport: unsavedCard{}},
+			})
+			svc.Payment = rejectingPaymentGate{}
+			svc.PaymentAllPlans = tc.allPlans
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+				Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			mutation, vars := `mutation($v: String!) { createWorkspace(name: "acme", plan: $v) { id } }`, map[string]any{"v": tc.plan}
+			if tc.finalize {
+				attempt, err := svc.PrepareWorkspaceCreation(ctx, "acme", tc.plan, "billing@example.com", "", true)
+				if err != nil {
+					t.Fatalf("prepare: %v", err)
+				}
+				mutation, vars = `mutation($v: String!) { finalizeWorkspaceCreation(attemptId: $v) { id } }`, map[string]any{"v": attempt.ID}
+			}
+			res := graphql.Do(graphql.Params{Schema: schema, RequestString: mutation, VariableValues: vars, Context: ctx})
+
+			if len(res.Errors) != 1 {
+				t.Fatalf("errors = %v, want one refusal", res.Errors)
+			}
+			got := res.Errors[0]
+			if got.Message != tc.want || strings.Contains(got.Message, "Billing page") || strings.Contains(got.Message, "create_billing_") {
+				t.Errorf("message = %q, want %q", got.Message, tc.want)
+			}
+			// No checkoutTool, from which MCPError would offer the tool.
+			if want := core.CodeExtensions(core.PaymentRequiredCode); !reflect.DeepEqual(got.Extensions, want) {
+				t.Errorf("extensions = %v, want %v", got.Extensions, want)
+			}
+			if len(st.tenants) != 1 {
+				t.Errorf("the refusal left tenants %v, want the old one alone", st.tenants)
+			}
+		})
 	}
 }
 
