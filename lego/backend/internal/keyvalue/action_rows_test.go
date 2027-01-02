@@ -166,6 +166,8 @@ func TestKeyValueActionRowsSayWhatTheVerbsDo(t *testing.T) {
 				Why: "the credentials arrive within seconds of the create and the verb waits for them (firstReconcileWait), while a row read once would stay blocked after they came"},
 			{Action: core.ActionUpdateIPAllowList, Refusal: "deletes every key", States: []string{"an older store with persistence off"},
 				Why: "the verb asks for its phrase only when the save restarts the store and clears its keys, which the editor shows and sends; the action itself is open"},
+			{Action: core.ActionUpdateIPAllowList, Refusal: "apps connected with OAuth cannot do this", States: []string{"for a connected app"},
+				Why: "the app may still narrow the rules, so the row cannot hold the action for the saves that let in more addresses"},
 		},
 	}
 	for _, st := range keyValueStates() {

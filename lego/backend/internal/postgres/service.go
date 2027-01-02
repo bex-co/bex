@@ -1932,8 +1932,9 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 		return PostgresView{}, err
 	}
 	from := d.Spec.Plan
-	view, err := s.patchDatabaseToPlan(ctx, d, plan, func(d *appv1alpha1.Database) {
+	view, err := s.patchDatabaseToPlan(ctx, d, plan, func(d *appv1alpha1.Database) error {
 		d.Spec.Plan = plan
+		return nil
 	}, dryRun)
 	if err != nil || dryRun {
 		return view, err
@@ -2368,7 +2369,6 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 	} else {
 		before := d.Spec
 		plan := candidate.Spec.Plan
-		storageGB := DatabaseStorageHighWater(d)
 		// A new key's Secret is there before the database names it, so the
 		// instances the change restarts find it.
 		if !dryRun {
@@ -2376,11 +2376,16 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 				return PostgresView{}, err
 			}
 		}
-		view, err = s.patchDatabaseToPlan(ctx, d, plan, func(d *appv1alpha1.Database) {
+		view, err = s.patchDatabaseToPlan(ctx, d, plan, func(d *appv1alpha1.Database) error {
+			before = *d.Spec.DeepCopy()
+			grows := patch.DiskSizeGB != nil && *patch.DiskSizeGB > DatabaseStorageHighWater(d)
 			patch.apply(d)
-			if !dryRun && patch.DiskSizeGB != nil && *patch.DiskSizeGB > storageGB {
+			if !dryRun && grows {
 				StampStorageIncrease(d, s.Now())
 			}
+			// Again on the rules this write replaces: another write may have
+			// narrowed them since checkUpdate read them.
+			return s.authorizeInboundRules(ctx, before, d.Spec)
 		}, dryRun)
 		if !dryRun && patch.datadog != nil {
 			// Whichever key the database names now stays: the new one, or the
@@ -2461,6 +2466,11 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 	if err := patch.validate(); err != nil {
 		return err
 	}
+	next := d.DeepCopy()
+	patch.apply(next)
+	if err := s.authorizeInboundRules(ctx, d.Spec, next.Spec); err != nil {
+		return err
+	}
 	// Protection reaches identity and availability, not only lifecycle (w4/m127).
 	if verb := protectedDatabasePatchVerb(patch); verb != "" {
 		if err := s.requireUnprotected(ctx, d, verb); err != nil {
@@ -2484,8 +2494,6 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 	// availability, disk autoscaling or the pooler off, or removes read
 	// replicas, sheds what the workspace pays for, so a workspace under
 	// enforcement can still make either (w5/m1058).
-	next := d.DeepCopy()
-	patch.apply(next)
 	planChanged := next.Spec.Plan != d.Spec.Plan
 	billedChange := addsBilledSetting(d, next.Spec)
 	// Admission first: the storage step and wait and the plan-capacity
@@ -2532,6 +2540,17 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 		}
 	}
 	return nil
+}
+
+// authorizeInboundRules refuses an app a person connected over OAuth a change
+// of a database's external access from one spec to another that lets in
+// addresses the first did not (core.AllowListWidens): the rules stay after the
+// app's consent ends (ADR012 § 7). Narrowing them stays open to it.
+func (s *Service) authorizeInboundRules(ctx context.Context, from, to appv1alpha1.DatabaseSpec) error {
+	if !core.AllowListWidens(core.EffectiveAllowList(from.Public, from.IPAllowList), core.EffectiveAllowList(to.Public, to.IPAllowList)) {
+		return nil
+	}
+	return s.AuthorizeExportClass(ctx)
 }
 
 // requirePlanChangeBilling is the billing gate a move onto plan meets. Any
@@ -2913,13 +2932,36 @@ func (s *Service) patchDatabaseObj(ctx context.Context, d *appv1alpha1.Database,
 	return s.view(d), nil
 }
 
-// patchDatabaseToPlan is patchDatabaseObj for a write that leaves d on plan. A
-// move onto the free plan runs the one-free check again under the tenant lock
-// (core.WithFreeSlotLock), which every free-slot writer holds across its check
-// and write: two plan changes, or a plan change and a free create, cannot both
-// pass the caller's pre-check and then both write (w4/m241). A dry run writes
-// nothing, so the caller's pre-check is its whole answer.
-func (s *Service) patchDatabaseToPlan(ctx context.Context, d *appv1alpha1.Database, plan string, mutate func(d *appv1alpha1.Database), dryRun bool) (PostgresView, error) {
+// patchDatabaseLocked is patchDatabaseObj for a mutate that can refuse,
+// written under the resourceVersion d was read at (core.DatastoreWriter.Patch):
+// when another write wins, mutate judges and changes the database as that
+// write left it.
+func (s *Service) patchDatabaseLocked(ctx context.Context, d *appv1alpha1.Database, mutate func(d *appv1alpha1.Database) error, dryRun bool) (PostgresView, error) {
+	_, err := s.writer().Patch(ctx, d, dryRun, func(cur *appv1alpha1.Database) (bool, error) {
+		before := cur.DeepCopy()
+		if err := mutate(cur); err != nil {
+			return false, err
+		}
+		SyncFreeClock(before.Spec.Plan, cur, s.Now())
+		if !dryRun {
+			stampUpgradeRun(before, cur, s.Now())
+		}
+		return true, nil
+	})
+	if err != nil {
+		return PostgresView{}, err
+	}
+	return s.view(d), nil
+}
+
+// patchDatabaseToPlan is patchDatabaseLocked for a write that leaves d on
+// plan. A move onto the free plan runs the one-free check again under the
+// tenant lock (core.WithFreeSlotLock), which every free-slot writer holds
+// across its check and write: two plan changes, or a plan change and a free
+// create, cannot both pass the caller's pre-check and then both write
+// (w4/m241). A dry run writes nothing, so the caller's pre-check is its whole
+// answer.
+func (s *Service) patchDatabaseToPlan(ctx context.Context, d *appv1alpha1.Database, plan string, mutate func(d *appv1alpha1.Database) error, dryRun bool) (PostgresView, error) {
 	tenantID := d.Labels[core.LabelTenant]
 	claimsFree := !dryRun && plan == core.FreePlanID && d.Spec.Plan != core.FreePlanID
 	var view PostgresView
@@ -2930,7 +2972,7 @@ func (s *Service) patchDatabaseToPlan(ctx context.Context, d *appv1alpha1.Databa
 			}
 		}
 		var err error
-		view, err = s.patchDatabaseObj(ctx, d, mutate, dryRun)
+		view, err = s.patchDatabaseLocked(ctx, d, mutate, dryRun)
 		return err
 	})
 	return view, err

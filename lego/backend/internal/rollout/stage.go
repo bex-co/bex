@@ -252,7 +252,10 @@ func isDryRunUpdate(opts []client.UpdateOption) bool {
 // patches had — re-stamping the pending-source marker against the new read.
 // Publish is safe to call more than once; later calls publish what was staged
 // since the last.
-func (s *Stage) Publish(ctx context.Context) (*appv1alpha1.App, error) {
+//
+// judge, when not nil, may refuse the change from the live spec to the one each
+// attempt would write, which a setter judged on the App as it was read.
+func (s *Stage) Publish(ctx context.Context, judge func(ctx context.Context, from, to appv1alpha1.AppSpec) error) (*appv1alpha1.App, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if apiequality.Semantic.DeepEqual(s.original.ObjectMeta, s.staged.ObjectMeta) &&
@@ -264,6 +267,11 @@ func (s *Stage) Publish(ctx context.Context) (*appv1alpha1.App, error) {
 		rebased, err := s.rebase(a.DeepCopy())
 		if err != nil {
 			return err
+		}
+		if judge != nil {
+			if err := judge(ctx, a.Spec, rebased.Spec); err != nil {
+				return err
+			}
 		}
 		*a = *rebased
 		return nil
@@ -409,7 +417,7 @@ func PatchHeld(ctx context.Context, cl client.Client, a *appv1alpha1.App, mutate
 	if err := stage.Patch(ctx, a, base); err != nil || joined {
 		return err
 	}
-	published, err := stage.Publish(ctx)
+	published, err := stage.Publish(ctx, nil)
 	if published != nil {
 		*a = *published
 	}

@@ -955,7 +955,9 @@ func (s *Service) publishServicePatch(ctx context.Context, id string, p ServiceP
 	}
 	// The rows' view already shows the configuration the publish writes.
 	v, err := ops.Run(func() (AppView, error) { return staged.Get(ctx, id) })
-	_, publishErr := stage.Publish(ctx)
+	// The inbound IP rules again, on the ones the publish replaces: another
+	// write may have narrowed them since the preflight read them.
+	_, publishErr := stage.Publish(ctx, s.authorizeInboundRules)
 	if mapped, ok := core.InvalidFieldsError(publishErr); ok {
 		publishErr = mapped
 	}

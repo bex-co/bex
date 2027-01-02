@@ -30,6 +30,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
@@ -183,7 +184,10 @@ func newContractHarness(t *testing.T) *contractHarness {
 	disk, _ := dks.CreateDisk(context.Background(), "tea-cli", "web", "data", "/data", 1)
 	fixtureIDs[kindDisk] = disk.ID
 	base := &core.Base{Client: fakeClient(web, bds, kv, pg), Namespace: "default", Authz: &fakeChecker{allow: true}, Workspace: fakeWorkspace{"client-1": "tea-cli"},
-		Clock: func() time.Time { return time.Unix(1_000_000, 0).UTC() }}
+		// The harness's caller is an API key, and only an attributed one opens a
+		// datastore or a service to more addresses.
+		KeyCreators: coretest.KeyCreators{"client-1": "user-1"},
+		Clock:       func() time.Time { return time.Unix(1_000_000, 0).UTC() }}
 	st := newMemSecretStore()
 	sbs := newConformSandboxStore("tea-cli")
 	var defaultGroup string

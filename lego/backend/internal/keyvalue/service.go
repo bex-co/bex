@@ -1561,6 +1561,11 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 			return KeyValueView{}, err
 		}
 	}
+	next := kv.DeepCopy()
+	patch.apply(next)
+	if err := s.authorizeInboundRules(ctx, kv.Spec, next.Spec); err != nil {
+		return KeyValueView{}, err
+	}
 	// Protection reaches durability, eviction and identity (w4/m127).
 	if verb := protectedKeyValuePatchVerb(patch); verb != "" {
 		if err := s.requireUnprotected(ctx, kv, verb); err != nil {
@@ -1628,9 +1633,12 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 			}
 		}
 		var err error
-		view, changed, err = s.patchKeyValueLocked(ctx, kv, func(kv *appv1alpha1.KeyValue) {
+		view, changed, err = s.patchKeyValueLocked(ctx, kv, func(kv *appv1alpha1.KeyValue) error {
 			before = *kv.Spec.DeepCopy()
 			patch.apply(kv)
+			// Again on the rules this write replaces: another write may have
+			// narrowed them since they were read above.
+			return s.authorizeInboundRules(ctx, before, kv.Spec)
 		}, dryRun)
 		return err
 	})
@@ -1641,16 +1649,29 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 	return view, nil
 }
 
+// authorizeInboundRules refuses an app a person connected over OAuth a change
+// of a store's external access from one spec to another that lets in addresses
+// the first did not (core.AllowListWidens): the rules stay after the app's
+// consent ends (ADR012 § 7). Narrowing them stays open to it.
+func (s *Service) authorizeInboundRules(ctx context.Context, from, to appv1alpha1.KeyValueSpec) error {
+	if !core.AllowListWidens(core.EffectiveAllowList(from.Public, from.IPAllowList), core.EffectiveAllowList(to.Public, to.IPAllowList)) {
+		return nil
+	}
+	return s.AuthorizeExportClass(ctx)
+}
+
 // patchKeyValueLocked is patchKeyValueObj against the resourceVersion kv was
 // read at (core.DatastoreWriter.Patch). The restart-free mark names the generation
 // after that read, so a write that raced in between must not take it: on a
 // conflict kv is re-read and mutate runs again. If the re-read already matches
 // the desired spec, it returns (view, false, nil) without issuing a no-op patch
 // or bumping updatedAt.
-func (s *Service) patchKeyValueLocked(ctx context.Context, kv *appv1alpha1.KeyValue, mutate func(kv *appv1alpha1.KeyValue), dryRun bool) (KeyValueView, bool, error) {
+func (s *Service) patchKeyValueLocked(ctx context.Context, kv *appv1alpha1.KeyValue, mutate func(kv *appv1alpha1.KeyValue) error, dryRun bool) (KeyValueView, bool, error) {
 	changed, err := s.writer().Patch(ctx, kv, dryRun, func(cur *appv1alpha1.KeyValue) (bool, error) {
 		before := cur.Spec.DeepCopy()
-		mutate(cur)
+		if err := mutate(cur); err != nil {
+			return false, err
+		}
 		return !apiequality.Semantic.DeepEqual(*before, cur.Spec), nil
 	})
 	if err != nil {

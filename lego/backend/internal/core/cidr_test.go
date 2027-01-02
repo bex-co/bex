@@ -19,7 +19,10 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
+	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -333,5 +336,91 @@ func TestSameIPLayer(t *testing.T) {
 		if got := SameIPLayer(tc.b, tc.a); got != tc.want {
 			t.Errorf("SameIPLayer(%v, %v) = %v, want %v", tc.b, tc.a, got, tc.want)
 		}
+	}
+}
+
+// What counts as widening, on the rules as reads report them: only the
+// addresses let in, never how the rules are written.
+func TestAllowListWidens(t *testing.T) {
+	rules := AllowListFromCIDRs
+	office := rules([]string{"203.0.113.0/24"})
+	for _, tc := range []struct {
+		name     string
+		from, to []IPAllowListEntry
+		want     bool
+	}{
+		{"the same rules", office, office, false},
+		{"only descriptions change", office, []IPAllowListEntry{{CIDRBlock: "203.0.113.0/24", Description: "office"}}, false},
+		{"order and repeats", rules([]string{"203.0.113.0/24", "10.0.0.0/8"}), rules([]string{"10.0.0.0/8", "203.0.113.0/24", "10.0.0.0/8"}), false},
+		{"host bits are masked", office, rules([]string{"203.0.113.9/24"}), false},
+		{"every rule removed", office, nil, false},
+		{"still no rule", nil, []IPAllowListEntry{}, false},
+		{"a first rule", nil, office, true},
+		{"one address of the range", office, rules([]string{"203.0.113.7/32"}), false},
+		{"the range around it", rules([]string{"203.0.113.7/32"}), office, true},
+		{"a second range", office, rules([]string{"203.0.113.0/24", "198.51.100.7/32"}), true},
+		{"another range instead", office, rules([]string{"198.51.100.0/24"}), true},
+		{"a range split in two", office, rules([]string{"203.0.113.0/25", "203.0.113.128/25"}), false},
+		{"two halves joined", rules([]string{"203.0.113.0/25", "203.0.113.128/25"}), office, false},
+		{"uneven parts joined", rules([]string{"203.0.113.128/25", "203.0.113.64/26", "203.0.113.0/26"}), office, false},
+		{"parts with a gap joined", rules([]string{"203.0.113.128/25", "203.0.113.64/26", "203.0.113.0/27"}), office, true},
+		{"overlapping ranges joined", rules([]string{"203.0.112.0/24", "203.0.113.0/24", "203.0.113.0/25"}), rules([]string{"203.0.112.0/23"}), false},
+		{"an IPv6 range beside an IPv4 one", office, rules([]string{"203.0.113.0/24", "2001:db8::/32"}), true},
+		{"an IPv6 range inside another", rules([]string{"2001:db8::/32"}), rules([]string{"2001:db8:1::/48"}), false},
+		{"every IPv6 address adds no IPv4 one", rules([]string{"::/0"}), office, true},
+		// The rule for every IPv4 address lets in every IPv6 one too.
+		{"every IPv4 address already lets in IPv6", rules([]string{"0.0.0.0/0"}), UnrestrictedAllowList(), false},
+		{"both halves of IPv4 do not", rules([]string{"0.0.0.0/1", "128.0.0.0/1"}), rules([]string{"0.0.0.0/0"}), true},
+		{"both halves beside every IPv6 address do", rules([]string{"0.0.0.0/1", "128.0.0.0/1", "::/0"}), rules([]string{"0.0.0.0/0"}), false},
+		// An IPv6 spelling of an IPv4 range is that range.
+		{"IPv4 spelled as IPv6", rules([]string{"::/0"}), rules([]string{"::ffff:0:0/96"}), true},
+		{"a held range spelled as IPv6", office, rules([]string{"::ffff:203.0.113.0/120"}), false},
+		{"every address from a private datastore", EffectiveAllowList(false, AllowListToSpec(UnrestrictedAllowList())), EffectiveAllowList(true, nil), true},
+		{"a private datastore's kept rules", EffectiveAllowList(false, nil), EffectiveAllowList(false, AllowListToSpec(office)), false},
+		{"an untouched service's default", ServiceAllowList(true, nil), UnrestrictedAllowList(), false},
+		{"a blocked service reopened", ServiceAllowList(true, ServiceAllowListToSpec(nil)), ServiceDefaultAllowList(), true},
+		{"a service blocked", ServiceDefaultAllowList(), ServiceAllowList(true, ServiceAllowListToSpec(nil)), false},
+	} {
+		if got := AllowListWidens(tc.from, tc.to); got != tc.want {
+			t.Errorf("%s: %v to %v widens = %v, want %v", tc.name, AllowListCIDRs(tc.from), AllowListCIDRs(tc.to), got, tc.want)
+		}
+	}
+}
+
+// AllowListWidens agrees with asking every address, on random rules over one
+// small IPv4 and one small IPv6 range.
+func TestAllowListWidensAgreesWithEveryAddress(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	universe := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/27"), netip.MustParsePrefix("2001:db8::/123")}
+	var addrs []netip.Addr
+	for _, u := range universe {
+		for a := u.Addr(); u.Contains(a); a = a.Next() {
+			addrs = append(addrs, a)
+		}
+	}
+	randomRules := func() []IPAllowListEntry {
+		out := make([]IPAllowListEntry, rng.IntN(7))
+		for i := range out {
+			a := addrs[rng.IntN(len(addrs))]
+			out[i].CIDRBlock = netip.PrefixFrom(a, a.BitLen()-rng.IntN(6)).String()
+		}
+		return out
+	}
+	admits := func(rules []IPAllowListEntry, a netip.Addr) bool {
+		return slices.ContainsFunc(rules, func(e IPAllowListEntry) bool { return netip.MustParsePrefix(e.CIDRBlock).Contains(a) })
+	}
+	widened := 0
+	for range 20000 {
+		from, to := randomRules(), randomRules()
+		want := slices.ContainsFunc(addrs, func(a netip.Addr) bool { return admits(to, a) && !admits(from, a) })
+		if got := AllowListWidens(from, to); got != want {
+			t.Fatalf("%v to %v widens = %v, want %v", AllowListCIDRs(from), AllowListCIDRs(to), got, want)
+		}
+		if want {
+			widened++
+		}
+	}
+	if widened == 0 || widened == 20000 {
+		t.Fatalf("%d of 20000 random changes widened; the rules are not varied", widened)
 	}
 }

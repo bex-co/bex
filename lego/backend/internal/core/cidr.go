@@ -239,6 +239,64 @@ func AllowListChanged(fromPublic bool, from []appv1alpha1.IPAllowEntry, toPublic
 	return !slices.Equal(EffectiveAllowList(fromPublic, from), EffectiveAllowList(toPublic, to))
 }
 
+// AllowListWidens reports whether to lets in an address from does not: what an
+// app a person connected over OAuth may not do to the inbound IP rules of a
+// Postgres, a Key Value or a service (ADR012 § 7). Both are rules as reads
+// report them (EffectiveAllowList, ServiceAllowList), so a private datastore
+// and a blocked service let nobody in, whatever rules they keep. Only the
+// addresses count: a description, the order, a repeated rule and one range
+// written as several change none.
+func AllowListWidens(from, to []IPAllowListEntry) bool {
+	held := admittedRanges(from)
+	return slices.ContainsFunc(admittedRanges(to), func(r netip.Prefix) bool { return !rangesCover(held, r) })
+}
+
+// admittedRanges is the ranges entries let in, as the front doors read them:
+// host bits are masked off, and the rule for every IPv4 address lets in every
+// IPv6 one too (sniproxy.ParseAllowList). An IPv6 spelling of an IPv4 range
+// (::ffff:10.0.0.0/104) is that range, as Traefik reads it. An entry that is
+// no CIDR lets in nothing.
+func admittedRanges(entries []IPAllowListEntry) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(entries)+1)
+	for _, e := range entries {
+		r, err := netip.ParsePrefix(e.CIDRBlock)
+		if err != nil {
+			continue
+		}
+		if r.Addr().Is4In6() && r.Bits() >= 96 {
+			r = netip.PrefixFrom(r.Addr().Unmap(), r.Bits()-96)
+		}
+		out = append(out, r.Masked())
+		if admitsAllIPv4(e) {
+			out = append(out, netip.MustParsePrefix("::/0"))
+		}
+	}
+	return out
+}
+
+// rangesCover reports whether held, taken together, holds every address of r.
+func rangesCover(held []netip.Prefix, r netip.Prefix) bool {
+	var within []netip.Prefix
+	for _, h := range held {
+		switch {
+		case !h.Overlaps(r):
+		case h.Bits() <= r.Bits():
+			return true
+		default:
+			within = append(within, h)
+		}
+	}
+	if len(within) == 0 {
+		return false
+	}
+	// Only parts of r are held, so r is when both its halves are.
+	half := r.Bits() + 1
+	upper := r.Addr().AsSlice()
+	upper[r.Bits()/8] |= 0x80 >> (r.Bits() % 8)
+	upperAddr, _ := netip.AddrFromSlice(upper)
+	return rangesCover(within, netip.PrefixFrom(r.Addr(), half)) && rangesCover(within, netip.PrefixFrom(upperAddr, half))
+}
+
 // AllowListCIDRs projects entries down to their CIDR strings — the
 // product-neutral string-list shape GraphQL/MCP's legacy arguments and the
 // bex-native {"cidrs"} REST routes keep speaking.

@@ -17,10 +17,10 @@
 #
 #   KEY PERMISSION:LEVEL = the actions that level gives the keys that hold it
 #
-# The calls name a service and a build source that exist, and nothing else that
-# does. A verb that looks another target up with one relation and asks for a
-# stronger one once it is found shows the first, and "role: any" is also what a
-# verb reads that the calls do not get to the gate of.
+# The calls name a service, a build source, a Postgres and a Key Value that
+# exist, and nothing else that does. A verb that looks another target up with
+# one relation and asks for a stronger one once it is found shows the first, and
+# "role: any" is also what a verb reads that the calls do not get to the gate of.
 #
 # This records what the API does today and approves none of it.
 #
@@ -203,8 +203,8 @@ GQL Mutation.setBranch = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.setBuildCommand = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.setBuildFilter = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.setCacheProfile = app: bex.write; role: can_create; key: services.manage
-GQL Mutation.setDatabaseIpAllowList = app: bex.write; role: can_create; key: postgres.manage
-GQL Mutation.setDatabasePublic = app: bex.write; role: can_create; key: postgres.manage
+GQL Mutation.setDatabaseIpAllowList = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: postgres.manage
+GQL Mutation.setDatabasePublic = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: postgres.manage
 GQL Mutation.setDatabaseReadReplicas = app: bex.write; role: can_create; key: postgres.manage
 GQL Mutation.setDefaultSandboxGroup = app: bex.write; role: can_create; key: sandboxes.groups
 GQL Mutation.setDisplayName = app: bex.write; role: can_create; key: services.manage
@@ -222,10 +222,10 @@ GQL Mutation.setEnvironmentKeyValues = app: bex.write; role: can_create; key: pr
 GQL Mutation.setEnvironmentServices = app: bex.write; role: can_create; key: projects.move
 GQL Mutation.setHealthCheckPath = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.setImage = app: bex.write; role: can_create; key: services.manage
-GQL Mutation.setKeyValueIpAllowList = app: bex.write; role: can_create; key: keyvalue.manage
+GQL Mutation.setKeyValueIpAllowList = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: keyvalue.manage
 GQL Mutation.setKeyValueMaxmemoryPolicy = app: bex.write; role: can_create; key: keyvalue.manage
 GQL Mutation.setKeyValuePersistenceMode = app: bex.write; role: can_create; key: keyvalue.manage
-GQL Mutation.setKeyValuePublic = app: bex.write; role: can_create; key: keyvalue.manage
+GQL Mutation.setKeyValuePublic = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: keyvalue.manage
 GQL Mutation.setMaintenanceMode = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.setMaxShutdownDelay = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.setNotificationsToSend = app: bex.write; role: can_create; key: services.manage
@@ -247,7 +247,7 @@ GQL Mutation.setRootDir = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.setRuntime = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.setSandboxGroupEnvironment = app: bex.write; role: can_create; key: projects.move
 GQL Mutation.setSecretFile = app: bex.write; role: can_create; key: deploys.run+services.env.set; key for a build source: buildsources.env.set
-GQL Mutation.setServiceIpAllowList = app: bex.write; role: can_create; key: services.manage
+GQL Mutation.setServiceIpAllowList = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: services.manage
 GQL Mutation.setStartCommand = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.setStaticHeaders = app: bex.write; role: can_create; key: services.manage
 GQL Mutation.setStaticRoutes = app: bex.write; role: can_create; key: services.manage
@@ -813,7 +813,7 @@ MCP update_env_group_vars = app: bex.write; role: can_create; key: envgroups.val
 MCP update_env_vars = app: bex.write; role: can_create; key: deploys.run+services.env.set; key for a build source: buildsources.env.set
 MCP update_environment = app: bex.write; role: can_create; key: projects.manage
 MCP update_environment_variables = app: bex.write; role: can_create; key: services.env.set
-MCP update_key_value = app: bex.write; role: can_create; key: keyvalue.manage
+MCP update_key_value = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: keyvalue.manage
 MCP update_notification_settings = app: bex.read+bex.write; role: can_view; key: workspace.notifications.manage
 MCP update_owner_notification_settings = app: bex.write; role: can_manage; key: workspace.notifications.manage
 MCP update_postgres = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: postgres.manage
@@ -821,7 +821,7 @@ MCP update_project = app: bex.write; role: can_create; key: projects.manage
 MCP update_registry_credential = app: bex.write; role: can_manage; key: workspace.registry.manage
 MCP update_sandbox_group = app: bex.write; role: can_manage; key: sandboxes.groups
 MCP update_sandbox_group_credential = app: bex.write; role: can_create | can_manage; role, every call: can_create+can_manage; key: sandboxes.credentials
-MCP update_service = app: bex.write; app, every call: bex.read+bex.write; role: can_create | can_view; role, every call: can_create+can_view; key: services.manage
+MCP update_service = app: bex.write; app, every call: none; bex client, every call: bex.read+bex.write; role: can_create | can_view; role, every call: can_create+can_view; key: services.manage
 MCP update_static_headers = app: bex.write; role: can_create; key: services.manage
 MCP update_static_routes = app: bex.write; role: can_create; key: services.manage
 MCP update_webhook_endpoint = app: bex.write; role: can_manage; key: workspace.webhooks.manage
@@ -1113,13 +1113,13 @@ REST PATCH /v1/env-groups/{id}/contents = app: bex.write; role: can_create; key:
 REST PATCH /v1/env-groups/{id}/environment = app: bex.write; role: can_create; key: projects.move
 REST PATCH /v1/environments/{id} = app: bex.write; role: can_create; key: projects.manage
 REST PATCH /v1/environments/{id}/acl = app: none; bex client: bex.write; role: can_create; key: projects.protect # render.com/docs/inbound-ip-rules: "Environment | Admin or Developer", non-protected environments only (w6/m1175)
-REST PATCH /v1/key-value/{id} = app: bex.write; role: can_create; key: keyvalue.manage
+REST PATCH /v1/key-value/{id} = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: keyvalue.manage
 REST PATCH /v1/notification-settings = app: bex.read+bex.write; role: can_view; key: workspace.notifications.manage
 REST PATCH /v1/notification-settings/overrides/services/{id} = app: bex.read+bex.write; role: can_view; key: services.manage
 REST PATCH /v1/notification-settings/owners/{ownerId} = app: bex.write; role: can_manage; key: workspace.notifications.manage
 REST PATCH /v1/notification-settings/push = app: bex.read+bex.write; role: can_view; key: none
 REST PATCH /v1/owners/{ownerId}/members/{userId} = app: none; bex client: bex.write; role: can_manage; key: workspace.members.manage
-REST PATCH /v1/postgres/{id} = app: bex.write; role: can_create; key: postgres.manage
+REST PATCH /v1/postgres/{id} = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: postgres.manage
 REST PATCH /v1/projects/{id} = app: bex.write; role: can_create; key: projects.manage
 REST PATCH /v1/redis/{id} = app: bex.write; role: can_create; key: keyvalue.manage
 REST PATCH /v1/registrycredentials/{id} = app: bex.write; role: can_manage; key: workspace.registry.manage
@@ -1261,13 +1261,13 @@ REST PUT /v1/environments/{id}/database-links = app: bex.write; role: can_create
 REST PUT /v1/environments/{id}/env-group-links = app: bex.write; role: can_create; key: projects.move
 REST PUT /v1/environments/{id}/keyvalue-links = app: bex.write; role: can_create; key: projects.move
 REST PUT /v1/environments/{id}/service-links = app: bex.write; role: can_create; key: projects.move
-REST PUT /v1/key-value/{id}/ip-allow-list = app: bex.write; role: can_create; key: keyvalue.manage
+REST PUT /v1/key-value/{id}/ip-allow-list = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: keyvalue.manage
 REST PUT /v1/logs/streams/owner/{ownerId} = app: none; bex client: bex.write; role: can_manage; key: workspace.streams.manage
 REST PUT /v1/logs/streams/resource/{resourceId} = app: none; bex client: bex.read+bex.write; role: can_manage+can_view; key: workspace.streams.manage
 REST PUT /v1/metrics-stream/{ownerId} = app: none; bex client: bex.write; role: can_manage; key: workspace.streams.manage
 REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public = app: bex.write+bex.sensitive; app, every call: none; bex client, every call: bex.write+bex.sensitive; role: can_manage; key: objects.manage+objects.view+workspace.settings.manage
 REST PUT /v1/objects/{ownerId}/{region}/{key...} = app: bex.write; role: can_create; key: objects.manage
-REST PUT /v1/postgres/{id}/ip-allow-list = app: bex.write; role: can_create; key: postgres.manage
+REST PUT /v1/postgres/{id}/ip-allow-list = app: bex.write; app, every call: none; bex client, every call: bex.write; role: can_create; key: postgres.manage
 REST PUT /v1/projects/{id}/database-links = app: bex.write; role: can_create; key: projects.move
 REST PUT /v1/projects/{id}/keyvalue-links = app: bex.write; role: can_create; key: projects.move
 REST PUT /v1/projects/{id}/service-links = app: bex.write; role: can_create; key: projects.move

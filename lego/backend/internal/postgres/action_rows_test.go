@@ -185,6 +185,9 @@ func TestDatabaseActionRowsSayWhatTheVerbsDo(t *testing.T) {
 				Why:    "the row speaks for the caller's permission; the credentials are not written yet, or never will be after a failed recovery, and the verb answers not found, which the dashboard's Reveal explains"},
 			{Action: core.ActionManageCredentials, Precondition: core.PrecondSuspended, Refusal: "not found",
 				Why: "the verbs answer a suspended database with Render's bare not found (w6/472), which names no reason; the row says why"},
+			{Action: core.ActionUpdateIPAllowList, Refusal: "apps connected with OAuth cannot do this",
+				States: []string{"for a connected app", "protected, for a connected app"},
+				Why:    "the app may still narrow the rules, so the row cannot hold the action for the saves that let in more addresses"},
 		},
 	}
 	for _, st := range databaseStates() {

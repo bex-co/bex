@@ -240,11 +240,15 @@ const sweptBuildSource = "bds-d0000000000000000000"
 
 // sweptApps are what the sweep's placeholders name, so that a verb which looks
 // its target up first gets to the gate behind that: a service by x (GraphQL
-// and MCP) and by ws (REST), and a build source.
+// and MCP) and by ws (REST), and a build source. The service web, the Postgres
+// and the Key Value are authorizeFirstRows': they let in one address, or none,
+// so a row can name rules that let in more.
 func sweptApps(ws string) client.Client {
 	source := sampleApp(sweptBuildSource)
 	source.Spec = appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Repo: "https://github.com/acme/app"}
-	return interceptor.NewClient(fakeClient(sampleApp("web"), sampleApp("x"), sampleApp(ws), source).(client.WithWatch), interceptor.Funcs{
+	web := sampleApp(ruledService)
+	web.Spec.SetIPAllowListEntries([]appv1alpha1.IPAllowEntry{{CIDR: "203.0.113.7/32"}})
+	return interceptor.NewClient(fakeClient(web, sampleApp("x"), sampleApp(ws), source, ownedDB(ruledPostgres, ws), ownedKV(ruledKeyValue, ws)).(client.WithWatch), interceptor.Funcs{
 		// A write answers and changes nothing, so no call decides what a later
 		// one finds.
 		Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error { return nil },
@@ -1026,6 +1030,22 @@ var authorizeFirstRows = []authorizeFirstRow{
 	// unpublishing does not: TestTokenReach reads these rows too.
 	{op: "REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public", note: "publishing", call: restRow(http.MethodPut, "/v1/object-storage/{ws}/buckets/photos/public", `{"enabled": true}`)},
 	{op: "GQL Mutation.setObjectBucketPublic", note: "publishing", call: graphQLRow(`mutation { setObjectBucketPublic(name: "photos", enabled: true) { public } }`)},
+	// The placeholder for a rule is no CIDR, and one that lets in more addresses
+	// takes a class gate that the others do not: TestTokenReach reads these too.
+	// It measures REST PATCH /v1/services/{id} by the call with no field, a read;
+	// TestAConnectedAppDoesNotWidenInboundRules has that one.
+	{op: "GQL Mutation.setServiceIpAllowList", note: "widening", call: graphQLRow(`mutation { setServiceIpAllowList(id: "` + ruledService + `", cidrs: ["0.0.0.0/0"]) { id } }`)},
+	{op: "MCP update_service", note: "widening", call: mcpRow("update_service", `{"serviceId": "`+ruledService+`", "ipAllowListCidrs": ["0.0.0.0/0"]}`)},
+	{op: "REST PATCH /v1/postgres/{id}", note: "widening", call: restRow(http.MethodPatch, "/v1/postgres/"+ruledPostgres, `{"ipAllowList": [{"cidrBlock": "0.0.0.0/0", "description": ""}]}`)},
+	{op: "REST PUT /v1/postgres/{id}/ip-allow-list", note: "widening", call: restRow(http.MethodPut, "/v1/postgres/"+ruledPostgres+"/ip-allow-list", `{"cidrs": ["0.0.0.0/0"]}`)},
+	{op: "GQL Mutation.setDatabaseIpAllowList", note: "widening", call: graphQLRow(`mutation { setDatabaseIpAllowList(id: "` + ruledPostgres + `", cidrs: ["0.0.0.0/0"]) { id } }`)},
+	{op: "GQL Mutation.setDatabasePublic", note: "widening", call: graphQLRow(`mutation { setDatabasePublic(id: "` + ruledPostgres + `", public: true) { id } }`)},
+	{op: "MCP update_postgres", note: "widening", call: mcpRow("update_postgres", `{"postgresId": "`+ruledPostgres+`", "public": true}`)},
+	{op: "REST PATCH /v1/key-value/{id}", note: "widening", call: restRow(http.MethodPatch, "/v1/key-value/"+ruledKeyValue, `{"ipAllowList": [{"cidrBlock": "0.0.0.0/0", "description": ""}]}`)},
+	{op: "REST PUT /v1/key-value/{id}/ip-allow-list", note: "widening", call: restRow(http.MethodPut, "/v1/key-value/"+ruledKeyValue+"/ip-allow-list", `{"cidrs": ["0.0.0.0/0"]}`)},
+	{op: "GQL Mutation.setKeyValueIpAllowList", note: "widening", call: graphQLRow(`mutation { setKeyValueIpAllowList(id: "` + ruledKeyValue + `", cidrs: ["0.0.0.0/0"]) { id } }`)},
+	{op: "GQL Mutation.setKeyValuePublic", note: "widening", call: graphQLRow(`mutation { setKeyValuePublic(id: "` + ruledKeyValue + `", public: true) { id } }`)},
+	{op: "MCP update_key_value", note: "widening", call: mcpRow("update_key_value", `{"keyValueId": "`+ruledKeyValue+`", "public": true}`)},
 }
 
 // TestABadValueIsJudgedOnlyAfterTheCallerIsAuthorized runs authorizeFirstRows:

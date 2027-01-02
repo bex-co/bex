@@ -7664,8 +7664,12 @@ func (s *Service) SetIPAllowList(ctx context.Context, name string, entries []cor
 	if slices.Equal(a.Spec.EffectiveIPAllowListEntries(), saved) {
 		v = s.view(a)
 	} else {
-		v, err = s.recordedPatch(ctx, core.AuditVerbSetIPAllowList, a, func(a *appv1alpha1.App) {
+		v, err = s.recordedPatchLocked(ctx, core.AuditVerbSetIPAllowList, a, func(a *appv1alpha1.App) error {
+			before := a.Spec
 			a.Spec.SetIPAllowListEntries(saved)
+			// Again on the rules this write replaces: another write may have
+			// narrowed them since stageIPAllowList read them.
+			return s.authorizeInboundRules(ctx, before, a.Spec)
 		})
 		if err != nil {
 			return AppView{}, err

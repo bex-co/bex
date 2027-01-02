@@ -169,6 +169,9 @@ func (s *Service) stageIPAllowList(ctx context.Context, a *appv1alpha1.App, entr
 	}
 	next := a.Spec // SetIPAllowListEntries assigns fresh slices, so a's are untouched
 	next.SetIPAllowListEntries(saved)
+	if err := s.authorizeInboundRules(ctx, a.Spec, next); err != nil {
+		return nil, err
+	}
 	// In a protected environment only an Admin changes a service's inbound IP
 	// rules (render.com/docs/inbound-ip-rules, w6/m815). Re-sending the rules
 	// a read returned changes nothing and stays open.
@@ -181,6 +184,17 @@ func (s *Service) stageIPAllowList(ctx context.Context, a *appv1alpha1.App, entr
 		return nil, err
 	}
 	return saved, nil
+}
+
+// authorizeInboundRules refuses an app a person connected over OAuth a change
+// of a service's own inbound IP rules from one spec to another that lets in
+// addresses the first did not (core.AllowListWidens): the rules stay after the
+// app's consent ends (ADR012 § 7). Narrowing them stays open to it.
+func (s *Service) authorizeInboundRules(ctx context.Context, from, to appv1alpha1.AppSpec) error {
+	if !core.AllowListWidens(serviceAllowList(from), serviceAllowList(to)) {
+		return nil
+	}
+	return s.AuthorizeExportClass(ctx)
 }
 
 func errIPAllowListNotApplicable(svcType string) error {

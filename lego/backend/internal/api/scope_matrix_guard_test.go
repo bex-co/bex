@@ -362,6 +362,9 @@ var otherMints = map[string][]string{
 		"apps.Service.placementAdmin",
 		"agentsessions.Service.UpdateEnvironment",
 	},
+	"it decides which addresses reach a resource, whose own credentials still decide who signs in": {
+		"postgres.Service.authorizeInboundRules", "keyvalue.Service.authorizeInboundRules", "apps.Service.authorizeInboundRules",
+	},
 	"it decides what a sandbox starts with, and its answer holds no secret": {
 		"sandbox.Service.ImportImage", "sandbox.Service.authorizeEnv",
 	},

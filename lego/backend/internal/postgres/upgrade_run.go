@@ -44,8 +44,9 @@ import (
 // bex-api writes:
 //
 //   - annotationUpgradeRun is stamped by the write that accepts an upgrade
-//     (patchDatabaseObj, so REST's PATCH, GraphQL and MCP all record one): the
-//     run's id, its source and target majors and when it was accepted.
+//     (patchDatabaseObj and patchDatabaseLocked, so REST's PATCH, GraphQL and
+//     MCP all record one): the run's id, its source and target majors and when
+//     it was accepted.
 //   - annotationUpgradeRunAcknowledged names the run a member acknowledged.
 //
 // The run's state is never stored. It is read from what the operator reports

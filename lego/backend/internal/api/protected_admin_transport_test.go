@@ -54,6 +54,7 @@ func protectedDatastores(t *testing.T, authz core.Checker, status string) (http.
 			secret(db.Name+"-app", "postgresql://u:s3cret@"+db.Name+"-rw.default:5432/app"),
 			secret(kv.Name, "redis://default:s3cret@"+kv.Name+":6379")),
 		Namespace: "default", Workspace: twoWorkspaceResolver{}, Authz: authz,
+		KeyCreators: coretest.KeyCreators{"client-1": "user-1"},
 	}
 	handler, srv := serverWith(t, base, Deps{DeployStore: &conformDeployStore{}, Store: protectedLifecycleStore{status: status}})
 	return handler, srv, db, kv

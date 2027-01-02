@@ -283,7 +283,7 @@ func TestAStagedWriteThatChangesNoSpecFollowsTheLiveApp(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	published, err := stage.Publish(ctx)
+	published, err := stage.Publish(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +539,7 @@ func TestAStagedHeldWriteDecidesItsRecordAgainstTheLiveApp(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				published, err := stage.Publish(context.Background())
+				published, err := stage.Publish(context.Background(), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
