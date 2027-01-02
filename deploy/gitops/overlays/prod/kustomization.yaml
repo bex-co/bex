@@ -160,7 +160,7 @@ patches:
   # charts upload as they are, which is for a cluster that has none.
   # BackupCronJobStale then reports the missing backup. loki-backup always
   # requires its key. scripts/gitops-checks/platform-backups-share-operator-age-key.sh
-  # runs each encrypt step without one. A JSON patch, because a strategic merge
+  # reads how each encrypt step begins. A JSON patch, because a strategic merge
   # by container name would move the encrypt step ahead of the snapshot.
   - target:
       group: argoproj.io

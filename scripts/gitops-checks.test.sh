@@ -21,6 +21,13 @@ fail() {
   exit 1
 }
 
+# edit_render RENDER YQ_EDIT: bad/ holds the good renders, RENDER changed by YQ_EDIT.
+edit_render() {
+  cp "$tmp/good/"*.yaml "$tmp/bad/"
+  yq "$2" "$tmp/good/$1.yaml" >"$tmp/bad/$1.yaml"
+  ! cmp -s <(yq . "$tmp/good/$1.yaml") "$tmp/bad/$1.yaml" || fail "the edit of $1 changed nothing: $2"
+}
+
 tested=" "
 # refuses CHECK MESSAGE YQ_EDIT [RENDER]: CHECK passes on the good renders (run
 # once a check) and, with RENDER (bex-operator-prod) changed by YQ_EDIT, exits
@@ -31,9 +38,7 @@ refuses() {
     GITOPS_RENDERS="$tmp/good" bash "$check" >"$tmp/out" 2>&1 || fail "$check refuses production's render: $(cat "$tmp/out")"
     tested+="$check "
   fi
-  cp "$tmp/good/"*.yaml "$tmp/bad/"
-  yq "$edit" "$tmp/good/$render.yaml" >"$tmp/bad/$render.yaml"
-  ! cmp -s <(yq . "$tmp/good/$render.yaml") "$tmp/bad/$render.yaml" || fail "the edit for $check changed nothing: $edit"
+  edit_render "$render" "$edit"
   if GITOPS_RENDERS="$tmp/bad" bash "$check" >"$tmp/out" 2>&1; then fail "$check passes a render with: $edit"; fi
   grep -qF "$message" "$tmp/out" || fail "$check did not say '$message': $(cat "$tmp/out")"
 }
@@ -675,13 +680,55 @@ stage() {
   printf '(select(.kind == "CronJob" and .metadata.name == "%s") | .spec.jobTemplate.spec.template.spec | (.initContainers[], .containers[]) | select(.name == "%s"))' "$@"
 }
 for job in etcd openbao prometheus; do
-  refuses $backup_key "/$job-backup's encrypt step must refuse to run without AGE_PUBLIC_KEY; it exits 0" \
+  refuses $backup_key "/$job-backup's encrypt step must refuse to run without AGE_PUBLIC_KEY, and it does not set AGE_REQUIRED once" \
     "del($(stage "$job-backup" encrypt).env[] | select(.name == \"AGE_REQUIRED\"))" argo-sources
 done
-refuses $backup_key "monitoring/loki-backup's encrypt step must refuse to run without AGE_PUBLIC_KEY" \
+refuses $backup_key "monitoring/loki-backup's encrypt step must refuse to run without AGE_PUBLIC_KEY, and it does not begin with an opening" \
   "$(stage loki-backup encrypt).args[0] |= sub(\"AGE_PUBLIC_KEY:.\"; \"AGE_PUBLIC_KEY:-\")" argo-sources
 refuses $backup_key "etcd-backup runs its steps in the order 'encrypt snapshot compress'" \
   '(select(.kind == "CronJob" and .metadata.name == "etcd-backup") | .spec.jobTemplate.spec.template.spec.initContainers) |= [.[2], .[0], .[1]]' argo-sources
+refuses $backup_key "secrets/openbao-backup's encrypt step must refuse to run without AGE_PUBLIC_KEY, and it is not one script run by /bin/sh -ceu" \
+  "$(stage openbao-backup encrypt).command = [\"/bin/sh\", \"-cu\"]" argo-sources
+refuses $backup_key "secrets/openbao-backup's encrypt step must refuse to run without AGE_PUBLIC_KEY, and it sets AGE_PUBLIC_KEY itself" \
+  "$(stage openbao-backup encrypt).env += [{\"name\": \"AGE_PUBLIC_KEY\", \"value\": \"age1other\"}]" argo-sources
+# What a manifest holds is compared and never run: each of these would leave $ran.
+ran="$tmp/ran"
+for job in openbao loki; do
+  refuses $backup_key "/$job-backup's encrypt step must refuse to run without AGE_PUBLIC_KEY, and it does not begin with an opening" \
+    "$(stage "$job-backup" encrypt).args[0] |= \"touch $ran\n\" + ." argo-sources
+  [ ! -e "$ran" ] || fail "$backup_key ran a line of $job-backup's encrypt step"
+done
+# takes_words RENDER EDIT MESSAGE SCRIPT [ARG]: SCRIPT, which reads RENDER,
+# refuses it changed by EDIT, says MESSAGE and runs nothing named there.
+takes_words() {
+  local render="$1" edit="$2" message="$3" script="$4"
+  edit_render "$render" "$edit"
+  if bash "$script" "$tmp/bad/$render.yaml" "${@:5}" </dev/null >"$tmp/out" 2>&1; then fail "$script renders with: $edit"; fi
+  grep -qF "$message" "$tmp/out" || fail "$script did not say '$message': $(cat "$tmp/out")"
+  [ ! -e "$ran" ] || fail "$script ran a command with: $edit"
+}
+printf '#!/bin/sh\ntouch "%s"\nexec cat\n' "$ran" >"$tmp/renderer"
+chmod +x "$tmp/renderer"
+list="[\"x\", \"touch\", \"$ran\"]" option="\"--post-renderer=$tmp/renderer\"" line="\"x\ntouch $ran\""
+application='(select(.kind == "Application" and .metadata.name == "opensandbox-controller") | .spec)'
+document='(select(.kind == "ArgoChartValues" and .metadata.name == "zot"))'
+for value in "$list" "$option" "$line"; do
+  while read -r field name; do
+    takes_words prod-apps "$application$field = $value" "FAIL: the $name of Application opensandbox-controller is " scripts/lib/gitops-argo-sources.sh
+  done <<'EOF'
+.destination.namespace namespace
+.source.repoURL repoURL
+.source.path path
+.source.helm.releaseName releaseName
+EOF
+  while read -r field name; do
+    takes_words argo-sources "$document$field = $value" "FAIL: the $name of ArgoChartValues zot is " scripts/lib/gitops-registry-charts.sh "$tmp/charts"
+  done <<'EOF'
+.metadata.namespace namespace
+.spec.chart chart
+.spec.release release
+EOF
+done
 stages=platform-backup-stages-hold-only-what-they-use
 backup_pod='(select(.kind == "CronJob" and .metadata.name == "openbao-backup") | .spec.jobTemplate.spec.template.spec)'
 refuses $stages "> secrets/openbao-backup compress runs as uid 0" "$(stage openbao-backup compress).securityContext.runAsUser = 0" argo-sources

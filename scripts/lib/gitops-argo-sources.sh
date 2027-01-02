@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2154 # eval of jq @sh assigns them
 # Print what production's Argo CD Applications deploy, for the checks that ask
 # what runs in production (scripts/lib/gitops-check.sh's argo-sources render):
 #
@@ -22,6 +21,8 @@
 #   kind: ArgoChartValues
 #   metadata: {name: <Application>, namespace: <destination>}
 #   spec: {chart: <repoURL>, release: <release name>, values: {...}}
+#
+# A field handed to a command is one plain word, never an option (gitops-word.jq).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 apps="${1:?usage: gitops-argo-sources.sh <the platform overlay render>}"
@@ -35,10 +36,12 @@ cluster_scoped='["APIService", "CSIDriver", "ClusterIssuer", "ClusterRole", "Clu
   "MutatingWebhookConfiguration", "Namespace", "PersistentVolume", "PriorityClass", "RuntimeClass",
   "StorageClass", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "ValidatingWebhookConfiguration"]'
 
-yq ea -o=json -I=0 'select(.kind == "Application")' "$apps" | jq -c '
-  .metadata.name as $app | .spec.destination.namespace as $namespace
+yq ea -o=json -I=0 'select(.kind == "Application")' "$apps" | jq -c "$(cat scripts/lib/gitops-word.jq)"'
+  (.metadata.name | word("the name of an Application")) as $app | .spec.destination.namespace as $namespace
   | ([.spec.source] + (.spec.sources // []))[] | select(. != null and (.path // "") != "")
-  | {app: $app, namespace: $namespace, repo: .repoURL, path, release: (.helm.releaseName // $app),
+  | {app: $app, namespace: ($namespace | word("the namespace of Application \($app)")),
+     repo: (.repoURL | word("the repoURL of Application \($app)")), path: (.path | word("the path of Application \($app)")),
+     release: (.helm.releaseName // $app | word("the releaseName of Application \($app)")),
      valueFiles: (.helm.valueFiles // []),
      # Argo CD reads valuesObject instead of values when both are set.
      values: (.helm.valuesObject // .helm.values // {} | if type == "string" then . else tojson end),
@@ -47,7 +50,7 @@ yq ea -o=json -I=0 'select(.kind == "Application")' "$apps" | jq -c '
 n=0
 while IFS= read -r source; do
   n=$((n + 1))
-  eval "$(jq -r '@sh "app=\(.app) namespace=\(.namespace) source_repo=\(.repo) path=\(.path) release=\(.release)"' <<<"$source")"
+  read -r app namespace source_repo path release < <(jq -r '"\(.app) \(.namespace) \(.repo) \(.path) \(.release)"' <<<"$source")
   # A value file is the chart's own, or with $values/ the repository's.
   value_files=()
   while IFS= read -r file; do
@@ -63,7 +66,7 @@ while IFS= read -r source; do
   if [ "$source_repo" != "$repo" ]; then
     # A parameter sets a dotted path, as helm --set does.
     jq 'reduce .[] as $p ({}; setpath($p.name | split("."); $p.value))' "$tmp/parameters-$n.json" >"$tmp/set-$n.json"
-    yq ea -o=json -I=0 '. as $file ireduce ({}; . * ($file // {}))' "${value_files[@]}" "$tmp/values-$n.yaml" "$tmp/set-$n.json" |
+    yq ea -o=json -I=0 -- '. as $file ireduce ({}; . * ($file // {}))' "${value_files[@]}" "$tmp/values-$n.yaml" "$tmp/set-$n.json" |
       jq -c --arg app "$app" --arg namespace "$namespace" --arg chart "$source_repo" --arg release "$release" \
         '{apiVersion: "bex.co/v1", kind: "ArgoChartValues", metadata: {name: $app, namespace: $namespace},
           spec: {chart: $chart, release: $release, values: .}}'
