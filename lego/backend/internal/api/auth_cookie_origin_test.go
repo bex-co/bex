@@ -253,6 +253,44 @@ func TestSessionCookieUnderEitherName(t *testing.T) {
 	}
 }
 
+// Production's Kratos reads its session cookie under one name,
+// __Host-ory_kratos_session, which only the dashboard's own host can set.
+// bex-api hands Kratos the cookies as the browser sent them, so an
+// ory_kratos_session that another bex.co host set for the whole domain signs
+// no one in, alone or beside the visitor's own session.
+func TestATossedDefaultNameCookieSignsNoOneIn(t *testing.T) {
+	kratos := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie("__Host-ory_kratos_session")
+		if r.URL.Path != "/sessions/whoami" || err != nil || r.Header.Get("X-Session-Token") != "" {
+			http.Error(w, `{"error":{"code":401}}`, http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"identity":{"id":%q,"traits":{"email":"someone@example.com"}}}`, "identity-"+cookie.Value)
+	}))
+	t.Cleanup(kratos.Close)
+	gate, err := (&Server{HydraAdminURL: fakeHydraURL(t), KratosURL: kratos.URL}).newAuthGate()
+	if err != nil {
+		t.Fatalf("newAuthGate: %v", err)
+	}
+	for _, tc := range []struct{ cookie, want string }{
+		{"ory_kratos_session=attacker", ""},
+		{"ory_kratos_session=attacker; __Host-ory_kratos_session=visitor", "session/identity-visitor"},
+		{"__Host-ory_kratos_session=visitor; ory_kratos_session=attacker", "session/identity-visitor"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/probe", nil)
+		r.Header.Set("Cookie", tc.cookie)
+		w := httptest.NewRecorder()
+		gate.middleware(echoIdentity).ServeHTTP(w, r)
+		switch {
+		case tc.want == "" && w.Code != http.StatusUnauthorized:
+			t.Fatalf("Cookie %q = %d %q, want 401", tc.cookie, w.Code, w.Body.String())
+		case tc.want != "" && (w.Code != http.StatusOK || w.Body.String() != tc.want):
+			t.Fatalf("Cookie %q = %d %q, want %q", tc.cookie, w.Code, w.Body.String(), tc.want)
+		}
+	}
+}
+
 // BEX_API_CORS_ORIGIN entries that are not bare origins are logged and
 // skipped; bex-api still starts, and the entries that are origins are trusted.
 func TestCookieWriteOriginsSkipAMalformedEntry(t *testing.T) {

@@ -94,28 +94,6 @@ spec:
     bexClientIPHeaders:
       submitRateLimitKey: true
 ---
-# The dashboard submits to auth.bex.co from dashboard.bex.co. Kratos answers
-# that origin's CORS itself, but Traefik's 429 never reaches Kratos, and a
-# browser hides an answer without Access-Control-Allow-Origin from the page,
-# which then could not tell a throttled submit from a network failure. This
-# runs ahead of each limiter, so its 429 carries the same CORS headers Kratos
-# sends (and Kratos's own answers keep theirs). The origins must equal
-# kratos.values.yaml's serve.public.cors.allowed_origins; preflights (OPTIONS)
-# never reach these routes and stay Kratos's. A submit on the dashboard's own
-# host under /kratos/ is same-origin, and its 429 is readable without them.
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: kratos-submit-cors
-  annotations:
-    argocd.argoproj.io/sync-wave: "-1"
-spec:
-  headers:
-    accessControlAllowOriginList:
-      - https://dashboard.bex.co
-    accessControlAllowCredentials: true
-    addVaryHeader: true
----
 # The four submits over plain HTTP (w7/107): Traefik's stock redirectScheme
 # answers each 307 to the same https URL, so the browser repeats the POST
 # with its body on websecure, where its budget is, and the route's service,

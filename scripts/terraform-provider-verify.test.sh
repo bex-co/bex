@@ -281,7 +281,7 @@ stuck, deletes, forbidden = set(), [], set()
 # API keys minted and revoked through the session (w22/m1043); a scoped key
 # lists nothing here, so a snapshot or sweep run with one fails.
 keys = {"minted": [], "revoked": [], "refuse": False}
-SESSION = "ory_kratos_session=sess-test"
+SESSION = "__Host-ory_kratos_session=sess-test"
 # Render's owner notification settings for tea-test (w10/m1182), and every
 # PATCH body they took.
 OWNER = "/v1/notification-settings/owners/tea-test"
@@ -682,7 +682,7 @@ SH
 # The script's waits, logged instead of slept.
 printf '#!/usr/bin/env bash\necho "$1" >>"$FAKE_SLEEPS"\n' >"$tmp/bin/sleep"
 chmod +x "$work/terraform/terraform" "$tmp/bin/git" "$tmp/bin/go" "$tmp/bin/sleep"
-printf '127.0.0.1\tFALSE\t/\tFALSE\t0\tory_kratos_session\tsess-test\n' >"$tmp/session.jar"
+printf '127.0.0.1\tFALSE\t/\tTRUE\t0\t__Host-ory_kratos_session\tsess-test\n' >"$tmp/session.jar"
 chmod 600 "$tmp/session.jar"
 export FAKE_API="$api" FAKE_GO_KEYS="$tmp/go-keys.log"
 grants='{"grants":[{"permission":"projects","level":"read_write"}]}'

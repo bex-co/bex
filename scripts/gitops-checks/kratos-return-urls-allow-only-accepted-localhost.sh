@@ -5,7 +5,7 @@
 # w21/m410/t004: production Kratos's allowed_return_urls keeps one plain-http
 # entry, http://localhost:5173, for the documented "Local dev against prod"
 # workflow (the dashboard README). The user accepted it on 2026-12-25: the
-# session cookie belongs to the auth host, and the exchange endpoint of Kratos's
+# session cookie belongs to the dashboard's host, and the exchange endpoint of Kratos's
 # native flows is closed at the edge (scripts/kratos-submit-limits-validate.sh
 # holds it so). Every other entry is https. Removing the localhost entry is a
 # decision, not a cleanup: change this check with it.

@@ -71,11 +71,10 @@ kratos:
         # mail, the WebAuthn script) is there, and so are its cookies.
         # auth.bex.co keeps answering API clients.
         base_url: https://dashboard.bex.co/kratos/
+        # No CORS: every browser call is same-origin, and no other origin may
+        # read Kratos's answers with the visitor's cookies.
         cors:
-          enabled: true # dashboard.bex.co is a different origin — needs explicit CORS + credentials
-          allowed_origins:
-            - https://dashboard.bex.co
-          allow_credentials: true
+          enabled: false
     identity:
       default_schema_id: default
       schemas:

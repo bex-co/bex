@@ -94,10 +94,12 @@ func presentedCredential(r *http.Request) requestCredential {
 	return requestCredential{}
 }
 
-// sessionCookieNames are the names Kratos's session cookie is read under: the
-// host-only __Host- one first, then Kratos's default. The name only says that a
-// browser sent a session. Kratos, sent the whole Cookie header (whoami), reads
-// the name it is configured with and decides whose session it is.
+// sessionCookieNames are the names Kratos's session cookie is read under:
+// production's host-only __Host- one first, then Kratos's default, which a
+// local Kratos on plain HTTP issues (scripts/gitops-checks/
+// session-cookie-named-alike-everywhere.sh). The name only says that a browser
+// sent a session. Kratos, sent the whole Cookie header (whoami), reads the name
+// it is configured with and decides whose session it is.
 var sessionCookieNames = [...]string{"__Host-ory_kratos_session", "ory_kratos_session"}
 
 // oryAuth validates real credentials against the Ory substrate. A bearer, when

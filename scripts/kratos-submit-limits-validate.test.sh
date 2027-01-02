@@ -3,8 +3,8 @@
 # shape it refuses is silent in production until someone guesses passwords or
 # fills an inbox: a submit routed around its budget, a budget keyed on a
 # header the caller writes, an entrypoint left unbudgeted, a web route that
-# forwards to Kratos (w7/107), a 429 the browser cannot read, the path the
-# public host does not serve answered again, a self-service submit from
+# forwards to Kratos (w7/107), Kratos's answers readable from another
+# origin, the path the public host does not serve answered again, a self-service submit from
 # another origin forwarded to Kratos, or a verification mail asked for with GET.
 #
 # Method: copy the chart and the values it is checked against into a fixture,
@@ -109,7 +109,7 @@ assert "login budgeted again on the dashboard's host" 1 "$d" "kratos-submits rou
 
 # Without the stripPrefix Kratos answers a submit under /kratos/ 404.
 d="$(fixture submit-unstripped)"
-edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[1].middlewares) |= .[:3]"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[1].middlewares) |= .[:2]"
 assert "registration without the prefix stripped" 1 "$d" "kratos-submits routes are"
 
 # The dashboard's host renamed in its Ingress and not here.
@@ -120,7 +120,7 @@ assert "the dashboard on another host" 1 "$d" "kratos-submits routes are"
 # Its budget swapped for another flow's: the two would share nothing, but
 # recovery's mail budget would then be login's.
 d="$(fixture swapped)"
-edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[2].middlewares[2].name) = \"kratos-login-submits\""
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[2].middlewares[1].name) = \"kratos-login-submits\""
 assert "recovery on login's budget" 1 "$d" "kratos-submits routes are"
 
 # A submit whose client nothing names: every client would share one bucket.
@@ -132,13 +132,13 @@ done
 
 # Named only after the budget has counted it.
 d="$(fixture late-key)"
-edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) |= [.[0], .[2], .[1], .[3]]"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) |= [.[1], .[0], .[2]]"
 assert "login with its client named too late" 1 "$d" "kratos-submits routes are"
 
-# No CORS ahead of the limiter: the browser hides the 429 from the dashboard.
-d="$(fixture no-cors)"
-edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) |= .[1:]"
-assert "login without CORS" 1 "$d" "kratos-submits routes are"
+# CORS headers ahead of the limiter again.
+d="$(fixture cors-again)"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) |= [{\"name\": \"kratos-submit-cors\"}] + ."
+assert "login through CORS headers" 1 "$d" "kratos-submits routes are"
 
 # Not Kratos's public Service.
 d="$(fixture service)"
@@ -150,7 +150,7 @@ sel='select(.metadata.name == "kratos-submits-http")'
 
 # The m1091 shape: a budgeted web route is a second budget per client.
 d="$(fixture http-budgeted)"
-edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0]) |= (.middlewares = [{\"name\": \"kratos-submit-cors\"}, {\"name\": \"kratos-login-submits\"}] | .services = [{\"name\": \"kratos-public\", \"port\": \"http\"}])"
+edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0]) |= (.middlewares = [{\"name\": \"kratos-submit-key\"}, {\"name\": \"kratos-login-submits\"}] | .services = [{\"name\": \"kratos-public\", \"port\": \"http\"}])"
 assert "a budgeted web login forwarded to Kratos" 1 "$d" "never forwarded to Kratos"
 
 # Redirected, but with Kratos behind it: whatever the redirect lets through,
@@ -290,19 +290,28 @@ for ep in web websecure; do
 done
 
 # ── RED: CORS ────────────────────────────────────────────────────────────────
-sel='select(.metadata.name == "kratos-submit-cors")'
+# Kratos's answers, a session's whoami included, readable from another origin.
+d="$(fixture cors-on)"
+edit "$d" kratos.values.yaml '.kratos.config.serve.public.cors = {"enabled": true, "allowed_origins": ["https://dashboard.bex.co"], "allow_credentials": true}'
+assert "Kratos's CORS on" 1 "$d" "Kratos's CORS is on"
 
-d="$(fixture cors-origin)"
-edit "$d" chart/middleware.yaml "($sel | .spec.headers.accessControlAllowOriginList) = [\"*\"]"
-assert "CORS for every origin" 1 "$d" "kratos-submit-cors is"
-
-d="$(fixture cors-drift)"
-edit "$d" kratos.values.yaml '.kratos.config.serve.public.cors.allowed_origins += ["https://dashboard.example.com"]'
-assert "Kratos allowing an origin the edge does not" 1 "$d" "kratos-submit-cors is"
-
-d="$(fixture cors-credentials)"
-edit "$d" chart/middleware.yaml "del($sel | .spec.headers.accessControlAllowCredentials)"
-assert "CORS without credentials" 1 "$d" "kratos-submit-cors is"
+# The edge answering a submit with CORS headers of its own.
+d="$(fixture cors-edge)"
+cat >>"$d/chart/middleware.yaml" <<'YAML'
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: kratos-submit-cors
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  headers:
+    accessControlAllowOriginList:
+      - https://dashboard.bex.co
+    accessControlAllowCredentials: true
+YAML
+assert "a CORS headers middleware in the chart" 1 "$d" "send CORS headers"
 
 # ── RED: the path the public host does not serve ─────────────────────────────
 for route in kratos-token-exchange kratos-token-exchange-http; do
@@ -411,17 +420,6 @@ assert "the cross-origin refusal on auth.bex.co alone" 1 "$d" "kratos-cross-orig
 d="$(fixture cross-origin-outranked)"
 edit "$d" chart/ingressroute.yaml '(select(.metadata.name == "kratos-dashboard") | .spec.routes[0].match) |= . + " && !Header(`X-Padding`, `" + ("x" * 300) + "`)"'
 assert "a route longer than the cross-origin refusal" 1 "$d" "want the refusal longest"
-
-# Kratos admitting an origin whose submits the edge refuses.
-d="$(fixture cross-origin-cors)"
-edit "$d" kratos.values.yaml '.kratos.config.serve.public.cors.allowed_origins += ["https://app.bex.co"]'
-assert "Kratos's CORS admitting another origin" 1 "$d" "Kratos's CORS admits https://app.bex.co"
-
-# Kratos with no CORS (the browser on the dashboard's own origin) is fine.
-d="$(fixture cross-origin-no-cors)"
-edit "$d" kratos.values.yaml 'del(.kratos.config.serve.public.cors.allowed_origins)'
-edit "$d" chart/middleware.yaml '(select(.metadata.name == "kratos-submit-cors") | .spec.headers.accessControlAllowOriginList) = []'
-assert "Kratos's CORS listing no origin" 0 "$d"
 
 # ── RED: a verification mail asked for with GET ──────────────────────────────
 for route in kratos-get-submits kratos-get-submits-http; do

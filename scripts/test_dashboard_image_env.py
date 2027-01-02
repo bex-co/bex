@@ -78,6 +78,14 @@ class ImageEnvTest(unittest.TestCase):
         for form in (r"^ARG (VITE_\w+)$", r"^ENV (VITE_\w+)=\$\1$"):
             self.assertEqual(set(re.findall(form, dockerfile, re.M)), set(dashboard_image_env.image_env(DEPLOY)), form)
 
+    def test_the_browser_calls_kratos_and_bex_api_on_the_dashboards_own_host(self):
+        # The session cookie is host-only on dashboard.bex.co (docs/ADR012-auth.md
+        # §5): a browser base on another host would get no session, and Kratos
+        # answers no other origin.
+        env = dashboard_image_env.image_env(DEPLOY)
+        self.assertEqual(env["VITE_KRATOS_PUBLIC_URL"], "https://dashboard.bex.co/kratos")
+        self.assertEqual(env["VITE_API_URL"], "https://dashboard.bex.co/graphql")
+
     def test_dashboard_test_yml_builds_with_what_deploy_yml_says(self):
         # A changed and an added setting reach the workflow's own build step.
         # ship-gates.apps.test.sh holds the ship gate's build to the same.

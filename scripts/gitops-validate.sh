@@ -225,6 +225,7 @@ independent bash scripts/gitops-checks/gitops-cnpg-cluster-has-unique-barman-clo
 independent bash scripts/gitops-checks/render-v1-seccomp-profile-keeps-exact-delta.sh
 independent bash scripts/gitops-checks/prod-bex-api-declares-billing-settings.sh
 independent bash scripts/gitops-checks/disk-snapshot-location-agrees-across-operator-bex-api.sh
+independent bash scripts/gitops-checks/session-cookie-named-alike-everywhere.sh
 for i in "${!independent_pids[@]}"; do
   rc=0
   wait "${independent_pids[$i]}" || rc=$?

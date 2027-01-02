@@ -6,9 +6,10 @@
 #   1. route exactly the four submits, POST /self-service/{login,registration,
 #      recovery,verification} on Kratos's public host and under /kratos/ on
 #      the dashboard's host, each flow's two in one rule (one router, so one
-#      bucket per client), through the CORS headers, the middleware that names
-#      the client, that flow's own RateLimit and the prefix's stripPrefix, to
-#      Kratos's public Service, on websecure with Kratos's certificate; and answer the same four on web,
+#      bucket per client), through the middleware that names the client,
+#      that flow's own RateLimit and the prefix's stripPrefix, to Kratos's
+#      public Service, on websecure with Kratos's certificate; and answer the
+#      same four on web,
 #      which Kratos's own Ingress also serves, with the stock redirectScheme's
 #      307 to https and noop@internal, never Kratos (w7/107: a budgeted web
 #      route would be a second budget per client, and no web route would let
@@ -20,8 +21,9 @@
 #      True-Client-IP to the real client, drops from a caller (never
 #      X-Forwarded-For, whose entries a caller writes), with a positive
 #      budget, both delivered a sync wave ahead of the routes;
-#   3. send the CORS origins Kratos itself allows, so the dashboard can read
-#      the edge's 429;
+#   3. keep Kratos's CORS off: the browser calls Kratos on the dashboard's
+#      own origin, so no other origin may read Kratos's answers with a
+#      visitor's cookies, and the edge's 429 needs no CORS headers to be read;
 #   4. be delivered by the kratos Application;
 #   5. refuse /sessions/token-exchange, in every spelling of the path, on both
 #      entrypoints: bex signs in through browser flows and Hydra, so the
@@ -34,8 +36,7 @@
 #   7. refuse, on both entrypoints and before Kratos, every POST under
 #      /self-service/ (under /kratos/self-service/ on the dashboard's host)
 #      whose Origin is present and is not the dashboard's own origin, with a
-#      rule longer than every other route of the chart, and admit every
-#      origin Kratos's CORS admits;
+#      rule longer than every other route of the chart;
 #   8. refuse, on each host and entrypoint that reaches Kratos and before it,
 #      every GET of /self-service/verification whose query names an email, so
 #      that POST, which 1 budgets, is the one way to ask for a verification
@@ -84,7 +85,7 @@ dashboard="$(yq -N 'select(.metadata.name == "dashboard") | .spec.rules[0].host'
 want_routes="" want_http_routes=""
 for flow in "${FLOWS[@]}"; do
   match="(Host(\`$host\`) && Path(\`/self-service/$flow\`) || Host(\`$dashboard\`) && Path(\`$PREFIX/self-service/$flow\`)) && Method(\`POST\`)"
-  want_routes+="$match|kratos-submit-cors,kratos-submit-key,kratos-$flow-submits,kratos-dashboard-prefix|kratos-public:http"$'\n'
+  want_routes+="$match|kratos-submit-key,kratos-$flow-submits,kratos-dashboard-prefix|kratos-public:http"$'\n'
   match="Host(\`$host\`) && Method(\`POST\`) && Path(\`/self-service/$flow\`)"
   want_http_routes+="$match|kratos-submit-https|noop@internal:TraefikService"$'\n'
 done
@@ -108,7 +109,7 @@ want_ingressroutes="kratos-cross-origin-submits-http|web|tls=false|"$'\n'"kratos
 
 got="$(routes_of kratos-submits)"
 [ "$got" = "$want_routes" ] \
-  || bad "kratos-submits routes are:"$'\n'"$got"$'\n'"want exactly the four submits, each through the CORS headers, its client's key and its own budget to Kratos:"$'\n'"$want_routes"
+  || bad "kratos-submits routes are:"$'\n'"$got"$'\n'"want exactly the four submits, each through its client's key and its own budget to Kratos:"$'\n'"$want_routes"
 got="$(routes_of kratos-submits-http)"
 [ "$got" = "$want_http_routes" ] \
   || bad "kratos-submits-http routes are:"$'\n'"$got"$'\n'"want exactly the four submits, each redirected to https and never forwarded to Kratos:"$'\n'"$want_http_routes"
@@ -153,12 +154,13 @@ for entrypoint in web websecure; do
     || bad "the $entrypoint entrypoint no longer runs traefik-bex-client-ip-headers, so True-Client-IP would be whatever the caller sent"
 done
 
-# --- 3. CORS on the edge's 429 ----------------------------------------------
-cors="$(object Middleware kratos-submit-cors | yq -N '[((.spec.headers.accessControlAllowOriginList // []) | join(",")),
-   (.spec.headers.accessControlAllowCredentials // false), .metadata.annotations."argocd.argoproj.io/sync-wave"] | join("|")')"
-want_cors="$(yq -N '.kratos.config.serve.public.cors.allowed_origins | join(",")' "$KRATOS_VALUES")|$(yq -N '.kratos.config.serve.public.cors.allow_credentials' "$KRATOS_VALUES")|-1"
-[ "$cors" = "$want_cors" ] \
-  || bad "kratos-submit-cors is '$cors' (want Kratos's own CORS, '$want_cors', at sync wave -1)"
+# --- 3. no CORS ------------------------------------------------------------
+cors="$(yq -N '.kratos.config.serve.public.cors.enabled // false' "$KRATOS_VALUES")"
+[ "$cors" = false ] \
+  || bad "Kratos's CORS is on (enabled: $cors; want it off: the browser calls Kratos on $dashboard's own origin, and another origin must not read Kratos's answers with a visitor's cookies)"
+cors_headers="$(yq -N 'select(.kind == "Middleware" and .spec.headers.accessControlAllowOriginList != null) | .metadata.name' <<<"$render")"
+[ -z "$cors_headers" ] \
+  || bad "Middlewares $(tr '\n' ' ' <<<"$cors_headers")send CORS headers (want none: no other origin reads Kratos's answers)"
 
 # --- 4. delivery ------------------------------------------------------------
 kratos_paths="$(yq -N '.spec.sources[].path // ""' "$KRATOS_APP")"
@@ -225,12 +227,6 @@ for entrypoint in websecure web; do
   [ "${refusal:-0}" -gt "${other:-0}" ] \
     || bad "on $entrypoint the refusal of a submit from another origin is ${refusal:-0} characters and another route of the chart ${other:-0}: want the refusal longest, so it takes the submit first"
 done
-# An origin Kratos's CORS admits would have its submits refused here.
-cors_origins="$(yq -N '.kratos.config.serve.public.cors.allowed_origins // [] | .[]' "$KRATOS_VALUES")"
-while IFS= read -r allowed; do
-  [ -z "$allowed" ] || [ "$allowed" = "$origin" ] \
-    || bad "Kratos's CORS admits $allowed, but the edge refuses every self-service submit whose Origin is not $origin"
-done <<<"$cors_origins"
 
 # --- 8. a verification mail is asked for with POST ---------------------------
 by_get="Method(\`GET\`) && QueryRegexp(\`email\`, \`.*\`)"
