@@ -7,13 +7,16 @@
 #
 # The pod mounts the image as a build does, so it is Ready once the node has
 # the copy pulled and unpacked, and while it runs the kubelet's image cleanup
-# leaves the image alone. The operator reads the image from this DaemonSet and
-# gives it to builds only while every build node's pod is Ready; until then,
-# and with this DaemonSet gone, builds pull what they need as they did before.
+# leaves the image alone. The operator gives builds the image that every build
+# node has a Ready pod for (native_ready.go); when there is none, and with this
+# DaemonSet gone, builds pull what they need as they did before.
 #
-# The digest and key are written by .github/workflows/native-ready-image.yml,
-# which makes the copy again whenever what it holds changes: a moved runtime
-# pin, a new BuildKit, a new default. Nothing here is edited by hand.
+# The digest and the annotations are written by
+# .github/workflows/native-ready-image.yml. It makes the copy again when this
+# one lacks a toolchain that an operator asks for: production's, the one before
+# it or main's (scripts/lib/native_ready.py operators). So a moved runtime pin
+# reaches the nodes beside the pins production still builds on, and the deploy
+# that brings its operator moves nothing here. Nothing here is edited by hand.
 #
 # About 9 GB of a build node's disk (80 GB on bex-tenant-burst). A build that
 # starts from the copy writes 4.5 to 7 GB less of its own.
@@ -26,6 +29,21 @@ metadata:
     # The root app's last wave, as build-image-prewarm's (w27/013).
     argocd.argoproj.io/sync-wave: "10"
     bex.co/native-ready-key: "6f4cea4428ce9e46f3841087b78264b1645e64e04647d834eaccb63c36c40818"
+    # The operators the copy was made for, a hash of how they start from it
+    # (their BuildKit and their seed) and the toolchains it holds whole.
+    bex.co/native-ready-holds: |
+      operator 70522ace30fe
+      start 06df452e7020bef7e89746c93955a0b5ea57dcf0b6536018616fe7acb1142e5a
+      toolchain b191c3b1571a50fdb7272ced5b5e2d800f80bb44d041b695a514b610500c46c6
+      toolchain 544d4a88330671eaa23da33859c428960b72cab08482f668212a0efd7a7f0dca
+      toolchain e9577ac1d4db4bc1584a6e7acd8e16cb9b6278d0504d92f113adf41c3ad7e820
+      toolchain e4381dfc1c7cc93ffaaa65f3edc7d7f905eac99bcd837045c4f2be633b3f7ba5
+      toolchain 6afccd2b148e70f24a38ad0b7697dee2957dee2aacd543e01bbf26bf5370a2db
+      toolchain f17fb4a0e2065bf36879e0989112749d4ca55d53f40f09e35c9459c41bf21396
+      toolchain 7cd2cf6ff9630811f01637d97f33c93ee151c4f4888219e26dfa5a74608ccd0e
+      toolchain 64aa0e91f637f08a172e6bbc86aaa8ae38f394c10c4866b2b8ade56d2b5fd61c
+      toolchain 9c8c2371276d279a41b55fdd78fe24c98710093b2723302e25d1b1addce43e09
+      toolchain 339cebbf6524ea64fee8f729e76dc885649b8c361c79fb9ad5aa9f26d47fd27f
   labels:
     app: native-ready
 spec:
@@ -34,9 +52,10 @@ spec:
       app: native-ready
   updateStrategy:
     rollingUpdate:
-      # Every build node fetches a new copy at once: builds use none until all
-      # have it.
-      maxUnavailable: 100%
+      # Every build node fetches a new copy at once and keeps the one it has
+      # until then, which builds start from meanwhile.
+      maxSurge: 100%
+      maxUnavailable: 0
   template:
     metadata:
       labels:

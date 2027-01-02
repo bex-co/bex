@@ -52,7 +52,10 @@ import (
 //
 // scripts/native-ready-image.sh makes the image, native-ready-image.yml
 // publishes it and moves its pin whenever what it has to hold changes
-// (NativeReadyFiles), so a moved runtime pin needs no second change.
+// (NativeReadyFiles), so a moved runtime pin needs no second change. The nodes
+// get a new copy hours before production gets the operator of the same commit,
+// so a copy holds the toolchains of both, and of the operator before them
+// (operators in scripts/lib/native_ready.py).
 const (
 	// NativeReadyDaemonSet is the DaemonSet that keeps the copy on the build
 	// nodes, in the operator's own namespace
@@ -68,9 +71,8 @@ const (
 	nativeReadyFormat = "1"
 	// nativeReadyMarker says the copy is whole: "<format> <BuildKit image>
 	// <snapshots> <blobs>", the layer's last member. BuildKit goes by its
-	// upstream name, as it did before builds ran bex's copy of it: the nodes hold
-	// a new ready copy hours before production's operator is as new, and one it
-	// does not accept would have its builds pull everything again.
+	// upstream name, as it did before builds ran bex's copy of it: one copy
+	// serves the operators before and after a change only if both accept it.
 	nativeReadyMarker = nativeReadyMount + "/bex-ready"
 	// nativeReadyToolchains names the toolchains the copy holds whole, one
 	// nativeToolchainKey to a line. A copy made before there was such a list

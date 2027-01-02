@@ -3,16 +3,23 @@ name: native ready image (make + pin)
 # Keeps the native builds' ready copy (docs/ADR060 D3 amendment (w33/m984))
 # equal to what builds need. What it holds follows from the operator's own
 # source: the common base, the runtime pins, Render's defaults, bex's toolchain
-# steps and the BuildKit pin. `native-ready-image.sh files` hashes all of that
-# into a key. When the key differs from the one the native-ready DaemonSet
-# records, this makes the image, publishes it by digest and commits the digest
-# and key to that manifest, which Argo CD then rolls onto the build nodes. So a
+# steps and the BuildKit pin. `native-ready-image.sh files` works that out for
+# main's operator and for each that production may run before the next copy, so
+# the copy that a moved pin brings to the nodes serves production's builds
+# before, during and after the deploy of its operator, and no deploy has to move
+# it. When the copy that the native-ready DaemonSet names lacks any of it, this
+# makes the image, publishes it by digest and commits the digest and what it
+# holds to that manifest, which Argo CD then rolls onto the build nodes. So a
 # moved pin needs no second change by hand. Until the nodes have the new copy,
-# and if this fails, builds pull what they need as they did before the copy.
+# and if this fails, builds go on with the one before.
 #
-# The schedule catches what no push does: an official image rebuilt under the
-# tag of an exact version, a default that starts on its date, and the pins that
-# the Go and Rust bump workflows push with github.token.
+# The schedule catches what no push does: a deploy's pin, whose commit starts no
+# workflow, an official image rebuilt under the tag of an exact version, a
+# default that starts on its date, and the pins that the Go and Rust bump
+# workflows push with github.token.
+#
+# A copy that is itself broken waits for no deploy either: run this with
+# `force` once main has the fix.
 
 on:
   push:
@@ -27,11 +34,11 @@ on:
       - "scripts/lib/native_ready.py"
       - ".github/workflows/native-ready-image.yml"
   schedule:
-    - cron: "41 */6 * * *"
+    - cron: "41 * * * *"
   workflow_dispatch:
     inputs:
       force:
-        description: Make the copy again even when its key is unchanged
+        description: Make the copy again even when it lacks nothing
         type: boolean
         default: false
 
@@ -56,6 +63,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Main's tip, not this run's commit: what production runs and what the
+          # nodes hold may have changed while the run was queued. Its history
+          # has the source of production's operator.
+          ref: main
+          fetch-depth: 0
           # w6/m157: .pm is 93% of the tree (board evidence); skip it.
           filter: blob:none
           sparse-checkout-cone-mode: false
@@ -80,11 +92,10 @@ jobs:
             echo "::warning::attempt $attempt failed; retrying in $((attempt * 30)) s"
             sleep $((attempt * 30))
           done
-          key="$(cat "$RUNNER_TEMP/ready/key")"
-          if [ "$FORCE" != true ] && grep -qF "bex.co/native-ready-key: \"$key\"" "$MANIFEST"; then
-            echo "::notice::the build nodes' copy is current ($key)"
+          if python3 scripts/lib/native_ready.py covers "$MANIFEST" "$RUNNER_TEMP/ready" && [ "$FORCE" != true ]; then
+            echo "::notice::the build nodes' copy is current"
           else
-            echo "key=$key" >> "$GITHUB_OUTPUT"
+            echo "key=$(cat "$RUNNER_TEMP/ready/key")" >> "$GITHUB_OUTPUT"
           fi
 
   make:
@@ -103,6 +114,7 @@ jobs:
     outputs:
       key: ${{ steps.publish.outputs.key }}
       digest: ${{ steps.publish.outputs.digest }}
+      holds: ${{ steps.publish.outputs.holds }}
     steps:
       - name: free preinstalled toolchains
         run: |
@@ -110,6 +122,11 @@ jobs:
           df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Main's tip, not this run's commit: what production runs and what the
+          # nodes hold may have changed while the run was queued. Its history
+          # has the source of production's operator.
+          ref: main
+          fetch-depth: 0
           # w6/m157: .pm is 93% of the tree (board evidence); skip it.
           filter: blob:none
           sparse-checkout-cone-mode: false
@@ -143,6 +160,7 @@ jobs:
           fi
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          { echo "holds<<HOLDS" && cat "$RUNNER_TEMP/ready/holds" && echo HOLDS; } >> "$GITHUB_OUTPUT"
 
   pin:
     needs: make
@@ -155,6 +173,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           # w6/m157: .pm is 93% of the tree (board evidence); skip it.
           filter: blob:none
           sparse-checkout-cone-mode: false
@@ -167,8 +186,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ needs.make.outputs.key }}
           DIGEST: ${{ needs.make.outputs.digest }}
+          HOLDS: ${{ needs.make.outputs.holds }}
         run: |
-          python3 scripts/lib/native_ready.py pin "$MANIFEST" "$IMAGE" "$DIGEST" "$KEY"
+          python3 scripts/lib/native_ready.py pin "$MANIFEST" "$IMAGE" "$DIGEST" "$KEY" "$HOLDS"
           if git diff --quiet; then
             echo "::notice::already pinned"
             exit 0
@@ -177,7 +197,7 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git commit -q -m "chore(build): the build nodes hold a new native ready copy" \
-            -m "native-ready-image.yml made $IMAGE@$DIGEST for key ${KEY::16} and started a build's state from it (w33/m984)." \
+            -m "native-ready-image.yml made $IMAGE@$DIGEST for key ${KEY::16}, for the operators of $(sed -n 's/^operator //p' <<<"$HOLDS" | paste -sd ' ' -), and started a build's state from it (w33/m984)." \
             -- "$MANIFEST"
           for attempt in 1 2 3; do
             bash scripts/ops/push-main.sh && exit 0

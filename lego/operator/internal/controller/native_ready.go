@@ -20,6 +20,7 @@ import (
 	"context"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -29,10 +30,12 @@ import (
 
 // nativeReadyImage is the ready copy a native build made now starts from
 // (build.NativeReadyDaemonSet, w33/m984): the image that DaemonSet keeps, once
-// every build node holds it. Until then (a new copy still being pulled, a node
-// that has just joined), and wherever there is no such DaemonSet, it is empty
-// and the build starts as it did before there was one: the copy saves a build
-// time, so nothing about it may hold one back or fail it.
+// every build node holds it. While a new one is pulled, it is the one before,
+// whose pod stays on each node until the new one's is ready, so a moved pin
+// slows no build. When the nodes hold no one copy (a node that has just
+// joined), and wherever there is no such DaemonSet, it is empty and the build
+// starts as it did before there was one: the copy saves a build time, so
+// nothing about it may hold one back or fail it.
 func (r *AppReconciler) nativeReadyImage(ctx context.Context, builder string) string {
 	if builder != build.BuilderNative {
 		return ""
@@ -44,21 +47,42 @@ func (r *AppReconciler) nativeReadyImage(ctx context.Context, builder string) st
 		}
 		return ""
 	}
-	if !everyNodeReady(&ds) {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(platformNamespace), client.MatchingLabels(ds.Spec.Template.Labels)); err != nil {
+		logf.FromContext(ctx).Error(err, "reading which build nodes hold the native builds' ready copy; the build starts without it")
 		return ""
 	}
-	for _, v := range ds.Spec.Template.Spec.Volumes {
+	return heldByEveryNode(&ds, pods.Items)
+}
+
+// heldByEveryNode is the copy that each node ds runs on has a ready pod for,
+// the one ds names now before any other, or "".
+func heldByEveryNode(ds *appsv1.DaemonSet, pods []corev1.Pod) string {
+	nodes := map[string]map[string]bool{}
+	for i := range pods {
+		pod := &pods[i]
+		if image := readyCopy(pod.Spec.Volumes); image != "" && podReady(pod) && pod.DeletionTimestamp.IsZero() {
+			if nodes[image] == nil {
+				nodes[image] = map[string]bool{}
+			}
+			nodes[image][pod.Spec.NodeName] = true
+		}
+	}
+	all, held := int(ds.Status.DesiredNumberScheduled), ""
+	for image, on := range nodes {
+		if all > 0 && len(on) >= all && (held == "" || image == readyCopy(ds.Spec.Template.Spec.Volumes)) {
+			held = image
+		}
+	}
+	return held
+}
+
+// readyCopy is the ready copy among a pod's volumes, or "".
+func readyCopy(volumes []corev1.Volume) string {
+	for _, v := range volumes {
 		if v.Name == build.NativeReadyVolume && v.Image != nil {
 			return v.Image.Reference
 		}
 	}
 	return ""
-}
-
-// everyNodeReady reports whether each node ds runs on has a ready pod of its
-// current template.
-func everyNodeReady(ds *appsv1.DaemonSet) bool {
-	s := ds.Status
-	return s.ObservedGeneration >= ds.Generation && s.DesiredNumberScheduled > 0 &&
-		s.UpdatedNumberScheduled == s.DesiredNumberScheduled && s.NumberReady == s.DesiredNumberScheduled
 }

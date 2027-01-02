@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Make the native builds' ready copy (docs/ADR060 D3 amendment (w33/m984)): an
 # image whose one layer is a BuildKit state that has already solved the
-# toolchain of the services bex builds most, for the build nodes to hold.
+# toolchain of the services bex builds most, for the build nodes to hold. It
+# solves them as main's operator asks for them and as every operator that
+# production may run before the next copy does (native_ready.py operators), so
+# that a moved pin and the deploy that brings its operator each find them there.
 #
 #   scripts/native-ready-image.sh files <directory>  what it is made from, and its key
 #   scripts/native-ready-image.sh make <directory>   the same, then the image, as
@@ -24,11 +27,26 @@ case $1 in files | make) ;; *) usage ;; esac
 mkdir -p "$2"
 out="$(cd "$2" && pwd)"
 
-# The operator's module alone, as its image is built: go.work can ask for a
-# newer Go than the module does.
-(cd "$root/lego/operator" && GOWORK=off go run ./cmd/native-ready "$out")
-echo "native-ready-image: $(find "$out" -name '*.Dockerfile' | wc -l) toolchains, key $(cat "$out/key")"
+sources="$(mktemp -d)"
+trap 'rm -rf "$sources"' EXIT
+# operator <its commit> <its module>: write what a copy for it is made from. The
+# module alone, as its image is built: go.work can ask for a newer Go than it.
+directories=()
+operator() {
+  (cd "$2" && GOWORK=off go run ./cmd/native-ready "$sources/files/$1")
+  directories+=("$sources/files/$1")
+}
+commits="$(python3 "$root/scripts/lib/native_ready.py" operators "$root")"
+for commit in $commits; do
+  mkdir -p "$sources/$commit"
+  git -C "$root" archive "$commit" lego/operator lego/types | tar -xf - -C "$sources/$commit"
+  operator "$commit" "$sources/$commit/lego/operator"
+done
+operator "$(git -C "$root" rev-parse --short=12 HEAD)" "$root/lego/operator"
+python3 "$root/scripts/lib/native_ready.py" merge "$out" "${directories[@]}"
+echo "native-ready-image: $(wc -l <"$out/toolchains") toolchains, key $(cat "$out/key"), for $(sed -n 's/^operator //p' "$out/holds" | paste -sd ' ' -)"
 [ "$1" = make ] || exit 0
+rm -rf "$sources"
 
 # pull <image>: pull it and print the name it now has here. Docker Hub's pulls
 # stall on hosted runners (deploy.yml), so each try has a limit, and Google's
