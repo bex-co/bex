@@ -580,6 +580,9 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 		// A deleted instance ends its open sessions after this, so a pooled
 		// primary hands over within Render's 30 s (w6/288).
 		"smartShutdownTimeout": smartShutdownTimeoutSeconds,
+		// A deleted instance's Pod is gone two minutes after it is told to
+		// stop, whatever its instance manager waits on (instanceStopDelaySeconds).
+		"stopDelay": instanceStopDelaySeconds,
 	}
 	// A single-instance Cluster gets no PodDisruptionBudget. CNPG's default
 	// per-primary PDB allows zero disruptions, so it blocks every node drain
@@ -1485,6 +1488,7 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 			}
 			holdReadinessTiming(cluster, spec)
 			holdLivenessTiming(cluster, spec)
+			holdStopDelay(cluster, spec)
 			holdRestartParameter(cluster, spec, paramMaxConnections, 0, 0)
 			holdRestartParameter(cluster, spec, paramMaxWorkerProcesses, cnpgWorkerProcesses, 0)
 			holdRestartParameter(cluster, spec, paramMaxReplicationSlots, cnpgReplicationSlots, 0)

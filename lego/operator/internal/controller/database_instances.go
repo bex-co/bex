@@ -45,6 +45,34 @@ const haFailoverDelaySeconds int64 = 25
 // shutdown, so changing it rolls no Pod. Measured on dev-6: ADR009 § Failover.
 const smartShutdownTimeoutSeconds int64 = 10
 
+// instanceStopDelaySeconds is CNPG's spec.stopDelay on every Cluster: each
+// instance Pod's termination grace period, and the time the instance
+// manager's fast shutdown may take after the smart one. CNPG creates a
+// deleted instance's replacement only once the old Pod is gone, so the delay
+// is also how long a restart can keep a database down when the old Pod
+// outlives its PostgreSQL. With CNPG's 1800 s default, a database whose
+// PostgreSQL had stopped in 12 s stayed down 30½ minutes, because its
+// instance manager never exited (ADR009 § Failover). A clean stop on
+// production took at most 26 s in the month to 2027-01-02: the smart
+// shutdown's 10 s, a CHECKPOINT of at most the largest plan's 1 GB of
+// shared_buffers (production's immediate checkpoints wrote 92 to 494 MB/s),
+// the fast shutdown and the last WAL's archive (up to 11 s). Two minutes
+// leaves over four times that. A Pod's grace period cannot change, so an
+// existing Cluster takes the delay only when its Pods roll anyway
+// (holdStopDelay).
+const instanceStopDelaySeconds int64 = 120
+
+// holdStopDelay keeps a live Cluster's stopDelay in a desired spec whose Pods
+// are not otherwise rolling: CNPG recreates every instance Pod to change its
+// grace period.
+func holdStopDelay(live *unstructured.Unstructured, desired map[string]any) {
+	if delay, found, _ := unstructured.NestedFieldNoCopy(live.Object, "spec", "stopDelay"); found {
+		desired["stopDelay"] = delay
+		return
+	}
+	delete(desired, "stopDelay")
+}
+
 // standbyPrimaryLease is CNPG's spec.primaryLease on a Cluster with a standby.
 // A standby named the new primary promotes itself once the old one has released
 // the Cluster's Lease, or once it has watched that Lease go unrenewed for

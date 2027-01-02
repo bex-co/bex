@@ -207,7 +207,7 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, key string, primary map[st
 		}},
 		"managed": map[string]any{"services": readWriteServices(appv1alpha1.ReadReplicaServiceName(db.Name, key), db.Spec.Pooler)},
 	}
-	for _, key := range []string{"imageName", "storage", "resources", "inheritedMetadata", "monitoring", "smartShutdownTimeout"} {
+	for _, key := range []string{"imageName", "storage", "resources", "inheritedMetadata", "monitoring", "smartShutdownTimeout", "stopDelay"} {
 		if value, ok := primary[key]; ok {
 			spec[key] = runtime.DeepCopyJSONValue(value)
 		}
@@ -438,6 +438,7 @@ func (r *DatabaseReconciler) reconcileReadReplicaCluster(ctx context.Context, db
 		replicaWorkerProcesses(cluster, spec, src.workersBefore, restarts)
 		if !restarts {
 			holdRestartParameter(cluster, spec, paramMaxReplicationSlots, cnpgReplicationSlots, 0)
+			holdStopDelay(cluster, spec)
 		}
 		if preloadHeld, err = r.holdConnectionPreload(ctx, cluster, spec); err != nil {
 			return cluster, false, false, err
