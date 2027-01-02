@@ -507,10 +507,27 @@ class QAMobileTest(unittest.TestCase):
         self.assertEqual(list((self.root / "Library/Caches/bex-qa-mobile").iterdir()), [])
         failed = self.helper("drag", "1", "2", "3", "4", FAKE_TEST_FAILS="1")
         self.assertEqual(failed.returncode, 1)
-        self.assertIn("the touch failed: no such view", failed.stderr)
+        self.assertIn("the touch test failed: no such view", failed.stderr)
         silent = self.helper("drag", "1", "2", "3", "4", FAKE_TEST_FAILS="silently")
         self.assertEqual(silent.returncode, 1)
-        self.assertIn("the touch failed: xcodebuild exited 65 and gave no reason", silent.stderr)
+        self.assertIn("the touch test failed: xcodebuild exited 65 and gave no reason", silent.stderr)
+
+    def test_a_turn_runs_in_the_simulator_of_a_locked_mac(self):
+        (self.root / "locked").touch()
+        # The numbers are UIKit's, for the side that the top of the device goes to.
+        for side, number in (("landscape-left", "3"), ("landscape-right", "4"), ("portrait", "1")):
+            result = self.helper("turn", side)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.endswith("\nturned\n"), result.stdout)
+            self.assertEqual(self.recorded("xcodebuild")["sent"], {"TURN": number})
+        self.assertIn('sent[@"TURN"]', (self.root / "built.m").read_text())
+        self.assertFalse((self.root / "osascript.json").exists())
+        failed = self.helper("turn", "portrait", FAKE_TEST_FAILS="1")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("the touch test failed: no such view", failed.stderr)
+        self.assertNotIn("turned", failed.stdout)
+        for side in ((), ("landscape",)):
+            self.assertEqual(self.helper("turn", *side).returncode, 2, side)
 
     def touch_with_daemons(self, **env):
         """A tap, how often it ran the touch test, and how each of two test daemons in a row ended (None: it runs)."""
@@ -538,7 +555,7 @@ class QAMobileTest(unittest.TestCase):
         self.assertTrue(again.stdout.endswith("\ntapped\n"), again.stdout)
         failed, touches, daemons = self.touch_with_daemons(FAKE_NEVER_BEGINS="2")
         self.assertEqual((failed.returncode, touches, daemons), (1, 2, [-signal.SIGTERM, None]))
-        self.assertIn("the touch failed: Runner (56564) encountered an error (Early unexpected exit", failed.stderr)
+        self.assertIn("the touch test failed: Runner (56564) encountered an error (Early unexpected exit", failed.stderr)
         self.assertNotIn("tapped", failed.stdout)
 
     def test_a_touch_is_not_repeated_if_it_may_have_been_sent_or_the_daemon_serves_another_test(self):
@@ -626,7 +643,7 @@ class QAMobileTest(unittest.TestCase):
         self.assertEqual(self.recorded("xcodebuild")["sent"], {"APP": "co.example.app", "ID": "resource-search"})
         missing = self.helper("tap", "--id", "missing", FAKE_TEST_FAILS="1")
         self.assertEqual(missing.returncode, 1)
-        self.assertIn("the touch failed: no such view", missing.stderr)
+        self.assertIn("the touch test failed: no such view", missing.stderr)
         self.assertEqual(self.helper("tap", "1").returncode, 2)
 
     def test_call_reports_a_test_id_that_is_not_on_screen(self):

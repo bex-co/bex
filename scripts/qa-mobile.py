@@ -15,6 +15,8 @@ error, as in expo-mcp.
                                 of bex that is in view
   drag X1 Y1 X2 Y2              a finger drag between two points: scroll, pull
                                 to refresh, close a sheet
+  turn portrait|landscape-left|landscape-right
+                                turn the device: its top goes to that side
   type TEXT [--clear]           text into the focused field (US keyboard), about
                                 10 characters a second
   type --env NAME [--clear]     environment variable NAME's value, never
@@ -32,12 +34,13 @@ error, as in expo-mcp.
                                 in, and an image answer is written to FILE
 
 tap and drag touch whatever is in front at that point of the screenshot, system
-alerts and sheets included, whichever way the device is turned. They run a UI
-test of our own, built once per version of Xcode and of this script into
-~/Library/Caches/bex-qa-mobile. When that test does not start, which touches
-nothing, they restart the simulator's test daemon and try once more, unless
-another test is using the daemon. tools and call run the expo-mcp locked in
-tools/expo-mcp (`npm ci --prefix tools/expo-mcp --ignore-scripts`).
+alerts and sheets included, whichever way the device is turned: a screenshot
+stays portrait, so a turned page lies on its side in it. tap, drag and turn run a
+UI test of our own, on a locked Mac too, built once per version of Xcode and of
+this script into ~/Library/Caches/bex-qa-mobile. When that test does not start,
+which touches nothing, they restart the simulator's test daemon and try once
+more, unless another test is using the daemon. tools and call run the expo-mcp
+locked in tools/expo-mcp (`npm ci --prefix tools/expo-mcp --ignore-scripts`).
 
 In the simulator, type and key post events through macOS, which needs the
 terminal's Accessibility permission. They bring the device's window and
@@ -79,6 +82,7 @@ MOBILE = ROOT / "mobile"
 EXPO_MCP = ROOT / "tools/expo-mcp/node_modules/expo-mcp/bin/expo-mcp.mjs"
 CACHE = pathlib.Path.home() / "Library/Caches/bex-qa-mobile"
 KEYS = {"return": 36, "tab": 48, "delete": 51, "escape": 53}
+TURNS = {"portrait": 1, "landscape-left": 3, "landscape-right": 4}  # UIDeviceOrientation
 
 # macOS virtual key codes of the US layout, which the simulated hardware
 # keyboard uses whatever the Mac's own layout is.
@@ -143,8 +147,8 @@ function run() {
 }
 """
 
-# Our own UI test, because expo-mcp has no drag and its tap goes through XCTest's public API. That API accepts a
-# system alert before it touches, turns its points with the device, and waits 60 s, three times, for animations that
+# Our own UI test, because expo-mcp has no drag or turn and its tap goes through XCTest's public API. That API accepts
+# a system alert before it touches, turns its points with the device, and waits 60 s, three times, for animations that
 # never end. The event records under it do none of this and take a screenshot's points. They come from inside the
 # simulator, so a locked Mac does not stop them.
 TOUCH = r"""
@@ -169,6 +173,10 @@ TOUCH = r"""
 - (void)testTouch {
   self.continueAfterFailure = NO;
   NSDictionary<NSString *, NSString *> *sent = NSProcessInfo.processInfo.environment;
+  if (sent[@"TURN"]) {
+    XCUIDevice.sharedDevice.orientation = sent[@"TURN"].integerValue;  // fails the test when the device does not turn
+    return;
+  }
   CGPoint from = CGPointMake(sent[@"X1"].doubleValue, sent[@"Y1"].doubleValue);
   if (sent[@"ID"]) {
     XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:sent[@"APP"]];
@@ -520,7 +528,8 @@ def run_touch(device, sent):
                      f"xcodebuild exited {result.returncode} and gave no reason")
         began = any("testTouch]' started" in line for line in lines)
         never = "operation never finished bootstrapping" in error and not began
-        raise (NeverBegan if never else Failure)("the touch failed: " + error.rpartition("failed - ")[2].strip()[:300])
+        reason = error.rpartition("failed - ")[2].strip()[:300]
+        raise (NeverBegan if never else Failure)(f"the touch test failed: {reason}")
 
 
 class ExpoMcp:
@@ -593,6 +602,7 @@ def parse(argv):
     dragging = commands.add_parser("drag")
     for name in ("x1", "y1", "x2", "y2"):
         dragging.add_argument(name, type=float)
+    commands.add_parser("turn").add_argument("to", choices=TURNS)
     typing = commands.add_parser("type")
     typing.add_argument("text", nargs="?")
     typing.add_argument("--env")
@@ -652,6 +662,9 @@ def main(argv):
     elif args.command == "drag":
         touch(device, X1=args.x1, Y1=args.y1, X2=args.x2, Y2=args.y2)
         print("dragged")
+    elif args.command == "turn":
+        touch(device, TURN=TURNS[args.to])
+        print("turned")
     elif args.command == "type":
         post_events(device, key_events(text, args.clear))
         print("typed")
