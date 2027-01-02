@@ -15,6 +15,8 @@ export type TimelineDeploy = {
   failureReasonTemplate: DeployReasonTemplate | null;
 };
 
+type Person = { email: string | null } | null;
+
 export type TimelineEvent = {
   id: string | null;
   cursor: string | null;
@@ -24,6 +26,11 @@ export type TimelineEvent = {
     deployId?: string | null;
     deployStatus?: string | null;
     status?: string | null;
+    suspendedByUser?: Person;
+    resumedByUser?: Person;
+    trigger?: { user: Person } | null;
+    edgeCacheTrigger?: { user: Person } | null;
+    user?: Person;
     commitId?: string | null;
     commitMessage?: string | null;
     image?: string | null;
@@ -63,6 +70,20 @@ export const commitName = (
 /** What a deploy runs, in one line: its commit's subject or id, or its image. */
 export const deployVersion = (deploy: TimelineDeploy): string | null =>
   commitName(deploy) || deploy.image || null;
+
+/**
+ * The email of the person who caused an event, as the dashboard's `eventActor`
+ * finds it. `user` is who restarted a service, restored its disk or ran its
+ * cron job, and for a canceled run who canceled it. Null where nobody did, and
+ * where the API knows no email.
+ */
+export const eventActor = (details: TimelineEvent["details"]): string | null =>
+  details?.suspendedByUser?.email ||
+  details?.resumedByUser?.email ||
+  details?.trigger?.user?.email ||
+  details?.edgeCacheTrigger?.user?.email ||
+  details?.user?.email ||
+  null;
 
 /**
  * One timeline, newest first. `completeFrom` is the oldest time both lists

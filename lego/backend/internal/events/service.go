@@ -1119,6 +1119,8 @@ type Details struct {
 	// scheduled run nobody canceled. On postgres_created, postgres_restarted,
 	// postgres_connection_pool_enabled_changed and postgres_disk_size_changed
 	// (w4/m379) it is the caller whose write the event records.
+	// On server_restarted and disk_snapshot_restored it is TriggeredByUser with
+	// an email, for GraphQL alone: Render's REST has no user there.
 	User *core.UserRef
 	// JobID is job_run_ended's job-… id, read back from its fact key.
 	JobID    string
@@ -1955,10 +1957,7 @@ func viewAudit(ev *Event, r store.ServiceEventRow) {
 			ev.Details.Actor = core.SuspenderCrashLoop
 		}
 	case TypeServerRestarted, TypeDiskSnapshotRestored:
-		ev.Details.TriggeredByUser = actor
-		if r.ServiceEventActor != nil {
-			ev.Details.User = callerRef(actor)
-		}
+		ev.Details.TriggeredByUser, ev.Details.User = actor, callerRef(actor)
 		if ev.Type == TypeDiskSnapshotRestored {
 			ev.Details.InstanceID = ev.ServiceID
 			ev.Details.SnapshotCreatedAt = r.DiskSnapshotCreatedAt

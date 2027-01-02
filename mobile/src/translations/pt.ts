@@ -296,6 +296,8 @@ export const pt = {
   events: {
     unknown: "Evento: %{type}",
     noType: "tipo desconhecido",
+    by: "por %{person}",
+    byYou: "por você",
     branchTransition: "Branch %{from} → %{to}",
     countTransition: "Instâncias %{from} → %{to}",
     reason: "Motivo: %{reason}",

@@ -287,6 +287,8 @@ export const ko = {
   events: {
     unknown: "이벤트: %{type}",
     noType: "알 수 없는 유형",
+    by: "%{person}님",
+    byYou: "내가 실행",
     branchTransition: "브랜치 %{from} → %{to}",
     countTransition: "인스턴스 %{from} → %{to}",
     reason: "사유: %{reason}",

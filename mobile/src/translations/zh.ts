@@ -283,6 +283,8 @@ export const zh = {
   events: {
     unknown: "事件：%{type}",
     noType: "未知类型",
+    by: "由 %{person} 操作",
+    byYou: "由你操作",
     branchTransition: "分支 %{from} → %{to}",
     countTransition: "实例 %{from} → %{to}",
     reason: "原因：%{reason}",

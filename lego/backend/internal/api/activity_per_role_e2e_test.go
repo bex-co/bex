@@ -252,7 +252,7 @@ func TestActivityPerRoleE2E(t *testing.T) {
 			"GET cron runs":                rest(id, http.MethodGet, "/v1/cron-jobs/"+cron.Service.ID+"/runs", ""),
 		}
 		gqlReads := map[string]map[string]any{
-			"serviceEvents":    graphqlDo(t, srv, id, fmt.Sprintf(`{ serviceEvents(serviceId: %q) { id } }`, web)),
+			"serviceEvents":    graphqlDo(t, srv, id, fmt.Sprintf(`{ serviceEvents(serviceId: %q) { id details { suspendedByUser { email } resumedByUser { email } trigger { user { email } } user { email } } } }`, web)),
 			"deploys":          graphqlDo(t, srv, id, fmt.Sprintf(`{ deploys(serviceId: %q) { id } }`, web)),
 			"deploy":           graphqlDo(t, srv, id, fmt.Sprintf(`{ deploy(serviceId: %q, deployId: %q) { id } }`, web, deployID)),
 			"jobs":             graphqlDo(t, srv, id, fmt.Sprintf(`{ jobs(serviceId: %q) { id } }`, web)),

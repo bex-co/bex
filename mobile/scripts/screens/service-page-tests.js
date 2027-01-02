@@ -382,6 +382,56 @@ test("every row of a deploy says its commit's subject alone, and the commit's id
     await f.close();
   }
 });
+test("an event says who caused it, the viewer as you, and nothing where the API names nobody", async () => {
+  const ada = { email: "ada@example.com" };
+  const bob = { email: "bob@example.com" };
+  const { by, byYou, types } = translations.en.events;
+  const byBob = by.replace("%{person}", bob.email);
+  const rows = [
+    ["suspender_added", { suspendedByUser: ada }, byYou],
+    ["suspender_added", { suspendedByUser: bob }, byBob],
+    ["service_suspended", {}],
+    ["suspender_removed", { resumedByUser: ada }, byYou],
+    ["deploy_started", { trigger: { user: bob } }, byBob],
+    ["deploy_started", { trigger: { user: null } }],
+    ["build_started", { trigger: { user: ada } }, byYou],
+    ["server_restarted", { user: ada }, byYou],
+    ["server_restarted", { user: { email: "" } }],
+    ["cron_job_run_ended", { user: bob }, byBob],
+    ["edge_cache_purged", { edgeCacheTrigger: { user: bob } }, byBob],
+  ];
+  for (const [account, you] of [
+    [
+      { status: "ready", user: { name: "Ada", email: "Ada@Example.com" } },
+      byYou,
+    ],
+    // Nobody knows yet who the viewer is.
+    [{ status: "loading" }, by.replace("%{person}", ada.email)],
+  ]) {
+    world.account = account;
+    const f = await openService(["tea-a"], ["can_view_activity"]);
+    try {
+      await replyNotification(f, "MobileDeployHistory", { deploys: [] });
+      await replyNotification(f, "MobileServiceEvents", {
+        serviceEvents: rows.map(([type, details], index) => ({
+          ...eventRow(40 - index, type),
+          details: { __typename: "ServiceEventDetails", ...details },
+        })),
+      });
+      const page = lines(f.root.container);
+      assert.deepEqual(
+        page.slice(page.indexOf(translate("activity.timelineTitle")) + 1),
+        rows.flatMap(([type, , who], index) => [
+          types[type],
+          formatTime(minuteOf(40 - index)),
+          ...(who ? [who === byYou ? you : who] : []),
+        ]),
+      );
+    } finally {
+      await f.close();
+    }
+  }
+});
 test("a failed read keeps its notice, moves nothing and allows nothing while it is tried again", async (t) => {
   const datastore = "datastores.loadError";
   const session = "agentSessions.detail";

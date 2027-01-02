@@ -228,10 +228,10 @@ func TestViewMapsEverySource(t *testing.T) {
 		wantType:    TypeSuspenderRemoved,
 		wantDetails: Details{Actor: "user", ResumedByUser: &core.UserRef{ID: "user-x"}},
 	}, {
-		name:        "restart names its actor in Render's field",
+		name:        "restart names its actor in Render's field and as a user",
 		row:         store.ServiceEventRow{Key: "aud-3:", Source: store.EventSourceAudit, Verb: core.AuditVerbDeploysRestart, Caller: "user-x"},
 		wantType:    TypeServerRestarted,
-		wantDetails: Details{TriggeredByUser: "user-x"},
+		wantDetails: Details{TriggeredByUser: "user-x", User: &core.UserRef{ID: "user-x"}},
 	}, {
 		name:     "scale carries no counts (structural redaction, not an oversight)",
 		row:      store.ServiceEventRow{Key: "aud-4:", Source: store.EventSourceAudit, Verb: "apps.Scale", Caller: "user-x"},

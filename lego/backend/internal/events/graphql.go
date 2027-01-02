@@ -211,7 +211,8 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"actor":           gqlutil.StrField(func(d Details) any { return d.Actor }),
 		"suspendedByUser": gqlutil.UserRefField(func(d Details) *core.UserRef { return d.SuspendedByUser }),
 		"resumedByUser":   gqlutil.UserRefField(func(d Details) *core.UserRef { return d.ResumedByUser }),
-		// user includes the key creator for a restart or disk restore (w1/261).
+		// A restart and a disk restore have one too, with the email that
+		// triggeredByUser leaves out. REST and MCP do not send theirs.
 		"user": gqlutil.UserRefField(func(d Details) *core.UserRef { return d.User }),
 		"triggeredByUser": &graphql.Field{
 			Type: graphql.String, Resolve: gqlutil.Field(func(d Details) any { return d.TriggeredByUser }),

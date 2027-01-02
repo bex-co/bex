@@ -297,6 +297,8 @@ export const es = {
   events: {
     unknown: "Evento: %{type}",
     noType: "tipo desconocido",
+    by: "por %{person}",
+    byYou: "por ti",
     branchTransition: "Rama %{from} → %{to}",
     countTransition: "Instancias %{from} → %{to}",
     reason: "Motivo: %{reason}",

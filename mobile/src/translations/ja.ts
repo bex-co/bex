@@ -292,6 +292,8 @@ export const ja = {
   events: {
     unknown: "イベント: %{type}",
     noType: "不明なタイプ",
+    by: "%{person} による操作",
+    byYou: "あなたによる操作",
     branchTransition: "ブランチ %{from} → %{to}",
     countTransition: "インスタンス %{from} → %{to}",
     reason: "理由: %{reason}",

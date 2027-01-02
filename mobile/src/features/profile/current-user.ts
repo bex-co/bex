@@ -35,6 +35,10 @@ export function parseCurrentUser(body: unknown): CurrentUser {
   };
 }
 
+/** Whether an email is this person's own, whatever its case. */
+export const isOwnEmail = (user: CurrentUser, email: string): boolean =>
+  user.email.toLowerCase() === email.toLowerCase();
+
 /** How the footer should render an identity, after fallback resolution. */
 export type IdentityDisplay = {
   /** Primary line: the name, else the email, else a translated status. */

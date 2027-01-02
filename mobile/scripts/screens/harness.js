@@ -305,6 +305,10 @@ const adapters = {
       },
     },
   },
+  "@/features/profile/current-user-provider": {
+    CurrentUserProvider: ({ children }) => children,
+    useCurrentUserState: () => world.account,
+  },
   "@/common/hooks/use-translations": {
     useTranslations: () => ({
       t: translate,
@@ -1665,10 +1669,6 @@ async function openDrawerLayout(changes = {}) {
   });
   native.AccessibilityInfo.addEventListener = listen;
   adapters["@/assets/images/logo.png"] = 1;
-  adapters["@/features/profile/current-user-provider"] = {
-    CurrentUserProvider: ({ children }) => children,
-    useCurrentUserState: () => world.account,
-  };
   const {
     AppDrawerProvider,
     useAppDrawer,

@@ -291,6 +291,8 @@ export const ru = {
   events: {
     unknown: "Событие: %{type}",
     noType: "неизвестный тип",
+    by: "— %{person}",
+    byYou: "— вами",
     branchTransition: "Ветка %{from} → %{to}",
     countTransition: "Инстансы %{from} → %{to}",
     reason: "Причина: %{reason}",

@@ -298,6 +298,8 @@ export const de = {
   events: {
     unknown: "Ereignis: %{type}",
     noType: "unbekannter Typ",
+    by: "von %{person}",
+    byYou: "von dir",
     branchTransition: "Branch %{from} → %{to}",
     countTransition: "Instanzen %{from} → %{to}",
     reason: "Grund: %{reason}",

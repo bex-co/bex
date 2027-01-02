@@ -16,8 +16,25 @@ query MobileServiceEvents($serviceId: String!, $cursor: String, $limit: Int) {
       deployStatus
       preDeployStatus
       status
-      actor
-      triggeredByUser
+      suspendedByUser {
+        email
+      }
+      resumedByUser {
+        email
+      }
+      trigger {
+        user {
+          email
+        }
+      }
+      edgeCacheTrigger {
+        user {
+          email
+        }
+      }
+      user {
+        email
+      }
       image
       commitId
       commitMessage

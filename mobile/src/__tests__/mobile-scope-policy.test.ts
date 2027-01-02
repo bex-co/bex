@@ -157,7 +157,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileServerActions:
     "query|id,ownerId|action,outcome,precondition,reason,serverActions",
   MobileServiceEvents:
-    "query|cursor,limit,serviceId|actor,branchFrom,branchTo,code,commitId,commitMessage,commitUrl,cursor,deployId,deployStatus,details,evictionReason,exitCode,failureReason,failureReasonTemplate,finishedAt,fromCount,id,image,instanceId,memoryLimit,name,params,parts,preDeployStatus,reasonCode,remainder,serviceEvents,startedAt,status,text,timestamp,toCount,triggeredByUser,type,unhealthy,value",
+    "query|cursor,limit,serviceId|branchFrom,branchTo,code,commitId,commitMessage,commitUrl,cursor,deployId,deployStatus,details,edgeCacheTrigger,email,evictionReason,exitCode,failureReason,failureReasonTemplate,finishedAt,fromCount,id,image,instanceId,memoryLimit,name,params,parts,preDeployStatus,reasonCode,remainder,resumedByUser,serviceEvents,startedAt,status,suspendedByUser,text,timestamp,toCount,trigger,type,unhealthy,user,value",
   MobileServiceSupervision:
     "query|id|autoDeploy,dataCenter,displayName,id,name,ownerId,phase,replicas,revision,runningInstances,runningPlan,runtime,service,suspended,type,updatedAt",
   MobileSuspendKeyValue:

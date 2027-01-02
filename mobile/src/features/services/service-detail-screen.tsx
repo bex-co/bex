@@ -40,10 +40,13 @@ import { deployFailure } from "@/features/deploys/reason";
 import { eventReason } from "@/features/events/reason";
 import {
   commitName,
+  eventActor,
   knownEventType,
   type TimelineEvent,
   type TimelineItem,
 } from "@/features/events/timeline";
+import { isOwnEmail } from "@/features/profile/current-user";
+import { useCurrentUserState } from "@/features/profile/current-user-provider";
 import {
   serviceStatus,
   statusToneColor,
@@ -338,6 +341,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
   const { t, formatTime } = useTranslations();
   const largeText = useLargeText();
   const theme = useTheme().colorTheme;
+  const viewer = useCurrentUserState();
   const isDeploy = item.kind === "deploy";
   // "||" not "??": the API returns empty strings for what an event leaves out.
   const status = isDeploy
@@ -349,6 +353,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
     : knownEventType(eventType)
       ? t(`events.types.${eventType}`)
       : t("events.unknown", { type: eventType || t("events.noType") });
+  const actor = isDeploy ? null : eventActor(item.event.details);
   const commit = commitName(isDeploy ? item.deploy : item.event.details);
   const image = isDeploy ? item.deploy.image : item.event.details?.image;
   const transition = isDeploy
@@ -401,6 +406,13 @@ function TimelineRow({ item }: { item: TimelineItem }) {
         <Text style={[styles.timelineTime, { color: theme.mutedForeground }]}>
           {formatTime(item.timestamp)}
         </Text>
+        {actor ? (
+          <Text style={[styles.timelineTime, { color: theme.mutedForeground }]}>
+            {viewer.status === "ready" && isOwnEmail(viewer.user, actor)
+              ? t("events.byYou")
+              : t("events.by", { person: actor })}
+          </Text>
+        ) : null}
         {transition ? (
           <Text style={[styles.timelineMeta, { color: theme.mutedForeground }]}>
             {transition}

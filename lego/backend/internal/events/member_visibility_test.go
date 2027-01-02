@@ -258,6 +258,8 @@ func TestKeyMadeEventsNameTheKeyCreator(t *testing.T) {
 		{audit(core.AuditVerbPostgresRestarted, key), true},
 		{deploy(store.TriggerAPI, key), true}, // a deploy recorded before w1/m805
 		{audit(core.AuditVerbSuspend, "kratos-alice"), true},
+		{audit(core.AuditVerbDeploysRestart, "kratos-alice"), true},
+		{audit(core.AuditVerbRestoreDiskSnapshot, "kratos-alice"), true},
 		{audit(core.AuditVerbSuspend, unattributed), false},
 		{audit(core.AuditVerbDeploysRestart, revoked), false},
 		{audit(core.AuditVerbResume, orphaned), false},
@@ -308,9 +310,7 @@ func TestKeyMadeEventsNameTheKeyCreator(t *testing.T) {
 					}
 					continue
 				}
-				// A restart names its person by triggeredByUser alone, as
-				// Render's does; its user object is only a recorded creator's.
-				if ev.Type != TypeServerRestarted && (user == nil || user.ID != alice || user.Email != tc.email) {
+				if user == nil || user.ID != alice || user.Email != tc.email {
 					t.Errorf("row %d (%s) user = %+v, want %s with email %q", i, ev.Type, user, alice, tc.email)
 				}
 				if ev.Type == TypeServerRestarted || ev.Type == TypeDeployStarted {
@@ -318,9 +318,13 @@ func TestKeyMadeEventsNameTheKeyCreator(t *testing.T) {
 						t.Errorf("row %d (%s) triggeredByUser = %q on %s, want %s", i, ev.Type, d.TriggeredByUser, wire, alice)
 					}
 				}
+				// Render's restart has triggeredByUser and no user object.
+				if ev.Type == TypeServerRestarted && strings.Contains(string(wire), `"user":`) {
+					t.Errorf("row %d (%s) REST = %s, want no user object", i, ev.Type, wire)
+				}
 			}
-			if got[6].Details.Actor != "user" {
-				t.Errorf("a suspend by a key names its suspender kind %q, want user", got[6].Details.Actor)
+			if got[8].Details.Actor != "user" {
+				t.Errorf("a suspend by a key names its suspender kind %q, want user", got[8].Details.Actor)
 			}
 		})
 	}
