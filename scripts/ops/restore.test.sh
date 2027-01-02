@@ -60,6 +60,22 @@ fi
 if [[ " $* " == *" run -d "* ]]; then
   echo fake-container-id
 fi
+# A container of the age image runs the fake age on what is mounted into it.
+if [ -n "${RESTORE_AGE_IMAGE:-}" ] && [[ " $* " == *" $RESTORE_AGE_IMAGE "* ]]; then
+  mounts=() args=()
+  while [ "$1" != "$RESTORE_AGE_IMAGE" ]; do
+    [ "$1" != -v ] || mounts+=("$2")
+    shift
+  done
+  for arg in "${@:2}"; do
+    for mount in "${mounts[@]}"; do
+      IFS=: read -r host inside _ <<<"$mount"
+      if [[ "$arg" == "$inside"/* ]]; then arg="$host${arg#"$inside"}"; break; fi
+    done
+    args+=("$arg")
+  done
+  exec age "${args[@]}"
+fi
 exit 0
 EOF
 
@@ -352,6 +368,9 @@ grep -qxF "          image: $kv_pin" "$TMP/output" || \
 grep -q "^docker run .*$kv_pin /restore/dump.rdb" "$RESTORE_TEST_CALLS" || \
   fail "KeyValue RDB check did not run the reviewed digest"
 ok "KeyValue DRY_RUN renders and runs the operator's reviewed Valkey digest"
+! grep '^docker run ' "$RESTORE_TEST_CALLS" | grep -vq ' --network none ' || \
+  fail "the KeyValue RDB check was started with a network"
+ok "the KeyValue RDB check has no network"
 
 : >"$RESTORE_TEST_CALLS"
 if env DRY_RUN=1 "$HERE/restore-keyvalue.sh" \
@@ -414,6 +433,24 @@ if env DRY_RUN=1 AGE_BACKUP_PRIVATE_KEY=AGE-SECRET-KEY-1CURRENTTEST \
 fi
 grep -q 'age decryption failed' "$TMP/error" || fail "decryption failure was not specific"
 ok "rotation identities do not bypass decryption failure"
+
+# Without a local age, the pinned image decrypts, also when the object is not in
+# the destination's directory (restore-loki.sh keeps them apart).
+mkdir "$TMP/fetched" "$TMP/decrypted"
+cp "$TMP/valid.gz" "$TMP/fetched/object.age"
+: >"$RESTORE_TEST_CALLS"
+(
+  # shellcheck disable=SC2329 # the library calls it
+  command() { [ "$*" != "-v age" ] && builtin command "$@"; }
+  export AGE_BACKUP_PRIVATE_KEY=AGE-SECRET-KEY-1TESTONLY RESTORE_TEST_AGE_IDENTITY=AGE-SECRET-KEY-1TESTONLY
+  export RESTORE_AGE_IMAGE=registry.example/age@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  restore_decrypt_if_age object.age "$TMP/fetched/object.age" "$TMP/decrypted/object.gz"
+) >"$TMP/output" 2>&1 || fail "the age image did not decrypt an object from another directory: $(cat "$TMP/output")"
+cmp -s "$TMP/valid.gz" "$TMP/decrypted/object.gz" || fail "the age image's output is not the object"
+[ "$(ls -A "$TMP/decrypted")" = object.gz ] || fail "the private key file stayed behind"
+grep -q '^docker run .*--network none ' "$RESTORE_TEST_CALLS" || fail "the age image was started with a network"
+! grep -q 'AGE-SECRET-KEY' "$RESTORE_TEST_CALLS" || fail "private age identity appeared in argv"
+ok "without a local age, the pinned image decrypts an object from another directory, with no network"
 
 # Without the private key, an .age snapshot fails closed (no silent plaintext path).
 if env DRY_RUN=1 "$HERE/restore-keyvalue.sh" --id red-fixture \

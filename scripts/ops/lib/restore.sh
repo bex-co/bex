@@ -212,7 +212,7 @@ restore_prefer_reader_credential() {
 # when present; otherwise RESTORE_AGE_IMAGE must name a pinned image whose
 # entrypoint is age. The private key never enters argv (a mode-0600 keyfile).
 restore_decrypt_if_age() {
-  local uri="$1" fetched="$2" destination="$3" dir keyfile
+  local uri="$1" fetched="$2" destination="$3" dir keyfile input
   if [[ "$uri" != *.age ]]; then
     [ -z "${AGE_BACKUP_PRIVATE_KEY:-}" ] || \
       printf 'warning: %q is not encrypted, although AGE_BACKUP_PRIVATE_KEY is set; it is restored as it is\n' "$uri" >&2
@@ -241,9 +241,12 @@ restore_decrypt_if_age() {
   elif [ -n "${RESTORE_AGE_IMAGE:-}" ]; then
     restore_require_command docker
     restore_require_digest_image "$RESTORE_AGE_IMAGE" "RESTORE_AGE_IMAGE"
-    docker run --rm -v "$dir:/work" "$RESTORE_AGE_IMAGE" \
+    # The fetched file need not be beside the destination. The container holds
+    # the private key, and age needs no network.
+    input="$(cd "$(dirname "$fetched")" && pwd)"
+    docker run --rm --network none -v "$dir:/work" -v "$input:/input:ro" "$RESTORE_AGE_IMAGE" \
       -d -i "/work/$(basename "$keyfile")" \
-      -o "/work/$(basename "$destination")" "/work/$(basename "$fetched")" \
+      -o "/work/$(basename "$destination")" "/input/$(basename "$fetched")" \
       || { rm -f "$keyfile"; restore_die "age decryption failed"; }
   else
     rm -f "$keyfile"

@@ -110,7 +110,7 @@ rdb="$scratch/dump.rdb"
 restore_fetch_snapshot "$RESTORE_SNAPSHOT_URI" "$download"
 restore_decrypt_if_age "$RESTORE_SNAPSHOT_URI" "$download" "$archive"
 restore_gunzip_checked "$archive" "$rdb"
-docker run --rm -v "$scratch:/restore:ro" --entrypoint /usr/local/bin/valkey-check-rdb \
+docker run --rm --network none -v "$scratch:/restore:ro" --entrypoint /usr/local/bin/valkey-check-rdb \
   "$IMAGE" /restore/dump.rdb >/dev/null || restore_die "Valkey RDB checksum validation failed"
 
 render_workload() {
