@@ -18,7 +18,7 @@ scalar cnpg_image "$cnpg_image"
 # 0006 ends a standby's WAL receiver whose primary's node is gone, and patch
 # 0007 lets an instance manager exit once PostgreSQL is down. The operator
 # image also runs in every Postgres pod, so the env var that names it must match.
-cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.12-178db3ab7d04fa8ec12d49258e9d30ddcd0cae22@sha256:3aa512998be5b5b66e8397486b0058f2766b972d7252621b2cfa243636851ab5'
+cnpg_bex_image='ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.13-9b7e2a614d0f4d1c1ef9c7d6f3d59200a1af5f74@sha256:460e360ff72e6ae903e98266a324b134d8f84415f9a560425b1ffc68fa5f1a10'
 [ "$cnpg_image" = "$cnpg_bex_image" ] \
   || { echo "FAIL: the rendered CNPG Deployment runs $cnpg_image, not bex's build $cnpg_bex_image (w21/m606)" >&2; fail=1; }
 cnpg_operator_image_name=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "OPERATOR_IMAGE_NAME") | .value' "$tmp/cnpg-render.yaml")

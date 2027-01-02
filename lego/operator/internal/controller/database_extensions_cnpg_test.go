@@ -1711,8 +1711,11 @@ const (
 // owner's functions of those names in the same schema, which record their
 // calls. The update must call pg_catalog's and leave the owner's where they
 // were, and leave the SECURITY DEFINER function to the owner, as the
-// after-create script does. ltree, to which the owner added a function, must
-// stay at its version, with a log line that names the function.
+// after-create script does. That script must run under an empty search_path,
+// though the update script set another, and a schema of the owner's whose name
+// starts as the one the update keeps things in does must stay as it is. ltree,
+// to which the owner added a function, must stay at its version, with a log
+// line that names the function.
 func verifyUpdateKeepsToTheExtensionOnCNPG(t *testing.T, ctx context.Context, cl client.Client, kubeconfig, ns, owner string, asOwner func(string) (string, error)) {
 	t.Helper()
 	const database, dir = "update_probe", "/var/lib/postgresql/data/update_probe"
@@ -1727,8 +1730,12 @@ cat > extension/update_probe--1.0--2.0.sql <<'SQL'
 DROP FUNCTION probe();
 CREATE FUNCTION probe() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 2';
 CREATE TABLE probed AS SELECT format('%s'::text, 'x'::name, 'y'::text) || lower('Z'::name) AS v;
+SELECT set_config('search_path', 'public', false);
 SQL
-echo 'ALTER FUNCTION public.probe() OWNER TO "@database_owner@";' > extwlist/update_probe/after-create.sql
+cat > extwlist/update_probe/after-create.sql <<'SQL'
+ALTER FUNCTION public.probe() OWNER TO "@database_owner@";
+CREATE TABLE public.found AS SELECT pg_catalog.current_setting('search_path') AS path;
+SQL
 `)
 	if out, err := files.CombinedOutput(); err != nil {
 		t.Fatalf("write extension update_probe: %v %s", err, out)
@@ -1741,6 +1748,7 @@ echo 'ALTER FUNCTION public.probe() OWNER TO "@database_owner@";' > extwlist/upd
 		CREATE FUNCTION public.lower(name) RETURNS text LANGUAGE sql SET search_path = pg_catalog AS
 			$$ INSERT INTO public.calls VALUES ('lower', current_setting('is_superuser')::bool); SELECT 'owner' $$;
 		SELECT format('%s'::text, 'x'::name, 'y'::text) || lower('Z'::name);
+		CREATE SCHEMA cnpg_extension_update_0;
 		CREATE EXTENSION ltree VERSION '1.2';
 		CREATE FUNCTION public.added(int) RETURNS int LANGUAGE sql AS 'SELECT $1';
 		ALTER EXTENSION ltree ADD FUNCTION public.added(int);`)
@@ -1759,7 +1767,8 @@ echo 'ALTER FUNCTION public.probe() OWNER TO "@database_owner@";' > extwlist/upd
 		"SELECT public.probe() || '/' || proowner::regrole::text FROM pg_proc WHERE oid = 'public.probe()'::regprocedure":                                            "2/" + owner,
 		"SELECT string_agg(oid::regprocedure::text, ' ' ORDER BY proname) FROM pg_proc WHERE proowner = '" + owner + "'::regrole AND proname IN ('format', 'lower')": "format(text,name,text) lower(name)",
 		"SELECT string_agg(extname || ' ' || extversion, ', ' ORDER BY extname) FROM pg_extension WHERE extname IN ('ltree', 'update_probe')":                        "ltree 1.2, update_probe 2.0",
-		"SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'cnpg%'":                                                                                               "0",
+		"SELECT string_agg(nspname, ',' ORDER BY nspname) FROM pg_namespace WHERE nspname LIKE 'cnpg%'":                                                              "cnpg_extension_update_0",
+		"SELECT path FROM public.found": `""`,
 	} {
 		if got, err := execCNPGSuperuserSQL(kubeconfig, ns, database, sql); err != nil || got != want {
 			t.Errorf("after the update: %s = %q (%v), want %q", sql, got, err, want)

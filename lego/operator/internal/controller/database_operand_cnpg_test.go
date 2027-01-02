@@ -46,7 +46,7 @@ import (
 // asked its lifecycle manager for (0007), and whose Cluster reconcile reads
 // its RoleBinding and primary Lease before creating them (0004, w22/m1199).
 // It must equal deploy/gitops/base/cnpg-operator.yaml's pin.
-const qualificationCNPGImage = "ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.12-178db3ab7d04fa8ec12d49258e9d30ddcd0cae22@sha256:3aa512998be5b5b66e8397486b0058f2766b972d7252621b2cfa243636851ab5"
+const qualificationCNPGImage = "ghcr.io/bex-co/bex-operator:cnpg-1.30.1-bex.13-9b7e2a614d0f4d1c1ef9c7d6f3d59200a1af5f74@sha256:460e360ff72e6ae903e98266a324b134d8f84415f9a560425b1ffc68fa5f1a10"
 
 // upstreamCNPGImage is the release that build patches, its runtime base. The
 // matrix accepts it only to show what the patch changes: on it, the owner's
