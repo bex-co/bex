@@ -26,7 +26,8 @@ ARG DUCKDB_IMAGE=${BASE_IMAGE}
 FROM ${DUCKDB_IMAGE} AS duckdb
 ARG PG_MAJOR
 USER root
-RUN set -eu; mkdir -p /out; \
+RUN --mount=type=bind,source=pg_duckdb-qualify.pl,target=/mnt/pg_duckdb-qualify.pl \
+  set -eu; mkdir -p /out; \
   lib="/usr/lib/postgresql/${PG_MAJOR}/lib"; share="/usr/share/postgresql/${PG_MAJOR}/extension"; \
   if [ -e "$lib/pg_duckdb.so" ]; then \
     mkdir -p "/out$lib" "/out$share"; \
@@ -65,10 +66,45 @@ RUN set -eu; mkdir -p /out; \
     apt-get update; apt-get install -y --no-install-recommends patchelf; \
     patchelf --set-rpath '$ORIGIN' "/out$lib/pg_duckdb.so"; \
     test "$(patchelf --print-rpath "/out$lib/pg_duckdb.so")" = '$ORIGIN'; \
+    # Its two lookups that run with the session's search_path name pg_catalog.
+    perl /mnt/pg_duckdb-qualify.pl "/out$lib/pg_duckdb.so"; \
     # Upstream leaves these owned by postgres; the server must not be able to
     # rewrite its own code.
     chown -R root:root /out; chmod -R go-w /out; \
   fi
+
+# pg_ivm 1.17 (the commit its tag names) with patches/, which PGDG's package does
+# not carry. The server headers are the base server's own version: that package
+# is unpacked instead of installed, because its dependencies bring LLVM, which
+# a build without JIT bitcode does not use.
+FROM ${BASE_IMAGE} AS pg_ivm
+ARG PG_MAJOR
+USER root
+ADD --checksum=sha256:6d45a1467ad4a44a387953bfd691633f3d325779734f21ce3da8c2ff5982efc2 https://github.com/sraoss/pg_ivm/archive/678c37861080aa221b859cefaca98725646dbf7c.tar.gz /tmp/pg_ivm.tar.gz
+COPY patches/ /tmp/patches/
+RUN set -eu; \
+  export DEBIAN_FRONTEND=noninteractive; \
+  # PGDG's archive repository keeps the version once the main one moves on.
+  printf '%s\n' 'Types: deb' 'URIs: https://apt-archive.postgresql.org/pub/repos/apt' 'Suites: bookworm-pgdg-archive' \
+    'Components: main' 'Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg' \
+    > /etc/apt/sources.list.d/pgdg-archive.sources; \
+  apt-get update; \
+  apt-get install -y --no-install-recommends gcc libc6-dev make patch; \
+  cd /tmp; \
+  apt-get download "postgresql-server-dev-${PG_MAJOR}=$(dpkg-query -W -f='${Version}' "postgresql-${PG_MAJOR}")"; \
+  dpkg-deb -x postgresql-server-dev-*.deb /; \
+  mkdir src; tar -xzf pg_ivm.tar.gz -C src --strip-components=1; cd src; \
+  for p in /tmp/patches/pg_ivm-*.patch; do patch -p1 --fuzz=0 < "$p"; done; \
+  make="make with_llvm=no PG_CONFIG=/usr/lib/postgresql/${PG_MAJOR}/bin/pg_config"; \
+  $make -j4; $make install DESTDIR=/out; \
+  strip --strip-unneeded "/out/usr/lib/postgresql/${PG_MAJOR}/lib/pg_ivm.so"; \
+  ext="/out/usr/share/postgresql/${PG_MAJOR}/extension"; \
+  grep -Fxq "default_version = '1.17'" "$ext/pg_ivm.control"; \
+  # Without its base script, versions 1.0 to 1.9 cannot be created: 1.0 to 1.2
+  # leave an event trigger that later versions drop. Their update scripts stay,
+  # for a database that already holds one.
+  rm "$ext/pg_ivm--1.0.sql"; \
+  chown -R root:root /out; chmod -R go-w /out
 
 FROM ${BASE_IMAGE}
 ARG PG_MAJOR
@@ -169,6 +205,11 @@ RUN --mount=type=bind,source=postgis-srs-chunks.awk,target=/mnt/postgis-srs-chun
   rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb /var/log/apt /var/log/dpkg.log /tmp/*
 
 COPY --from=duckdb /out/ /
+COPY --from=pg_ivm /out/ /
+# Every script the image carries, the rewritten ones included, keeps to the
+# search_path PostgreSQL gives it.
+RUN --mount=type=bind,source=search-path-audit.pl,target=/mnt/search-path-audit.pl \
+  perl /mnt/search-path-audit.pl "/usr/share/postgresql/${PG_MAJOR}/extension"
 # A relocated copy of the pkglibdir, as CloudNativePG's major-upgrade Job
 # makes it, resolves nothing from the original: every library the image
 # ships there is found beside the copy (w3/m702). The ldd above cannot see

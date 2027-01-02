@@ -405,24 +405,64 @@ class PostgisQualifyTests(unittest.TestCase):
 
     def test_it_sets_a_dynamic_search_path_as_a_value(self):
         # A dynamic SET parses its right-hand side as SQL; set_config takes it as
-        # a value. Both the per-install form and the helpers' session form.
-        got = self.qualify(
-            "EXECUTE 'SET search_path = ' || pg_catalog.quote_ident(a_schema_name) || ', ' || var_cur_search_path;\n")
-        self.assertIn(
-            "PERFORM pg_catalog.set_config('search_path', "
-            "pg_catalog.quote_ident(a_schema_name) || ', ' || var_cur_search_path, false);", got)
-        self.assertNotIn("EXECUTE 'SET search_path", got)
+        # a value.
         self.assertIn(
             "PERFORM pg_catalog.set_config('search_path', var_cur_search_path, false);",
             self.qualify("EXECUTE 'SET search_path = ' || var_cur_search_path;\n"))
 
+    def test_the_tiger_install_path_names_only_extension_schemas(self):
+        got = self.qualify(
+            "BEGIN\n\tSELECT reset_val INTO var_cur_search_path FROM pg_catalog.pg_settings WHERE name = 'search_path';\n\n"
+            "\tEXECUTE 'SET search_path = ' || pg_catalog.quote_ident(a_schema_name) || ', ' || var_cur_search_path;\nEND\n")
+        self.assertNotIn("reset_val", got)
+        self.assertNotIn("EXECUTE", got)
+        self.assertIn("FROM pg_catalog.pg_extension e, pg_catalog.pg_namespace n", got)
+        self.assertIn("ANY (ARRAY['postgis', 'fuzzystrmatch'])", got)
+        # pg_catalog is searched first because the path does not name it, and
+        # the path ends with the script.
+        self.assertIn("n.nspname OPERATOR(pg_catalog.<>) 'pg_catalog'", got)
+        self.assertIn("PERFORM pg_catalog.set_config('search_path', var_cur_search_path, true);", got)
+        self.assertEqual(self.qualify(got), got)
+
     def test_it_persists_a_database_search_path_from_current(self):
         got = self.qualify(
             "\t\tEXECUTE 'ALTER DATABASE ' || quote_ident(current_database())\n"
-            "\t\t\t\t || ' SET search_path = ' || var_cur_search_path;\n")
-        self.assertIn("PERFORM pg_catalog.set_config('search_path', var_cur_search_path, false);", got)
-        self.assertIn("' SET search_path FROM CURRENT'", got)
+            "\t\t\t\t || ' SET search_path = ' || var_cur_search_path;\n"
+            "\t\tvar_result := a_schema_name || ' has been added';\n")
         self.assertNotIn("' SET search_path = ' || var_cur_search_path", got)
+        # The statement is written before the path changes, and the path is
+        # pg_catalog's again before the helper evaluates anything else.
+        steps = ["var_result := 'ALTER DATABASE ' || pg_catalog.quote_ident(current_database()) || ' SET search_path FROM CURRENT';",
+                 "PERFORM pg_catalog.set_config('search_path', var_cur_search_path, false);",
+                 "EXECUTE var_result;",
+                 "PERFORM pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', false);",
+                 "var_result := a_schema_name || ' has been added';"]
+        self.assertEqual([line.strip() for line in got.splitlines() if line.strip()], steps)
+
+    def test_the_tiger_script_adds_its_schema_to_the_search_path_last(self):
+        got = self.qualify(
+            "SELECT postgis_extension_AddToSearchPath('tiger');\n"
+            "SELECT postgis_extension_drop_if_exists('postgis_tiger_geocoder', 'DROP SCHEMA tiger_data');\n"
+            "DROP FUNCTION IF EXISTS postgis_extension_AddToSearchPath(varchar);\n"
+            "DROP FUNCTION IF EXISTS postgis_extension_AddToSearchPath(text);\n"
+            "SELECT pg_catalog.pg_extension_config_dump('geocode_settings', '');\n")
+        self.assertEqual([line for line in got.splitlines() if line], [
+            "SELECT postgis_extension_drop_if_exists('postgis_tiger_geocoder', 'DROP SCHEMA tiger_data');",
+            "SELECT pg_catalog.pg_extension_config_dump('geocode_settings', '');",
+            "SELECT tiger.postgis_extension_AddToSearchPath('tiger'::pg_catalog.text);",
+            "DROP FUNCTION tiger.postgis_extension_AddToSearchPath(pg_catalog.text);"])
+        self.assertEqual(self.qualify(got), got)
+
+    def test_it_types_the_literals_of_a_helper_call(self):
+        for call, want in (
+            ("SELECT topology.AddToSearchPath('topology');\n",
+             "SELECT topology.AddToSearchPath('topology'::pg_catalog.varchar);\n"),
+            ("SELECT _postgis_add_column_to_table('topology.topology', 'useslargeids', 'BOOLEAN', true, 'false','3.6.0');\n",
+             "SELECT _postgis_add_column_to_table('topology.topology'::pg_catalog.regclass, 'useslargeids'::pg_catalog.name, "
+             "'BOOLEAN'::pg_catalog.text, true, 'false'::pg_catalog.text,'3.6.0'::pg_catalog.text);\n")):
+            with self.subTest(call=call):
+                self.assertEqual(self.qualify(call), want)
+                self.assertEqual(self.qualify(want), want)
 
     def test_it_reads_postgis_schema_from_the_extension_record(self):
         got = self.qualify(
@@ -525,6 +565,125 @@ class PostgisQualifyTests(unittest.TestCase):
         # The rewrite must see the scripts exactly as the pin hashes them, which
         # the chunking below would change.
         self.assertLess(qualify, chunk)
+
+
+class SearchPathAuditTests(unittest.TestCase):
+    """search-path-audit.pl fails the build when a script leaves the search_path PostgreSQL gives it."""
+
+    HELPER = ("CREATE FUNCTION topology.AddToSearchPath(a varchar) RETURNS text AS $$ BEGIN\n"
+              "SELECT setconfig FROM pg_catalog.pg_db_role_setting WHERE setconfig LIKE 'search_path=%';\nEND $$ LANGUAGE plpgsql;\n")
+    READER = ("CREATE FUNCTION reader() RETURNS text AS $$ BEGIN -- it's a setting; read it\n"
+              "RETURN (SELECT reset_val FROM pg_catalog.pg_settings WHERE name = 'search_path');\nEND $$ LANGUAGE plpgsql;\n")
+
+    def audit(self, sql, name="ext--1.0.sql"):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "other--1.0.sql").write_text("SELECT 1;\n")
+            (Path(folder) / name).write_text(sql)
+            return subprocess.run(["perl", str(ROOT / "search-path-audit.pl"), folder], capture_output=True, text=True)
+
+    def test_it_refuses_a_script_that_leaves_its_search_path(self):
+        for sql, why in (
+            ("SET search_path = public;\n", "for longer than the script"),
+            ("set session search_path to public;\n", "for longer than the script"),
+            ("RESET search_path;\n", "for longer than the script"),
+            ("SELECT pg_catalog.set_config('search_path', 'public', false);\n", "for longer than the script"),
+            ("DO $$ BEGIN EXECUTE 'SET search_path = ' || p; END $$;\n", "as text"),
+            ("DO $$ BEGIN EXECUTE pg_catalog.format('SET search_path TO %s', p); END $$;\n", "as text"),
+            (self.READER + "SELECT reader();\n", "from a setting"),
+            (self.READER + "CREATE FUNCTION outer_one() RETURNS text AS $$ SELECT reader() $$ LANGUAGE sql;\nDO $$ BEGIN PERFORM outer_one(); END $$;\n",
+             "from a setting"),
+            (self.HELPER + "SELECT topology.AddToSearchPath('t'::varchar);\nSELECT lower('X');\n", "follows AddToSearchPath"),
+            (self.HELPER + "SELECT topology.AddToSearchPath('t'::varchar);\nSELECT pg_catalog.pg_extension_config_dump('t', '');\n",
+             "follows AddToSearchPath"),
+        ):
+            with self.subTest(sql=sql):
+                result = self.audit(sql)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("ext--1.0.sql: ", result.stderr)
+                self.assertIn(why, result.stderr)
+
+    def test_it_accepts_a_script_that_keeps_to_it(self):
+        for sql in (
+            "SET LOCAL search_path = pg_catalog, pg_temp;\n",
+            "-- SET search_path = public;\nSELECT 'SET search_path = public;';\n",
+            "CREATE FUNCTION f() RETURNS int AS $$ SELECT 1; $$ LANGUAGE sql\nSET search_path = pg_catalog, pg_temp;\n",
+            # A function the script makes and does not run acts for its caller.
+            self.READER,
+            self.READER + "ALTER FUNCTION reader() RENAME TO old_reader;\nSELECT drop_it('reader()');\n",
+            self.HELPER + "SELECT topology.AddToSearchPath('t'::varchar);\nGRANT SELECT ON topology.layer TO PUBLIC;\n"
+            "SELECT pg_catalog.pg_extension_config_dump('topology.layer', '');\nDROP FUNCTION tiger.helper(pg_catalog.text);\n",
+        ):
+            with self.subTest(sql=sql):
+                result = self.audit(sql)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_it_reads_the_scripts_postgresql_runs(self):
+        # PostgreSQL takes no script without a version, and an empty directory
+        # means the audit looked in the wrong place.
+        self.assertEqual(self.audit("SET search_path = public;\n", "ext.sql").returncode, 0)
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertNotEqual(subprocess.run(["perl", str(ROOT / "search-path-audit.pl"), folder], capture_output=True).returncode, 0)
+
+    def test_the_image_audits_every_script_after_the_last_one_is_in_place(self):
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        audit = dockerfile.index('perl /mnt/search-path-audit.pl "/usr/share/postgresql/${PG_MAJOR}/extension"')
+        for copied in ("COPY --from=duckdb /out/ /", "COPY --from=pg_ivm /out/ /"):
+            self.assertLess(dockerfile.index(copied), audit)
+
+
+class PgDuckdbQualifyTests(unittest.TestCase):
+    """pg_duckdb-qualify.pl names pg_catalog in the two lookups upstream's library runs, and moves nothing else."""
+
+    QUERIES = [
+        b"\n\t\tSELECT fs.oid\n\t\tFROM pg_foreign_server fs\n\t\tINNER JOIN pg_foreign_data_wrapper fdw ON fdw.oid = fs.srvfdw\n"
+        b"\t\tWHERE fdw.fdwname = 'duckdb' AND fs.srvtype = 'motherduck';\n\t",
+        b"\n\t\tSELECT\n\t\t\tfs.oid as server_oid\n\t\tFROM pg_foreign_server fs\n\t\tINNER JOIN pg_foreign_data_wrapper fdw ON fdw.oid = fs.srvfdw\n"
+        b"\t\tWHERE fdw.fdwname = 'duckdb' AND fs.srvtype != 'motherduck' AND fs.srvtype != 'foreign_table';\n\t",
+    ]
+
+    def qualify(self, library):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "pg_duckdb.so"
+            path.write_bytes(library)
+            result = subprocess.run(["perl", str(ROOT / "pg_duckdb-qualify.pl"), str(path)], capture_output=True, text=True)
+            return result, path.read_bytes()
+
+    def test_each_query_keeps_its_place_and_names_pg_catalog(self):
+        library = b"\x7fELF\xff\0" + self.QUERIES[0] + b"\0between\0" + self.QUERIES[1] + b"\0\xfeend"
+        result, got = self.qualify(library)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(got), len(library))
+        head, first, between, second, tail = got.split(b"\0")
+        self.assertEqual((head, between, tail), (b"\x7fELF\xff", b"between", b"\xfeend"))
+        for query, old in ((first, self.QUERIES[0]), (second, self.QUERIES[1])):
+            self.assertEqual(len(query), len(old))
+            self.assertIn(b"FROM pg_catalog.pg_foreign_server s,pg_catalog.pg_foreign_data_wrapper w", query)
+            # Every operator is pg_catalog's.
+            self.assertNotRegex(re.sub(rb"OPERATOR\(pg_catalog\.[=<>]+\)", b"", query), rb"[=<>!]")
+
+    def test_a_library_it_does_not_know_fails(self):
+        both = b"\0" + self.QUERIES[0] + b"\0" + b"\0" + self.QUERIES[1] + b"\0"
+        for name, library in (("none", b"\0other\0"), ("one missing", b"\0" + self.QUERIES[0] + b"\0"), ("one twice", both + both)):
+            with self.subTest(name):
+                result, got = self.qualify(library)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(got, library)
+
+
+class PgIvmBuildTests(unittest.TestCase):
+    """The image carries bex's build of pg_ivm, and no package's."""
+
+    def test_no_package_supplies_pg_ivm(self):
+        for major, recipe in json.loads((ROOT / "matrix.json").read_text()).items():
+            with self.subTest(major=major):
+                self.assertIn("pg_ivm", recipe["admitted"])
+                self.assertNotIn("pg-ivm", recipe["packages"])
+
+    def test_the_patch_switches_to_the_owner_before_the_definition_is_parsed(self):
+        patch = (ROOT / "patches/pg_ivm-restore_immv-as-owner.patch").read_text()
+        self.assertEqual(re.findall(r"^\+\+\+ b/(\S+)", patch, re.M), ["pg_ivm.c"])
+        self.assertLess(patch.index("+	SetUserIdAndSecContext(relowner,"), patch.index("command_buf, \"SELECT restore_immv("))
+        self.assertIn("save_sec_context | SECURITY_RESTRICTED_OPERATION", patch)
 
 
 if __name__ == "__main__":

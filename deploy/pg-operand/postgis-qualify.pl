@@ -90,32 +90,72 @@ sub qualify {
 
 # ---- harden: the search_path and schema-resolution rewrites -----------------
 # A few of these scripts, run as the bootstrap superuser (ADR092 D3), take a
-# search_path from the reset value or the stored database setting and feed it
-# to a dynamic SET, or find PostGIS's schema by the name of one of its objects.
-# Both resolve against text the database owner controls, so the superuser can
-# end up running the owner's code. These rewrites make each step take its input
-# as a value rather than as SQL to parse (pg_catalog.set_config, and ALTER
-# DATABASE ... FROM CURRENT), and resolve every schema from the catalog's own
-# pg_extension record. They run after the qualification pass, so they match its
-# output, and a second pass changes nothing. An honest install is unchanged: the
-# search_path that results and the schema that is resolved are the same. PG16+
-# PostGIS already carries the equivalent upstream (@extschema:name@, typmods),
-# so the tiger rewrites here find nothing to do there. check.sh's owner_shadows
-# gate proves, on the built image, that none of these steps runs owner code.
+# search_path from the reset value or the stored database setting, or find
+# PostGIS's schema by the name of one of its objects. All of that is text the
+# database owner controls. These rewrites leave the scripts on the search_path
+# PostgreSQL gives an extension script (its own schema, then its requirements',
+# with pg_catalog ahead of both), name every schema as the catalog's own
+# pg_extension record does, and give a call's literals the types of the function
+# it means. They run after the qualification pass, so they match its output, and
+# a second pass changes nothing.
+#
+# An honest install keeps its results. The tiger geocoder's leaves the session's
+# search_path as it was; AddToSearchPath still adds topology, and 3.6.4's tiger,
+# to the database's search_path and the session's, as the last thing its script
+# does (search-path-audit.pl holds every script to that order). PG16+ PostGIS
+# carries the schema and type changes upstream (@extschema:name@, typmods), so
+# those rewrites find nothing to do there. check.sh's owner_shadows and
+# owner_search_path gates prove, on the built image, that none of these steps
+# runs owner code.
 sub harden {
   my $t = shift;
   my $n = 0;
 
-  # tiger's per-install search_path, and the family's AddToSearchPath helpers'
-  # session search_path: set the value, do not parse it.
+  # tiger's per-install search_path: the schema it is given, then PostGIS's and
+  # fuzzystrmatch's, until the script or the caller's transaction ends. It does
+  # not name pg_catalog, so PostgreSQL searches that first, and never the schemas
+  # a database setting names.
+  $n += ($$t =~ s{^\tSELECT reset_val INTO var_cur_search_path FROM pg_catalog\.pg_settings WHERE name = 'search_path';\n\n\tEXECUTE 'SET search_path = ' \|\| pg_catalog\.quote_ident\(a_schema_name\) \|\| ', ' \|\| var_cur_search_path;}
+                 {\tSELECT pg_catalog.concat_ws(', ', pg_catalog.quote_ident(a_schema_name),
+			pg_catalog.string_agg(DISTINCT pg_catalog.quote_ident(n.nspname), ', '), 'pg_temp')
+		INTO var_cur_search_path
+		FROM pg_catalog.pg_extension e, pg_catalog.pg_namespace n
+		WHERE e.extname OPERATOR(pg_catalog.=) ANY (ARRAY['postgis', 'fuzzystrmatch'])
+		AND e.extnamespace OPERATOR(pg_catalog.=) n.oid
+		AND n.nspname OPERATOR(pg_catalog.<>) 'pg_catalog';
+
+	PERFORM pg_catalog.set_config('search_path', var_cur_search_path, true);}mg);
+
+  # tiger 3.6.4 (PG13-15) calls AddToSearchPath, which puts the database's own
+  # search_path in effect, before its last statements. Call it after them, by
+  # its schema, and drop it there.
+  if ($$t =~ s{^SELECT postgis_extension_AddToSearchPath\('tiger'\);\n}{}m) {
+    $$t =~ s{^DROP FUNCTION IF EXISTS postgis_extension_AddToSearchPath\((?:varchar|text)\);\n}{}mg;
+    $$t .= "\nSELECT tiger.postgis_extension_AddToSearchPath('tiger'::pg_catalog.text);\n"
+      . "DROP FUNCTION tiger.postgis_extension_AddToSearchPath(pg_catalog.text);\n";
+    $n++;
+  }
+
+  # topology 3.6.4 (PG13-15) passes these two helpers bare literals, which
+  # PostgreSQL would match to a text overload before the helper's own types.
+  $n += ($$t =~ s{^(SELECT topology\.AddToSearchPath\('topology')\);}{$1::pg_catalog.varchar);}mg);
+  $n += ($$t =~ s{^(SELECT _postgis_add_column_to_table\('[^']*')(,\s*'[^']*')(,\s*'[^']*')(, (?:true|false), '[^']*')(,\s*'[^']*')\);}
+                 {$1::pg_catalog.regclass$2::pg_catalog.name$3::pg_catalog.text$4::pg_catalog.text$5::pg_catalog.text);}mg);
+
+  # the family's AddToSearchPath helpers' session search_path: set the value, do
+  # not parse it.
   $n += ($$t =~ s{\bEXECUTE 'SET search_path = ' \|\| ([^;]+);}
                  {PERFORM pg_catalog.set_config('search_path', $1, false);}g);
 
   # the AddToSearchPath helpers' database-level search_path: set the session
   # value, then persist it with ALTER DATABASE ... FROM CURRENT, which copies
-  # the current value without parsing it.
+  # the current value without parsing it. That one statement, written before,
+  # is all the helper runs with the value in effect until its own last one.
   $n += ($$t =~ s{^(\s*)EXECUTE 'ALTER DATABASE '\s*\|\|\s*(.+?)\s*\|\|\s*' SET search_path = '\s*\|\|\s*var_cur_search_path\s*;}
-                 {${1}PERFORM pg_catalog.set_config('search_path', var_cur_search_path, false);\n${1}EXECUTE 'ALTER DATABASE ' || $2 || ' SET search_path FROM CURRENT';}gsm);
+                 {${1}var_result := 'ALTER DATABASE ' || $2 || ' SET search_path FROM CURRENT';
+${1}PERFORM pg_catalog.set_config('search_path', var_cur_search_path, false);
+${1}EXECUTE var_result;
+${1}PERFORM pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', false);}gsm);
 
   # PostGIS Raster must share PostGIS's schema; read that schema from the
   # extension record, not from whichever object is named postgis_lib_version
@@ -257,6 +297,9 @@ for my $file (@order) {
   # dynamic-SET or name-resolved-schema shapes this hardens may remain.
   for my $bad (
       [qr/EXECUTE '(?:SET|set) search_path = '/,                "a dynamic SET of search_path"],
+      [qr/\breset_val\b/,                                       "a search_path taken from the reset value"],
+      [qr/AddToSearchPath\('\w+'\)/,                           "a helper called with a bare literal"],
+      [qr/_postgis_add_column_to_table\('[^']*',/,             "a helper called with a bare literal"],
       [qr/' SET search_path = ' \|\| var_cur_search_path/,      "a dynamic database SET of search_path"],
       [qr/INTO nsp FROM pg_catalog\.pg_proc\b/,                 "a schema resolved by object name"],
       [qr/^CREATE INDEX \w+ ON \w+(?: USING btree)? \(\s*soundex\(name\) \);/m, "an unqualified soundex index"],

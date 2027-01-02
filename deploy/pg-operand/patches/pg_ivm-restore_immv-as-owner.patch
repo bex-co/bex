@@ -1,0 +1,73 @@
+pg_ivm 1.17: restore_immv() analyzes the definition as the view's owner
+
+restore_immv() parsed and analyzed the view definition as its caller and
+switched to the view's owner only later, in RefreshImmvByOid(). Parse analysis
+already evaluates constants: a type's input function and a domain's
+constraints run there. Now the whole command after the lookup runs as the
+owner, as a security-restricted operation, with GUC changes undone at its end.
+An error needs no cleanup: aborting the (sub)transaction restores both.
+
+The SQL interface, the catalog and the version are upstream's. Drop this patch
+once an upstream release carries the same change.
+
+diff --git a/pg_ivm.c b/pg_ivm.c
+index b36a877..caf4ed9 100644
+--- a/pg_ivm.c
++++ b/pg_ivm.c
+@@ -31,6 +31,7 @@
+ #include "utils/syscache.h"
+ #include "utils/builtins.h"
+ #include "utils/fmgroids.h"
++#include "utils/guc.h"
+ #include "utils/lsyscache.h"
+ #include "utils/regproc.h"
+ #include "utils/rel.h"
+@@ -261,6 +262,11 @@ restore_immv(PG_FUNCTION_ARGS)
+ 
+ 	RangeVar	*immv;
+ 	Oid			matviewOid;
++	Relation	matviewRel;
++	Oid			relowner;
++	Oid			save_userid;
++	int			save_sec_context;
++	int			save_nestlevel;
+ 
+ 	ParseState *pstate = make_parsestate(NULL);
+ 	CreateTableAsStmt *ctas;
+@@ -278,6 +284,23 @@ restore_immv(PG_FUNCTION_ARGS)
+ 										  RangeVarCallbackOwnsRelation,
+ 										  NULL);
+ 
++	/*
++	 * Switch to the owner's userid, as RefreshImmvByOid() does, before the
++	 * definition is parsed: parse analysis already runs the input functions
++	 * and domain constraints of its constants.  Also lock down
++	 * security-restricted operations and arrange to make GUC variable changes
++	 * local to this command.  The search_path stays the caller's, because the
++	 * definition's names are resolved with it.
++	 */
++	matviewRel = table_open(matviewOid, NoLock);
++	relowner = matviewRel->rd_rel->relowner;
++	table_close(matviewRel, NoLock);
++
++	GetUserIdAndSecContext(&save_userid, &save_sec_context);
++	SetUserIdAndSecContext(relowner,
++						   save_sec_context | SECURITY_RESTRICTED_OPERATION);
++	save_nestlevel = NewGUCNestLevel();
++
+ 	initStringInfo(&command_buf);
+ 	appendStringInfo(&command_buf, "SELECT restore_immv('%s', '%s');", relname, sql);
+ 	appendStringInfo(&command_buf, "%s;", sql);
+@@ -325,6 +348,12 @@ restore_immv(PG_FUNCTION_ARGS)
+ 	ExecCreateImmv(pstate, (CreateTableAsStmt *) query->utilityStmt, NULL,
+ 				   matviewOid, replace);
+ 
++	/* Roll back any GUC changes */
++	AtEOXact_GUC(false, save_nestlevel);
++
++	/* Restore userid and security context */
++	SetUserIdAndSecContext(save_userid, save_sec_context);
++
+ 	PG_RETURN_VOID();
+ }
+ 

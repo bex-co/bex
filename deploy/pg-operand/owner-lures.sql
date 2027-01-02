@@ -135,6 +135,10 @@ BEGIN
       PERFORM pg_temp.lure(s, 'setval', format('%I.setval(text, %s)', s, t), 'text, ' || t, 'bigint', 'pg_catalog.setval($1::regclass, $2)');
     END LOOP;
     PERFORM pg_temp.lure(s, 'nextval', format('%I.nextval(text)', s), 'text', 'bigint', 'pg_catalog.nextval($1::regclass)');
+    -- A helper of PostGIS Topology's update that takes more than text, with
+    -- text in place of each other type: what a call with bare literals picks.
+    PERFORM pg_temp.lure(s, '_postgis_add_column_to_table', format('%I._postgis_add_column_to_table(text, ...)', s),
+      'text, text, text, boolean, text, text', 'boolean', 'true');
   END LOOP;
 END
 $plant$;

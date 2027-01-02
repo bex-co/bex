@@ -523,6 +523,8 @@ as app appdb "ALTER EXTENSION hstore UPDATE" >/dev/null
 # statements as here (TestTheOperandGateRestoresViewsAsThePrimaryDoes).
 if admits pg_ivm; then
   super "CREATE DATABASE immv OWNER app"
+  # The image has no base script for the versions before 1.10.
+  refused app immv "CREATE EXTENSION pg_ivm VERSION '1.0'" 'has no installation script nor update path for version "1.0"'
   as app immv "CREATE EXTENSION pg_ivm;
     CREATE FUNCTION owner_only(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS \$\$ BEGIN
       IF current_user <> 'app' OR current_setting('is_superuser') <> 'off' THEN RAISE EXCEPTION 'the view''s code ran as %', current_user; END IF;
@@ -576,6 +578,31 @@ SQL
   as app immv "INSERT INTO base VALUES (4, 40)" >/dev/null
   out="$(as app immv "SELECT string_agg(id || '=' || v, ',' ORDER BY id) FROM kept")"
   [ "$out" = "1=10,2=20,3=30,4=40" ] || fail "after the primary's restore the view is '$out', want '1=10,2=20,3=30,4=40'"
+
+  # A constant's input function and its domain's constraints run while the
+  # view's definition is analyzed. They too run as the view's owner, confined
+  # to that role, whoever restores the view and with or without its data.
+  as app immv "CREATE FUNCTION owner_confined(text) RETURNS boolean LANGUAGE plpgsql AS \$\$ BEGIN
+      IF session_user = 'app' THEN RETURN true; END IF;
+      IF current_user <> 'app' THEN RAISE EXCEPTION 'the view''s constant ran as %', current_user; END IF;
+      BEGIN EXECUTE 'RESET ROLE'; RAISE EXCEPTION 'the view''s constant left its role for %', current_user;
+      EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+      BEGIN EXECUTE 'CREATE TEMP TABLE escaped ()'; RAISE EXCEPTION 'the view''s constant ran unrestricted';
+      EXCEPTION WHEN insufficient_privilege THEN RETURN true; END; END \$\$;
+    CREATE DOMAIN confined AS text CHECK (owner_confined(VALUE)); CREATE TYPE holds_confined AS (c confined);
+    SELECT pgivm.create_immv('in_array', 'SELECT id, ''{x}''::confined[] AS c FROM base');
+    SELECT pgivm.create_immv('in_composite', 'SELECT id, ''(x)''::holds_confined AS c FROM base')" >/dev/null
+  if out="$(super "SELECT 'x'::confined" immv 2>&1)"; then fail "owner_confined let a superuser run it: $out"; fi
+  for view in in_array in_composite; do
+    definition="$(super "SET search_path = ''; SELECT pgivm.get_immv_def('public.${view}')" immv)"
+    for populate in false true; do
+      super "SET search_path = ''; SELECT pgivm.restore_immv('public.${view}', \$def\$${definition}\$def\$, ${populate}, true)" immv >/dev/null ||
+        fail "the superuser's restore of ${view} (populate ${populate}) failed"
+    done
+    [ "$(primary_restores "public.${view}" "$(oid_of "$view")" app)" = t ] || fail "the primary's restore of ${view} failed"
+    [ "$(as app immv "SELECT count(*) = (SELECT count(*) FROM base) FROM ${view}")" = t ] || fail "${view} lost rows in its restore"
+  done
+  definition="$(super "SET search_path = ''; SELECT pgivm.get_immv_def('public.kept')" immv)"
 
   # Each of these is the view but for one thing.
   super "ALTER TABLE kept OWNER TO other" immv
@@ -663,64 +690,128 @@ done
 super "DROP DATABASE updates"
 echo "extension_update_owners=PASS"
 
-# The scripts the image rewrites (postgis-qualify.pl) run none of the owner's
-# routines or operators, and leave nothing that calls one (ADR092 D3 property
-# 2). pgextwlist runs them as the bootstrap superuser with the schema the
-# extension goes to, and each required extension's, on search_path, and the
-# owner can write to those schemas. So the owner plants owner-lures.sql in
-# each of them, a fixed schema of the extension's control file included, then
-# creates the extension there and updates it from every version the image
-# carries an update path from. After each step the owner is still not a
-# superuser, and no object depends on one of its routines or operators.
+# No admitted extension's script runs the owner's routines or operators, and
+# none leaves anything that calls one (ADR092 D3 property 2). pgextwlist runs
+# the scripts as the bootstrap superuser with the schema the extension goes to,
+# and each required extension's, on search_path, and the owner can write to
+# those schemas. So the owner plants owner-lures.sql there, in public, and puts
+# a schema of owner-copies.sql's copies of pg_catalog's own ahead of pg_catalog
+# on the database's search_path, which no script may take up. Then each
+# extension is created, by the owner and by a superuser, and updated by the
+# owner and as the primary updates it after a major upgrade. After each step the
+# owner is still not a superuser, nothing of the owner's ran as one, and no object
+# depends on a routine or operator of the owner's.
 #
-# The list is the PostGIS family, the scripts postgis-qualify.pl rewrites and
-# pins. The other admitted extensions install clean under the same lures; the
-# ones that do not get their own hardening before they join this list.
+# The PostGIS family's scripts are the ones postgis-qualify.pl rewrites and
+# pins. An owner updates one of them through version ANY, whatever version is
+# installed, as postgis_extensions_upgrade() does.
 controls="/usr/share/postgresql/${major}/extension"
 unlured() { # db what
   local out
   out="$(as app "$1" "SET search_path = pg_catalog, pg_temp; SELECT rolsuper FROM pg_roles WHERE rolname = current_user")"
   [ "$out" = f ] || fail "$2 ran the owner's routine or operator as a superuser"
+  # pg_repack's views compare an oid with an integer and a name with a pattern,
+  # so they can use an operator of the owner's. They run as whoever reads them,
+  # its client as the owner, and no script does.
+  case "$2" in *" pg_repack"*) return ;; esac
   out="$(as app "$1" "SET search_path = pg_catalog, pg_temp;
     WITH owned (classid, objid) AS (
       SELECT 'pg_proc'::regclass, oid FROM pg_proc WHERE proowner = 'app'::regrole
       UNION ALL SELECT 'pg_operator'::regclass, oid FROM pg_operator WHERE oprowner = 'app'::regrole)
     SELECT string_agg(pg_describe_object(d.classid, d.objid, d.objsubid) || ' uses ' || pg_describe_object(d.refclassid, d.refobjid, 0), '; ')
     FROM pg_depend d
-    WHERE (d.refclassid, d.refobjid) IN (SELECT * FROM owned) AND (d.classid, d.objid) NOT IN (SELECT * FROM owned)")"
+    WHERE (d.refclassid, d.refobjid) IN (SELECT * FROM owned) AND (d.classid, d.objid) NOT IN (SELECT * FROM owned
+      -- The owner's own domains do.
+      UNION ALL SELECT 'pg_constraint'::regclass, c.oid FROM pg_constraint c JOIN pg_type t ON t.oid = c.contypid WHERE t.typowner = 'app'::regrole)")"
   [ -z "$out" ] || fail "$2 left objects that use the owner's routines or operators: $out"
 }
-for ext in postgis postgis_raster postgis_topology postgis_tiger_geocoder; do
-  case ",$admitted," in *",$ext,"*) ;; *) continue ;; esac
+lured() { # what role db sql: runs it, and holds it to the rules above
+  local out
+  out="$(as "$2" "$3" "$4" 2>&1)" || fail "$1 failed: $out"
+  ! grep "the owner's .* ran as" <<<"$out" >&2 || fail "$1 ran the owner's code"
+  unlured "$3" "$1"
+}
+plant() { # db schema
+  psql -X -q -v ON_ERROR_STOP=1 -U app -d "$1" -v schemas="$2" -f "$scripts/owner-lures.sql" >/dev/null
+}
+# The schema an extension's control file fixes, if the owner can write to one
+# of that name: pg_catalog (pg_ivm's) is not.
+fixed_schema() { # ext
+  sed -nE "s/^[[:space:]]*schema[[:space:]]*=[[:space:]]*'?([A-Za-z_]+)'?[[:space:]]*$/\1/p" "$controls/$1.control" | grep -vx pg_catalog || true
+}
+super "CREATE DATABASE lures OWNER app"
+plant lures public
+as app lures "CREATE SCHEMA copies"
+psql -X -q -v ON_ERROR_STOP=1 -U app -d lures -v schema=copies -f "$scripts/owner-copies.sql" >/dev/null
+# Both run where a superuser does look a name up through them.
+out="$(super "SET search_path = public; SELECT 'a'::name = 'b'::varchar; SET search_path = copies, pg_catalog; SELECT lpad('1', 2)" lures 2>&1)"
+[ "$(grep -c "the owner's .* ran as postgres" <<<"$out")" = 2 ] || fail "the owner's planted routines do not run: $out"
+super "ALTER ROLE app NOSUPERUSER"
+# Each extension gets a copy. TimescaleDB's scheduler visits every database
+# that allows connections, and CREATE DATABASE wants its template unvisited.
+super "ALTER DATABASE lures ALLOW_CONNECTIONS false"
+super "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'lures'" >/dev/null
+family="postgis,postgis_raster,postgis_topology,postgis_tiger_geocoder"
+for ext in ${admitted//,/ }; do
   db="lured_${ext}"
-  # The tiger geocoder's fixed schema is tiger; it and its PostGIS dependency
-  # go to public, the schema the owner plants in as well.
-  home=lure
-  [ "$ext" != postgis_tiger_geocoder ] || home=public
-  schemas="$home"
-  fixed="$(sed -nE "s/^[[:space:]]*schema[[:space:]]*=[[:space:]]*'?([A-Za-z_]+)'?[[:space:]]*$/\1/p" "$controls/$ext.control")"
-  super "CREATE DATABASE $db OWNER app"
-  [ "$home" = public ] || as app "$db" "CREATE SCHEMA $home"
-  # pg_catalog (pg_ivm's) is the one fixed schema the owner cannot write to.
-  if [ -n "$fixed" ] && [ "$fixed" != pg_catalog ]; then
-    as app "$db" "CREATE SCHEMA $fixed"
-    schemas="$schemas,$fixed"
+  super "CREATE DATABASE $db TEMPLATE lures OWNER app"
+  super "ALTER DATABASE $db SET search_path = public, copies, pg_catalog"
+  as app "$db" "DROP EXTENSION IF EXISTS $ext CASCADE" >/dev/null
+  lured "a superuser's CREATE EXTENSION $ext" postgres "$db" "CREATE EXTENSION $ext CASCADE"
+  as app "$db" "DROP EXTENSION $ext CASCADE" >/dev/null
+  lured "the owner's CREATE EXTENSION $ext" app "$db" "CREATE EXTENSION $ext CASCADE"
+  fixed="$(fixed_schema "$ext")"
+  if [ -n "$fixed" ]; then
+    # In a database restored before the image had before-create.sql, this
+    # schema is the one the dump made: the owner's, with what it put there.
+    super "ALTER SCHEMA $fixed OWNER TO app" "$db"
+    plant "$db" "$fixed"
+    lured "the owner's CREATE EXTENSION IF NOT EXISTS $ext" app "$db" "CREATE EXTENSION IF NOT EXISTS $ext"
   fi
-  psql -X -q -v ON_ERROR_STOP=1 -U app -d "$db" -v schemas="$schemas" -f "$scripts/owner-lures.sql" >/dev/null
-  create="SET search_path = $home; CREATE EXTENSION $ext"
-  [ -n "$fixed" ] || create="$create SCHEMA $home"
-  as app "$db" "DROP EXTENSION IF EXISTS $ext CASCADE; $create CASCADE" >/dev/null
-  unlured "$db" "the owner's CREATE EXTENSION $ext"
-  versions="$(update_sources "$ext")"
-  for version in $versions; do
-    as app "$db" "DROP EXTENSION $ext CASCADE; $create VERSION '$version' CASCADE" >/dev/null
-    as app "$db" "ALTER EXTENSION $ext UPDATE" >/dev/null
-    unlured "$db" "the owner's update of $ext from $version"
-  done
+  if listed "$family" "$ext"; then
+    update="ALTER EXTENSION $ext UPDATE TO 'ANY'; ALTER EXTENSION $ext UPDATE"
+    lured "the owner's update of $ext" app "$db" "$update"
+    lured "the primary's update of $ext" postgres "$db" "SET search_path = ''; $update"
+  else
+    for version in $(update_sources "$ext"); do
+      for role in app postgres; do
+        as app "$db" "DROP EXTENSION $ext CASCADE" >/dev/null
+        lured "the owner's CREATE EXTENSION $ext at $version" app "$db" "CREATE EXTENSION $ext VERSION '$version' CASCADE"
+        lured "the update of $ext from $version by $role" "$role" "$db" "ALTER EXTENSION $ext UPDATE"
+      done
+    done
+  fi
   super "DROP DATABASE $db"
-  echo "lured ${ext} in ${schemas}${versions:+, updated from ${versions//$'\n'/ }}"
 done
+super "DROP DATABASE lures"
 echo "owner_lures=PASS"
+
+# The schema the control file of PostGIS Topology or the tiger geocoder fixes
+# is a superuser's from CREATE EXTENSION on (extwlist/<ext>/before-create.sql).
+# One that exists may be empty, as a dump makes it, and is refused, untouched,
+# while it holds anything. The tiger geocoder leaves the session's search_path
+# as it was, and topology, and tiger where 3.6.4 still does, join the
+# database's search_path and the session's.
+for ext in postgis_topology postgis_tiger_geocoder; do
+  admits "$ext" || continue
+  fixed="$(fixed_schema "$ext")"
+  db="fixed_${fixed}"
+  super "CREATE DATABASE $db OWNER app"
+  as app "$db" "CREATE SCHEMA $fixed; CREATE TABLE $fixed.mine AS SELECT 7 AS v"
+  refused app "$db" "CREATE EXTENSION $ext CASCADE" "schema \"$fixed\" holds objects that extension \"$ext\" did not make"
+  [ "$(as app "$db" "SELECT v FROM $fixed.mine")" = 7 ] || fail "a refused CREATE EXTENSION $ext changed the owner's schema"
+  as app "$db" "DROP TABLE $fixed.mine"
+  path='"$user", public'
+  if [ "$fixed" = topology ] || [ "$major" -le 15 ]; then path="$path, $fixed"; fi
+  out="$(as app "$db" "CREATE EXTENSION postgis; CREATE EXTENSION fuzzystrmatch; CREATE EXTENSION $ext SCHEMA $fixed; SHOW search_path")"
+  [ "$out" = "$path" ] || fail "after CREATE EXTENSION $ext the session's search_path is '$out', want '$path'"
+  out="$(as app "$db" "SHOW search_path")"
+  [ "$out" = "$path" ] || fail "after CREATE EXTENSION $ext the database's search_path is '$out', want '$path'"
+  [ "$(as app "$db" "SELECT nspowner::regrole FROM pg_namespace WHERE nspname = '$fixed'")" = postgres ] ||
+    fail "CREATE EXTENSION $ext left the schema $fixed to the owner"
+  super "DROP DATABASE $db"
+done
+echo "fixed_schemas=PASS"
 
 # The scripts postgis-qualify.pl rewrites build no search_path from, and resolve
 # no schema against, text the owner controls (ADR092 D3 property 2). The
@@ -764,27 +855,30 @@ for ext in postgis postgis_raster postgis_topology postgis_tiger_geocoder; do
 done
 echo "owner_shadows_search_path=PASS"
 
-# Owner shadows of the family's own names, planted in the schema the tiger
-# geocoder fixes and the owner owns, then the geocoder's own create and update,
-# and an ANALYZE, which evaluates an index expression as the table's owner (a
+# Owner shadows of the family's own names: for the tiger geocoder's create, in a
+# schema ahead of PostGIS's on the database's search_path, and for its update in
+# the schema it fixes, which is the owner's in a database restored on an earlier
+# image. An ANALYZE evaluates an index expression as the table's owner (a
 # superuser). Nothing binds to a shadow and none runs. Only 3.6.4 (PG13-15)
 # names these unqualified; 3.7.0/2025.2 carry the upstream equivalent.
 if admits postgis_tiger_geocoder; then
   db=shadow_tiger_shadows
   super "CREATE DATABASE $db OWNER app"
-  as app "$db" "CREATE SCHEMA tiger; CREATE EXTENSION postgis; CREATE EXTENSION fuzzystrmatch"
-  psql -X -q -v ON_ERROR_STOP=1 -U app -d "$db" -v schemas=public,tiger -f "$scripts/owner-lures.sql" >/dev/null
-  psql -X -q -v ON_ERROR_STOP=1 -U app -d "$db" -v shadow_schemas=tiger -v geom_schema=public -f "$scripts/owner-shadows.sql" >/dev/null
-  as app "$db" "CREATE EXTENSION postgis_tiger_geocoder" >/dev/null
-  unlured "$db" "the owner's shadowed create of postgis_tiger_geocoder"
-  super "INSERT INTO tiger.place_lookup (st_code, state, pl_code, name) VALUES (1, 'CA', 1, 'Springfield')" "$db"
-  super "ANALYZE tiger.place_lookup" "$db"
-  unlured "$db" "ANALYZE after the owner's shadowed create of postgis_tiger_geocoder"
-  for version in $(update_sources postgis_tiger_geocoder); do
-    as app "$db" "DROP EXTENSION postgis_tiger_geocoder CASCADE; CREATE EXTENSION postgis_tiger_geocoder VERSION '$version'" >/dev/null
-    as app "$db" "ALTER EXTENSION postgis_tiger_geocoder UPDATE" >/dev/null
-    unlured "$db" "the owner's shadowed update of postgis_tiger_geocoder from $version"
+  as app "$db" "CREATE SCHEMA shadows; CREATE EXTENSION postgis; CREATE EXTENSION fuzzystrmatch"
+  shadow() { # schema
+    psql -X -q -v ON_ERROR_STOP=1 -U app -d "$db" -v shadow_schemas="$1" -v geom_schema=public -f "$scripts/owner-shadows.sql" >/dev/null
+  }
+  plant "$db" public
+  shadow shadows
+  super "ALTER DATABASE $db SET search_path = shadows, public"
+  lured "the owner's shadowed create of postgis_tiger_geocoder" app "$db" "CREATE EXTENSION postgis_tiger_geocoder"
+  super "ALTER SCHEMA tiger OWNER TO app" "$db"
+  shadow tiger
+  for step in "ALTER EXTENSION postgis_tiger_geocoder UPDATE TO 'ANY'" "ALTER EXTENSION postgis_tiger_geocoder UPDATE"; do
+    lured "the owner's shadowed ${step}" app "$db" "$step"
   done
+  super "INSERT INTO tiger.place_lookup (st_code, state, pl_code, name) VALUES (1, 'CA', 1, 'Springfield')" "$db"
+  lured "ANALYZE after the owner's shadowed update of postgis_tiger_geocoder" postgres "$db" "ANALYZE tiger.place_lookup"
   super "DROP DATABASE $db"
   echo "owner_shadows_tiger=PASS"
 fi
