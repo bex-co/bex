@@ -751,7 +751,6 @@ echo "-> agent/seed the agents' client ids via scripts/ops/auth-bootstrap-client
 HYDRA_ADMIN_URL=$HYDRA_ADM BEX_OAUTH_RESOURCE="$RESOURCE" \
   BEX_BOOTSTRAP_CLIENT_SECRET=e2e-only-bootstrap-secret \
   BEX_OBS_OAUTH_CLIENT_SECRET=e2e-only-obs-secret \
-  BEX_OPENSTATUS_OAUTH_CLIENT_SECRET=e2e-only-openstatus-secret \
   BEX_FORUM_OAUTH_CLIENT_SECRET=e2e-only-forum-secret \
   bash scripts/ops/auth-bootstrap-client.sh >"$TMP/bootstrap.log" 2>&1 ||
   { echo "error: seeding the platform clients failed: $(tail -3 "$TMP/bootstrap.log")" >&2; exit 1; }

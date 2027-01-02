@@ -77,7 +77,6 @@ def expected_redirects(resource):
 TEST_SECRETS = {
     "BEX_BOOTSTRAP_CLIENT_SECRET": "test-only-bootstrap-secret",
     "BEX_OBS_OAUTH_CLIENT_SECRET": "test-only-obs-secret",
-    "BEX_OPENSTATUS_OAUTH_CLIENT_SECRET": "test-only-openstatus-secret",
     "BEX_FORUM_OAUTH_CLIENT_SECRET": "test-only-forum-secret",
 }
 
@@ -324,7 +323,7 @@ class ForumClientTest(unittest.TestCase):
         self.assertIn("refusing to provision OAuth2 client bex-forum", result.stderr)
         self.assertNotIn("bex-forum", fake.clients)
         self.assertNotIn(("POST", "bex-forum"), fake.writes)
-        for cid in ("bex-bootstrap", "bex-obs", "bex-openstatus", *AGENT_IDS):
+        for cid in ("bex-bootstrap", "bex-obs", *AGENT_IDS):
             self.assertIn(cid, fake.clients)
 
 
@@ -370,16 +369,6 @@ class SigninClientsWithoutTheirSecretsTest(unittest.TestCase):
             with self.subTest(client=cid):
                 self.assertNotIn(cid, fake.clients)
                 self.assertRegex(result.stderr, f"(?m)^::warning::.*{cid}: .*{variable}")
-
-    def test_openstatus_keeps_its_callback_until_its_host_has_moved(self):
-        fake = FakeHydraAdmin()
-        self.addCleanup(fake.close)
-        self.assertEqual(run_bootstrap(fake).returncode, 0)
-        fake.clients["bex-openstatus"]["redirect_uris"] = ["https://old.example/callback"]
-        result = self.run_deploy(fake)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(fake.clients["bex-openstatus"]["redirect_uris"], ["https://old.example/callback"])
-        self.assertIn("leaving OAuth2 client bex-openstatus as it is", result.stderr)
 
     def test_an_update_hydra_refuses_fails_the_run(self):
         fake = FakeHydraAdmin(refuse_put_for={"bex-forum"})
@@ -484,7 +473,6 @@ def stub_env(tmp, fake_url, secrets):
         # Every secret is set, so the script never reads a checkout's .env.
         "BEX_BOOTSTRAP_CLIENT_SECRET": secrets["bex-bootstrap"],
         "BEX_OBS_OAUTH_CLIENT_SECRET": secrets["bex-obs"],
-        "BEX_OPENSTATUS_OAUTH_CLIENT_SECRET": secrets["bex-openstatus"],
         "BEX_FORUM_OAUTH_CLIENT_SECRET": secrets["bex-forum"],
     }
 
@@ -494,7 +482,6 @@ class SecretsStayOffArgvTest(unittest.TestCase):
         # A quote and a backslash must survive the JSON body.
         "bex-bootstrap": 'test-only-bootstrap-"secret\\-0123456789',
         "bex-obs": "test-only-obs-secret",
-        "bex-openstatus": "test-only-openstatus-secret",
         "bex-forum": "test-only-forum-secret",
     }
 

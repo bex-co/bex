@@ -433,15 +433,14 @@ held_awake_check() {
   echo "      ${longest}s, under the ${IDLE_WINDOW}s idle window), so it never hibernated and woke:"
   echo "      the events stage could not run, and this run says nothing about the events"
   echo "      feed. To see who called, read each line's clientIP in the canary's request"
-  echo "      logs (GET /v1/logs?type=request). Stop the caller (an uptime monitor such as"
-  echo "      OpenStatus at openstatus.blockeden.xyz) from requesting the canary host, or"
-  echo "      give it an interval over ${IDLE_WINDOW}s."
+  echo "      logs (GET /v1/logs?type=request). Stop the caller (an uptime monitor, say)"
+  echo "      from requesting the canary host, or give it an interval over ${IDLE_WINDOW}s."
   exit 7
 }
 # A paid plan never auto-sleeps (autoSleepWindow, app_controller.go), so a
 # fixture moved off free has no wake for stage 4 to read. On 2026-12-25 hello-go
 # went to starter on purpose while it was the fixture, and the runs said only
-# "held awake by OpenStatus". The plan comes from the service read stage 2 made.
+# "held awake by" an uptime monitor. The plan comes from the service read stage 2 made.
 paid_fixture_check() {
   local plan
   plan="$(jq -r '.serviceDetails.plan // empty' "$TMP_DIR/service.json" 2>/dev/null || true)"
@@ -484,7 +483,7 @@ else
     # stayed up for the whole window has an empty feed, as on Render. w1/m173:
     # from 2026-10-07 to 10-15 the canary never slept because a cert-manager
     # ACME self-check hit its public URL every ~10s; w4/676: from 2026-11-15 an
-    # OpenStatus uptime check every 60s. Request logs are trustworthy here:
+    # uptime monitor's check every 60s. Request logs are trustworthy here:
     # stage 2 already proved they are being recorded.
     paid_fixture_check
     held_awake_check

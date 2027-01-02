@@ -14,8 +14,8 @@ spec:
         - name: api
           env:
             # The ops workspace (docs/ADR088-platform-observability-ui.md §4):
-            # its members may sign in to Grafana and openstatus, and its
-            # services may claim the operator's own hosts.
+            # its members may sign in to Grafana, and its services may claim
+            # the operator's own hosts.
             - name: BEX_OPS_WORKSPACE
               value: tea-d98210cbbpdc73dcrkvg
             # Stripe Billing (docs/ADR040-billing-metronome.md). Live: each of

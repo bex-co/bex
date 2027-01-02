@@ -25,7 +25,7 @@ Every case was reproduced on bex's Hydra v26.2.0 build and Kratos v26.2.0 in thr
 | `bex-mobile` | public, private-use scheme `co.bex.mobile:/oauth2redirect` | no page (`skip_consent`) | the consent page on every authorization | an app that handles the scheme |
 | `claude`, `codex`, `cursor`, `pi` | public; loopback, vendor https or custom-scheme callbacks | the page, then none for 1 hour after an approval (Hydra's `skip`) | the page every time on loopback and custom-scheme callbacks; the 1-hour memory kept on https callbacks, since 2026-12-26 for each callback on its own | loopback: a local program; https: the vendor |
 | registered clients (public registration was closed on 2026-12-22, ADR012 §7) | the registrant's choice | as the agent ids | as the agent ids | the registrant |
-| `bex-obs`, `bex-openstatus` | confidential, exact https callback | no page, behind the ops-workspace check | unchanged | the holder of the secret |
+| `bex-obs` | confidential, exact https callback | no page, behind the ops-workspace check | unchanged | the holder of the secret |
 
 ## Invariants and verdicts
 

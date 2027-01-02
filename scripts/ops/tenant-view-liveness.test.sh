@@ -59,7 +59,7 @@ case "$url" in
     read -ra ips <<<"$STUB_REQ_IPS"
     i=0
     for gap in ${STUB_REQ_GAPS:-}; do
-      body+=',{"message":"clientIP=\"'"${ips[i++ % ${#ips[@]}]}"'\" requestID=\"q\" responseTimeMS=1 userAgent=\"'"${STUB_REQ_UA-OpenStatus/1.0}"'\"","timestamp":"'"$(iso "$t")"'","labels":[{"name":"path","value":"/"}]}'
+      body+=',{"message":"clientIP=\"'"${ips[i++ % ${#ips[@]}]}"'\" requestID=\"q\" responseTimeMS=1 userAgent=\"'"${STUB_REQ_UA-UptimeMonitor/1.0}"'\"","timestamp":"'"$(iso "$t")"'","labels":[{"name":"path","value":"/"}]}'
       t=$((t - gap))
     done
     body+=']}'
@@ -138,7 +138,7 @@ run "fast 200 with an empty feed fails after polling" 6 "after 2s of polling" \
 # empty by design — name the caller (exit 7) instead of blaming the feed.
 every60="$(printf '60 %.0s' $(seq 1 62))"
 run "fast 200, empty feed, a caller every 60s is held awake" 7 \
-  "held awake by OpenStatus/1.0 every 60s" \
+  "held awake by UptimeMonitor/1.0 every 60s" \
   STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_EMPTY=99 STUB_EVENT_TYPE=x BEX_CANARY_WOKEN_BUDGET=1 \
   STUB_REQ_GAPS="$every60"
 # The output is public: it counts the addresses that called and names none.
@@ -168,7 +168,7 @@ run "fast 200, empty feed, a fixture on a paid plan is named" 9 \
   STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_EMPTY=99 STUB_EVENT_TYPE=x BEX_CANARY_WOKEN_BUDGET=1 \
   STUB_REQ_GAPS="$every60" STUB_PLAN=starter
 run "fast 200, empty feed, a free fixture held by a caller is still exit 7" 7 \
-  "held awake by OpenStatus/1.0" \
+  "held awake by UptimeMonitor/1.0" \
   STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_EMPTY=99 STUB_EVENT_TYPE=x BEX_CANARY_WOKEN_BUDGET=1 \
   STUB_REQ_GAPS="$every60" STUB_PLAN=free
 run "a paid fixture with a recent event still passes" 0 "ok: newest event" \
