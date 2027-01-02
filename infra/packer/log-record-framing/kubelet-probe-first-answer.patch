@@ -1,0 +1,121 @@
+--- a/pkg/probe/http/http.go
++++ b/pkg/probe/http/http.go
+@@ -20,6 +20,7 @@
+ 	"crypto/tls"
+ 	"errors"
+ 	"fmt"
++	"io"
+ 	"net/http"
+ 	"time"
+ 
+@@ -78,9 +79,37 @@
+ 		Transport:     pr.transport,
+ 		CheckRedirect: RedirectChecker(pr.followNonLocalRedirects),
+ 	}
++	if req.UserAgent() == firstAnswerUserAgent {
++		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
++		return probeFirstAnswer(req, client)
++	}
+ 	return DoHTTPProbe(req, client)
+ }
+ 
++// firstAnswerUserAgent marks a check whose first answer decides it. bex sends
++// it on a service's health check (w8-routine/m1010): Render counts any 2xx or
++// 3xx as healthy and follows no redirect. Every other probe is upstream's.
++const firstAnswerUserAgent = "Render/1.0"
++
++// maxFirstAnswerBody is how much of an answer's body is taken off the
++// connection before it is closed, so that an app is not cut off in its write.
++const maxFirstAnswerBody = 64 << 10
++
++// probeFirstAnswer is DoHTTPProbe for a check whose first answer's status
++// decides it alone: a body that is late, long or cut short changes nothing.
++func probeFirstAnswer(req *http.Request, client GetHTTPInterface) (probe.Result, string, error) {
++	res, err := client.Do(req)
++	if err != nil {
++		return probe.Failure, err.Error(), nil
++	}
++	defer func() { _ = res.Body.Close() }()
++	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxFirstAnswerBody))
++	if res.StatusCode >= http.StatusOK && res.StatusCode < http.StatusBadRequest {
++		return probe.Success, "", nil
++	}
++	return probe.Failure, fmt.Sprintf("HTTP probe failed with statuscode: %d", res.StatusCode), nil
++}
++
+ // GetHTTPInterface is an interface for making HTTP requests, that returns a response and error.
+ type GetHTTPInterface interface {
+ 	Do(req *http.Request) (*http.Response, error)
+--- a/pkg/probe/http/http_test.go
++++ b/pkg/probe/http/http_test.go
+@@ -27,6 +27,7 @@
+ 	"sort"
+ 	"strconv"
+ 	"strings"
++	"sync/atomic"
+ 	"testing"
+ 	"time"
+ 
+@@ -573,3 +574,62 @@
+ 		assert.Equal(t, string(normalPayload), body)
+ 	})
+ }
++
++// bex w8-routine/m1010: a check that sends Render's User-Agent is decided by
++// its first answer's status alone. Any other probe stays upstream's.
++func TestHTTPProbeFirstAnswer(t *testing.T) {
++	const render = "Render/1.0"
++	for name, tt := range map[string]struct {
++		userAgent, path string
++		want            probe.Result
++		output          string
++		errors          bool
++		followed        int32
++	}{
++		"200":                                  {userAgent: render, path: "/200", want: probe.Success},
++		"204":                                  {userAgent: render, path: "/204", want: probe.Success},
++		"a redirect to a page that fails":      {userAgent: render, path: "/302", want: probe.Success},
++		"a redirect to itself":                 {userAgent: render, path: "/loop", want: probe.Success},
++		"404":                                  {userAgent: render, path: "/404", want: probe.Failure, output: "HTTP probe failed with statuscode: 404"},
++		"500":                                  {userAgent: render, path: "/500", want: probe.Failure, output: "HTTP probe failed with statuscode: 500"},
++		"a body that is cut short":             {userAgent: render, path: "/short", want: probe.Success},
++		"a body that never ends":               {userAgent: render, path: "/endless", want: probe.Success},
++		"another probe follows":                {userAgent: "other", path: "/302", want: probe.Failure, output: "HTTP probe failed with statuscode: 500", followed: 1},
++		"another probe errors on a short body": {userAgent: "other", path: "/short", want: probe.Failure, errors: true},
++	} {
++		t.Run(name, func(t *testing.T) {
++			var followed atomic.Int32
++			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				switch r.URL.Path {
++				case "/302":
++					http.Redirect(w, r, "/target", http.StatusFound)
++				case "/loop":
++					http.Redirect(w, r, "/loop", http.StatusFound)
++				case "/target":
++					followed.Add(1)
++					w.WriteHeader(http.StatusInternalServerError)
++				case "/short":
++					w.Header().Set("Content-Length", "10")
++					_, _ = w.Write([]byte("x"))
++				case "/endless":
++					w.WriteHeader(http.StatusOK)
++					w.(http.Flusher).Flush()
++					<-r.Context().Done()
++				default:
++					status, _ := strconv.Atoi(r.URL.Path[1:])
++					w.WriteHeader(status)
++				}
++			}))
++			defer server.Close()
++			target, err := url.Parse(server.URL + tt.path)
++			require.NoError(t, err)
++			req, err := NewProbeRequest(target, http.Header{"User-Agent": {tt.userAgent}})
++			require.NoError(t, err)
++			result, output, err := New(false).Probe(req, time.Second)
++			assert.Equal(t, tt.errors, err != nil, "error %v", err)
++			assert.Equal(t, tt.want, result)
++			assert.Equal(t, tt.output, output)
++			assert.Equal(t, tt.followed, followed.Load(), "requests to the redirect's target")
++		})
++	}
++}

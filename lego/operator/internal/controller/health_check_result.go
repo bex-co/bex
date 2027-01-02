@@ -222,6 +222,9 @@ var (
 	probeStatusCode = regexp.MustCompile(`^(?:HTTP probe failed with statuscode: |health check answered )(\d{3})$`)
 	// requestURL is the request a Go HTTP client error starts with.
 	requestURL = regexp.MustCompile(`^Get "[^"]*": `)
+	// requestSource is where a broken connection came from: the node's own
+	// address when the kubelet asked, which says nothing about the service.
+	requestSource = regexp.MustCompile(`^(read|write) tcp \S+->`)
 )
 
 // healthCheckResultText words one Unhealthy event's message as what probe
@@ -260,7 +263,7 @@ func healthCheckResultText(message string, probe *corev1.Probe) string {
 			strings.HasSuffix(cause, "i/o timeout") {
 			result = healthprobe.TimeoutFailure(healthprobe.HTTPFailed, timeout)
 		} else {
-			result = healthprobe.HTTPFailed + ": " + cause
+			result = healthprobe.HTTPFailed + ": " + requestSource.ReplaceAllString(cause, "$1 tcp ")
 		}
 	case strings.HasPrefix(out, "dial tcp "):
 		result = kind + ": " + out

@@ -73,16 +73,17 @@ variable "containerd_amd64_sha256" {
   default = "ebf6e710056312628eaf6fb4a1c32f0a4ae5f812568321be4029389d66fc7c7c"
 }
 
-# Patched kubelet (w4/m200, README "Patched kubelet"): bump the tag with any
-# new sha256; kubelet-artifact.yml publishes only these exact bytes.
+# Patched kubelet (w4/m200, w8-routine/m1010, README "Patched kubelet"): bump
+# the tag with any new sha256; kubelet-artifact.yml publishes only these exact
+# bytes.
 variable "kubelet_release_tag" {
   type    = string
-  default = "bex-kubelet/v1.35.12-cri-records.1"
+  default = "bex-kubelet/v1.35.12-cri-records.2"
 }
 
 variable "kubelet_amd64_sha256" {
   type    = string
-  default = "e7d1e31adc36a9eff7fa51519e4fd5e2d354349ba94ca758ee5b733912762101"
+  default = "1f1fee2bed924acd7ee652718b03afbedb1615ea3d11573d4bc7ccb45afbe7c7"
 }
 
 # Expected newest kernel after the bake's apt upgrade; any other fails the bake,

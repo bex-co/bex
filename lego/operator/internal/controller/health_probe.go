@@ -47,6 +47,13 @@ import (
 // whose HTTP port is still being discovered checks the path on the port
 // discovery would choose, naming no port (healthProbeDiscoveryHandler,
 // w22/m1236), so neither changes its template once the port is chosen.
+//
+// Each exec costs the service's own CPU a process start, 88 to 142 ms on
+// production's nodes. With BEX_KUBELET_HEALTH_CHECK (w8-routine/m1010) the
+// helper checks a named port only until the app has started; then the kubelet
+// asks, with bex's patch for the redirect it would follow
+// (infra/packer/log-record-framing/kubelet-probe-first-answer.patch), and no
+// process starts. ADR004 § A running service is asked by the kubelet.
 const (
 	healthProbeVolumeName = "bex-health"
 	healthProbeMountPath  = "/bex-health"
@@ -99,6 +106,20 @@ func healthProbeOpenPortHandler() corev1.ProbeHandler {
 	return corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{healthProbeBinary, "open-port",
 		"--skip", joinPorts(appv1alpha1.ReservedImagePorts()),
 		"--timeout", (time.Duration(healthCheckTimeoutSeconds) * time.Second).String()}}}
+}
+
+// storedKubeletHealthCheck reports a stored pod spec whose app the helper
+// checks while it starts and the kubelet asks once it runs
+// (deploymentParams.kubeletHealthCheck). A template from before the helper has
+// the kubelet ask from the start, and is none.
+func storedKubeletHealthCheck(spec corev1.PodSpec) bool {
+	for _, c := range spec.Containers {
+		if c.Name == appContainerName && c.StartupProbe != nil && c.ReadinessProbe != nil {
+			_, _, _, helper := healthProbeExecArgs(c.StartupProbe.Exec)
+			return helper && c.ReadinessProbe.HTTPGet != nil
+		}
+	}
+	return false
 }
 
 // startupWaitSeconds is how long one exec of the startup check keeps looking,

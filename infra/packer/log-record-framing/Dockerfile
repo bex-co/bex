@@ -1,8 +1,10 @@
-# kubelet with one carried patch (w4/m200): the container-log reader writes
-# each stdout/stderr record whole instead of joining a stderr line to a long
-# stdout record's partial chunks. Rationale, publishing and rollback:
-# infra/packer/README.md "Patched kubelet". Unfixed upstream on master
-# (2026-10-11); drop the patch once a release carries an equivalent fix.
+# kubelet with two carried patches. kubelet-cri-records.patch (w4/m200): the
+# container-log reader writes each stdout/stderr record whole instead of joining
+# a stderr line to a long stdout record's partial chunks. Unfixed upstream on
+# master (2026-10-11); drop it once a release carries an equivalent fix.
+# kubelet-probe-first-answer.patch (w8-routine/m1010): an HTTP probe that sends
+# Render's User-Agent is decided by its first answer, with no redirect followed.
+# Rationale, publishing and rollback: infra/packer/README.md "Patched kubelet".
 #
 # docker buildx build --platform linux/amd64 --output type=local,dest=out \
 #   infra/packer/log-record-framing   # CI: .github/workflows/kubelet-artifact.yml
@@ -23,12 +25,13 @@ RUN git init -q kubernetes \
     && git remote add origin https://github.com/kubernetes/kubernetes \
     && git fetch -q --depth 1 origin "${KUBERNETES_COMMIT}" \
     && git checkout -q FETCH_HEAD
-COPY kubelet-cri-records.patch /tmp/
+COPY kubelet-cri-records.patch kubelet-probe-first-answer.patch /tmp/
 WORKDIR /src/kubernetes
 RUN test "$(go env GOVERSION)" = "go$(cat .go-version)" \
     || { echo "build image Go $(go env GOVERSION) != Kubernetes .go-version $(cat .go-version)" >&2; exit 1; }
-RUN git apply --stat --apply /tmp/kubelet-cri-records.patch
+RUN git apply --stat --apply /tmp/kubelet-cri-records.patch /tmp/kubelet-probe-first-answer.patch
 RUN cd staging/src/k8s.io/cri-client && go test ./pkg/logs/ -count=1
+RUN go test ./pkg/probe/http/ -count=1
 # Reproducible stamp: the exact upstream commit and its date, a "dirty" tree
 # (visible in `kubelet --version=raw`), and the unchanged release version, so
 # the node bootstrap's `kubelet --version` pin keeps holding. The binary's

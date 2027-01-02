@@ -562,6 +562,7 @@ func setupAppReconciler(
 		BackupHelperImage:     backupHelperImage(uncachedClient),
 		// On only where kube-apiserver and every App node's kubelet have ImageVolume.
 		HealthProbeImageVolume: os.Getenv("BEX_HEALTH_PROBE_IMAGE_VOLUME") == "true",
+		KubeletHealthCheck:     os.Getenv("BEX_KUBELET_HEALTH_CHECK") == "true",
 		// Set with the node driver's DaemonSet (config/oidc-csi): a release
 		// decided then reads Managed OIDC tokens of its own (ADR116 D9).
 		ManagedOIDCInstanceTokens: os.Getenv("BEX_MANAGED_OIDC_INSTANCE_TOKENS") == "true",

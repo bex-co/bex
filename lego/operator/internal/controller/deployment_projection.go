@@ -217,6 +217,10 @@ type deploymentParams struct {
 	// (BEX_HEALTH_PROBE_IMAGE_VOLUME, healthProbeImageVolume). A stored
 	// template keeps its own form while nothing else about it changes.
 	healthProbeImageVolume bool
+	// kubeletHealthCheck has the kubelet ask a started app for its Health
+	// Check Path itself (BEX_KUBELET_HEALTH_CHECK, appContainer). A stored
+	// template keeps its own form while nothing else about it changes.
+	kubeletHealthCheck bool
 	// startupPeriod overrides the startup probe period while a stored
 	// template still carries its previous one (applyDeploymentSpec,
 	// startupPeriodSeconds); 0 = current.
@@ -630,6 +634,12 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 				handler = healthProbeExecHandler(httpPath, p.port, probeHost)
 			}
 		}
+		// running checks an app that has started. The kubelet can ask for a
+		// path the helper would ask for, on a port the release names.
+		running := handler
+		if _, _, port, helper := healthProbeExecArgs(handler.Exec); p.kubeletHealthCheck && helper && port > 0 && healthprobe.ValidPath(httpPath) {
+			running = healthCheckHandler(httpPath, port, probeHost)
+		}
 		startupPeriod := cmp.Or(p.startupPeriod, startupPeriodSeconds)
 		container.StartupProbe = &corev1.Probe{
 			ProbeHandler:     handler,
@@ -645,13 +655,13 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 			container.StartupProbe.FailureThreshold = rolloutBudgetSeconds / startupWaitSeconds
 		}
 		container.ReadinessProbe = &corev1.Probe{
-			ProbeHandler:     handler,
+			ProbeHandler:     running,
 			TimeoutSeconds:   healthCheckTimeoutSeconds,
 			PeriodSeconds:    healthCheckReadinessPeriodSeconds,
 			FailureThreshold: healthCheckReadinessFailureThreshold,
 		}
 		container.LivenessProbe = &corev1.Probe{
-			ProbeHandler:     handler,
+			ProbeHandler:     running,
 			TimeoutSeconds:   healthCheckTimeoutSeconds,
 			PeriodSeconds:    healthCheckPeriodSeconds,
 			FailureThreshold: healthCheckLivenessFailureThreshold,
@@ -945,6 +955,11 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		keptImageVolume = storedHealthProbeImageVolume(stored.Spec) != nil
 	}
 	imageVolumeStale := keptImageVolume != p.healthProbeImageVolume
+	// So is who asks a running app for its Health Check Path, the kubelet or
+	// the helper (w8-routine/m1010): turning BEX_KUBELET_HEALTH_CHECK on or
+	// off rolls no service.
+	keptKubeletCheck := storedKubeletHealthCheck(stored.Spec)
+	kubeletCheckStale := keptKubeletCheck != p.kubeletHealthCheck
 	// The 1s startup period (w6/m547 for a disk-bearing App, w22/m1175
 	// for every other) is adopted the same way, so the operator upgrade
 	// that ships it rolls no service and costs no disk service a
@@ -983,7 +998,7 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	// settings change, so a new limit in the catalog restarts nothing.
 	keptCPULimit := staleCPULimit(stored.Spec, app.Spec.Tier)
 	stale := slices.Contains([]bool{
-		probeStale, imageVolumeStale, startupStale, startupOnceStale, nodeStale, diskChownImageStale, renderAPIURLStale, overflowStale, keptCPULimit != nil,
+		probeStale, imageVolumeStale, kubeletCheckStale, startupStale, startupOnceStale, nodeStale, diskChownImageStale, renderAPIURLStale, overflowStale, keptCPULimit != nil,
 	}, true)
 	if stale {
 		// Keep whatever the stored template carries when nothing else
@@ -1000,6 +1015,7 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		kept.diskNode = keptNode
 		kept.healthProbeImage = keptProbeImage
 		kept.healthProbeImageVolume = keptImageVolume
+		kept.kubeletHealthCheck = keptKubeletCheck
 		kept.diskChownImage = keptDiskChownImage
 		kept.renderAPIURL = keptRenderAPIURL
 		kept.overflow = keptOverflow

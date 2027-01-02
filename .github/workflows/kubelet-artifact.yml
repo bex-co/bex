@@ -1,9 +1,9 @@
 name: kubelet artifact (build + verify)
 
-# Builds the node kubelet with the carried CRI record patch
-# (infra/packer/log-record-framing/, w4/m200) and publishes it as a release
-# asset the Packer bake downloads. The build is reproducible: the job fails
-# unless the binary's sha256 equals the reviewed pin in
+# Builds the node kubelet with the two carried patches
+# (infra/packer/log-record-framing/, w4/m200 and w8-routine/m1010) and publishes
+# it as a release asset the Packer bake downloads. The build is reproducible:
+# the job fails unless the binary's sha256 equals the reviewed pin in
 # infra/packer/bex-worker.pkr.hcl, so the asset can only ever be the reviewed
 # bytes. Publishing changes no node; a node gets it only through a reviewed
 # snapshot bake + roll (infra/packer/README.md).
@@ -45,7 +45,7 @@ jobs:
         with:
           driver-opts: image=moby/buildkit:v0.30.0@sha256:0168606be2315b7c807a03b3d8aa79beefdb31c98740cebdffdfeebf31190c9f
 
-      - name: build kubelet (runs the patched reader's tests first)
+      - name: build kubelet (runs both patches' tests first)
         run: |
           docker buildx build --platform linux/amd64 \
             --output type=local,dest="$RUNNER_TEMP/out" infra/packer/log-record-framing
@@ -77,5 +77,5 @@ jobs:
           # releases/latest, which must stay a bex-cli/v* release.
           gh release create "$tag" kubelet-linux-amd64 kubelet-linux-amd64.sha256 -R "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "kubelet $tag" --latest=false \
-            --notes "kubelet ${tag#bex-kubelet/} + infra/packer/log-record-framing/kubelet-cri-records.patch (w4/m200). sha256 $actual."
+            --notes "kubelet ${tag#bex-kubelet/} + the patches in infra/packer/log-record-framing at ${GITHUB_SHA} (w4/m200, w8-routine/m1010). sha256 $actual."
           echo "Published $tag kubelet-linux-amd64 ($actual)" >> "$GITHUB_STEP_SUMMARY"

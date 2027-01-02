@@ -803,6 +803,12 @@ d="$(fixture hop-kubelet-behind-bake)"
 set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
 sed -i.bak -E '/variable "kubelet_release_tag"/,/}/ s#default[[:space:]]*=[[:space:]]*"[^"]+"#default = "bex-kubelet/v1.34.9-cri-records.1"#' "$d/bex-worker.pkr.hcl"
 assert "a bake that keeps the previous minor's patched kubelet" 1 "$d" "release bex-kubelet/v1.34.9-cri-records.1) does not match the baked Kubernetes v1.35.12"
+d="$(fixture kubelet-without-the-probe-patch)"
+sed -i.bak 's# /tmp/kubelet-probe-first-answer.patch$##' "$d/framing/Dockerfile"
+assert "a kubelet built without the health check's patch" 1 "$d" "must apply kubelet-probe-first-answer.patch"
+d="$(fixture kubelet-without-the-log-patch)"
+: >"$d/framing/kubelet-cri-records.patch"
+assert "a kubelet whose log patch is empty" 1 "$d" "must apply kubelet-cri-records.patch"
 d="$(fixture hop-bootstrap-behind)"
 set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
 set_stage "$d" 1.35.12 KubeadmControlPlane

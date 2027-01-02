@@ -122,6 +122,13 @@ func parseCheckPath(path string) (*url.URL, error) {
 	return rel, nil
 }
 
+// ValidPath reports whether the helper would ask for path; it fails any other
+// without a request.
+func ValidPath(path string) bool {
+	_, err := parseCheckPath(path)
+	return err == nil
+}
+
 // ParsePorts reads the helper's comma-separated port list, "" naming none.
 func ParsePorts(list string) ([]int, error) {
 	var ports []int

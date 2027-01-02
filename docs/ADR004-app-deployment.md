@@ -984,7 +984,7 @@ Render: "a check is successful if the instance responds with a `2xx` or `3xx` st
 
 **Decision (spike on kind v1.36, 2026-10-23):** a service with a Health Check Path probes by **exec of bex's static `health-probe` binary** (`lego/operator/cmd/health-probe`, `internal/healthprobe`) on the startup, readiness and liveness probes, keeping the periods, thresholds and 5 s timeout. It makes one GET to the pod's address on the service port with the Render `Host` header, never follows a redirect, and exits 0 for 200–399. An init container (`bex-health-probe-install`, bex's own image, non-root, read-only root, the app container's CPU and 32Mi; 20m until w6/170) copies the binary into a 32 MiB `emptyDir` mounted read-only at `/bex-health` in the app container, so the check works for any tenant image, shell-less and distroless ones included. The spike ran a hardened `hostUsers: false` pod: the exec probe made the `302 → 500` path Ready with no `/elsewhere` request and the app saw `Host: app.onbex.co`, a plain `500` stayed unready, and the same path under an `HTTPGet` probe stayed unready while the kubelet requested `/elsewhere` eight times. A service with no path keeps the TCP probe; a worker has no probe.
 
-**Adoption.** Like the preStop drain, the probe is adopted lazily: a running release keeps its `HTTPGet` probe, or the helper image it was installed from, until its pod template changes for another reason (a deploy, a config change, a restart). An operator upgrade never rolls the fleet and a new operator image never re-rolls installed helpers. When the operator does not know its own image (`BackupHelperImage` empty, as under `make run`) services keep the `HTTPGet` probe. Rejected: a platform-side checker driving a readiness gate (liveness semantics would be reimplemented), and rewriting the user's path or proxying through a sidecar (changes what the app sees).
+**Adoption.** Like the preStop drain, the probe is adopted lazily: a running release keeps its `HTTPGet` probe, or the helper image it was installed from, until its pod template changes for another reason (a deploy, a config change, a restart). An operator upgrade never rolls the fleet and a new operator image never re-rolls installed helpers. When the operator does not know its own image (`BackupHelperImage` empty, as under `make run`) services keep the `HTTPGet` probe. Rejected: a platform-side checker driving a readiness gate (liveness semantics would be reimplemented), and rewriting the user's path or proxying through a sidecar (changes what the app sees). Both were weighed again in 2027, the sidecar on a real kubelet, and [stay rejected](#a-running-service-is-asked-by-the-kubelet-w8-routinem1010-2027-01-01).
 
 **The helper from an image volume (w6/m624, 2026-11-24).** With `BEX_HEALTH_PROBE_IMAGE_VOLUME=true`, a pod that carries the helper has no init container: an `image` volume of bex's own image (pull policy `IfNotPresent`) is mounted read-only at `/bex-health` with `subPath: bex-health`, a directory of the image that holds the helper alone (`lego/Dockerfile`), so the app container sees `/bex-health/health-probe` and nothing else of bex's image. The probes and the drain exec the same path. Without an init container the kubelet starts the app in the pass that starts the pod, instead of on its next relist after the installer exits (0–1 s, [w6/176](../.pm/w6/done/176.md)). containerd 2.3 mounts only a directory `subPath` from an image volume (`only directory subpath is supported`), hence the directory. On the local CAPD cluster (Kubernetes v1.36.1, containerd 2.3.1), a disk-bearing `traefik/whoami` service with a Health Check Path and one that names no port went from containerd's sandbox to the app's `StartContainer` in 0.61–0.81 s over five restarts each, against 0.64–0.84 s for a named-port twin on the same node; with the installer the same service took 2.62–4.05 s against the twin's 1.34–2.90 s. A drained service's healthy pod still took 61 s to delete, and the helper ran in a `hostUsers: false` pod. The setting needs `ImageVolume` on kube-apiserver and on the kubelet of every node that runs an App: it is beta and off on v1.34. Production turned the gate on in its API servers and in the `bex-tenant-0`, `-xl` and `-xxl` kubelets and the setting on in `config/prod` on 2026-11-26 ([w6/m624](../.pm/w6/done/m624/README.md)). There, on one disk-bearing Starter fixture, a pod with a Health Check Path or with no port went from its cgroup to the app running in 1.88–2.01 s, against 1.78–2.00 s for a named-port twin on the same node, and none waited for a relist. Its windows were 5.25–5.51 s with a Health Check Path and 5.50 s for a no-port code deploy, against the twin's 4.75–5.00 s: about one 0.25 s probe step for the exec probe, and a second for the no-port release's port promotion after Ready ([w6/162](../.pm/w6/done/162.md)). Turning it on or off is adopted lazily, like the installer's CPU: a stored template keeps its own form until a deploy, restart or settings change rolls it.
 
@@ -996,7 +996,50 @@ The helper runs inside the customer's container, on the customer's CPU. Starting
 - **The budget stays 15 minutes.** A failure now takes ten seconds, so the threshold is 90.
 - **Who has it.** Every service whose startup check is the helper's: one with a Health Check Path, and a web image release that checks any open port or the port discovery would choose. The kubelet's own TCP check starts no process and is unchanged, and so are readiness and liveness.
 - **Adoption.** With the service's next deploy, restart or settings change (`keepStoredTemplate`).
-- **What is left.** Readiness every 5 s and liveness every 10 s still start a process each: 26m of CPU on Rome and 43m on Skylake for an idle service ([w8-routine/m1010](../.pm/w8-routine/m1010/README.md)).
+- **What was left.** Readiness every 5 s and liveness every 10 s started a process each: 26m of CPU on Rome and 43m on Skylake for an idle service. The next section ends that once production's nodes carry the patch it needs.
+
+### A running service is asked by the kubelet (w8-routine/m1010, 2027-01-01)
+
+**Decision.** The startup check stays the helper's. Once the app has started, the kubelet asks it for its Health Check Path itself, on the helper's port, `Host` and `User-Agent`, with the periods and thresholds as they were. No process starts, and nothing new runs, listens or can fail beside the app. The kubelet follows a redirect, which is why the helper exists, so bex's node image carries a patch for it: a probe that sends `User-Agent: Render/1.0` is decided by its first answer's status, and every other probe is upstream's ([`kubelet-probe-first-answer.patch`](../infra/packer/log-record-framing/kubelet-probe-first-answer.patch), beside the log patch the nodes already run).
+
+- **Off until the nodes are ready.** `BEX_KUBELET_HEALTH_CHECK=true` turns it on. Before it, every node that runs services has to carry the patch ([order and rollback](../infra/packer/README.md#patched-kubelet-w4m200)); on a stock kubelet a path that redirects to a page that fails would take a healthy service down.
+- **Adoption.** With the service's next deploy, restart or settings change, in both directions (`keepStoredTemplate`). Turning the setting on rolls nothing.
+- **Who has it.** A web service with a Health Check Path on a port the release knows. A release that still had to find its port keeps the helper for its life, because the kubelet cannot look for a port, and the service's next release takes the new form.
+- **What an app can notice.** A running app is asked from its node's address, as a service with the TCP check always was, and no longer from its own.
+
+**Measured** on a real kubelet (v1.35.12 with the patch, kind, one Arm host, the operator's own templates side by side, three rounds):
+
+|  | The helper asks | The kubelet asks |
+| --- | --- | --- |
+| CPU of an idle service's container (20 services, 60 s, two rounds) | 5.9m | 0.08m |
+| CPU of the whole node, a service | 12.8 and 15.0m | 2.9 and 3.1m (TCP check: 2.4m) |
+| 404, 500, a reset or a closed port: out of rotation | 10.8 to 12.6 s | 10.8 to 11.8 s |
+| the same: `SIGTERM` | 58.7 to 59.7 s | 58.7 to 59.6 s |
+| no answer: out of rotation, `SIGTERM` | 15.6 to 16.5 s, 68.3 to 69.1 s | 15.8 to 16.7 s, 68.5 to 69.4 s |
+| 302 to a page that answers 500 | stays up, the page never asked for | stays up, the page never asked for; upstream's probe: out of rotation after 10.7 s |
+| A start of 40 s (three each) | Ready after 41 s | Ready after 41 s |
+
+In each round the two forms left rotation within a second of each other and got `SIGTERM` within 0.3 s. A TCP-checked service used 0.4m on production where a checked one used 26 and 43m, so about that is expected there.
+
+**Not chosen: a helper container in the pod,** which the kubelet asks and which asks the app. It was built and broken on purpose, with a request every 100 ms to a service of one instance:
+
+| What happens to the helper | What happens to the healthy app |
+| --- | --- |
+| It ends once (killed, or out of memory: the kernel ends a container's processes together) | Out of rotation for 1.0 s, because a pod is Ready only while all its containers run. 0 to 7 requests failed |
+| It ends twice within minutes | Out of rotation for 11 to 12 s the second time (109 requests failed), because the kubelet waits longer before each restart |
+| It ends five times | Out of rotation for nearly three minutes (1,590 and 1,662 requests failed), and the app was restarted |
+| It hangs | Out of rotation after about 20 s and restarted after 60 s |
+
+- A first process that answers the kubelet itself, and says "no verdict" with a body that ends early, made the checker's death (five times) and its hang harmless. Its own end stays as above, and nothing in the pod can prevent that. A memory limit on the checker alone (24 and 64 MB) ended healthy checkers and took the app out of rotation by itself.
+- On a node that runs out of memory the kernel picks such a helper before any app (`oom_score_adj` 999 beside the app's 996).
+- It costs every pod 2.5 MiB of memory in use, 6.1 with the first process, and a CPU and memory request. As a restartable init container it delays the app's start by 0.8 s, and by 1.8 s under a 20m limit; as a regular one under 20m it delays Ready by about a second.
+
+**Not chosen, the others:**
+
+- **A checker outside the pod** with a readiness gate. Not built. bex would have to restart the container itself, a fault of the network between the checker and the node would read as a failed check on every service behind it, and no deploy could go live while the checker is down.
+- **Readiness through a helper, liveness as it is.** A helper that ends still takes the instance out of rotation.
+- **A cheaper process.** One check costs the container 19 to 21 ms on the test host, and the runtime's share is 18: most of it is the seccomp filter, which runc 1.5.1 (production's) builds again for each process with an unoptimized library. runc 1.5.4 takes 15 ms and crun 1.32 takes 4.3. Both replace the nodes as the patch does and leave a process for every check; crun would also change the runtime under every customer's container.
+- **The stock kubelet's HTTP check.** As cheap, and wrong for a path that redirects to a page that fails.
 
 ## A private service has only the TCP check (w8-routine/406, 2026-11-22)
 

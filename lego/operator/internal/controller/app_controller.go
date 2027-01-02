@@ -517,6 +517,12 @@ type AppReconciler struct {
 	// API server and every kubelet that runs an App have ImageVolume: an API
 	// server without it drops the volume's source, and the pods are Invalid.
 	HealthProbeImageVolume bool
+	// KubeletHealthCheck has the kubelet ask a started service for its Health
+	// Check Path itself, which starts no process in the service's container
+	// (BEX_KUBELET_HEALTH_CHECK, w8-routine/m1010). On only where every kubelet
+	// that runs an App carries infra/packer's kubelet-probe-first-answer.patch:
+	// a stock one follows a redirect and judges the page behind it.
+	KubeletHealthCheck bool
 	// ManagedOIDCInstanceTokens has each release decided from now on read
 	// Managed OIDC tokens of its own, from the node driver
 	// managed-oidc.csi.bex.co, in place of the shared <app>-oidc Secret

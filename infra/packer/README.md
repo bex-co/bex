@@ -10,12 +10,17 @@ What stays in cloud-init (the `KubeadmConfigTemplate`/`KubeadmControlPlane` `fil
 
 ## Patched kubelet (w4/m200)
 
-The bake replaces the pkgs.k8s.io `kubelet` binary with the same release built with [`log-record-framing/kubelet-cri-records.patch`](log-record-framing/kubelet-cri-records.patch). The stock reader joined a long stdout record to any stderr line written between its CRI partial chunks, which corrupted `kubectl logs` and bex's Live tail. The patched reader writes each stream's record whole, stamped with its first chunk.
+The bake replaces the pkgs.k8s.io `kubelet` binary with the same release built with two patches:
 
-- **Build:** [`log-record-framing/Dockerfile`](log-record-framing/Dockerfile) pins the upstream commit and runs the patch's tests. It is reproducible: two clean builds give identical bytes.
+- [`kubelet-cri-records.patch`](log-record-framing/kubelet-cri-records.patch). The stock reader joined a long stdout record to any stderr line written between its CRI partial chunks, which corrupted `kubectl logs` and bex's Live tail. The patched reader writes each stream's record whole, stamped with its first chunk.
+- [`kubelet-probe-first-answer.patch`](log-record-framing/kubelet-probe-first-answer.patch) (w8-routine/m1010). The stock HTTP probe follows a redirect and judges the page behind it, and nothing in a pod's spec stops it. A probe that sends Render's `User-Agent`, `Render/1.0`, is now decided by its first answer's status, whatever the body does. Every other probe is upstream's.
+
+**The second patch and `BEX_KUBELET_HEALTH_CHECK` go in this order.** With that operator setting on, the kubelet checks a service's Health Check Path itself ([ADR004](../../docs/ADR004-app-deployment.md#a-running-service-is-asked-by-the-kubelet-w8-routinem1010-2027-01-01)). Turn it on in `lego/operator/config/prod` only once every node that runs services has this kubelet. Before nodes go back to one without the patch, turn the setting off and have each service that took it deployed or restarted.
+
+- **Build:** [`log-record-framing/Dockerfile`](log-record-framing/Dockerfile) pins the upstream commit and runs the patches' tests. It is reproducible: two clean builds give identical bytes.
 - **Publish:** `.github/workflows/kubelet-artifact.yml` publishes the binary as the `bex-kubelet/v<version>-cri-records.N` release asset. It refuses any bytes other than the `kubelet_amd64_sha256` pin in `bex-worker.pkr.hcl`.
 - **Version:** `kubelet --version` still reports the release (for example `v1.35.12`), so bootstrap's version pin holds. `--version=raw` shows `GitTreeState:"dirty"`, and the snapshot's `bex.co/kubelet` label carries the binary's sha256 prefix.
-- **Kubernetes bump:** rebuild and re-pin the patch with it. `scripts/clusterapi-validate.sh` fails if the patch, its version or the pinned install step drifts.
+- **Kubernetes bump:** rebuild and re-pin the patches with it. `scripts/clusterapi-validate.sh` fails if a patch, the version or the pinned install step drifts.
 - **Rollback:** re-label the previous snapshot (see below), or bake again at the earlier pin when none is left, as after the 2026-12-18 rebuild.
 
 ## Kernel
