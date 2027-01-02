@@ -73,7 +73,7 @@ export function useOrganizationTwoFactor(
               : "organizations.twoFactorAllowedToast",
           ),
         );
-        setState("idle");
+        setting.close();
       },
       (err: unknown) => {
         if (hasGraphQLErrorCode(err, "WORKSPACE_2FA_ADMIN_NOT_ENROLLED")) {
@@ -87,6 +87,7 @@ export function useOrganizationTwoFactor(
   };
 
   return {
+    editRef: setting.editRef,
     state,
     value: setting.value,
     canSave: setting.canSave,

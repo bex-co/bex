@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -24,6 +25,7 @@ export function LoginRequirementPreconditionDialog({
   title,
   description,
   closeButtonLabel,
+  returnFocusRef,
 }: {
   requirement: WorkspaceLoginRequirement;
   open: boolean;
@@ -33,6 +35,7 @@ export function LoginRequirementPreconditionDialog({
   title?: string;
   description?: string;
   closeButtonLabel?: string;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslations();
   const setting = LOGIN_REQUIREMENT_SETTINGS[requirement];
@@ -44,6 +47,7 @@ export function LoginRequirementPreconditionDialog({
       title={title ?? t(setting.preconditionTitleKey)}
       description={description ?? t(setting.preconditionBodyKey)}
       closeButtonLabel={closeButtonLabel}
+      returnFocusRef={returnFocusRef}
       footer={
         <>
           <Button

@@ -94,7 +94,7 @@ export function useOrganizationLoginMethods(
                 label: t(SELECTION_LABEL_KEYS[saved]),
               }),
         );
-        setState("idle");
+        setting.close();
       },
       (err: unknown) => {
         if (
@@ -109,6 +109,7 @@ export function useOrganizationLoginMethods(
   };
 
   return {
+    editRef: setting.editRef,
     state,
     value: setting.value,
     saved,

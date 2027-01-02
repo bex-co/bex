@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertCircle,
   Cpu,
@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { MoveButtons } from "@/common/components/move-buttons";
 import { Button } from "@/common/components/ui/button";
 import { Textarea } from "@/common/components/ui/textarea";
+import { rowButton, useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useQueuedMessageMutations } from "@/features/agent-sessions/hooks/use-queued-message-mutations";
 import { agentSessionErrorMessage } from "@/features/agent-sessions/lib/errors";
@@ -57,6 +58,9 @@ function QueuedMessageRows({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const focusNext = useFocusNext();
 
   async function run(messageId: string, action: () => Promise<void>) {
     setBusyId(messageId);
@@ -88,9 +92,17 @@ function QueuedMessageRows({
     setEditingId(message.id);
   }
 
-  function stopEdit() {
+  /** Back to the row, with the keyboard on its Edit, or on the next row's once
+   *  the message has left the queue (w3-routine/396). */
+  function stopEdit(message: QueuedMessageView, index: number) {
     setEditingId(null);
     setDraft("");
+    focusNext(
+      () =>
+        listRef.current?.querySelector<HTMLElement>(
+          `[data-message-id="${message.id}"] [data-row-button]`,
+        ) ?? rowButton(listRef.current, index),
+    );
   }
 
   /** Saves the draft when it changed, then optionally sends the message now. */
@@ -102,8 +114,10 @@ function QueuedMessageRows({
     const prompt = draft.trim();
     if (!prompt) return;
     void run(message.id, async () => {
+      // A refused save goes back to the text, which is off while it runs.
+      focusNext(() => textRef.current);
       if (prompt !== message.prompt) await edit(message.id, prompt);
-      stopEdit();
+      stopEdit(message, index);
       if (thenSendNow) await runSendNow(message.id, index);
     });
   }
@@ -115,7 +129,7 @@ function QueuedMessageRows({
   ) {
     if (e.key === "Escape") {
       e.preventDefault();
-      stopEdit();
+      stopEdit(message, index);
     } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       // Devin's shortcut: sends the message being edited immediately.
       e.preventDefault();
@@ -151,7 +165,10 @@ function QueuedMessageRows({
               <span className="min-w-0 wrap-anywhere">{error}</span>
             </p>
           ) : null}
-          <ul className="max-h-[40vh] space-y-1 overflow-y-auto p-1.5">
+          <ul
+            ref={listRef}
+            className="max-h-[40vh] space-y-1 overflow-y-auto p-1.5"
+          >
             {messages.map((message, index) => {
               const busy = busyId === message.id;
               const editing = editingId === message.id;
@@ -165,6 +182,7 @@ function QueuedMessageRows({
                   {editing ? (
                     <div className="space-y-1.5">
                       <Textarea
+                        ref={textRef}
                         autoFocus
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
@@ -195,7 +213,7 @@ function QueuedMessageRows({
                           size="sm"
                           variant="ghost"
                           disabled={busy}
-                          onClick={stopEdit}
+                          onClick={() => stopEdit(message, index)}
                         >
                           {t("agentSessions.queueEditDiscard")}
                         </Button>
@@ -265,6 +283,7 @@ function QueuedMessageRows({
                           }
                         />
                         <RowButton
+                          data-row-button
                           label={t("agentSessions.queueEdit")}
                           disabled={busy}
                           onClick={() => startEdit(message)}
@@ -322,15 +341,8 @@ function QueuedMessageRows({
 /** One of a row's icon controls, named for assistive tech and as a tooltip. */
 function RowButton({
   label,
-  disabled,
-  onClick,
-  children,
-}: {
-  label: string;
-  disabled: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
+  ...props
+}: { label: string } & React.ComponentProps<typeof Button>) {
   return (
     <Button
       type="button"
@@ -339,10 +351,7 @@ function RowButton({
       className="size-7"
       aria-label={label}
       title={label}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {children}
-    </Button>
+      {...props}
+    />
   );
 }

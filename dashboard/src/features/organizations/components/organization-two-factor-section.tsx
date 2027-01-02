@@ -48,6 +48,7 @@ export function OrganizationTwoFactorSection({
         closeOnConfirm={false}
         onCancel={section.cancel}
         onConfirm={section.confirm}
+        returnFocusRef={section.editRef}
       />
       <LoginRequirementPreconditionDialog
         requirement="twoFactor"
@@ -58,6 +59,7 @@ export function OrganizationTwoFactorSection({
         title={t("organizations.twoFactorNeededTitle")}
         description={t("organizations.twoFactorNeededBody")}
         closeButtonLabel={t("organizations.securityCloseModal")}
+        returnFocusRef={section.editRef}
       />
     </>
   );

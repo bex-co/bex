@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { TriangleAlert } from "lucide-react";
 import {
   Dialog,
@@ -21,6 +21,7 @@ export function WarningNoticeDialog({
   title,
   description,
   closeButtonLabel,
+  returnFocusRef,
   children,
   footer,
 }: {
@@ -29,6 +30,9 @@ export function WarningNoticeDialog({
   title: string;
   description: string;
   closeButtonLabel?: string;
+  /** Where the focus goes on close, in place of the control that opened the
+   *  dialog, for one that has gone by then. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
   /** Anything between the sentence and the footer, such as a failure line. */
   children?: ReactNode;
   footer: ReactNode;
@@ -39,6 +43,11 @@ export function WarningNoticeDialog({
         className="sm:max-w-sm"
         showCloseButton={closeButtonLabel !== undefined}
         closeButtonLabel={closeButtonLabel}
+        onCloseAutoFocus={(event) => {
+          if (!returnFocusRef?.current) return;
+          event.preventDefault();
+          returnFocusRef.current.focus();
+        }}
       >
         <DialogHeader className="items-center text-center text-balance sm:text-center">
           <TriangleAlert

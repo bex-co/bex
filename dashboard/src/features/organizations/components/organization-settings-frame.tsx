@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ReactNode, RefObject } from "react";
 import {
   Info,
   LockOpen,
@@ -148,6 +148,7 @@ export function SecuritySettingForm({
       <OrganizationSecuritySetting setting={setting}>
         {children}
         <SecuritySettingButtons
+          editRef={section.editRef}
           editing={section.state !== "idle"}
           canSave={section.canSave}
           saving={section.submitting}
@@ -277,6 +278,7 @@ function TwoFactorChoiceLabel({ choice }: { choice: TwoFactorChoice }) {
  * under them.
  */
 export function SecuritySettingButtons({
+  editRef,
   editing = false,
   canSave = false,
   saving = false,
@@ -284,6 +286,7 @@ export function SecuritySettingButtons({
   onCancel,
   error,
 }: {
+  editRef?: RefObject<HTMLButtonElement | null>;
   editing?: boolean;
   canSave?: boolean;
   saving?: boolean;
@@ -305,7 +308,7 @@ export function SecuritySettingButtons({
             </Button>
           </>
         ) : (
-          <Button type="button" variant="ghost" onClick={onEdit}>
+          <Button ref={editRef} type="button" variant="ghost" onClick={onEdit}>
             <Pencil aria-hidden="true" />
             {t("organizations.securityEdit")}
           </Button>

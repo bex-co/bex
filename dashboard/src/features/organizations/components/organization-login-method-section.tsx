@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Loader2, TriangleAlert } from "lucide-react";
 import { Trans } from "react-i18next";
 import { Badge } from "@/common/components/ui/badge";
@@ -82,6 +82,7 @@ export function OrganizationLoginMethodSection({
         error={section.error}
         onClose={section.cancel}
         onConfirm={section.confirm}
+        returnFocusRef={section.editRef}
       />
       <AllowAnyLoginMethodDialog
         open={section.state === "empty-allow"}
@@ -90,6 +91,7 @@ export function OrganizationLoginMethodSection({
         error={section.error}
         onClose={section.cancel}
         onConfirm={section.confirm}
+        returnFocusRef={section.editRef}
       />
       <LoginRequirementPreconditionDialog
         requirement="googleLogin"
@@ -102,6 +104,7 @@ export function OrganizationLoginMethodSection({
           label: google,
         })}
         closeButtonLabel={t("organizations.securityCloseModal")}
+        returnFocusRef={section.editRef}
       />
     </>
   );
@@ -122,6 +125,7 @@ function SudoConfirmDialog({
   error,
   onClose,
   onConfirm,
+  returnFocusRef,
   children,
 }: {
   open: boolean;
@@ -132,6 +136,7 @@ function SudoConfirmDialog({
   error: string | null;
   onClose: () => void;
   onConfirm: () => void;
+  returnFocusRef: RefObject<HTMLElement | null>;
   children?: ReactNode;
 }) {
   const { t } = useTranslations();
@@ -158,6 +163,7 @@ function SudoConfirmDialog({
       closeOnConfirm={false}
       onCancel={onClose}
       onConfirm={onConfirm}
+      returnFocusRef={returnFocusRef}
       contentClassName="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
     >
       {children}
@@ -192,6 +198,7 @@ function RequireLoginMethodDialog({
   error: string | null;
   onClose: () => void;
   onConfirm: () => void;
+  returnFocusRef: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslations();
   const impact = useEnforcedLoginCheck(organizationId, selection, open);
@@ -233,6 +240,7 @@ function AllowAnyLoginMethodDialog({
   error: string | null;
   onClose: () => void;
   onConfirm: () => void;
+  returnFocusRef: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslations();
   return (

@@ -6,6 +6,7 @@ import { QueuedMessageList } from "@/features/agent-sessions/components/queued-m
 import { AgentSessionError } from "@/features/agent-sessions/lib/errors";
 import type { QueuedMessageView } from "@/features/agent-sessions/types";
 import { agentSessionView } from "@/test/mocks/agent-session";
+import { blurDisabledFields } from "@/test/kratos-flow";
 import { press } from "@/test/press";
 
 const mutations = vi.hoisted(() => ({
@@ -398,6 +399,62 @@ describe("QueuedMessageList editing in place", () => {
     await waitFor(() =>
       expect(mutations.sendNow).toHaveBeenCalledWith("aqm-2", 1),
     );
+  });
+});
+
+describe("QueuedMessageList editing by keyboard (w3-routine/396)", () => {
+  const list = (messages: QueuedMessageView[]) => (
+    <>
+      <FocusKeeper />
+      <QueuedMessageList session={session} messages={messages} />
+    </>
+  );
+  const editButton = (id: string) =>
+    row(id).getByRole("button", { name: "Edit" });
+
+  /** Opens the second message's edit, and leaves it by `keys` in the text or
+   *  by a press of `name`. */
+  async function leaveEdit({ keys, name }: { keys?: string; name?: string }) {
+    const user = userEvent.setup();
+    const view = render(list(THREE));
+    await press(user, editButton("aqm-2"));
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    await user.keyboard(` again${keys ?? ""}`);
+    if (name) await press(user, row("aqm-2").getByRole("button", { name }));
+    return view;
+  }
+
+  it.each([
+    ["Enter in the text", { keys: "{Enter}" }],
+    ["Escape in the text", { keys: "{Escape}" }],
+    ["Save", { name: "Save" }],
+    ["Save and send now", { name: "Save and send now" }],
+    ["Discard", { name: "Discard" }],
+  ])("goes to the message's Edit after %s", async (_, by) => {
+    await leaveEdit(by);
+    await waitFor(() => expect(editButton("aqm-2")).toHaveFocus());
+  });
+
+  it("goes to the Edit in its place when the message has started by then", async () => {
+    let started: () => void = () => undefined;
+    mutations.sendNow.mockReturnValue(
+      new Promise((resolve) => {
+        started = () => resolve({ stopped: true });
+      }),
+    );
+    const { rerender } = await leaveEdit({ name: "Save and send now" });
+    await waitFor(() => expect(mutations.sendNow).toHaveBeenCalled());
+    rerender(list([THREE[0], THREE[2]]));
+    await act(async () => started());
+    await waitFor(() => expect(editButton("aqm-3")).toHaveFocus());
+  });
+
+  it("comes back to the text when the save is refused", async () => {
+    mutations.edit.mockRejectedValue(new Error("offline"));
+    blurDisabledFields();
+    await leaveEdit({ keys: "{Enter}" });
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
   });
 });
 

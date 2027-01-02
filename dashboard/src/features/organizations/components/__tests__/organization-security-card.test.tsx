@@ -5,6 +5,7 @@ import { ApolloLink } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
 import { Observable } from "rxjs";
 import { toast } from "sonner";
+import { FocusKeeper } from "@/common/components/focus-keeper";
 import { OrganizationSecurityCard } from "@/features/organizations/components/organization-security-card";
 import { useOrganization } from "@/features/organizations/hooks/use-organization";
 import {
@@ -17,6 +18,7 @@ import type {
   Organization,
   OrganizationRole,
 } from "@/features/organizations/types";
+import { press } from "@/test/press";
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
@@ -31,11 +33,18 @@ beforeEach(() => {
   startGoogleSignIn.mockResolvedValue(true);
 });
 
-/** The card as the Settings page renders it, from the org the client holds. */
+/** The card as the Settings page renders it, from the org the client holds,
+ *  with the first field of Audit Logs after it. */
 function SecurityCard() {
   const { organization: org, role } = useOrganization("org-1");
   return org ? (
-    <OrganizationSecurityCard organization={org} canChange={role === "OWNER"} />
+    <>
+      <OrganizationSecurityCard
+        organization={org}
+        canChange={role === "OWNER"}
+      />
+      <input aria-label="Start date (UTC)" />
+    </>
   ) : null;
 }
 
@@ -80,6 +89,7 @@ async function renderCard(
   renderAtOrgRoute(
     "settings",
     <ApolloProvider client={script.client}>
+      <FocusKeeper />
       <SecurityCard />
     </ApolloProvider>,
   );
@@ -749,6 +759,132 @@ describe("OrganizationSecurityCard: Enforce Two-Factor Authentication (w1/m792)"
       name: "You do not have two-factor authentication enabled",
     });
   });
+});
+
+describe("OrganizationSecurityCard: the keyboard (w3-routine/396)", () => {
+  const OWN_2FA = {
+    UserOtpEnabled: () => ({
+      user: { __typename: "User", id: "usr-1", otpEnabled: true },
+    }),
+  };
+  const button = (section: HTMLElement, name: string) =>
+    within(section).getByRole("button", { name });
+  const expectEditFocused = (section: () => HTMLElement) =>
+    waitFor(() => expect(button(section(), "Edit")).toHaveFocus());
+
+  /** Chooses "Enforce 2FA for all users" and presses Save. */
+  async function saveEnforcing(user: ReturnType<typeof userEvent.setup>) {
+    await editTwoFactor(user, "Enforce 2FA for all users");
+    await press(user, button(twoFactorSection(), "Save"));
+  }
+
+  /** Checks a sign-in method and presses Save. */
+  async function saveMethod(
+    user: ReturnType<typeof userEvent.setup>,
+    method: string,
+  ) {
+    await editLoginMethods(user);
+    await user.click(checkbox(method));
+    await press(user, button(loginMethodSection(), "Save"));
+  }
+
+  it("goes to Edit once 2FA is no longer enforced", async () => {
+    const { user } = await renderCard(
+      "OWNER",
+      { is2FARequired: true },
+      {
+        UpdateIs2FARequiredForOrg: accepted("updateIs2FARequiredForOrg", {
+          is2FARequired: false,
+        }),
+      },
+    );
+    await editTwoFactor(user, "Do not enforce 2FA");
+    await press(user, button(twoFactorSection(), "Save"));
+    await expectEditFocused(twoFactorSection);
+  });
+
+  it("goes to Edit once 2FA is enforced from its dialog", async () => {
+    const { user } = await renderCard(
+      "OWNER",
+      {},
+      {
+        ...OWN_2FA,
+        UpdateIs2FARequiredForOrg: accepted("updateIs2FARequiredForOrg", {
+          is2FARequired: true,
+        }),
+      },
+    );
+    await saveEnforcing(user);
+    const dialog = await screen.findByRole("alertdialog");
+    await press(user, button(dialog, "Enforce two-factor authentication"));
+    await expectEditFocused(twoFactorSection);
+  });
+
+  it("goes to Edit once a login method is required", async () => {
+    const { user } = await renderCard(
+      "OWNER",
+      {},
+      {
+        UpdateOrgAllowedLoginMethods: accepted("updateOrgAllowedLoginMethods", {
+          allowedLoginMethods: ["pwd"],
+        }),
+      },
+    );
+    await saveMethod(user, "Email and password");
+    await user.type(
+      await screen.findByLabelText("Sudo Command"),
+      "sudo require email and password{Enter}",
+    );
+    await expectEditFocused(loginMethodSection);
+  });
+
+  it.each([
+    ["confirmation", "alertdialog", OWN_2FA],
+    ["precondition", "dialog", {}],
+  ])("goes to Edit on Close in the 2FA %s", async (_, role, answers) => {
+    const { user } = await renderCard("OWNER", {}, answers);
+    await saveEnforcing(user);
+    await press(user, button(await screen.findByRole(role), "Close"));
+    await expectEditFocused(twoFactorSection);
+  });
+
+  it.each([
+    ["confirmation", "alertdialog", "Email and password"],
+    ["precondition", "dialog", "Sign in with Google"],
+  ])("goes to Edit on Close in the login %s", async (_, role, method) => {
+    const { user } = await renderCard("OWNER");
+    await saveMethod(user, method);
+    await press(user, button(await screen.findByRole(role), "Close"));
+    await expectEditFocused(loginMethodSection);
+  });
+
+  it("comes back to Save when the change is refused", async () => {
+    const { user } = await renderCard(
+      "OWNER",
+      { is2FARequired: true },
+      { UpdateIs2FARequiredForOrg: () => refusal("INTERNAL") },
+    );
+    await editTwoFactor(user, "Do not enforce 2FA");
+    await press(user, button(twoFactorSection(), "Save"));
+    await within(twoFactorSection()).findByRole("alert");
+    await waitFor(() =>
+      expect(button(twoFactorSection(), "Save")).toHaveFocus(),
+    );
+  });
+
+  it.each([
+    ["2FA", twoFactorSection],
+    ["the login method", loginMethodSection],
+  ])(
+    "stays with the button clicked, on Edit and Cancel of %s",
+    async (_, section) => {
+      const { user } = await renderCard("OWNER");
+      await user.click(button(section(), "Edit"));
+      expect(button(section(), "Cancel")).toHaveFocus();
+      await user.click(button(section(), "Cancel"));
+      expect(button(section(), "Edit")).toHaveFocus();
+    },
+  );
 });
 
 describe("OrganizationSecurityCard: a Member or Guest (w1/m792)", () => {
