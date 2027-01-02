@@ -20,8 +20,6 @@ const koBlueprints: Record<string, string> = {
   "blueprints.createPathHint":
     "저장소 내 Blueprint 파일의 경로입니다. .yaml/.yml 파일이면 모두 사용할 수 있습니다(예: infra/bex/stack.yaml). 기본값은 저장소 루트의 render.yaml입니다.",
   "blueprints.createNameLabel": "Blueprint 이름",
-  "blueprints.createNameTaken":
-    "이 워크스페이스에 {name} 이름의 Blueprint가 이미 있습니다. 다른 이름을 선택하세요.",
   "blueprints.createAction": "Blueprint 배포",
   "blueprints.createCancel": "취소",
   "blueprints.createSuccess": "Blueprint를 만들었습니다",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLazyQuery } from "@apollo/client/react";
 import { BlueprintNameExistsDocument } from "@/graphql/definitions";
 
@@ -6,17 +6,18 @@ import { BlueprintNameExistsDocument } from "@/graphql/definitions";
 export const BLUEPRINT_NAME_CHECK_DEBOUNCE_MS = 200;
 
 export interface UseBlueprintNameExistsOptions {
-  /** Blueprint id whose own name is excepted from the uniqueness check. */
-  blueprintId: string;
   /** Owning workspace id (`tea-…`), when known. */
   ownerId?: string | null;
-  /** The Blueprint's current saved name (its own name in any case is never taken). */
-  currentName: string;
-  /** The live draft while editing, or null when the row is not being edited. */
+  /** The name to check as it is typed, or null while there is none to. */
   draft: string | null;
+  /** The Blueprint being renamed, which does not take its own name; left out
+   *  while one is created. */
+  blueprintId?: string;
+  /** That Blueprint's saved name, never taken in any case. */
+  currentName?: string;
   /** Monotonic counter bumped each time the row enters edit mode so re-opening
    *  Edit runs a fresh no-cache check rather than reusing a prior edit's answer. */
-  session: number;
+  session?: number;
 }
 
 export interface UseBlueprintNameExistsResult {
@@ -24,82 +25,88 @@ export interface UseBlueprintNameExistsResult {
   taken: boolean;
   /** True while the check for the current draft is debouncing or in flight. */
   checking: boolean;
-}
-
-interface SettledCheck {
-  key: string;
-  session: number;
-  taken: boolean;
+  /** The answer for a name that is about to be sent, without the debounce. */
+  isTaken: (name: string) => Promise<boolean>;
 }
 
 /**
  * Checks whether another approved Blueprint in the workspace already has the
  * typed name via GraphQL `blueprintNameExists(name, ownerId, blueprintId)`
- * with `no-cache`, matching Render's live Settings name check (w3/140).
+ * with `no-cache`, matching Render's live name check in Settings (w3/140) and
+ * on New Blueprint (w3-routine/398).
  *
  * Empty drafts and the Blueprint's own name (ignoring case) skip the network.
  * While a candidate is debouncing or in flight, `checking` stays true so Save
  * is held until the check settles; a network failure fails open so the user
  * can still attempt Save and see the authoritative server refusal.
+ *
+ * One name is asked about once while it stays. Asked again after a create, the
+ * answer would be the Blueprint that create made: a press repeated after a
+ * failed one continues it, and a good one is still opening its page.
  */
 export function useBlueprintNameExists({
-  blueprintId,
   ownerId,
-  currentName,
   draft,
-  session,
+  blueprintId,
+  currentName = "",
+  session = 0,
 }: UseBlueprintNameExistsOptions): UseBlueprintNameExistsResult {
   const [run] = useLazyQuery(BlueprintNameExistsDocument, {
     fetchPolicy: "no-cache",
     notifyOnNetworkStatusChange: true,
   });
-  const [settled, setSettled] = useState<SettledCheck | null>(null);
+  const [settled, setSettled] = useState<{
+    key: string;
+    taken: boolean;
+  } | null>(null);
+  const asked = useRef<{ key: string; taken: Promise<boolean> } | null>(null);
+
+  const scope = `${ownerId ?? ""}\0${session}\0`;
+  const isTaken = useCallback(
+    (name: string) => {
+      const key = scope + name.toLowerCase();
+      if (asked.current?.key === key) return asked.current.taken;
+      const ask = async () => {
+        try {
+          const res = await run({
+            variables: { name, ownerId: ownerId ?? undefined, blueprintId },
+          });
+          return !res.error && Boolean(res.data?.blueprintNameExists);
+        } catch {
+          return false;
+        }
+      };
+      const question = { key, taken: ask() };
+      asked.current = question;
+      void question.taken.then((taken) => {
+        // Another name was typed meanwhile.
+        if (asked.current === question) setSettled({ key, taken });
+      });
+      return question.taken;
+    },
+    [blueprintId, ownerId, run, scope],
+  );
 
   const trimmed = draft?.trim() ?? "";
   const candidate =
-    draft !== null &&
-    trimmed !== "" &&
-    trimmed.toLowerCase() !== currentName.trim().toLowerCase()
-      ? trimmed
-      : null;
-  const candidateKey = candidate ? candidate.toLowerCase() : null;
+    trimmed.toLowerCase() === currentName.trim().toLowerCase() ? "" : trimmed;
 
   useEffect(() => {
-    if (candidate === null || candidateKey === null) return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const res = await run({
-            variables: {
-              name: candidate,
-              ownerId: ownerId ?? undefined,
-              blueprintId,
-            },
-          });
-          if (cancelled) return;
-          setSettled({
-            key: candidateKey,
-            session,
-            taken: !res.error && Boolean(res.data?.blueprintNameExists),
-          });
-        } catch {
-          if (cancelled) return;
-          setSettled({ key: candidateKey, session, taken: false });
-        }
-      })();
-    }, BLUEPRINT_NAME_CHECK_DEBOUNCE_MS);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [blueprintId, candidate, candidateKey, ownerId, run, session]);
+    if (candidate === "") return;
+    const timer = setTimeout(
+      () => void isTaken(candidate),
+      BLUEPRINT_NAME_CHECK_DEBOUNCE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [candidate, isTaken]);
 
-  if (candidateKey === null) {
-    return { taken: false, checking: false };
-  }
-  if (settled?.key === candidateKey && settled.session === session) {
-    return { taken: settled.taken, checking: false };
-  }
-  return { taken: false, checking: true };
+  const answer =
+    candidate !== "" && settled?.key === scope + candidate.toLowerCase()
+      ? settled
+      : null;
+  return {
+    taken: answer?.taken ?? false,
+    checking: candidate !== "" && answer === null,
+    isTaken,
+  };
 }

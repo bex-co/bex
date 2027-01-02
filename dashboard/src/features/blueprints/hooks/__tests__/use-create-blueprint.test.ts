@@ -123,7 +123,7 @@ describe("useCreateBlueprint name refusal (w8/250)", () => {
       ],
     });
 
-  it("answers name_taken with the refused name and shows no toast", async () => {
+  it("answers name_taken and shows no toast", async () => {
     mutate.mockRejectedValue(nameTaken("app"));
     const { result } = renderHook(() => useCreateBlueprint());
 
@@ -132,7 +132,7 @@ describe("useCreateBlueprint name refusal (w8/250)", () => {
       outcome = await result.current.create(REPO, "main", "render.yaml", "App");
     });
 
-    expect(outcome).toEqual({ status: "name_taken", name: "app" });
+    expect(outcome).toEqual({ status: "name_taken" });
     expect(toast.error).not.toHaveBeenCalled();
   });
 });

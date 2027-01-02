@@ -21,8 +21,6 @@ const deBlueprints: Record<string, string> = {
   "blueprints.createPathHint":
     "Der Pfad zur Blueprint-Datei in deinem Repository — jede .yaml-/.yml-Datei funktioniert (z. B. infra/bex/stack.yaml). Standard ist render.yaml im Stammverzeichnis deines Repositorys.",
   "blueprints.createNameLabel": "Blueprint-Name",
-  "blueprints.createNameTaken":
-    "In diesem Workspace gibt es bereits einen Blueprint namens {name}. Wähle einen anderen Namen.",
   "blueprints.createAction": "Blueprint deployen",
   "blueprints.createCancel": "Abbrechen",
   "blueprints.createSuccess": "Blueprint erstellt",

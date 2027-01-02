@@ -24,10 +24,10 @@ export type BlueprintCreateActionResult =
   | { status: "success"; blueprint: BlueprintView }
   | BlueprintConfirmationRequired
   /**
-   * An approved Blueprint in the workspace already has `name` (w8/250). The
+   * An approved Blueprint in the workspace already has the name (w8/250). The
    * form says so at the name field, so no toast is shown.
    */
-  | { status: "name_taken"; name: string }
+  | { status: "name_taken" }
   /**
    * The Blueprint was created and its first sync ended at a new background
    * worker on Free, with the file's other resources applied
@@ -108,14 +108,8 @@ export function useCreateBlueprint(): UseCreateBlueprintResult {
         if (isPaymentOnboardingCancelled(err)) return { status: "error" };
         const confirmation = blueprintConfirmationFromError(err);
         if (confirmation) return confirmation;
-        const taken = graphQLErrorExtensions(err, "BLUEPRINT_NAME_TAKEN");
-        if (taken) {
-          // The server names the default it tried when the form sent none.
-          const refused = taken["name"];
-          return {
-            status: "name_taken",
-            name: typeof refused === "string" ? refused : name,
-          };
+        if (graphQLErrorExtensions(err, "BLUEPRINT_NAME_TAKEN")) {
+          return { status: "name_taken" };
         }
         const { blueprintId, syncId } =
           graphQLErrorExtensions(err, "BLUEPRINT_PARTIALLY_APPLIED") ?? {};

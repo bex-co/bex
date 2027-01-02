@@ -40,6 +40,7 @@ import { CreateTextField } from "@/common/components/create-text-field";
 import { useCreatePress } from "@/common/hooks/use-create-press";
 import { useFocusOnceHydrated } from "@/common/hooks/use-focus-once-hydrated";
 import { afterPress } from "@/common/lib/after-press";
+import { goToField } from "@/common/lib/go-to-field";
 import type { CreateHeld } from "@/common/lib/create-held";
 import { isValidGitUrl } from "@/common/lib/utils/git-url";
 import {
@@ -61,6 +62,7 @@ import {
   ServiceSourcePicker,
   type SourceTab,
 } from "@/features/services/components/service-source-picker";
+import { useBlueprintNameExists } from "@/features/blueprints/hooks/use-blueprint-name-exists";
 import { useCreateBlueprint } from "@/features/blueprints/hooks/use-create-blueprint";
 import { useBlueprintPreview } from "@/features/blueprints/hooks/use-blueprint-preview";
 import { BlueprintPlanSummary } from "@/features/blueprints/components/blueprint-plan-summary";
@@ -74,6 +76,7 @@ import {
   isTakeoverOnlyConflict,
   type BlueprintConfirmationRequired,
 } from "@/features/blueprints/lib/takeover";
+import { useWorkspace } from "@/features/workspaces/context/hooks";
 import type {
   BlueprintManualEnvVar,
   BlueprintPlanAction,
@@ -337,34 +340,28 @@ function previewFailureCopy(
 }
 
 /**
- * Blueprint Name, with the label rule's message (w21/036) and the refusal of
- * a name an approved Blueprint has (w8/250). An empty one is marked once the
- * form was pressed or the field was left on this source, as on Render, where
- * another source is another page.
+ * Blueprint Name, with the label rule's message (w21/036). `touched`: an empty
+ * one is marked. `taken`: another Blueprint of the workspace has it.
  */
 function BlueprintNameField({
   name,
   onChange,
+  onLeave,
   inputRef,
-  nameTaken,
+  touched,
   taken,
-  sourceRepo,
-  pressed,
-  descriptionId,
 }: {
   name: string;
   onChange: (value: string) => void;
+  onLeave: () => void;
   inputRef: Ref<HTMLInputElement>;
-  nameTaken: boolean;
-  taken: { name: string } | null;
-  sourceRepo: string;
-  pressed: boolean;
-  descriptionId: string;
+  touched: boolean;
+  taken: boolean;
 }) {
   const { t } = useTranslations();
-  const [leftOn, setLeftOn] = useState("");
-  const left = sourceRepo !== "" && leftOn === sourceRepo;
-  const missing = name.trim() === "" && (pressed || left);
+  const descriptionId = useId();
+  const missing = touched && name.trim() === "";
+  const wrong = isInvalidLabel(name) || missing || taken;
   return (
     <CreateField
       label={t("blueprints.createNameLabel")}
@@ -375,31 +372,22 @@ function BlueprintNameField({
       <Input
         id="bp-name"
         ref={inputRef}
-        aria-invalid={isInvalidLabel(name) || nameTaken || missing}
+        aria-invalid={wrong}
         aria-describedby={
-          isInvalidLabel(name) || missing
-            ? `${descriptionId} bp-name-error`
-            : nameTaken
-              ? `${descriptionId} bp-name-taken`
-              : descriptionId
+          wrong ? `${descriptionId} bp-name-error` : descriptionId
         }
         value={name}
         onChange={(e) => onChange(e.target.value)}
-        onBlur={() => afterPress(() => setLeftOn(sourceRepo))}
+        onBlur={() => afterPress(onLeave)}
         autoComplete="off"
         className={CREATE_INPUT_CLASS}
       />
       <LabelError id="bp-name-error" value={name} />
-      {missing ? (
+      {missing || taken ? (
         <p id="bp-name-error" role="alert" className="text-destructive text-sm">
-          {t("common.createRequired")}
-        </p>
-      ) : null}
-      {nameTaken ? (
-        <p id="bp-name-taken" role="alert" className="text-xs text-destructive">
-          {t("blueprints.createNameTaken", {
-            name: taken?.name ?? "",
-          })}
+          {t(
+            missing ? "common.createRequired" : "blueprints.settingsNameTaken",
+          )}
         </p>
       ) : null}
     </CreateField>
@@ -740,6 +728,7 @@ export function NewBlueprintPage() {
   const { t } = useTranslations();
   const navigate = useNavigate();
   const { create, busy } = useCreateBlueprint();
+  const { currentWorkspaceId } = useWorkspace();
 
   const linked = parseDeployRepo(
     (useSearch({ strict: false }) as { repo?: string }).repo,
@@ -751,12 +740,9 @@ export function NewBlueprintPage() {
   const [tab, setTab] = useState<SourceTab>(linked ? "git" : "github");
   const [selectedRepo, setSelectedRepo] = useState<RepoView | null>(null);
   const [gitUrl, setGitUrl] = useState(linked?.repo ?? "");
-  // A create refused because an approved Blueprint has the name (w8/250):
-  // the field's value then, and the name the server refused. The field says
-  // so until its value changes.
-  const [taken, setTaken] = useState<{ field: string; name: string } | null>(
-    null,
-  );
+  // The name of a create refused because an approved Blueprint has it
+  // (w8/250), which the check before it did not know.
+  const [refusedName, setRefusedName] = useState<string | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   // As on Render, a link without /tree/<branch> deploys the default branch:
   // Branch starts empty, the preview resolves the repository's default, and
@@ -784,6 +770,7 @@ export function NewBlueprintPage() {
   const secretIdPrefix = useId();
 
   const sourceRepo = sourceRepoOf(tab, selectedRepo, gitUrl);
+  const sourceValid = sourceRepo !== "";
 
   // Empty until the customer names the Blueprint, as on Render, which proposes
   // no name (w3-routine/394). Another repository starts it afresh.
@@ -796,6 +783,15 @@ export function NewBlueprintPage() {
   // pick from the list, or Enter on a URL, which keeps it while it is typed.
   useFocusOnceHydrated(nameInput, linked !== null);
   const goToName = () => nameInput.current?.focus();
+  // The source Name was left on, or the form pressed with. An empty name is
+  // marked there from then on, and a typed one checked, as on Render, where
+  // another source is another page.
+  const [touchedOn, setTouchedOn] = useState("");
+  const nameTouched = sourceValid && touchedOn === sourceRepo;
+  const nameCheck = useBlueprintNameExists({
+    ownerId: currentWorkspaceId,
+    draft: nameTouched && !isInvalidLabel(name) ? name : null,
+  });
 
   const { branches } = useRepoBranches(sourceRepo || null);
   const {
@@ -829,11 +825,11 @@ export function NewBlueprintPage() {
     [branches],
   );
 
-  const sourceValid = sourceRepo !== "";
   const { reviewedAsNew, previewConflictOnly, previewBlocks } =
     reviewVerdict(preview);
   // Names are unique whatever their case, as bex-api compares them.
-  const nameTaken = taken !== null && name.trim().toLowerCase() === taken.field;
+  const nameTaken =
+    nameCheck.taken || name.trim().toLowerCase() === refusedName;
   const held = deployHeld(
     { sourceValid, branch, previewLoading, previewBlocks },
     t,
@@ -842,12 +838,14 @@ export function NewBlueprintPage() {
   const press = useCreatePress(
     name.trim() !== "" && !isInvalidLabel(name) && !nameTaken,
   );
-  const nameDescriptionId = useId();
 
   const prompts = useSecretPrompts(preview?.validation?.plan);
 
   async function handleSubmit() {
-    if (canSubmit) await handleCreate();
+    if (!canSubmit) return;
+    // A press waits for the check, as on Render, and may be what starts it.
+    if (await nameCheck.isTaken(name.trim())) goToField(nameInput.current);
+    else await handleCreate();
   }
 
   async function handleCreate(confirmation?: string) {
@@ -881,9 +879,9 @@ export function NewBlueprintPage() {
     }
     if (result.status === "name_taken") {
       setPendingConfirmation(null);
-      setTaken({ field: name.trim().toLowerCase(), name: result.name });
+      setRefusedName(name.trim().toLowerCase());
       // The field is far above Deploy; without this the refusal is unseen.
-      nameInput.current?.focus();
+      goToField(nameInput.current);
       return;
     }
     if (result.status === "success") {
@@ -918,7 +916,13 @@ export function NewBlueprintPage() {
 
   return (
     <DashboardLayout>
-      <CreateForm admits={press.admits} onSubmit={handleSubmit}>
+      <CreateForm
+        admits={(form) => {
+          setTouchedOn(sourceRepo);
+          return press.admits(form);
+        }}
+        onSubmit={handleSubmit}
+      >
         <PageFrame
           width="standard"
           header={
@@ -973,12 +977,10 @@ export function NewBlueprintPage() {
             <BlueprintNameField
               name={name}
               onChange={(value) => updateName(() => value)}
+              onLeave={() => setTouchedOn(sourceRepo)}
               inputRef={nameInput}
-              nameTaken={nameTaken}
-              taken={taken}
-              sourceRepo={sourceRepo}
-              pressed={press.pressed}
-              descriptionId={nameDescriptionId}
+              touched={nameTouched}
+              taken={nameTaken}
             />
 
             {/* The Combobox names itself (ariaLabel), so the label has no `for`. */}

@@ -20,8 +20,6 @@ const ruBlueprints: Record<string, string> = {
   "blueprints.createPathHint":
     "Путь к файлу Blueprint в вашем репозитории — подойдёт любой файл .yaml/.yml (напр. infra/bex/stack.yaml). По умолчанию — render.yaml в корне репозитория.",
   "blueprints.createNameLabel": "Название Blueprint",
-  "blueprints.createNameTaken":
-    "Blueprint с названием {name} уже существует в этом рабочем пространстве. Выберите другое название.",
   "blueprints.createAction": "Развернуть Blueprint",
   "blueprints.createCancel": "Отменить",
   "blueprints.createSuccess": "Blueprint создан",

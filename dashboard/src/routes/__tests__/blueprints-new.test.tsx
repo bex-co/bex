@@ -129,11 +129,25 @@ vi.mock(
     };
   },
 );
+// The name check (w3-routine/398), which the page asks itself.
+const nameExists = vi.hoisted(() =>
+  vi.fn(async (_options: { variables: { name: string } }) => ({
+    data: { blueprintNameExists: false },
+  })),
+);
+/** The check finds these names in the workspace, in any case, as bex-api does. */
+const takenNames = (...names: string[]) =>
+  nameExists.mockImplementation(async ({ variables }) => ({
+    data: {
+      blueprintNameExists: names.includes(variables.name.toLowerCase()),
+    },
+  }));
 vi.mock("@apollo/client/react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@apollo/client/react")>();
   const { BlueprintPreviewDocument } = await import("@/graphql/definitions");
   return {
     ...actual,
+    useLazyQuery: () => [nameExists],
     useQuery: (...args: Parameters<typeof actual.useQuery>) =>
       args[0] === BlueprintPreviewDocument
         ? previewQuery(...args)
@@ -282,6 +296,8 @@ beforeEach(() => {
   previewState.loading = false;
   previewState.error = undefined;
   create.mockClear();
+  nameExists.mockClear();
+  takenNames();
   refBranch.mockClear();
   realPreview.on = false;
   previewQuery.mockReset();
@@ -978,40 +994,145 @@ describe("NewBlueprintPage", () => {
     });
   });
 
-  // w8/250: Render keeps Blueprint names unique among approved Blueprints.
-  describe("a Blueprint name another Blueprint has (w8/250)", () => {
-    it("says so at the name field, and Deploy waits for another name", async () => {
+  // Render keeps Blueprint names unique among approved Blueprints (w8/250), and
+  // says so as the field is left (w3-routine/398).
+  describe("a Blueprint name another Blueprint has", () => {
+    const deploy = () =>
+      screen.getByRole("button", { name: /deploy blueprint/i });
+    const line = () => screen.queryByText(/^There are some errors above/);
+    /** Name's own help, then why it is wrong. */
+    const TAKEN =
+      "A unique name for this Blueprint instance. Name already in use";
+
+    beforeEach(() => {
       reposState.repos = [repo()];
       previewState.preview = validPreview();
-      create.mockResolvedValueOnce({
-        status: "name_taken",
-        name: "hello-go",
-      } as never);
+    });
+
+    it("is marked once the field is left, holds the press, and is checked as it is typed from then on", async () => {
+      takenNames("hello-go", "hello-go-2");
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await screen.findByText("acme/hello-go"));
+      await user.keyboard(" Hello-Go ");
+      await new Promise((over) => setTimeout(over, 300));
+      expect(nameExists).not.toHaveBeenCalled();
+      await user.tab();
+      await waitFor(() =>
+        expect(nameField()).toHaveAttribute("aria-invalid", "true"),
+      );
+      expect(nameField()).toHaveAccessibleDescription(TAKEN);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Name already in use",
+      );
+      expect(nameExists).toHaveBeenCalledExactlyOnceWith({
+        variables: {
+          name: "Hello-Go",
+          ownerId: undefined,
+          blueprintId: undefined,
+        },
+      });
+
+      for (const press of [
+        () => user.click(deploy()),
+        () => user.keyboard("{Enter}"),
+      ]) {
+        await press();
+        expect(nameField()).toHaveFocus();
+        expect(line()).toBeInTheDocument();
+      }
+      expect(create).not.toHaveBeenCalled();
+
+      await user.clear(nameField());
+      await user.keyboard("hello-go-");
+      expect(nameField()).toHaveAttribute("aria-invalid", "false");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await user.keyboard("2");
+      await waitFor(() =>
+        expect(nameField()).toHaveAccessibleDescription(TAKEN),
+      );
+      await user.keyboard("3{Enter}");
+      await waitFor(() => expect(create).toHaveBeenCalledOnce());
+      expect(create.mock.calls[0]).toContain("hello-go-23");
+    });
+
+    it("holds a press that is quicker than the check until the answer is there", async () => {
+      const answer = held<void>();
+      nameExists.mockImplementation(async () => {
+        await answer.promise;
+        return { data: { blueprintNameExists: true } };
+      });
+      const user = userEvent.setup();
+      renderPage();
+
+      await pickAndName(user);
+      await user.keyboard("{Enter}");
+      expect(deploy()).toBeDisabled();
+      expect(nameField()).toHaveAttribute("aria-invalid", "false");
+
+      await act(async () => answer.release());
+      expect(nameField()).toHaveAccessibleDescription(TAKEN);
+      expect(nameField()).toHaveFocus();
+      expect(line()).toBeInTheDocument();
+      expect(deploy()).toBeEnabled();
+      expect(nameExists).toHaveBeenCalledOnce();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("deploys when the check cannot be made, and marks a name taken in between", async () => {
+      nameExists.mockRejectedValue(new Error("network down"));
+      create.mockResolvedValueOnce({ status: "name_taken" } as never);
       const user = userEvent.setup();
       const router = renderPage();
 
       await pickAndName(user);
-      const deploy = screen.getByRole("button", { name: /deploy blueprint/i });
-      await user.click(deploy);
-
+      await user.click(deploy());
+      await waitFor(() => expect(create).toHaveBeenCalledOnce());
       await waitFor(() =>
-        expect(nameField()).toHaveAttribute("aria-invalid", "true"),
-      );
-      // The row's description, then the refusal.
-      expect(nameField()).toHaveAccessibleDescription(
-        "A unique name for this Blueprint instance. A Blueprint named hello-go already exists in this workspace. Choose another name.",
+        expect(nameField()).toHaveAccessibleDescription(TAKEN),
       );
       // The field is far above Deploy, so the refusal takes the focus there.
       expect(nameField()).toHaveFocus();
       // The same name is not sent again.
-      await user.click(deploy);
-      expect(create).toHaveBeenCalledTimes(1);
+      await user.click(deploy());
+      expect(create).toHaveBeenCalledOnce();
       expect(nameField()).toHaveFocus();
-      expect(router.state.location.pathname).not.toBe("/blueprints/blp-new1");
+      expect(router.state.location.pathname).toBe("/blueprints/new");
 
       await user.type(nameField(), "-2");
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(deploy).toBeEnabled();
+      await user.click(deploy());
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe("/blueprints/blp-new1"),
+      );
+    });
+
+    // The Blueprint a create makes has the name from then on: a failed one
+    // leaves it for the next press to continue, and a good one is in the list
+    // while its page opens.
+    it("is not the one that its own create made", async () => {
+      create.mockImplementationOnce(async () => {
+        takenNames("hello-go");
+        return { status: "error" } as never;
+      });
+      const page = held<void>();
+      opening = page.promise;
+      const user = userEvent.setup();
+      const router = renderPage();
+
+      await pickAndName(user);
+      for (const creates of [1, 2]) {
+        await user.click(deploy());
+        await waitFor(() => expect(create).toHaveBeenCalledTimes(creates));
+        await new Promise((over) => setTimeout(over, 300));
+        expect(nameField()).toHaveAttribute("aria-invalid", "false");
+      }
+      expect(nameExists).toHaveBeenCalledOnce();
+      page.release();
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe("/blueprints/blp-new1"),
+      );
     });
   });
 

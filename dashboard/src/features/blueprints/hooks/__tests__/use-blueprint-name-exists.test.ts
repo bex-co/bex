@@ -51,12 +51,12 @@ describe("useBlueprintNameExists", () => {
       fetchPolicy: "no-cache",
       notifyOnNetworkStatusChange: true,
     });
-    expect(result.current).toEqual({ taken: false, checking: false });
+    expect(result.current).toMatchObject({ taken: false, checking: false });
     expect(run).not.toHaveBeenCalled();
 
     rerender(baseOptions({ draft: "taken-bp" }));
     // Save is held during debounce before the request fires.
-    expect(result.current).toEqual({ taken: false, checking: true });
+    expect(result.current).toMatchObject({ taken: false, checking: true });
     expect(run).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -70,7 +70,7 @@ describe("useBlueprintNameExists", () => {
         blueprintId: "exs-1",
       },
     });
-    expect(result.current).toEqual({ taken: true, checking: false });
+    expect(result.current).toMatchObject({ taken: true, checking: false });
   });
 
   it("skips the network for blank drafts, closed edit mode, and the Blueprint's own name", async () => {
@@ -79,18 +79,27 @@ describe("useBlueprintNameExists", () => {
       { initialProps: baseOptions({ draft: null }) },
     );
 
-    for (const draft of [null, "", "   ", "hello-go", "HELLO-GO", " hello-go "]) {
+    for (const draft of [
+      null,
+      "",
+      "   ",
+      "hello-go",
+      "HELLO-GO",
+      " hello-go ",
+    ]) {
       rerender(baseOptions({ draft }));
       await act(async () => {
         await vi.advanceTimersByTimeAsync(BLUEPRINT_NAME_CHECK_DEBOUNCE_MS);
       });
-      expect(result.current).toEqual({ taken: false, checking: false });
+      expect(result.current).toMatchObject({ taken: false, checking: false });
     }
     expect(run).not.toHaveBeenCalled();
   });
 
   it("ignores stale responses from superseded keystrokes", async () => {
-    let resolveFirst!: (value: { data: { blueprintNameExists: boolean } }) => void;
+    let resolveFirst!: (value: {
+      data: { blueprintNameExists: boolean };
+    }) => void;
     run
       .mockImplementationOnce(
         () =>
@@ -116,14 +125,14 @@ describe("useBlueprintNameExists", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(BLUEPRINT_NAME_CHECK_DEBOUNCE_MS);
     });
-    expect(result.current).toEqual({ taken: false, checking: false });
+    expect(result.current).toMatchObject({ taken: false, checking: false });
 
     // The earlier taken response arrives late and must not taint "taken-2".
     await act(async () => {
       resolveFirst({ data: { blueprintNameExists: true } });
       await Promise.resolve();
     });
-    expect(result.current).toEqual({ taken: false, checking: false });
+    expect(result.current).toMatchObject({ taken: false, checking: false });
   });
 
   it("re-checks with no-cache when edit mode re-opens (new session)", async () => {
@@ -139,18 +148,18 @@ describe("useBlueprintNameExists", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(BLUEPRINT_NAME_CHECK_DEBOUNCE_MS);
     });
-    expect(result.current).toEqual({ taken: true, checking: false });
+    expect(result.current).toMatchObject({ taken: true, checking: false });
 
     // Cancel and re-open edit mode on the same name.
     rerender(baseOptions({ draft: null, session: 1 }));
     rerender(baseOptions({ draft: "other", session: 2 }));
-    expect(result.current).toEqual({ taken: false, checking: true });
+    expect(result.current).toMatchObject({ taken: false, checking: true });
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(BLUEPRINT_NAME_CHECK_DEBOUNCE_MS);
     });
     expect(run).toHaveBeenCalledTimes(2);
-    expect(result.current).toEqual({ taken: false, checking: false });
+    expect(result.current).toMatchObject({ taken: false, checking: false });
   });
 
   it("fails open on query errors so Save can still surface the server response", async () => {
@@ -163,6 +172,6 @@ describe("useBlueprintNameExists", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(BLUEPRINT_NAME_CHECK_DEBOUNCE_MS);
     });
-    expect(result.current).toEqual({ taken: false, checking: false });
+    expect(result.current).toMatchObject({ taken: false, checking: false });
   });
 });

@@ -21,8 +21,6 @@ const ptBlueprints: Record<string, string> = {
   "blueprints.createPathHint":
     "O caminho do arquivo de Blueprint no seu repositório — qualquer arquivo .yaml/.yml funciona (ex.: infra/bex/stack.yaml). O padrão é render.yaml na raiz do repositório.",
   "blueprints.createNameLabel": "Nome do Blueprint",
-  "blueprints.createNameTaken":
-    "Já existe um Blueprint chamado {name} neste workspace. Escolha outro nome.",
   "blueprints.createAction": "Fazer deploy do Blueprint",
   "blueprints.createCancel": "Cancelar",
   "blueprints.createSuccess": "Blueprint criado",

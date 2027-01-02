@@ -21,8 +21,6 @@ const jaBlueprints: Record<string, string> = {
   "blueprints.createPathHint":
     "リポジトリ内の Blueprint ファイルへのパスです。.yaml / .yml ファイルであれば使用できます（例: infra/bex/stack.yaml）。デフォルトは、リポジトリのルートにある render.yaml です。",
   "blueprints.createNameLabel": "Blueprint 名",
-  "blueprints.createNameTaken":
-    "{name} という名前の Blueprint は、このワークスペースにすでに存在します。別の名前を選択してください。",
   "blueprints.createAction": "Blueprint をデプロイ",
   "blueprints.createCancel": "キャンセル",
   "blueprints.createSuccess": "Blueprint を作成しました",

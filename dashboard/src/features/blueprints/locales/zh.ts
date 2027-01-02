@@ -22,8 +22,6 @@ const zhBlueprints: Record<string, string> = {
   "blueprints.createPathHint":
     "蓝图文件在仓库中的路径——任何 .yaml/.yml 文件均可（例如 infra/bex/stack.yaml）。默认为仓库根目录下的 render.yaml。",
   "blueprints.createNameLabel": "蓝图名称",
-  "blueprints.createNameTaken":
-    "此工作区中已有名为 {name} 的蓝图。请换一个名称。",
   "blueprints.createAction": "部署蓝图",
   "blueprints.createCancel": "取消",
   "blueprints.createSuccess": "蓝图已创建",

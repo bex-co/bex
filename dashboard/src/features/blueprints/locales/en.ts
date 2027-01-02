@@ -83,12 +83,6 @@ const enBlueprints: Record<string, TranslationEntry> = {
     message: "Blueprint Name",
     description: "New Blueprint page — name input label",
   },
-  "blueprints.createNameTaken": {
-    message:
-      "A Blueprint named {name} already exists in this workspace. Choose another name.",
-    description:
-      "New Blueprint page — shown under the name field when Deploy was refused because an approved Blueprint already has the name (w8/250)",
-  },
   "blueprints.createAction": {
     message: "Deploy Blueprint",
     description: "New Blueprint dialog submit button label",
@@ -762,7 +756,7 @@ const enBlueprints: Record<string, TranslationEntry> = {
   "blueprints.settingsNameTaken": {
     message: "Name already in use",
     description:
-      "Blueprint Settings card: shown under Blueprint Name when another Blueprint of the workspace has the name (Render's copy, w3/m679)",
+      "Blueprint Settings card and New Blueprint page: shown under Blueprint Name when another Blueprint of the workspace has the name (Render's copy, w3/m679)",
   },
   "blueprints.settingsAutoSync": {
     message: "Auto Sync",
