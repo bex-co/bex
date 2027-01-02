@@ -27,16 +27,16 @@ absolute-form target, are read as if they were not there; and over plain HTTP th
 403 of empty brackets names its Server.
 ---
  src/net/http/edgehost.go                      |  6 +-
- src/net/http/edgeline_internal_test.go        | 55 +++++++++++++++
- src/net/http/edgeline_test.go                 | 12 ++++
+ src/net/http/edgeline_internal_test.go        | 76 +++++++++++++++++++
+ src/net/http/edgeline_test.go                 | 15 ++++
  src/net/http/edgerefusal.go                   |  5 +-
- src/net/http/edgerequest.go                   | 30 +++++---
+ src/net/http/edgerequest.go                   | 35 ++++++---
  src/net/http/edgerequest_test.go              | 15 +++-
- src/net/http/edgeunserved_test.go             | 19 +++++-
- src/net/http/internal/http2/edgevalue_test.go |  4 ++
- .../http/internal/httpcommon/edgetarget.go    | 60 ++++++++++++++--
- .../internal/httpcommon/edgetarget_test.go    | 68 ++++++++++++++++++-
- 10 files changed, 250 insertions(+), 24 deletions(-)
+ src/net/http/edgeunserved_test.go             | 19 ++++-
+ src/net/http/internal/http2/edgevalue_test.go |  4 +
+ .../http/internal/httpcommon/edgetarget.go    | 60 +++++++++++++--
+ .../internal/httpcommon/edgetarget_test.go    | 68 ++++++++++++++++-
+ 10 files changed, 279 insertions(+), 24 deletions(-)
 
 diff --git a/src/net/http/edgehost.go b/src/net/http/edgehost.go
 index 0801b370..cf5f4a66 100644
@@ -60,7 +60,7 @@ index 0801b370..cf5f4a66 100644
  		front = strings.TrimSuffix(httpcommon.EdgeHostName(r.URL.Host), ".")
  		r.Host = front
 diff --git a/src/net/http/edgeline_internal_test.go b/src/net/http/edgeline_internal_test.go
-index ee7f8ba2..b4ce2faa 100644
+index ee7f8ba2..096a40a9 100644
 --- a/src/net/http/edgeline_internal_test.go
 +++ b/src/net/http/edgeline_internal_test.go
 @@ -5,7 +5,10 @@
@@ -74,7 +74,7 @@ index ee7f8ba2..b4ce2faa 100644
  	"strings"
  	"testing"
  )
-@@ -63,3 +66,55 @@ func TestEdgeCutLine(t *testing.T) {
+@@ -63,3 +66,76 @@ func TestEdgeCutLine(t *testing.T) {
  		}
  	}
  }
@@ -93,6 +93,17 @@ index ee7f8ba2..b4ce2faa 100644
 +	return n, nil
 +}
 +
++// edgePieceReader reads s through a buffer of 16 bytes, as it comes in pieces of
++// 1 to 30 bytes.
++func edgePieceReader(random *rand.Rand, s string) *textproto.Reader {
++	var pieces edgePieces
++	for s != "" {
++		n := 1 + random.Intn(min(len(s), 30))
++		pieces, s = append(pieces, s[:n]), s[n:]
++	}
++	return textproto.NewReader(bufio.NewReaderSize(&pieces, 16))
++}
++
 +// A line longer than the server's buffer is read as one that is not, however its
 +// bytes come, and a NUL or a bare CR in one is refused before the line has ended
 +// (bex w8-routine/594).
@@ -108,16 +119,11 @@ index ee7f8ba2..b4ce2faa 100644
 +		want := strings.TrimLeft(line.String(), "\r") + "a"
 +		refused := random.Intn(2) == 0
 +		if refused {
-+			line.WriteString([]string{"\x00", "\ra", "\r\ra"}[random.Intn(3)] + strings.Repeat("a", random.Intn(20)))
++			line.WriteString([]string{"\x00", "\ra", "\r\ra", strings.Repeat("\r", 1+random.Intn(70)) + "a"}[random.Intn(4)] + strings.Repeat("a", random.Intn(20)))
 +		} else {
 +			line.WriteString("a\r\nnext\r\n")
 +		}
-+		var pieces edgePieces
-+		for rest := line.String(); rest != ""; {
-+			n := 1 + random.Intn(min(len(rest), 30))
-+			pieces, rest = append(pieces, rest[:n]), rest[n:]
-+		}
-+		tp := textproto.NewReader(bufio.NewReaderSize(&pieces, 16))
++		tp := edgePieceReader(random, line.String())
 +		got, err := edgeReadLine(tp, edgeCutLine)
 +		if unread, ok := err.(*edgeUnread); refused {
 +			if !ok || !unread.head {
@@ -129,12 +135,27 @@ index ee7f8ba2..b4ce2faa 100644
 +			t.Fatalf("%q: %q, %v, then %q", line.String(), got, err, next)
 +		}
 +	}
++	// A CONNECT line, which the front reads to its end (edgeCutLine), is read with
++	// every CR in it.
++	for range 100000 {
++		var line strings.Builder
++		line.WriteString("CONNECT ")
++		for range random.Intn(80) {
++			line.WriteString([]string{"a", "a:1", "\r", strings.Repeat("\r", 1+random.Intn(40))}[random.Intn(4)])
++		}
++		line.WriteString("a")
++		tp := edgePieceReader(random, line.String()+"\r\nnext\r\n")
++		got, err := edgeReadLine(tp, edgeCutLine)
++		if next, _ := tp.ReadLine(); got != line.String() || err != nil || next != "next" {
++			t.Fatalf("%q: %q, %v, then %q", line.String(), got, err, next)
++		}
++	}
 +}
 diff --git a/src/net/http/edgeline_test.go b/src/net/http/edgeline_test.go
-index d8959506..20c6d561 100644
+index d8959506..8f0cce2d 100644
 --- a/src/net/http/edgeline_test.go
 +++ b/src/net/http/edgeline_test.go
-@@ -86,6 +86,18 @@ func TestEdgeAnswersALineAsItEnds(t *testing.T) {
+@@ -86,6 +86,21 @@ func TestEdgeAnswersALineAsItEnds(t *testing.T) {
  		"GET / HTTP/1.1\r\n" + host + "Transfer-Encoding: a\x01\r\n":    "",
  		"GET / HTTP/1.1\r\n" + host + "X: \x01\r\n":                     "",
  		"GET / HTTP/1.1\r\n" + host + "X: " + strings.Repeat("a", 5000): "",
@@ -146,6 +167,9 @@ index d8959506..20c6d561 100644
 +		"HEAD / HTTP/1.1\r\nX" + strings.Repeat("a", 9000) + "\x00":             head,
 +		"GET /" + strings.Repeat("a", 5000) + " b\x00":                          badRequest,
 +		"HEAD /?" + strings.Repeat("a", 4089) + "\rb":                           head,
++		"GET / HTTP/1.1\r\nX: a" + strings.Repeat("\r", 4096) + "b":             badRequest,
++		"GET / HTTP/1.1\r\nX: a" + strings.Repeat("\r", 8192) + "b":             badRequest,
++		"GET /" + strings.Repeat("a", 5000) + strings.Repeat("\r", 4096) + "b":  badRequest,
 +		"GET / HTTP/1.1\r\nX: " + strings.Repeat("a", 5000) + "\r\r\r":          "",
 +		"GET /" + strings.Repeat("a", 5000) + "\r":                              "",
 +		strings.Repeat("\r", 5000) + "GET /":                                    "",
@@ -177,7 +201,7 @@ index b6cff3a8..d8081c50 100644
  	edgeFieldsOrder = []string{"Date", "Content-Length", "Connection", "Server", "Cache-Control", "CF-RAY"}
  	// The empty 400 of a control byte, whose order says over HTTP/2 that it
 diff --git a/src/net/http/edgerequest.go b/src/net/http/edgerequest.go
-index 5978e90d..58307b83 100644
+index 5978e90d..58205a49 100644
 --- a/src/net/http/edgerequest.go
 +++ b/src/net/http/edgerequest.go
 @@ -5,6 +5,7 @@
@@ -188,7 +212,7 @@ index 5978e90d..58307b83 100644
  	"bytes"
  	"cmp"
  	"net/http/internal/ascii"
-@@ -72,19 +73,30 @@ func edgeRequestLine(line string) (method, target, proto string, minor int, unre
+@@ -72,19 +73,35 @@ func edgeRequestLine(line string) (method, target, proto string, minor int, unre
  // edgeReadLine reads a line as tp does, but for one that has not ended whose
  // client Cloudflare's front has answered: refused gives the error for cut, what
  // has come of the line, or nil while the front still reads it (bex
@@ -217,8 +241,13 @@ index 5978e90d..58307b83 100644
 +			if _, err := tp.R.Peek(len(cut) + 1); err == nil {
 +				continue
 +			} else if err == bufio.ErrBufferFull {
-+				n := cmp.Or(len(bytes.TrimRight(cut, "\r")), len(cut)) // a line feed may follow CRs at its end
-+				line = append(line, bytes.TrimLeft(cut[:n], "\r")...)  // the front skips them ahead of a line
++				// A line feed may follow CRs at the buffer's end, and any other
++				// byte makes them bare, so one at least stays for the next piece.
++				n := cmp.Or(len(bytes.TrimRight(cut, "\r")), len(cut)-1)
++				if cut = cut[:n]; line == nil { // the front skips them ahead of a line alone
++					cut = bytes.TrimLeft(cut, "\r")
++				}
++				line = append(line, cut...)
 +				tp.R.Discard(n)
 +				continue
 +			} // ReadLine meets any other error too
