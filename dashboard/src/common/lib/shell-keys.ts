@@ -1,4 +1,4 @@
-import { tabbedTo } from "@/common/hooks/use-focus-next";
+import { tabbedTo, tabStops } from "@/common/hooks/use-focus-next";
 import { surfaceOf } from "@/common/lib/dialog-openers";
 import { TYPING } from "@/common/lib/shortcut-guards";
 
@@ -41,6 +41,21 @@ export function focusAfterShell(terminal: HTMLElement): void {
         terminal.compareDocumentPosition(button) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     )
+    ?.focus();
+}
+
+/**
+ * Focuses the control that Tab stops at before a terminal. On a service's Shell
+ * page that is Maximize, or Minimize once the terminal is over the window.
+ */
+export function focusBeforeShell(terminal: HTMLElement): void {
+  tabStops(document)
+    .filter(
+      (control) =>
+        terminal.compareDocumentPosition(control) &
+        Node.DOCUMENT_POSITION_PRECEDING,
+    )
+    .at(-1)
     ?.focus();
 }
 

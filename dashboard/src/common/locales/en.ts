@@ -1551,7 +1551,7 @@ const enCommon: Record<string, TranslationEntry> = {
   "common.shellLeaveHint": {
     message: "Press Ctrl+Shift+M to leave the terminal",
     description:
-      "Beside a session's or a sandbox's shell status while the terminal has the focus: the key that moves the keyboard out of it, as Tab and Escape go to the shell (w3-routine/377)",
+      "Beside a session's or a sandbox's shell status while the terminal has the focus, and on a service's Shell page for screen readers alone: the key that moves the keyboard out of it, as Tab and Escape go to the shell (w3-routine/377)",
   },
 };
 

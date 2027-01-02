@@ -44,6 +44,7 @@ import {
 } from "@/common/lib/xterm-addons";
 import {
   focusAfterShell,
+  focusBeforeShell,
   leavesShell,
   mayFocusShell,
 } from "@/common/lib/shell-keys";
@@ -160,6 +161,27 @@ function openShellSocket(ticket: ShellTicket): WebSocket {
   ]);
   ws.binaryType = "arraybuffer";
   return ws;
+}
+
+/**
+ * The keyboard's way out of a terminal: Ctrl+Shift+M calls `leave`. Every other
+ * key is the shell's, but for Tab and Escape while `takesKeys` says that no
+ * shell wants them: those are the page's.
+ */
+function attachWayOut(
+  term: XTerminal,
+  leave: () => void,
+  takesKeys: () => boolean,
+) {
+  // False leaves a key to the browser.
+  term.attachCustomKeyEventHandler((event) => {
+    if (!leavesShell(event)) {
+      return takesKeys() || (event.key !== "Tab" && event.key !== "Escape");
+    }
+    event.preventDefault();
+    if (event.type === "keydown") leave();
+    return false;
+  });
 }
 
 const encoder = new TextEncoder();
@@ -300,13 +322,7 @@ export function ShellTerminal({
       term = opened.term;
       const { fit } = opened;
       describe(term);
-      // False leaves a key to the browser.
-      term.attachCustomKeyEventHandler((event) => {
-        if (!leavesShell(event)) return shellOpen() || event.key !== "Tab";
-        event.preventDefault();
-        if (event.type === "keydown") focusAfterShell(container);
-        return false;
-      });
+      attachWayOut(term, () => focusAfterShell(container), shellOpen);
 
       let ticket: ShellTicket;
       try {
@@ -634,7 +650,10 @@ function cursorCell(
  *
  * The terminal takes the focus as it comes on the page, as Render's does, so
  * the first key is the shell's, unless the person has gone elsewhere meanwhile
- * (w3-routine/378).
+ * (w3-routine/378). Ctrl+Shift+M leaves it for the control above it, which is
+ * Maximize or Minimize. Render's has no such key and no line about one, so only
+ * a screen reader is told, with the terminal (w3-routine/383). After an end that
+ * no key restarts, Tab and Escape are the page's.
  *
  * `maximized` puts its box over the whole window (w1/m763). After each
  * toggle the terminal refits and takes focus, on the next frame, as Render's
@@ -663,6 +682,10 @@ export function ReconnectingShellTerminal({
   const language = i18n.language;
   const ended = useEffectEvent((reason: string) => onEnd?.(reason));
   const refused = useEffectEvent(() => onRefused?.());
+  const leaveHintId = useId();
+  const describe = useEffectEvent((term: XTerminal) =>
+    term.textarea?.setAttribute("aria-describedby", leaveHintId),
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const startingRef = useRef<HTMLDivElement>(null);
   const restart = useRef<() => void>(() => {});
@@ -934,6 +957,12 @@ export function ReconnectingShellTerminal({
       // Render's terminal hides its cursor before it first draws.
       container.style.opacity = "0";
       ({ term, fit } = open(container));
+      describe(term);
+      attachWayOut(
+        term,
+        () => focusBeforeShell(container),
+        () => !over || over.restartOnKey,
+      );
       if (mayFocusShell(container)) term.focus();
       term.write(HIDE_CURSOR, () => {
         container.style.opacity = "";
@@ -1002,6 +1031,9 @@ export function ReconnectingShellTerminal({
         ref={containerRef}
         className={cn(SHELL_TERMINAL_INSET, view.refused && "invisible")}
       />
+      <p id={leaveHintId} hidden>
+        {t("common.shellLeaveHint")}
+      </p>
       {view.starting && !view.refused ? (
         <ShellStarting
           key={view.starting.key}

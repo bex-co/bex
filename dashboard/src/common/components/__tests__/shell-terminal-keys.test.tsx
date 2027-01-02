@@ -16,11 +16,12 @@ import type { AgentSessionView } from "@/features/agent-sessions/types";
 import { SandboxDrawer } from "@/features/sandbox-group-pages/components/sandbox-drawer";
 import type { SandboxDrawerTab } from "@/features/sandbox-group-pages/lib/drawer-tabs";
 import { SandboxGroupDetailProvider } from "@/features/sandbox-group-pages/lib/group-detail";
+import { WebShellPanel } from "@/features/services/components/web-shell-panel";
 
-// w3-routine/377, w3-routine/378: who gets a key typed in the two sheets that
-// hold a terminal, and who has the keyboard as its shell opens. Radix and
-// xterm.js both listen for it, so both are the real ones here, and only the
-// WebSocket is a fake.
+// w3-routine/377, w3-routine/378, w3-routine/383: who gets a key typed in the
+// two sheets that hold a terminal and on a service's Shell page, and who has the
+// keyboard as the shell opens. Radix, the page and xterm.js all listen for it,
+// so they are the real ones here, and only the WebSocket is a fake.
 const ticket = { ticket: "tkt", url: "wss://ssh.bex.co/shell" };
 
 vi.mock(
@@ -49,6 +50,17 @@ vi.mock(
     }),
     useSandboxEvents: () => ({ events: [] }),
   }),
+);
+
+vi.mock(
+  "@/features/services/hooks/use-shell-session",
+  async (importOriginal) => {
+    const createShellSession = async () => ticket;
+    return {
+      ...(await importOriginal<object>()),
+      useShellSession: () => ({ createShellSession }),
+    };
+  },
 );
 
 class FakeWebSocket {
@@ -175,6 +187,9 @@ function opens(ws: FakeWebSocket) {
 }
 const says = (ws: FakeWebSocket, frame: object) =>
   act(() => ws.onmessage?.({ data: JSON.stringify(frame) }));
+/** The shell writes its prompt: from then on a key goes to it at once. */
+const prompts = (ws: FakeWebSocket) =>
+  act(() => ws.onmessage?.({ data: new TextEncoder().encode("$ ").buffer }));
 
 beforeEach(() => {
   FakeWebSocket.last = undefined;
@@ -313,4 +328,113 @@ it("a session's Terminal takes the focus once its sandbox is up, not while it st
   expect(close()).toHaveFocus();
   says(ws, { type: "ready" });
   expect(terminal()).toHaveFocus();
+});
+
+describe("the keys of a service's Shell page", () => {
+  const INSTANCES = ["srv-x-pod01", "srv-x-pod02"];
+  const button = (name: string) => screen.getByRole("button", { name });
+  const picker = () =>
+    screen.getByRole("combobox", { name: /^Select an instance/ });
+
+  function ServiceShell({ ephemeral = false }: { ephemeral?: boolean }) {
+    const [selected, select] = useState(INSTANCES[0]);
+    const [maximized, setMaximized] = useState(false);
+    return (
+      <WebShellPanel
+        serviceId="srv-x"
+        instance={{
+          instances: INSTANCES,
+          selected,
+          named: selected,
+          select,
+          drop: vi.fn(),
+          refresh: vi.fn(),
+        }}
+        shell={{
+          gate: { kind: "ready" },
+          reason: undefined,
+          refresh: async () => {},
+        }}
+        maximized={maximized}
+        onMaximizedChange={setMaximized}
+        ephemeral={ephemeral}
+      />
+    );
+  }
+
+  async function openShell() {
+    const ws = await connecting();
+    opens(ws);
+    prompts(ws);
+    return ws;
+  }
+
+  it("leave the terminal for Maximize with Ctrl+Shift+M, which only a screen reader is told", async () => {
+    render(<ServiceShell />);
+    const ws = await openShell();
+    expect(terminal()).toHaveFocus();
+    expect(type(KEYS.tab)).toBe(false);
+    type({ ...KEYS.tab, shiftKey: true });
+    type(KEYS.escape);
+    expect(ws.typed).toBe("\t\x1b[Z\x1b");
+
+    const hint = "Press Ctrl+Shift+M to leave the terminal";
+    expect(terminal()).toHaveAccessibleDescription(hint);
+    expect(screen.getByText(hint)).not.toBeVisible();
+
+    expect(type(KEYS.leave)).toBe(false);
+    expect(button("Maximize")).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(picker()).toHaveFocus();
+    expect(ws.typed).toBe("\t\x1b[Z\x1b");
+  });
+
+  it("leave a maximized terminal for Minimize, where Escape brings it back", async () => {
+    render(<ServiceShell />);
+    const ws = await openShell();
+    type(KEYS.leave);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(terminal()).toHaveFocus());
+
+    type(KEYS.leave);
+    expect(button("Minimize")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(button("Maximize")).toBeVisible();
+    await waitFor(() => expect(terminal()).toHaveFocus());
+    expect(ws.typed).toBe("");
+  });
+
+  it("leave the terminal of another instance too, before its shell writes", async () => {
+    render(<ServiceShell />);
+    await openShell();
+    FakeWebSocket.last = undefined;
+    type(KEYS.leave);
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{Enter}{ArrowDown}{Enter}");
+    const ws = await connecting();
+    expect(picker()).toHaveTextContent("pod02");
+    await waitFor(() => expect(terminal()).toHaveFocus());
+
+    type(KEYS.leave);
+    expect(button("Maximize")).toHaveFocus();
+    opens(ws);
+    prompts(ws);
+    expect(button("Maximize")).toHaveFocus();
+    expect(ws.typed).toBe("");
+  });
+
+  it("are the page's after an end that no key restarts", async () => {
+    render(<ServiceShell ephemeral />);
+    const ws = await openShell();
+    type(KEYS.leave);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(terminal()).toHaveFocus());
+    says(ws, { type: "error", reason: "no_shell" });
+
+    expect(type(KEYS.tab)).toBe(true);
+    await userEvent.tab();
+    expect(button("Start a new shell")).toHaveFocus();
+    type(KEYS.escape);
+    expect(button("Maximize")).toBeVisible();
+  });
 });

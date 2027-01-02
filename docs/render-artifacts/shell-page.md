@@ -202,6 +202,13 @@ So an exit of 137 or 143 (a signal, such as the container stopping) tries again,
 - **bex's does the same** since w3-routine/378. Until then a service's Shell needed a click before it took a key. Choosing an instance leads to that instance's terminal too, by mouse or by keyboard.
 - **bex's leaves the focus** in a field, a menu or a dialog, and with a control that Tab went to while the page was loading.
 
+### The way out by keyboard (w3-routine/383)
+
+- **Render's terminal has none.** Tab, Shift+Tab and Escape go to the shell, and no line on the page is about it (the same bundle, read 2027-01-01). The browser's own keys still lead out.
+- **bex's has Ctrl+Shift+M,** which goes to Maximize, or to Minimize in a maximized terminal. From there Shift+Tab reaches the instance picker and the rest of the page. It takes nothing from Render's behavior, as xterm.js sends the shell nothing for that key.
+- **Only a screen reader is told,** with the terminal, so the page looks as Render's does. An agent session's Terminal and a sandbox's Shell have the same key and show a line about it ([ADR054 D10](../ADR054-open-in-zed.md)).
+- **After an end that no key restarts** (no `/bin/sh`, or a cron job's instance that did not start), Tab and Escape are the page's: Tab goes on to "Start a new shell", and Escape minimizes. Render starts a new shell on any key there (§ Why a shell failed).
+
 ### Starting (w1/203)
 
 **Read** 2026-12-05 from Render's public dashboard bundle, without signing in: entry chunk `index-N7T1WV1W.js` (the terminal hook and its box), `useSSHAddress-BHb4v7hY.js` (the indicator, served for `useSSHAddress-BxyhggW7.js`) and the stylesheet `index-Eqk3oW93.css` (its animations). No flag gates it.
