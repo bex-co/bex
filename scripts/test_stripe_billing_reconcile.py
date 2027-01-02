@@ -1,5 +1,6 @@
 """Offline contract tests for Stripe billing reconciliation."""
 
+import datetime as dt
 import importlib.util
 from pathlib import Path
 from unittest import TestCase, main, mock
@@ -541,6 +542,88 @@ class ReconcileTest(TestCase):
             invoices = RECONCILE.finalized_cycle_invoices("sub_test")
         self.assertEqual(["in_cycle"], [invoice["id"] for invoice in invoices])
         self.assertEqual("1970-01-01T00:04:20+00:00", invoices[0]["finalizedAt"])
+
+
+class ProviderEvidenceTest(TestCase):
+    """provider_evidence against a Stripe that answers a list page by page."""
+
+    START = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
+    SECONDS = 60  # of build time, in every hour
+
+    def setUp(self):
+        env = mock.patch.dict(RECONCILE.os.environ, {"BEX_STRIPE_SECRET_KEY": "rk_test_x"}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def local(self, hours):
+        return {
+            "workspaceId": "tea-test",
+            "livemode": False,
+            "customerId": "cus_test",
+            "subscriptionId": "sub_test",
+            "rows": [
+                {
+                    "state": "emitted",
+                    "transactionId": f"tx_{hour}",
+                    "eventName": "build_seconds",
+                    "kind": "build_seconds",
+                    "quantity": self.SECONDS,
+                    "windowStart": (self.START + dt.timedelta(hours=hour)).isoformat(),
+                }
+                for hour in range(hours)
+            ],
+        }
+
+    def stripe(self, **overrides):
+        """A stand-in for stripe_json. overrides replaces the whole answer of
+        the list named by the last part of its path."""
+
+        def answer(args):
+            path = args[1]
+            name = path.rsplit("/", 1)[-1]
+            if name in overrides:
+                return overrides[name]
+            if name == "meters":
+                return {"data": [{"id": "mtr_build", "event_name": "build_seconds"}], "has_more": False}
+            if name == "event_summaries":
+                params = dict(arg.split("=", 1) for arg in args if "=" in arg)
+                hours = (int(params["end_time"]) - int(params["start_time"])) // 3600
+                if "value_grouping_window" not in params:
+                    return {"data": [{"aggregated_value": hours * self.SECONDS}], "has_more": False}
+                limit = int(args[args.index("--limit") + 1])
+                return {"data": [{"aggregated_value": self.SECONDS}] * min(hours, limit), "has_more": hours > limit}
+            if name == "create_preview":
+                return {"lines": {"data": []}}
+            if name == "invoices":
+                return {"data": [], "has_more": False}
+            raise AssertionError(f"unexpected Stripe call {path}")
+
+        return mock.patch.object(RECONCILE, "stripe_json", side_effect=answer)
+
+    def evidence(self, hours):
+        end = self.START + dt.timedelta(hours=hours)
+        return RECONCILE.provider_evidence(self.local(hours), self.START.isoformat(), end.isoformat())
+
+    def test_a_window_of_any_length_matches(self):
+        for hours in (24, 100, 101, 168, 744):
+            with self.subTest(hours=hours), self.stripe():
+                summaries, _, _ = self.evidence(hours)
+                result = RECONCILE.compare(self.local(hours), summaries, [])
+                self.assertEqual(
+                    [{"eventName": "build_seconds", "local": str(hours * self.SECONDS),
+                      "stripe": str(hours * self.SECONDS), "match": True}],
+                    result["dimensions"],
+                )
+
+    def test_an_incomplete_list_stops_the_report(self):
+        incomplete = {
+            "event_summaries": {"data": [{"aggregated_value": 60}], "has_more": True},
+            "meters": {"data": [{"id": "mtr_build", "event_name": "build_seconds"}], "has_more": True},
+        }
+        for name, page in incomplete.items():
+            with self.subTest(list=name), self.stripe(**{name: page}):
+                with self.assertRaisesRegex(RuntimeError, f"only part of .*{name}"):
+                    self.evidence(1)
 
 
 if __name__ == "__main__":

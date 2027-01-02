@@ -463,6 +463,15 @@ def stripe_json(args: list[str]) -> dict:
     return body
 
 
+def complete_list(args: list[str]) -> list[dict]:
+    """The rows of a list that one page holds. An answer that says more rows
+    follow is refused, because a total over part of a list is a wrong total."""
+    page = stripe_json([*args, "--limit", "100"])
+    if page.get("has_more"):
+        raise RuntimeError(f"Stripe returned only part of {args[1]}; refusing to compare incomplete totals")
+    return page.get("data", [])
+
+
 def unix_seconds(value: str) -> int:
     parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
@@ -568,14 +577,15 @@ def provider_evidence(local: dict, start: str, end: str) -> tuple[dict[str, Deci
     if names and not subscription:
         raise RuntimeError("emitted rows have no Stripe Subscription mapping")
 
-    meters = stripe_json(["get", "/v1/billing/meters", "--limit", "100"])
-    by_name = {item.get("event_name"): item for item in meters.get("data", [])}
+    by_name = {item.get("event_name"): item for item in complete_list(["get", "/v1/billing/meters"])}
     summaries: dict[str, Decimal] = {}
     for name in names:
         meter = by_name.get(name)
         if not meter:
             raise RuntimeError(f"Stripe meter is missing for event {name}")
-        response = stripe_json(
+        # No value_grouping_window: Stripe then answers one summary for the
+        # whole range, whatever its length (meterSummary in settle.go).
+        rows = complete_list(
             [
                 "get",
                 f"/v1/billing/meters/{meter['id']}/event_summaries",
@@ -585,16 +595,9 @@ def provider_evidence(local: dict, start: str, end: str) -> tuple[dict[str, Deci
                 f"start_time={unix_seconds(start)}",
                 "-d",
                 f"end_time={unix_seconds(end)}",
-                "-d",
-                "value_grouping_window=hour",
-                "--limit",
-                "100",
             ]
         )
-        summaries[name] = sum(
-            (decimal(item.get("aggregated_value", 0)) for item in response.get("data", [])),
-            Decimal(0),
-        )
+        summaries[name] = sum((decimal(row.get("aggregated_value", 0)) for row in rows), Decimal(0))
 
     invoice_lines: list[dict] = []
     if subscription:
