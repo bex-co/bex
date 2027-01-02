@@ -202,6 +202,75 @@ func TestSSRFGuard(t *testing.T) {
 	}
 }
 
+// TestSSRFGuardResolveAllDialOrder: ResolveAndCheckAll returns every checked
+// address, IPv4 answers first in resolver order, so a dial refused on the
+// first falls through to the next checked address (#779). One blocked answer
+// still refuses the whole name.
+func TestSSRFGuardResolveAllDialOrder(t *testing.T) {
+	guard := SSRFGuard{Resolver: staticResolver{
+		"dual.example.com": {
+			netip.MustParseAddr("2606:4700::6812:273"),
+			netip.MustParseAddr("93.184.216.34"),
+			netip.MustParseAddr("93.184.216.35"),
+		},
+		"mixed.example.com": {
+			netip.MustParseAddr("93.184.216.34"),
+			netip.MustParseAddr("127.0.0.1"),
+		},
+	}}
+	addrs, host, lit, err := guard.ResolveAndCheckAll(context.Background(), "dual.example.com", 443)
+	if err != nil || lit || host != "dual.example.com" {
+		t.Fatalf("ResolveAndCheckAll = (%v, %q, %v, %v)", addrs, host, lit, err)
+	}
+	want := []netip.AddrPort{
+		netip.MustParseAddrPort("93.184.216.34:443"),
+		netip.MustParseAddrPort("93.184.216.35:443"),
+		netip.MustParseAddrPort("[2606:4700::6812:273]:443"),
+	}
+	if len(addrs) != len(want) {
+		t.Fatalf("ResolveAndCheckAll = %v, want %v", addrs, want)
+	}
+	for i := range want {
+		if addrs[i] != want[i] {
+			t.Fatalf("ResolveAndCheckAll = %v, want %v", addrs, want)
+		}
+	}
+	one, _, _, err := guard.ResolveAndCheck(context.Background(), "dual.example.com", 443)
+	if err != nil || one != want[0] {
+		t.Fatalf("ResolveAndCheck = (%v, %v), want the first dial address %v", one, err, want[0])
+	}
+	if _, _, _, err := guard.ResolveAndCheckAll(context.Background(), "mixed.example.com", 443); !errors.Is(err, ErrSSRFBlocked) {
+		t.Fatalf("mixed answer err = %v, want ErrSSRFBlocked", err)
+	}
+}
+
+// TestBrokerDialFallsThroughToNextCheckedAddress: the broker's dial tries the
+// next checked address when the first refuses, within its one dial timeout
+// (#779).
+func TestBrokerDialFallsThroughToNextCheckedAddress(t *testing.T) {
+	var attempts []string
+	broker := &Broker{Dial: func(_ context.Context, _, address string) (net.Conn, error) {
+		attempts = append(attempts, address)
+		if address == "93.184.216.34:443" {
+			return nil, errors.New("connection refused")
+		}
+		client, _ := net.Pipe()
+		return client, nil
+	}}
+	conn, err := broker.dial(context.Background(), sshgateway.RelayOwner{Workspace: "ws", Sandbox: "sb"}, []netip.AddrPort{
+		netip.MustParseAddrPort("93.184.216.34:443"),
+		netip.MustParseAddrPort("[2606:4700::6812:273]:443"),
+	})
+	if err != nil {
+		t.Fatalf("dial: %v; want the second checked address to connect", err)
+	}
+	_ = conn.Close()
+	want := []string{"93.184.216.34:443", "[2606:4700::6812:273]:443"}
+	if len(attempts) != len(want) || attempts[0] != want[0] || attempts[1] != want[1] {
+		t.Fatalf("attempts %v, want %v", attempts, want)
+	}
+}
+
 // TestKubeSandboxPodResolverRejectsNonRunningHostNetworkAndTransientErrors
 // pins ADR123 F2: exited Pods (Succeeded/Failed/Pending) that still hold their
 // old Status.PodIP with DeletionTimestamp == nil after Cilium recycles the IP,

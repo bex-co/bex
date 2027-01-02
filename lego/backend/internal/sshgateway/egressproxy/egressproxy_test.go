@@ -1164,3 +1164,49 @@ func TestPlainHTTPHostHeaderCannotRetargetTheRequest(t *testing.T) {
 		t.Fatalf("dialed %v, want plain.example.com's checked address", got)
 	}
 }
+
+// TestConnectFallsThroughToNextCheckedAddress: dual.example.com resolves to a
+// dead IPv4 and a live IPv6 (every answer checked first). The proxy tries the
+// IPv4 first, and when the dial is refused it falls through to the next
+// checked address instead of failing the tunnel (#779).
+func TestConnectFallsThroughToNextCheckedAddress(t *testing.T) {
+	upstream := tlsUpstream(t)
+	var mu sync.Mutex
+	var attempts []string
+	h := newHarness(t, upstream.Listener.Addr().String(), func(b *egressproxy.Broker) {
+		b.Resolver = fakeResolver{
+			"dual.example.com.": {"2606:4700::6812:273", "93.184.215.17"},
+		}
+		upstreamDial := b.Dial
+		b.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+			mu.Lock()
+			attempts = append(attempts, address)
+			mu.Unlock()
+			if address == "93.184.215.17:443" {
+				return nil, errors.New("connection refused")
+			}
+			return upstreamDial(ctx, network, address)
+		}
+	})
+	response, err := proxiedClient(t, h, upstream).Get("https://dual.example.com/")
+	if err != nil {
+		t.Fatalf("GET through proxy: %v", err)
+	}
+	body, _ := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK || string(body) != "hello dual.example.com" {
+		t.Fatalf("status %d body %q, want the IPv6 fallback to serve", response.StatusCode, body)
+	}
+	want := []string{"93.184.215.17:443", "[2606:4700::6812:273]:443"}
+	mu.Lock()
+	got := append([]string(nil), attempts...)
+	mu.Unlock()
+	if len(got) != len(want) {
+		t.Fatalf("dialed %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("dialed %v, want %v", got, want)
+		}
+	}
+}

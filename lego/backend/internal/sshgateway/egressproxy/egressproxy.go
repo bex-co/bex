@@ -53,6 +53,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
+	"github.com/bex-co/bex/lego/types/netutil"
 )
 
 // Defaults used when the corresponding Broker field is zero; cmd/ssh-gateway
@@ -315,17 +316,18 @@ func (b *Broker) checkGrant(ctx context.Context, namespace string, verified agen
 	return nil
 }
 
-// target validates the requested authority and returns the one checked
-// address the proxy dials. Every refusal is a 403 except a resolution failure
-// and an unreadable node list.
-func (b *Broker) target(ctx context.Context, host, rawPort string) (netip.AddrPort, string, *refusal) {
+// target validates the requested authority and returns every checked address
+// the proxy dials, IPv4 first as before, then the rest in resolver order: a
+// dead first answer falls through to the next (#779). Every refusal is a 403
+// except a resolution failure and an unreadable node list.
+func (b *Broker) target(ctx context.Context, host, rawPort string) ([]netip.AddrPort, string, *refusal) {
 	port, err := strconv.Atoi(rawPort)
 	if err != nil || port <= 0 || port > 65535 || !slices.Contains(b.ports(), port) {
-		return netip.AddrPort{}, "", refuse(http.StatusForbidden, "port", "bex egress proxy: only ports "+b.portList()+" are allowed")
+		return nil, "", refuse(http.StatusForbidden, "port", "bex egress proxy: only ports "+b.portList()+" are allowed")
 	}
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	if host == "" {
-		return netip.AddrPort{}, "", refuse(http.StatusBadRequest, "invalid", "bex egress proxy: missing host")
+		return nil, "", refuse(http.StatusBadRequest, "invalid", "bex egress proxy: missing host")
 	}
 	var candidates []netip.Addr
 	if literal, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
@@ -333,16 +335,16 @@ func (b *Broker) target(ctx context.Context, host, rawPort string) (netip.AddrPo
 		host = ""
 	} else {
 		if blockedName(host) {
-			return netip.AddrPort{}, "", refuse(http.StatusForbidden, "provider", "bex egress proxy: model-provider APIs are reachable only through the bex model proxy")
+			return nil, "", refuse(http.StatusForbidden, "provider", "bex egress proxy: model-provider APIs are reachable only through the bex model proxy")
 		}
 		if !strings.Contains(host, ".") || sessionegress.PrivateOrClusterHost(host) || strings.HasSuffix(host, ".svc") {
-			return netip.AddrPort{}, "", refuse(http.StatusForbidden, "private", "bex egress proxy: private and cluster-local names are not reachable")
+			return nil, "", refuse(http.StatusForbidden, "private", "bex egress proxy: private and cluster-local names are not reachable")
 		}
 		// The trailing dot makes the name absolute, so the gateway's cluster
 		// search domains never expand it into an in-cluster name.
 		addrs, err := b.resolver().LookupNetIP(ctx, "ip", host+".")
 		if err != nil || len(addrs) == 0 {
-			return netip.AddrPort{}, "", refuse(http.StatusBadGateway, "dns", "bex egress proxy: could not resolve "+host)
+			return nil, "", refuse(http.StatusBadGateway, "dns", "bex egress proxy: could not resolve "+host)
 		}
 		for _, addr := range addrs {
 			candidates = append(candidates, addr.Unmap())
@@ -351,24 +353,28 @@ func (b *Broker) target(ctx context.Context, host, rawPort string) (netip.AddrPo
 	nodes, err := b.Nodes.NodePrefixes(ctx)
 	if err != nil {
 		log.Printf("agent egress proxy: node addresses unavailable: %v", err)
-		return netip.AddrPort{}, "", refuse(http.StatusServiceUnavailable, "nodes_unavailable", "bex egress proxy unavailable")
+		return nil, "", refuse(http.StatusServiceUnavailable, "nodes_unavailable", "bex egress proxy unavailable")
 	}
 	deny := append(slices.Clip(b.DenyPrefixes), nodes...)
 	// Every resolved address must pass, not just the one dialed: a mixed
 	// answer is how a rebinding name smuggles a private address in.
 	for _, addr := range candidates {
 		if sshgateway.BlockedEgressAddr(addr, deny) {
-			return netip.AddrPort{}, "", refuse(http.StatusForbidden, "private", "bex egress proxy: private, cluster, node and metadata addresses are not reachable")
+			return nil, "", refuse(http.StatusForbidden, "private", "bex egress proxy: private, cluster, node and metadata addresses are not reachable")
 		}
 	}
-	chosen := candidates[0]
+	ordered := make([]netip.AddrPort, 0, len(candidates))
 	for _, addr := range candidates {
 		if addr.Is4() {
-			chosen = addr
-			break
+			ordered = append(ordered, netip.AddrPortFrom(addr, uint16(port)))
 		}
 	}
-	return netip.AddrPortFrom(chosen, uint16(port)), host, nil
+	for _, addr := range candidates {
+		if !addr.Is4() {
+			ordered = append(ordered, netip.AddrPortFrom(addr, uint16(port)))
+		}
+	}
+	return ordered, host, nil
 }
 
 func (b *Broker) serveConnect(w http.ResponseWriter, r *http.Request, usage *sessionUsage) {
@@ -446,7 +452,7 @@ func (b *Broker) checkClientHello(client net.Conn, reader *bufio.Reader, connect
 
 // serveHTTP forwards one absolute-form plain-HTTP request. The upstream Host
 // is always the request URL's own authority (never a separate Host header),
-// the dial goes to the checked address, and redirects are relayed, not
+// the dial goes to the checked addresses, and redirects are relayed, not
 // followed. As over direct egress and through a CONNECT tunnel
 // (w8-routine/442, w8-routine/445), the request waits for its response as
 // long as its client stays, each chunk of the response reaches the sandbox as
@@ -577,15 +583,18 @@ func (b *Broker) chargeBytes(usage *sessionUsage, n int64, direction string) boo
 	return true
 }
 
-// dial connects to addr for owner.
-func (b *Broker) dial(ctx context.Context, owner sshgateway.RelayOwner, addr netip.AddrPort) (*sshgateway.RelayConn, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaultDialTimeout)
-	defer cancel()
+// dial connects to the first of addrs that accepts, for owner, within one
+// dial timeout shared by every attempt (netutil.DialAddresses, #779).
+func (b *Broker) dial(ctx context.Context, owner sshgateway.RelayOwner, addrs []netip.AddrPort) (*sshgateway.RelayConn, error) {
+	addresses := make([]string, 0, len(addrs))
+	for _, addr := range addrs {
+		addresses = append(addresses, addr.String())
+	}
 	dial := b.Dial
 	if dial == nil {
 		dial = new(net.Dialer).DialContext
 	}
-	conn, err := dial(ctx, "tcp", addr.String())
+	conn, err := netutil.DialAddresses(ctx, "tcp", addresses, defaultDialTimeout, dial)
 	if err != nil {
 		return nil, err
 	}

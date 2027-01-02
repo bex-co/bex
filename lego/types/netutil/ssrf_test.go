@@ -19,6 +19,7 @@ package netutil_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strings"
@@ -390,5 +391,109 @@ func TestValidLiteralURLHost(t *testing.T) {
 		if netutil.ValidLiteralURLHost(u) {
 			t.Errorf("ValidLiteralURLHost(%+v) = true; want false", u)
 		}
+	}
+}
+
+// silentDial blocks until its context ends, like a SYN to a silent address.
+func silentDial(ctx context.Context, _, address string) (net.Conn, error) {
+	<-ctx.Done()
+	return nil, fmt.Errorf("dial %s: %w", address, ctx.Err())
+}
+
+func refusedDial(ctx context.Context, _, address string) (net.Conn, error) {
+	return nil, fmt.Errorf("dial %s: connection refused", address)
+}
+
+// TestDialAddressesFallsThroughToNextAddress: a refused first address does not
+// fail the dial when a later checked address accepts (#779).
+func TestDialAddressesFallsThroughToNextAddress(t *testing.T) {
+	var attempts []string
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		attempts = append(attempts, address)
+		if address == "93.184.215.17:443" {
+			return nil, errors.New("connection refused")
+		}
+		client, _ := net.Pipe()
+		return client, nil
+	}
+	conn, err := netutil.DialAddresses(context.Background(), "tcp",
+		[]string{"93.184.215.17:443", "[2606:4700::6812:273]:443"}, 10*time.Second, dial)
+	if err != nil {
+		t.Fatalf("DialAddresses: %v; want the second address to connect", err)
+	}
+	_ = conn.Close()
+	want := []string{"93.184.215.17:443", "[2606:4700::6812:273]:443"}
+	if len(attempts) != len(want) || attempts[0] != want[0] || attempts[1] != want[1] {
+		t.Fatalf("attempts %v, want %v", attempts, want)
+	}
+}
+
+// TestDialAddressesSilentFirstLeavesTimeForLiveSecond: one shared timeout
+// bounds every attempt — a silent first address spends only its share, so
+// the live second is still reached (#779).
+func TestDialAddressesSilentFirstLeavesTimeForLiveSecond(t *testing.T) {
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == "93.184.215.17:443" {
+			return silentDial(ctx, network, address)
+		}
+		client, _ := net.Pipe()
+		return client, nil
+	}
+	start := time.Now()
+	conn, err := netutil.DialAddresses(context.Background(), "tcp",
+		[]string{"93.184.215.17:443", "[2606:4700::6812:273]:443"}, 4*time.Second, dial)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("DialAddresses: %v after %v; want the live second address", err, elapsed)
+	}
+	_ = conn.Close()
+	if elapsed >= 4*time.Second {
+		t.Fatalf("took %v; the silent first address spent the whole timeout", elapsed)
+	}
+}
+
+// TestDialAddressesSeveralSilentTakeOneTimeout: several silent addresses
+// together take no longer than one timeout, and the error names the first
+// address only, as net.Dialer returns it (#779).
+func TestDialAddressesSeveralSilentTakeOneTimeout(t *testing.T) {
+	start := time.Now()
+	_, err := netutil.DialAddresses(context.Background(), "tcp",
+		[]string{"93.184.215.17:443", "93.184.215.18:443", "93.184.215.19:443"}, 3*time.Second, silentDial)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("DialAddresses succeeded over silent addresses")
+	}
+	if !strings.Contains(err.Error(), "93.184.215.17:443") || strings.Contains(err.Error(), "93.184.215.18") {
+		t.Fatalf("error %q; want the first address's error only", err)
+	}
+	if elapsed >= 4*time.Second {
+		t.Fatalf("took %v; want one 3s timeout shared by all attempts", elapsed)
+	}
+}
+
+// TestDialAddressesReturnsFirstError: dials that refuse at once return the
+// first attempt's error, not a join over every answer.
+func TestDialAddressesReturnsFirstError(t *testing.T) {
+	_, err := netutil.DialAddresses(context.Background(), "tcp",
+		[]string{"93.184.215.17:443", "93.184.215.18:443"}, 10*time.Second, refusedDial)
+	if err == nil || !strings.Contains(err.Error(), "93.184.215.17:443") || strings.Contains(err.Error(), "93.184.215.18") {
+		t.Fatalf("error %v; want the first address's refusal only", err)
+	}
+}
+
+// TestDialAddressesContextDeadlineWins: a context deadline earlier than the
+// timeout bounds the whole dial, silent addresses included.
+func TestDialAddressesContextDeadlineWins(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := netutil.DialAddresses(ctx, "tcp",
+		[]string{"93.184.215.17:443", "93.184.215.18:443"}, 30*time.Second, silentDial)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("DialAddresses succeeded over silent addresses")
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("took %v; want the 500ms context deadline to bound the dial", elapsed)
 	}
 }

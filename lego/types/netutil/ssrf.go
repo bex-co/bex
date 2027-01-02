@@ -295,9 +295,10 @@ func SafeDialContext(timeout time.Duration) func(context.Context, string, string
 // predicate, so an in-cluster client can block the metadata endpoint while still
 // reaching private ClusterIP services (pass UnsafeMetadataIP) instead of the
 // stricter UnsafeOriginIP. It resolves the host and refuses the connection when
-// any resolved address is unsafe (DNS-rebind safe).
+// any resolved address is unsafe (DNS-rebind safe), then dials the checked
+// addresses in order until one connects (see DialAddresses).
 func SafeDialContextFunc(timeout time.Duration, unsafe func(net.IP) bool) func(context.Context, string, string) (net.Conn, error) {
-	d := &net.Dialer{Timeout: timeout}
+	d := &net.Dialer{}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -315,6 +316,98 @@ func SafeDialContextFunc(timeout time.Duration, unsafe func(net.IP) bool) func(c
 				return nil, ErrBlockedAddress
 			}
 		}
-		return d.DialContext(ctx, network, net.JoinHostPort(addrs[0].IP.String(), port))
+		return DialAddresses(ctx, network, dialAddressesForNetwork(addrs, network, port), timeout, d.DialContext)
 	}
+}
+
+// dialAddressesForNetwork renders the resolved addresses a network may dial:
+// tcp4 keeps IPv4 answers (an IPv4-mapped IPv6 answer counts as IPv4), tcp6
+// keeps the rest, and any other network keeps every answer, as the dialer
+// would refuse an unsupported network itself. A zone rides along so a zoned
+// answer dials the interface it named.
+func dialAddressesForNetwork(addrs []net.IPAddr, network, port string) []string {
+	out := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		switch network {
+		case "tcp4":
+			if a.IP.To4() == nil {
+				continue
+			}
+		case "tcp6":
+			if a.IP.To4() != nil {
+				continue
+			}
+		}
+		host := a.IP.String()
+		if a.Zone != "" {
+			host += "%" + a.Zone
+		}
+		out = append(out, net.JoinHostPort(host, port))
+	}
+	return out
+}
+
+// DialAddresses dials each address in order with dial until one connects, as
+// net.Dialer does — a dead first answer no longer fails a name whose later
+// answers are live. The attempts share one deadline: timeout from now, or the
+// context's deadline when that is earlier, and each attempt gets the share
+// partialDeadline computes, so several silent addresses together take no
+// longer than one timeout and a silent first address leaves time for a live
+// second. When every attempt fails the first attempt's error is returned, so
+// the error does not grow with the answer count. timeout <= 0 relies on the
+// context alone, exactly as a zero net.Dialer timeout does.
+func DialAddresses(ctx context.Context, network string, addresses []string, timeout time.Duration, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	if len(addresses) == 0 {
+		return nil, errors.New("host did not resolve")
+	}
+	deadline := time.Time{}
+	if timeout > 0 {
+		deadline = time.Now().Add(timeout)
+	}
+	if ctxDeadline, ok := ctx.Deadline(); ok && (deadline.IsZero() || ctxDeadline.Before(deadline)) {
+		deadline = ctxDeadline
+	}
+	var firstErr error
+	for i, address := range addresses {
+		attemptCtx := ctx
+		var cancel context.CancelFunc
+		if attemptDeadline, ok := partialDeadline(time.Now(), deadline, len(addresses)-i); ok {
+			attemptCtx, cancel = context.WithDeadline(ctx, attemptDeadline)
+		}
+		conn, err := dial(attemptCtx, network, address)
+		if cancel != nil {
+			cancel()
+		}
+		if err == nil {
+			return conn, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return nil, firstErr
+}
+
+// partialDeadline mirrors net.Dialer's: an equal share of the time left per
+// remaining address, at least 2 s when the time left allows it (the excess is
+// stolen from the end of the list), and never past the shared deadline. The
+// second result is false when no deadline bounds the dial.
+func partialDeadline(now, deadline time.Time, addrsRemaining int) (time.Time, bool) {
+	if deadline.IsZero() {
+		return deadline, false
+	}
+	timeRemaining := deadline.Sub(now)
+	if timeRemaining <= 0 {
+		return deadline, true
+	}
+	timeout := timeRemaining / time.Duration(addrsRemaining)
+	const saneMinimum = 2 * time.Second
+	if timeout < saneMinimum {
+		if timeRemaining < saneMinimum {
+			timeout = timeRemaining
+		} else {
+			timeout = saneMinimum
+		}
+	}
+	return now.Add(timeout), true
 }

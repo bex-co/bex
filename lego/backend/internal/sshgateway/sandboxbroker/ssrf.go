@@ -61,12 +61,24 @@ func (g SSRFGuard) BlockedAddr(addr netip.Addr) bool {
 // verifies that EVERY returned IP is public, and returns the exact AddrPort to
 // dial directly so DNS rebinding cannot redirect the subsequent dial.
 func (g SSRFGuard) ResolveAndCheck(ctx context.Context, rawHost string, port int) (addr netip.AddrPort, canonicalHost string, literalIP bool, err error) {
+	addrs, canonicalHost, literalIP, err := g.ResolveAndCheckAll(ctx, rawHost, port)
+	if err != nil {
+		return netip.AddrPort{}, canonicalHost, literalIP, err
+	}
+	return addrs[0], canonicalHost, literalIP, nil
+}
+
+// ResolveAndCheckAll is ResolveAndCheck returning every checked address in
+// dial order — IPv4 answers first in resolver order, then the rest — so a
+// dial that the first answer refuses falls through to the next checked
+// address (#779) instead of failing the connection.
+func (g SSRFGuard) ResolveAndCheckAll(ctx context.Context, rawHost string, port int) (addrs []netip.AddrPort, canonicalHost string, literalIP bool, err error) {
 	if port <= 0 || port > 65535 {
-		return netip.AddrPort{}, "", false, ErrInvalidTarget
+		return nil, "", false, ErrInvalidTarget
 	}
 	host := NormalizeHost(rawHost)
 	if host == "" {
-		return netip.AddrPort{}, "", false, ErrInvalidTarget
+		return nil, "", false, ErrInvalidTarget
 	}
 
 	var candidates []netip.Addr
@@ -75,7 +87,7 @@ func (g SSRFGuard) ResolveAndCheck(ctx context.Context, rawHost string, port int
 		candidates = []netip.Addr{ip.Unmap()}
 	} else {
 		if isBlockedHostName(host) {
-			return netip.AddrPort{}, "", false, ErrSSRFBlocked
+			return nil, "", false, ErrSSRFBlocked
 		}
 		res := g.Resolver
 		if res == nil {
@@ -84,7 +96,7 @@ func (g SSRFGuard) ResolveAndCheck(ctx context.Context, rawHost string, port int
 		// Trailing dot prevents cluster DNS search-domain expansion.
 		addrs, lookupErr := res.LookupNetIP(ctx, "ip", host+".")
 		if lookupErr != nil || len(addrs) == 0 {
-			return netip.AddrPort{}, "", false, ErrDNSLookupFailed
+			return nil, "", false, ErrDNSLookupFailed
 		}
 		candidates = make([]netip.Addr, 0, len(addrs))
 		for _, a := range addrs {
@@ -96,18 +108,22 @@ func (g SSRFGuard) ResolveAndCheck(ctx context.Context, rawHost string, port int
 	// Reject if ANY returned IP is blocked (defends against mixed-answer DNS rebinding).
 	for _, a := range candidates {
 		if g.BlockedAddr(a) {
-			return netip.AddrPort{}, "", literalIP, ErrSSRFBlocked
+			return nil, "", literalIP, ErrSSRFBlocked
 		}
 	}
 
-	chosen := candidates[0]
+	ordered := make([]netip.AddrPort, 0, len(candidates))
 	for _, a := range candidates {
 		if a.Is4() {
-			chosen = a
-			break
+			ordered = append(ordered, netip.AddrPortFrom(a, uint16(port)))
 		}
 	}
-	return netip.AddrPortFrom(chosen, uint16(port)), canonicalHost, literalIP, nil
+	for _, a := range candidates {
+		if !a.Is4() {
+			ordered = append(ordered, netip.AddrPortFrom(a, uint16(port)))
+		}
+	}
+	return ordered, canonicalHost, literalIP, nil
 }
 
 func isBlockedHostName(host string) bool {
