@@ -31,6 +31,7 @@ import { Skeleton } from "@/common/components/ui/skeleton";
 import { Switch } from "@/common/components/ui/switch";
 import { cn } from "@/common/lib/utils/utils";
 import { PanelCenteredState } from "@/common/components/panel-states";
+import { useCreatePress } from "@/common/hooks/use-create-press";
 import { rowButton, useFocusNext } from "@/common/hooks/use-focus-next";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useServices } from "@/features/services/hooks/use-services";
@@ -52,6 +53,7 @@ import {
   type DroppedSelections,
   type PublishedPushEvent,
   type PushEventUrgencies,
+  type PushFault,
 } from "@/features/notifications/lib/push-policy";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
@@ -80,11 +82,48 @@ function NativeSelect({ className, ...props }: React.ComponentProps<"select">) {
   return (
     <select
       className={cn(
-        "border-input h-9 w-full rounded-md border bg-transparent px-3 text-sm",
+        "border-input aria-invalid:border-destructive h-9 w-full rounded-md border bg-transparent px-3 text-sm",
         className,
       )}
       {...props}
     />
+  );
+}
+
+const faultAt = (faults: PushFault[], place: PushFault["place"]) =>
+  faults.find((fault) => fault.place === place);
+
+const reasonId = (fault: PushFault) => `push-${fault.place}-reason`;
+
+/** Marks a field that a Save was refused for, and ties the reason to it. In a
+ *  row, `field` says which of its fields this is. */
+function marked(fault: PushFault | undefined, field?: PushFault["field"]) {
+  const wrong = fault !== undefined && fault.field === field;
+  return {
+    "aria-invalid": wrong,
+    "aria-describedby": wrong ? reasonId(fault) : undefined,
+  };
+}
+
+/** Why a field is wrong. A refused Save takes the focus to the field, which
+ *  reads this out. A field that is off takes no focus: then it is an alert. */
+function FaultReason({
+  fault,
+  fieldOff,
+}: {
+  fault: PushFault | undefined;
+  fieldOff: boolean;
+}) {
+  const { t } = useTranslations();
+  if (!fault) return null;
+  return (
+    <p
+      id={reasonId(fault)}
+      className="text-sm text-destructive"
+      role={fieldOff ? "alert" : undefined}
+    >
+      {t(fault.reason)}
+    </p>
   );
 }
 
@@ -147,7 +186,7 @@ function PushSettingsForm({
   const { update, busy } = useUpdatePushNotificationSettings();
   const { services } = useServices();
   const [draft, setDraft] = useState(() => clonePushSettings(initialSettings));
-  const [validationKey, setValidationKey] = useState<string | null>(null);
+  const form = useRef<HTMLDivElement>(null);
   // The form remounts on every saved read (its key), so the initial settings
   // are the saved baseline. Unlike the autosaving email switches, push edits
   // need Save, so leaving with them unsaved asks first (w4/435).
@@ -182,18 +221,19 @@ function PushSettingsForm({
   // then by urgency, so a checked event alone does not make it push.
   const dropped = droppedSelections(draft, eventUrgencies);
 
+  const candidate = {
+    ...clonePushSettings(draft),
+    timeZone: canonicalTimeZone(draft.timeZone.trim()),
+  };
+  const found = validatePushSettings(candidate);
+  const press = useCreatePress(found.length === 0);
+  // Shown from the first Save on, and each only until it is corrected.
+  const faults = press.pressed ? found : [];
+  const formFault = faultAt(faults, undefined);
+  const fieldsOff = busy || !draft.enabled;
+
   async function save() {
-    const candidate = {
-      ...clonePushSettings(draft),
-      timeZone: canonicalTimeZone(draft.timeZone.trim()),
-    };
-    const invalid = validatePushSettings(candidate);
-    if (invalid) {
-      setValidationKey(invalid);
-      return;
-    }
-    setValidationKey(null);
-    await update(candidate);
+    if (press.admits(form.current!)) await update(candidate);
   }
 
   return (
@@ -207,7 +247,7 @@ function PushSettingsForm({
         </div>
         <CardDescription>{t("notifications.pushDescription")}</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-6">
+      <CardContent ref={form} className="space-y-6">
         {!available && (
           <div
             role="status"
@@ -243,7 +283,7 @@ function PushSettingsForm({
           minimum={draft.minimumUrgency}
           urgencies={eventUrgencies}
           dropped={dropped.workspace}
-          disabled={busy || !draft.enabled}
+          disabled={fieldsOff}
           onChange={(events) => setDraft({ ...draft, events })}
         />
 
@@ -254,8 +294,9 @@ function PushSettingsForm({
             </Label>
             <NativeSelect
               id="push-urgency"
+              {...marked(faultAt(faults, "minimumUrgency"))}
               value={draft.minimumUrgency}
-              disabled={busy || !draft.enabled}
+              disabled={fieldsOff}
               onChange={(event) =>
                 setDraft({
                   ...draft,
@@ -269,6 +310,10 @@ function PushSettingsForm({
                 </option>
               ))}
             </NativeSelect>
+            <FaultReason
+              fault={faultAt(faults, "minimumUrgency")}
+              fieldOff={fieldsOff}
+            />
           </div>
           <div className="space-y-2">
             <Label htmlFor="push-timezone">
@@ -276,12 +321,17 @@ function PushSettingsForm({
             </Label>
             <Input
               id="push-timezone"
+              {...marked(faultAt(faults, "timeZone"))}
               value={draft.timeZone}
-              disabled={busy || !draft.enabled}
+              disabled={fieldsOff}
               placeholder={t("notifications.pushTimezonePlaceholder")}
               onChange={(event) =>
                 setDraft({ ...draft, timeZone: event.target.value })
               }
+            />
+            <FaultReason
+              fault={faultAt(faults, "timeZone")}
+              fieldOff={fieldsOff}
             />
           </div>
           <div className="space-y-2">
@@ -290,12 +340,13 @@ function PushSettingsForm({
             </Label>
             <Input
               id="push-deferral"
+              {...marked(faultAt(faults, "maxDeferralSeconds"))}
               type="number"
               min="0.5"
               max="168"
               step="0.5"
               value={draft.maxDeferralSeconds / 3600}
-              disabled={busy || !draft.enabled}
+              disabled={fieldsOff}
               onChange={(event) =>
                 setDraft({
                   ...draft,
@@ -305,21 +356,29 @@ function PushSettingsForm({
                 })
               }
             />
+            <FaultReason
+              fault={faultAt(faults, "maxDeferralSeconds")}
+              fieldOff={fieldsOff}
+            />
           </div>
         </div>
 
         <ScheduleEditor
           title={t("notifications.pushWorkingHours")}
           hint={t("notifications.pushWorkingHoursHint")}
+          list="workingHours"
           ranges={draft.workingHours}
-          disabled={busy || !draft.enabled}
+          faults={faults}
+          disabled={fieldsOff}
           onChange={(workingHours) => setDraft({ ...draft, workingHours })}
         />
         <ScheduleEditor
           title={t("notifications.pushQuietHours")}
           hint={t("notifications.pushQuietHoursHint")}
+          list="quietHours"
           ranges={draft.quietHours}
-          disabled={busy || !draft.enabled}
+          faults={faults}
+          disabled={fieldsOff}
           onChange={(quietHours) => setDraft({ ...draft, quietHours })}
         />
 
@@ -327,9 +386,10 @@ function PushSettingsForm({
           urgencies={eventUrgencies}
           dropped={dropped.services}
           overrides={draft.serviceOverrides}
+          faults={faults}
           availableServices={availableServices}
           serviceNames={serviceNames}
-          disabled={busy || !draft.enabled}
+          disabled={fieldsOff}
           onChange={(serviceOverrides) =>
             setDraft({ ...draft, serviceOverrides })
           }
@@ -341,9 +401,9 @@ function PushSettingsForm({
           urgencies={eventUrgencies}
           serviceNames={serviceNames}
         />
-        {validationKey && (
+        {formFault && (
           <p role="alert" className="text-sm text-destructive">
-            {t(validationKey)}
+            {t(formFault.reason)}
           </p>
         )}
         <div className="flex items-center justify-end gap-3">
@@ -558,13 +618,17 @@ function EventFilter({
 function ScheduleEditor({
   title,
   hint,
+  list,
   ranges,
+  faults,
   disabled,
   onChange,
 }: {
   title: string;
   hint: string;
+  list: "workingHours" | "quietHours";
   ranges: PushNotificationClockRangeInput[];
+  faults: PushFault[];
   disabled: boolean;
   onChange: (ranges: PushNotificationClockRangeInput[]) => void;
 }) {
@@ -583,60 +647,70 @@ function ScheduleEditor({
         <legend className="text-sm font-medium">{title}</legend>
         <p className="text-sm text-muted-foreground">{hint}</p>
       </div>
-      {ranges.map((range, index) => (
-        <div key={index} className="space-y-2 rounded-md border p-3">
-          <div className="flex flex-wrap gap-1.5">
-            {pushWeekdays.map((weekday) => (
-              <label key={weekday} className="flex items-center gap-1 text-xs">
-                <Checkbox
-                  checked={range.weekdays.includes(weekday)}
-                  onCheckedChange={() =>
-                    update(index, {
-                      ...range,
-                      weekdays: toggleListValue(range.weekdays, weekday),
-                    })
-                  }
-                />
-                {t(weekdayKeys[weekday])}
-              </label>
-            ))}
+      {ranges.map((range, index) => {
+        const fault = faultAt(faults, `${list}.${index}`);
+        return (
+          <div key={index} className="space-y-2 rounded-md border p-3">
+            <div className="flex flex-wrap gap-1.5">
+              {pushWeekdays.map((weekday) => (
+                <label
+                  key={weekday}
+                  className="flex items-center gap-1 text-xs"
+                >
+                  <Checkbox
+                    {...marked(fault, "weekdays")}
+                    checked={range.weekdays.includes(weekday)}
+                    onCheckedChange={() =>
+                      update(index, {
+                        ...range,
+                        weekdays: toggleListValue(range.weekdays, weekday),
+                      })
+                    }
+                  />
+                  {t(weekdayKeys[weekday])}
+                </label>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <Input
+                type="time"
+                aria-label={t("notifications.pushRangeStart")}
+                {...marked(fault, "start")}
+                value={range.start}
+                onChange={(event) =>
+                  update(index, { ...range, start: event.target.value })
+                }
+              />
+              <span className="text-muted-foreground">–</span>
+              <Input
+                type="time"
+                aria-label={t("notifications.pushRangeEnd")}
+                {...marked(fault, "end")}
+                value={range.end}
+                onChange={(event) =>
+                  update(index, { ...range, end: event.target.value })
+                }
+              />
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={t("notifications.pushRemoveRange")}
+                data-row-button
+                onClick={() => {
+                  onChange(ranges.filter((_, position) => position !== index));
+                  focusNext(
+                    () => rowButton(editor.current, index) ?? addButton.current,
+                  );
+                }}
+              >
+                <Trash2 />
+              </Button>
+            </div>
+            <FaultReason fault={fault} fieldOff={disabled} />
           </div>
-          <div className="flex items-center gap-2">
-            <Input
-              type="time"
-              aria-label={t("notifications.pushRangeStart")}
-              value={range.start}
-              onChange={(event) =>
-                update(index, { ...range, start: event.target.value })
-              }
-            />
-            <span className="text-muted-foreground">–</span>
-            <Input
-              type="time"
-              aria-label={t("notifications.pushRangeEnd")}
-              value={range.end}
-              onChange={(event) =>
-                update(index, { ...range, end: event.target.value })
-              }
-            />
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t("notifications.pushRemoveRange")}
-              data-row-button
-              onClick={() => {
-                onChange(ranges.filter((_, position) => position !== index));
-                focusNext(
-                  () => rowButton(editor.current, index) ?? addButton.current,
-                );
-              }}
-            >
-              <Trash2 />
-            </Button>
-          </div>
-        </div>
-      ))}
+        );
+      })}
       <Button
         ref={addButton}
         type="button"
@@ -669,6 +743,7 @@ function ServiceOverridesEditor({
   urgencies,
   dropped,
   overrides,
+  faults,
   availableServices,
   serviceNames,
   disabled,
@@ -677,6 +752,7 @@ function ServiceOverridesEditor({
   urgencies: PushEventUrgencies;
   dropped: DroppedSelections["services"];
   overrides: PushNotificationServiceOverrideInput[];
+  faults: PushFault[];
   availableServices: Array<{ id: string; name: string }>;
   serviceNames: Map<string, string>;
   disabled: boolean;
@@ -705,6 +781,7 @@ function ServiceOverridesEditor({
         const serviceName =
           serviceNames.get(override.serviceId) ?? override.serviceId;
         const drop = dropped.get(override.serviceId);
+        const fault = faultAt(faults, `serviceOverrides.${index}`);
         return (
           <div
             key={override.serviceId}
@@ -741,6 +818,7 @@ function ServiceOverridesEditor({
               <label className="space-y-1 text-xs">
                 {t("notifications.pushOverrideEnabled")}
                 <NativeSelect
+                  {...marked(fault, "enabled")}
                   value={
                     override.enabled == null
                       ? "inherit"
@@ -768,6 +846,7 @@ function ServiceOverridesEditor({
               <label className="space-y-1 text-xs">
                 {t("notifications.pushMinimumUrgency")}
                 <NativeSelect
+                  {...marked(fault, "minimumUrgency")}
                   value={override.minimumUrgency ?? "inherit"}
                   onChange={(event) =>
                     update(index, {
@@ -792,6 +871,7 @@ function ServiceOverridesEditor({
             </div>
             <label className="flex items-center gap-2 text-sm">
               <Checkbox
+                {...marked(fault, "events")}
                 checked={override.events != null}
                 onCheckedChange={(checked) =>
                   update(index, {
@@ -802,6 +882,7 @@ function ServiceOverridesEditor({
               />
               {t("notifications.pushExactEvents")}
             </label>
+            <FaultReason fault={fault} fieldOff={disabled} />
             {override.events != null && (
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                 {pushEvents.map((event) => (

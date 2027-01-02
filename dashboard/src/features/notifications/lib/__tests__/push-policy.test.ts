@@ -33,17 +33,21 @@ function validSettings(): PushNotificationSettingsInput {
   };
 }
 
+/** What the settings are refused for, in the form's order. */
+const reasons = (settings: PushNotificationSettingsInput) =>
+  validatePushSettings(settings).map(({ reason }) => reason);
+
 describe("validatePushSettings", () => {
   it("bounds the max deferral at 0.5 and 168 hours (w4/387)", () => {
     const at = (seconds: number) => {
       const settings = validSettings();
       settings.maxDeferralSeconds = seconds;
-      return validatePushSettings(settings);
+      return reasons(settings);
     };
-    expect(at(1800)).toBeNull();
-    expect(at(168 * 3600)).toBeNull();
+    expect(at(1800)).toEqual([]);
+    expect(at(168 * 3600)).toEqual([]);
     for (const bad of [-5 * 3600, 0, 900, 1799, 168 * 3600 + 1]) {
-      expect(at(bad)).toBe("notifications.pushInvalidDeferral");
+      expect(at(bad)).toEqual(["notifications.pushInvalidDeferral"]);
     }
   });
 
@@ -56,21 +60,17 @@ describe("validatePushSettings", () => {
         end: "06:00",
       },
     ];
-    expect(validatePushSettings(settings)).toBeNull();
+    expect(reasons(settings)).toEqual([]);
   });
 
   it("rejects invalid local input before it reaches the mutation", () => {
     const settings = validSettings();
     settings.timeZone = "Local";
-    expect(validatePushSettings(settings)).toBe(
-      "notifications.pushInvalidTimezone",
-    );
+    expect(reasons(settings)).toEqual(["notifications.pushInvalidTimezone"]);
 
     settings.timeZone = "UTC";
     settings.workingHours[0].end = "09:00";
-    expect(validatePushSettings(settings)).toBe(
-      "notifications.pushInvalidRange",
-    );
+    expect(reasons(settings)).toEqual(["notifications.pushInvalidRange"]);
   });
 
   // w21/033: the server loads zones from its tz database, not the browser's Intl.
@@ -78,9 +78,7 @@ describe("validatePushSettings", () => {
     for (const zone of ["+05:00", "-08:00", "+0530"]) {
       const settings = validSettings();
       settings.timeZone = zone;
-      expect(validatePushSettings(settings)).toBe(
-        "notifications.pushInvalidTimezone",
-      );
+      expect(reasons(settings)).toEqual(["notifications.pushInvalidTimezone"]);
     }
   });
 
@@ -95,7 +93,7 @@ describe("validatePushSettings", () => {
     ]) {
       const settings = validSettings();
       settings.timeZone = zone;
-      expect(validatePushSettings(settings)).toBeNull();
+      expect(reasons(settings)).toEqual([]);
     }
   });
 
@@ -112,12 +110,10 @@ describe("validatePushSettings", () => {
   it("preserves inheritance but rejects an override that changes nothing", () => {
     const settings = validSettings();
     settings.serviceOverrides = [{ serviceId: "srv-c185th5c2rvvnhbfiltg" }];
-    expect(validatePushSettings(settings)).toBe(
-      "notifications.pushEmptyOverride",
-    );
+    expect(reasons(settings)).toEqual(["notifications.pushEmptyOverride"]);
 
     settings.serviceOverrides[0].events = [];
-    expect(validatePushSettings(settings)).toBeNull();
+    expect(reasons(settings)).toEqual([]);
   });
 
   it.each([
@@ -132,17 +128,13 @@ describe("validatePushSettings", () => {
   ])("rejects %s events at both policy levels", (_label, events) => {
     const settings = validSettings();
     settings.events = events;
-    expect(validatePushSettings(settings)).toBe(
-      "notifications.pushInvalidEvents",
-    );
+    expect(reasons(settings)).toEqual(["notifications.pushInvalidEvents"]);
 
     settings.events = [];
     settings.serviceOverrides = [
       { serviceId: "srv-c185th5c2rvvnhbfiltg", events },
     ];
-    expect(validatePushSettings(settings)).toBe(
-      "notifications.pushInvalidEvents",
-    );
+    expect(reasons(settings)).toEqual(["notifications.pushInvalidEvents"]);
   });
 
   it("allows duplicate known events within the existing count limit", () => {
@@ -155,7 +147,7 @@ describe("validatePushSettings", () => {
     settings.serviceOverrides = [
       { serviceId: "srv-c185th5c2rvvnhbfiltg", events },
     ];
-    expect(validatePushSettings(settings)).toBeNull();
+    expect(reasons(settings)).toEqual([]);
   });
 
   it("accepts a crn- cron job id alongside srv- service ids", () => {
@@ -164,12 +156,15 @@ describe("validatePushSettings", () => {
       { serviceId: "srv-c185th5c2rvvnhbfiltg", enabled: true },
       { serviceId: "crn-d0ibji4funbc73fd4h30", enabled: false },
     ];
-    expect(validatePushSettings(settings)).toBeNull();
+    expect(reasons(settings)).toEqual([]);
   });
 
   it.each([
     ["invalid id", { serviceId: "not-a-service", enabled: false }],
-    ["non-service id", { serviceId: "dpg-c185th5c2rvvnhbfiltg", enabled: false }],
+    [
+      "non-service id",
+      { serviceId: "dpg-c185th5c2rvvnhbfiltg", enabled: false },
+    ],
     ["short crn id", { serviceId: "crn-short", enabled: false }],
     ["duplicate id", { serviceId: "srv-c185th5c2rvvnhbfiltg", events: [] }],
   ])("rejects an override with an %s", (_label, override) => {
@@ -178,9 +173,7 @@ describe("validatePushSettings", () => {
       { serviceId: "srv-c185th5c2rvvnhbfiltg", enabled: true },
       override,
     ];
-    expect(validatePushSettings(settings)).toBe(
-      "notifications.pushInvalidService",
-    );
+    expect(reasons(settings)).toEqual(["notifications.pushInvalidService"]);
   });
 
   it("treats null fields as inherited and false as an explicit override", () => {
@@ -193,11 +186,9 @@ describe("validatePushSettings", () => {
         minimumUrgency: null,
       },
     ];
-    expect(validatePushSettings(settings)).toBe(
-      "notifications.pushEmptyOverride",
-    );
+    expect(reasons(settings)).toEqual(["notifications.pushEmptyOverride"]);
     settings.serviceOverrides[0].enabled = false;
-    expect(validatePushSettings(settings)).toBeNull();
+    expect(reasons(settings)).toEqual([]);
   });
 
   it("validates an override urgency even when its event filter is inherited", () => {
@@ -208,25 +199,21 @@ describe("validatePushSettings", () => {
         minimumUrgency: "future_urgency" as PushNotificationUrgency,
       },
     ];
-    expect(validatePushSettings(settings)).toBe(
-      "notifications.pushInvalidUrgency",
-    );
+    expect(reasons(settings)).toEqual(["notifications.pushInvalidUrgency"]);
     settings.serviceOverrides[0].minimumUrgency =
       PushNotificationUrgency.Critical;
-    expect(validatePushSettings(settings)).toBeNull();
+    expect(reasons(settings)).toEqual([]);
   });
 
-  it("reports rule limits before inspecting service overrides", () => {
+  it("reports rule limits before the service overrides", () => {
     const settings = validSettings();
     settings.serviceOverrides = Array.from({ length: 101 }, () => ({
       serviceId: "invalid",
     }));
-    expect(validatePushSettings(settings)).toBe(
-      "notifications.pushTooManyRules",
-    );
+    expect(reasons(settings)[0]).toBe("notifications.pushTooManyRules");
   });
 
-  it("reports the first invalid override and preserves field precedence", () => {
+  it("reports each invalid override once and preserves field precedence", () => {
     const settings = validSettings();
     settings.serviceOverrides = [
       {
@@ -236,18 +223,70 @@ describe("validatePushSettings", () => {
       },
       { serviceId: "invalid" },
     ];
-    expect(validatePushSettings(settings)).toBe(
+    expect(reasons(settings)).toEqual([
       "notifications.pushInvalidEvents",
-    );
+      "notifications.pushInvalidService",
+    ]);
     settings.serviceOverrides[0].events = [];
-    expect(validatePushSettings(settings)).toBe(
+    expect(reasons(settings)).toEqual([
       "notifications.pushInvalidUrgency",
-    );
+      "notifications.pushInvalidService",
+    ]);
     settings.serviceOverrides[0].minimumUrgency =
       PushNotificationUrgency.Routine;
-    expect(validatePushSettings(settings)).toBe(
-      "notifications.pushInvalidService",
-    );
+    expect(reasons(settings)).toEqual(["notifications.pushInvalidService"]);
+  });
+
+  // w3-routine/399: the form marks the field a fault is in.
+  it("says where each fault is, and that a limit is in no field", () => {
+    const unknown = ["future_event" as PushNotificationEvent];
+    const urgency = "future_urgency" as PushNotificationUrgency;
+    const range = {
+      weekdays: [PushNotificationWeekday.Monday],
+      start: "09:00",
+      end: "17:00",
+    };
+    const settings: PushNotificationSettingsInput = {
+      enabled: true,
+      events: unknown,
+      minimumUrgency: urgency,
+      timeZone: "Nowhere/City",
+      maxDeferralSeconds: 0,
+      workingHours: [range, { ...range, weekdays: [], start: "" }],
+      quietHours: [
+        { ...range, start: "" },
+        { ...range, end: "" },
+        { ...range, end: range.start },
+        ...Array.from({ length: 30 }, () => range),
+      ],
+      serviceOverrides: [
+        { serviceId: "srv-c185th5c2rvvnhbfiltg" },
+        { serviceId: "crn-d0ibji4funbc73fd4h30", events: unknown },
+        { serviceId: "srv-d0ibji4funbc73fd4h30", minimumUrgency: urgency },
+        { serviceId: "srv-c185th5c2rvvnhbfiltg", enabled: true },
+      ],
+    };
+    expect(
+      validatePushSettings(settings).map(({ reason, place, field }) => [
+        reason.replace("notifications.push", ""),
+        place,
+        field,
+      ]),
+    ).toEqual([
+      ["InvalidTimezone", "timeZone", undefined],
+      ["InvalidDeferral", "maxDeferralSeconds", undefined],
+      ["InvalidEvents", undefined, undefined],
+      ["InvalidUrgency", "minimumUrgency", undefined],
+      ["InvalidRange", "workingHours.1", "weekdays"],
+      ["InvalidRange", "quietHours.0", "start"],
+      ["InvalidRange", "quietHours.1", "end"],
+      ["InvalidRange", "quietHours.2", "end"],
+      ["TooManyRules", undefined, undefined],
+      ["EmptyOverride", "serviceOverrides.0", "enabled"],
+      ["InvalidEvents", "serviceOverrides.1", "events"],
+      ["InvalidUrgency", "serviceOverrides.2", "minimumUrgency"],
+      ["InvalidService", undefined, undefined],
+    ]);
   });
 });
 

@@ -6,7 +6,7 @@ import { goToField } from "@/common/lib/go-to-field";
  * The press of a create form's button, which can be pressed while a field is
  * empty or wrong, as on Render (w3-routine/m836). Such a press sends nothing:
  * it marks every such field and goes to the first. `complete` says that there
- * is none.
+ * is none. The push settings' Save is pressed the same way (w3-routine/399).
  *
  * The fields to fix are the ones the page marks with `aria-invalid`, in the
  * order they stand on it, so the page keeps no list of them beside its marks.

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { press } from "@/test/press";
 import {
@@ -159,19 +159,168 @@ describe("PushNotificationSettingsPanel", () => {
     expect(update).toHaveBeenCalledTimes(1);
   });
 
-  it("blocks an invalid timezone locally and does not mutate", async () => {
-    const user = userEvent.setup();
-    render(<PushNotificationSettingsPanel />);
+  // w3-routine/399: a refused Save marks what is wrong and goes to it.
+  describe("a Save that is refused", () => {
+    const RANGE =
+      "Every time range needs weekdays, valid start/end times, and different endpoints.";
+    const range = {
+      weekdays: [PushNotificationWeekday.Monday],
+      start: "09:00",
+      end: "17:00",
+    };
+    const set = (field: HTMLElement, value: string) =>
+      fireEvent.change(field, { target: { value } });
+    const savePress = () =>
+      userEvent
+        .setup()
+        .click(screen.getByRole("button", { name: "Save push settings" }));
+    const invalid = () => [
+      ...document.querySelectorAll('[aria-invalid="true"]'),
+    ];
+    const hours = (title: string) =>
+      within(screen.getByText(title).closest("fieldset")!);
 
-    const timezone = screen.getByLabelText("IANA timezone");
-    await user.clear(timezone);
-    await user.type(timezone, "Mars/Olympus");
-    await user.click(
-      screen.getByRole("button", { name: "Save push settings" }),
+    it.each([
+      {
+        name: "the timezone",
+        field: () => screen.getByLabelText("IANA timezone"),
+        wrong: "Nowhere/City",
+        right: "Europe/Berlin",
+        reason: "Enter a valid IANA timezone such as America/Los_Angeles.",
+      },
+      {
+        name: "the deferral",
+        field: () => screen.getByLabelText("Max deferral (hours)"),
+        wrong: "200",
+        right: "12",
+        reason: "Maximum deferral must be between 0.5 and 168 hours.",
+      },
+      {
+        name: "the end of the second of two ranges",
+        field: () => hours("Working hours").getAllByLabelText("Range end")[1],
+        wrong: "09:00",
+        right: "18:00",
+        reason: RANGE,
+      },
+      {
+        name: "the start of a quiet range",
+        field: () => hours("Quiet hours").getByLabelText("Range start"),
+        wrong: "",
+        right: "08:00",
+        reason: RANGE,
+      },
+      {
+        name: "an override that changes nothing",
+        field: () =>
+          within(screen.getByRole("group", { name: "api" })).getByLabelText(
+            "Delivery",
+          ),
+        wrong: "inherit",
+        right: "off",
+        reason:
+          "Each service override must change delivery, urgency, or events.",
+      },
+    ])(
+      "marks $name alone, goes to it, and says why until it is right",
+      async ({ field, wrong, right, reason }) => {
+        state.settings = {
+          ...state.settings,
+          workingHours: [range, range],
+          quietHours: [range],
+          serviceOverrides: [{ serviceId: SERVICE_ID, enabled: true }],
+        };
+        render(<PushNotificationSettingsPanel />);
+        set(field(), wrong);
+        expect(invalid()).toEqual([]);
+
+        await savePress();
+        expect(update).not.toHaveBeenCalled();
+        expect(invalid()).toEqual([field()]);
+        expect(field()).toHaveAccessibleDescription(reason);
+        expect(field()).toHaveFocus();
+        // The focus reads the reason out: an alert would say it twice.
+        expect(screen.queryByRole("alert")).toBeNull();
+
+        set(field(), right);
+        expect(invalid()).toEqual([]);
+        expect(field()).not.toHaveAccessibleDescription();
+        expect(screen.queryByText(reason)).toBeNull();
+
+        await savePress();
+        expect(update).toHaveBeenCalledTimes(1);
+      },
     );
 
-    expect(update).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent("valid IANA timezone");
+    it("marks the weekdays of a range that has none, and goes to the first", async () => {
+      state.settings = { ...state.settings, workingHours: [range] };
+      const user = userEvent.setup();
+      render(<PushNotificationSettingsPanel />);
+      const weekdays = hours("Working hours").getAllByRole("checkbox");
+      await user.click(weekdays[0]);
+
+      await savePress();
+      expect(invalid()).toEqual(weekdays);
+      expect(weekdays[0]).toHaveFocus();
+      expect(weekdays[0]).toHaveAccessibleDescription(RANGE);
+
+      await user.click(weekdays[4]);
+      expect(invalid()).toEqual([]);
+      expect(screen.queryByText(RANGE)).toBeNull();
+    });
+
+    it("marks every wrong field, goes to the first, and follows a range whose place changes", async () => {
+      state.settings = { ...state.settings, workingHours: [range, range] };
+      const user = userEvent.setup();
+      render(<PushNotificationSettingsPanel />);
+      const timezone = screen.getByLabelText("IANA timezone");
+      const ends = () => hours("Working hours").getAllByLabelText("Range end");
+      set(timezone, "Mars/Olympus");
+      set(ends()[1], "09:00");
+
+      await savePress();
+      expect(invalid()).toEqual([timezone, ends()[1]]);
+      expect(timezone).toHaveFocus();
+
+      await user.click(
+        hours("Working hours").getAllByRole("button", {
+          name: "Remove time range",
+        })[0],
+      );
+      expect(invalid()).toEqual([timezone, ends()[0]]);
+      expect(ends()[0]).toHaveAccessibleDescription(RANGE);
+    });
+
+    it("says at the end of the form that there are too many ranges, and marks no field", async () => {
+      state.settings = {
+        ...state.settings,
+        workingHours: Array.from({ length: 32 }, () => range),
+      };
+      const user = userEvent.setup();
+      render(<PushNotificationSettingsPanel />);
+      await user.click(
+        hours("Working hours").getByRole("button", { name: "Add time range" }),
+      );
+
+      await savePress();
+      expect(update).not.toHaveBeenCalled();
+      expect(invalid()).toEqual([]);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "There are too many schedule ranges or service overrides.",
+      );
+    });
+
+    // With push off the fields are off too, and none can have the focus.
+    it("says why as an alert while the field cannot have the focus", async () => {
+      const user = userEvent.setup();
+      render(<PushNotificationSettingsPanel />);
+      set(screen.getByLabelText("IANA timezone"), "Mars/Olympus");
+      await user.click(screen.getByRole("switch"));
+
+      await savePress();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Enter a valid IANA timezone such as America/Los_Angeles.",
+      );
+    });
   });
 
   it("arms Save, the hint and the navigation guard only while push edits are unsaved (w4/435)", async () => {

@@ -3,6 +3,7 @@ import {
   PushNotificationEvent,
   PushNotificationUrgency,
   PushNotificationWeekday,
+  type PushNotificationClockRangeInput,
   type PushNotificationServiceOverrideInput,
   type PushNotificationSettingsInput,
 } from "@/graphql/definitions";
@@ -120,66 +121,105 @@ export function canonicalTimeZone(timeZone: string): string {
   }
 }
 
+/** What a Save of the push form is refused for, and where the form has it. */
+export interface PushFault {
+  /** The key of the sentence that says what is wrong. */
+  reason: string;
+  /** The field, or the row of a list, as `quietHours.1`. None for a limit, and
+   *  for what the form has no field for: a service's id, an event it does not
+   *  know. */
+  place?:
+    | "timeZone"
+    | "maxDeferralSeconds"
+    | "minimumUrgency"
+    | `${"workingHours" | "quietHours" | "serviceOverrides"}.${number}`;
+  /** The field of that row to correct. */
+  field?:
+    "weekdays" | "start" | "end" | "enabled" | "events" | "minimumUrgency";
+}
+
+/** Every fault of the settings, at most one for a row. None: they can be sent. */
 export function validatePushSettings(
   settings: PushNotificationSettingsInput,
-): string | null {
+): PushFault[] {
+  const faults: PushFault[] = [];
   if (
     settings.timeZone.length === 0 ||
     settings.timeZone.length > 64 ||
     settings.timeZone === "Local" ||
     // An offset ("+05:00") is not an IANA zone: bex-api's tz database refuses
     // it, while some browsers' Intl accepts it (w21/033).
-    /^[+-]/.test(settings.timeZone)
+    /^[+-]/.test(settings.timeZone) ||
+    !isValidTimeZone(settings.timeZone)
   ) {
-    return "notifications.pushInvalidTimezone";
-  }
-  if (!isValidTimeZone(settings.timeZone)) {
-    return "notifications.pushInvalidTimezone";
+    faults.push({
+      reason: "notifications.pushInvalidTimezone",
+      place: "timeZone",
+    });
   }
   if (
     !Number.isInteger(settings.maxDeferralSeconds) ||
     settings.maxDeferralSeconds < MIN_DEFERRAL_SECONDS ||
     settings.maxDeferralSeconds > MAX_DEFERRAL_SECONDS
   ) {
-    return "notifications.pushInvalidDeferral";
+    faults.push({
+      reason: "notifications.pushInvalidDeferral",
+      place: "maxDeferralSeconds",
+    });
   }
   if (!hasValidEvents(settings.events)) {
-    return "notifications.pushInvalidEvents";
+    faults.push({ reason: "notifications.pushInvalidEvents" });
   }
   if (!pushUrgencies.includes(settings.minimumUrgency)) {
-    return "notifications.pushInvalidUrgency";
+    faults.push({
+      reason: "notifications.pushInvalidUrgency",
+      place: "minimumUrgency",
+    });
   }
-  for (const range of [...settings.workingHours, ...settings.quietHours]) {
-    if (
-      range.weekdays.length === 0 ||
-      range.weekdays.length > 7 ||
-      !clockPattern.test(range.start) ||
-      !clockPattern.test(range.end) ||
-      range.start === range.end
-    ) {
-      return "notifications.pushInvalidRange";
-    }
+  for (const list of ["workingHours", "quietHours"] as const) {
+    settings[list].forEach((range, row) => {
+      const field = wrongRangeField(range);
+      if (!field) return;
+      faults.push({
+        reason: "notifications.pushInvalidRange",
+        place: `${list}.${row}`,
+        field,
+      });
+    });
   }
   if (
     settings.workingHours.length > 32 ||
     settings.quietHours.length > 32 ||
     settings.serviceOverrides.length > 100
   ) {
-    return "notifications.pushTooManyRules";
+    faults.push({ reason: "notifications.pushTooManyRules" });
   }
-  return validateServiceOverrides(settings.serviceOverrides);
+  return [...faults, ...overrideFaults(settings.serviceOverrides)];
 }
 
-function validateServiceOverrides(
+/** The first field of a time range to correct. Of two equal times, the end. */
+function wrongRangeField({
+  weekdays,
+  start,
+  end,
+}: PushNotificationClockRangeInput): PushFault["field"] {
+  if (weekdays.length === 0 || weekdays.length > 7) return "weekdays";
+  if (!clockPattern.test(start)) return "start";
+  if (!clockPattern.test(end) || start === end) return "end";
+  return undefined;
+}
+
+function overrideFaults(
   overrides: PushNotificationServiceOverrideInput[],
-): string | null {
+): PushFault[] {
   const serviceIds = new Set<string>();
-  for (const override of overrides) {
+  return overrides.flatMap((override, row): PushFault[] => {
+    const place = `serviceOverrides.${row}` as const;
     if (
       !servicePattern.test(override.serviceId) ||
       serviceIds.has(override.serviceId)
     ) {
-      return "notifications.pushInvalidService";
+      return [{ reason: "notifications.pushInvalidService" }];
     }
     serviceIds.add(override.serviceId);
     if (
@@ -187,19 +227,29 @@ function validateServiceOverrides(
       override.events == null &&
       override.minimumUrgency == null
     ) {
-      return "notifications.pushEmptyOverride";
+      return [
+        { reason: "notifications.pushEmptyOverride", place, field: "enabled" },
+      ];
     }
     if (override.events && !hasValidEvents(override.events)) {
-      return "notifications.pushInvalidEvents";
+      return [
+        { reason: "notifications.pushInvalidEvents", place, field: "events" },
+      ];
     }
     if (
       override.minimumUrgency != null &&
       !pushUrgencies.includes(override.minimumUrgency)
     ) {
-      return "notifications.pushInvalidUrgency";
+      return [
+        {
+          reason: "notifications.pushInvalidUrgency",
+          place,
+          field: "minimumUrgency",
+        },
+      ];
     }
-  }
-  return null;
+    return [];
+  });
 }
 
 /**
