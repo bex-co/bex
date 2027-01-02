@@ -14,11 +14,31 @@ plain-HTTP server spoke HTTP/2 to it, and no option turns that off.
 
 It now speaks HTTP/1 alone, and patches/0058's server answers the preface. HTTP/2
 over TLS is as before.
+
+A test's backend speaks HTTP/2 without TLS through x/net's h2c handler, which
+needs Go's server to hand it the preface, so it asks for every "*".
 ---
+ pkg/proxy/smart_builder_test.go          |  5 ++-
  pkg/server/server_entrypoint_tcp.go      |  3 +-
  pkg/server/server_entrypoint_tcp_test.go | 41 +++++++-----------------
- 2 files changed, 14 insertions(+), 30 deletions(-)
+ 3 files changed, 18 insertions(+), 31 deletions(-)
 
+diff --git a/pkg/proxy/smart_builder_test.go b/pkg/proxy/smart_builder_test.go
+index d1c29ddd..a081fa56 100644
+--- a/pkg/proxy/smart_builder_test.go
++++ b/pkg/proxy/smart_builder_test.go
+@@ -80,7 +80,10 @@ func TestSmartBuilder_Build(t *testing.T) {
+ 					types.FileOrContent(certPEM),
+ 				}
+ 			} else {
+-				server = httptest.NewServer(h2c.NewHandler(handler, &http2.Server{}))
++				server = httptest.NewUnstartedServer(h2c.NewHandler(handler, &http2.Server{}))
++				// bex: else the server answers the "*" of HTTP/2's client preface itself.
++				server.Config.DisableGeneralOptionsHandler = true
++				server.Start()
+ 			}
+ 			t.Cleanup(func() {
+ 				server.Close()
 diff --git a/pkg/server/server_entrypoint_tcp.go b/pkg/server/server_entrypoint_tcp.go
 index be9b799f..9f5fc1f9 100644
 --- a/pkg/server/server_entrypoint_tcp.go
