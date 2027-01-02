@@ -171,6 +171,12 @@ func (rq *request) getObject() *Error {
 	switch {
 	case errors.Is(err, objectstorage.ErrNotModified):
 		rq.addCORS(b)
+		if open.ETag != "" {
+			rq.w.Header().Set("ETag", open.ETag)
+		}
+		if !open.LastModified.IsZero() {
+			rq.w.Header().Set("Last-Modified", open.LastModified.UTC().Format(http.TimeFormat))
+		}
 		rq.w.WriteHeader(http.StatusNotModified)
 		return nil
 	case errors.Is(err, objectstorage.ErrPreconditionFailed):

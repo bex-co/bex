@@ -268,6 +268,14 @@ func TestConditionalReadsAnswer304And412AsS3Does(t *testing.T) {
 		{"If-Match matches", "If-Match", etag, 200}, {"If-Match differs", "If-Match", `"other"`, 412},
 		{"If-Modified-Since in the future", "If-Modified-Since", future, 304}, {"If-Modified-Since in the past", "If-Modified-Since", past, 200},
 		{"If-Unmodified-Since in the past", "If-Unmodified-Since", past, 412}, {"If-Unmodified-Since in the future", "If-Unmodified-Since", future, 200},
+		// As S3 answers (measured 2027-01-01, #771): a weak, unquoted, star or list
+		// validator matches as its strong quoted form does. Wasabi refuses several
+		// of these on a GET, so a GET that hands its conditions to the store would
+		// split from the HEAD that judges them itself.
+		{"weak If-Match", "If-Match", "W/" + etag, 200}, {"unquoted If-Match", "If-Match", strings.Trim(etag, `"`), 200},
+		{"star If-Match", "If-Match", "*", 200}, {"list If-Match", "If-Match", `"other", ` + etag, 200},
+		{"weak If-None-Match", "If-None-Match", "W/" + etag, 304}, {"unquoted If-None-Match", "If-None-Match", strings.Trim(etag, `"`), 304},
+		{"list If-None-Match", "If-None-Match", `"other", ` + etag, 304},
 	} {
 		get, _ := p.do(p.signed(k, "GET", "/bkt/o", nil, func(r *http.Request) { r.Header.Set(c.header, c.value) }))
 		head, _ := p.do(p.signed(k, "HEAD", "/bkt/o", nil, func(r *http.Request) { r.Header.Set(c.header, c.value) }))
@@ -276,6 +284,9 @@ func TestConditionalReadsAnswer304And412AsS3Does(t *testing.T) {
 		}
 		if c.want == 304 && get.Body.Len() != 0 {
 			t.Errorf("%s: a 304 carries a body", c.name)
+		}
+		if c.want == 304 && get.Header().Get("ETag") != etag {
+			t.Errorf("%s: a GET 304 carries ETag %q, want %q as the HEAD 304 does", c.name, get.Header().Get("ETag"), etag)
 		}
 	}
 	// RFC 7232 precedence: with If-Match present and matching,

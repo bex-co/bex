@@ -20,8 +20,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -37,6 +39,10 @@ var ErrCopyAcrossRegions = errors.New("copying between regions is not implemente
 type ObjectOpen struct {
 	// ContentRange is "bytes a-b/size" for a partial answer, "" for the whole object.
 	ContentRange string
+	// ETag and LastModified name the version judged or opened, so a 304 answer
+	// carries the validators its 200 would have, as a HEAD 304 does.
+	ETag         string
+	LastModified time.Time
 }
 
 // OpenObjectWith opens key of bucket b with the caller's range and conditions, taking
@@ -59,24 +65,63 @@ func (s *Service) OpenObjectWith(ctx context.Context, workspaceID string, b stor
 		return nil, ObjectOpen{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.streamDeadline)
-	obj, err := st.GetObjectWith(ctx, wasabiKey, opts)
-	if err != nil {
+	fail := func(open ObjectOpen, err error) (*ObjectReader, ObjectOpen, error) {
 		cancel()
 		release()
-		return nil, ObjectOpen{}, err
+		return nil, open, err
 	}
-	if opts.Range != "" && obj.ContentRange == "" && !RangeSatisfiable(opts.Range, obj.Size) {
-		_ = obj.Body.Close()
-		cancel()
-		release()
-		return nil, ObjectOpen{}, ErrRangeNotSatisfiable
+	// A conditional read is judged here, as a HEAD is, not by the store: Wasabi
+	// refuses a weak, list, star or unquoted validator S3 takes (measured
+	// 2027-01-01, #771), so handing the conditions to a GET split it from its
+	// HEAD. Judge the version a HEAD names, then open that version pinned by
+	// its ETag, as a copy pins its judged source; a source that changed under
+	// the pin is judged again, so the answer is for the object the key holds.
+	conditional := opts.hasConditions()
+	send := opts
+	for try := range copySourceTries {
+		open := ObjectOpen{}
+		if conditional {
+			info, err := st.Head(ctx, wasabiKey)
+			if err != nil {
+				return fail(open, err)
+			}
+			open.ETag, open.LastModified = info.ETag, info.LastModified
+			switch opts.ConditionStatus(info.ETag, info.LastModified) {
+			case http.StatusNotModified:
+				return fail(open, ErrNotModified)
+			case http.StatusPreconditionFailed:
+				return fail(open, ErrPreconditionFailed)
+			}
+			send = GetOptions{Range: opts.Range}
+			if info.ETag != "" {
+				send.IfMatch = info.ETag
+			}
+		}
+		obj, err := st.GetObjectWith(ctx, wasabiKey, send)
+		if conditional && send.IfMatch != "" && errors.Is(err, ErrPreconditionFailed) && try < copySourceTries-1 {
+			continue
+		}
+		if err != nil {
+			return fail(open, err)
+		}
+		if send.Range != "" && obj.ContentRange == "" && !RangeSatisfiable(send.Range, obj.Size) {
+			_ = obj.Body.Close()
+			open.ETag, open.LastModified = obj.ETag, obj.LastModified
+			return fail(open, ErrRangeNotSatisfiable)
+		}
+		obj.ObjectInfo.Key = key
+		return &ObjectReader{Info: obj.ObjectInfo, body: obj.Body, done: func(bytes int64) {
+			cancel()
+			release()
+			s.RecordEgress(ctx, workspaceID, bytes)
+		}}, ObjectOpen{ContentRange: obj.ContentRange, ETag: obj.ETag, LastModified: obj.LastModified}, nil
 	}
-	obj.ObjectInfo.Key = key
-	return &ObjectReader{Info: obj.ObjectInfo, body: obj.Body, done: func(bytes int64) {
-		cancel()
-		release()
-		s.RecordEgress(ctx, workspaceID, bytes)
-	}}, ObjectOpen{ContentRange: obj.ContentRange}, nil
+	return fail(ObjectOpen{}, ErrPreconditionFailed)
+}
+
+// hasConditions reports whether opts carries any of the four conditional fields.
+func (o GetOptions) hasConditions() bool {
+	return o.IfMatch != "" || o.IfNoneMatch != "" || !o.IfModifiedSince.IsZero() || !o.IfUnmodifiedSince.IsZero()
 }
 
 // RangeSatisfiable reports whether an HTTP Range header can be answered for an object
