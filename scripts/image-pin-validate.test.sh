@@ -112,6 +112,7 @@ jobs:
           docker run -d --name openfga \\
             -p 8080:8080 \\
             openfga/openfga:latest@$DIGEST run
+          docker run -d -u 1000:1000 -p 127.0.0.1::5000 -p 5353:53/udp registry:3@$DIGEST >/dev/null
 EOF
 
 cat >"$green/scripts/ops/restore-fixture.sh" <<EOF
@@ -186,6 +187,12 @@ expect_red "CI service container version-only tag" "$tmp/red-service" "postgres:
 
 depin dockerrun .github/workflows/test.yml "openfga/openfga:latest@$DIGEST" "openfga/openfga:latest"
 expect_red "CI docker run floating tag" "$tmp/red-dockerrun" "openfga/openfga:latest"
+
+# An official image under a number for a tag, bare or quoted, is one too.
+for ref in registry:3 '"registry:3"'; do
+  depin dockerrunnumeric .github/workflows/test.yml "registry:3@$DIGEST" "$ref"
+  expect_red "CI docker run numeric tag $ref" "$tmp/red-dockerrunnumeric" "registry:3	workflow docker run"
+done
 
 # A restore script's IMAGE= default runs over a decrypted backup; a tag-only
 # default (the shape restore-etcd.sh and restore-keyvalue.sh once had) fails.

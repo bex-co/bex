@@ -274,9 +274,11 @@ go_literals() {
     grep -ohE '"[^"[:space:]]+"' | tr -d '"' || true
 }
 
+image_form='^([a-z0-9][a-z0-9.-]*(:[0-9]+)?/)?[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*(:[a-zA-Z0-9][a-zA-Z0-9._-]*)?(@sha256:[0-9a-f]{64})?$'
+
 is_image_ref() {
   local ref="$1"
-  [[ "$ref" =~ ^([a-z0-9][a-z0-9.-]*(:[0-9]+)?/)?[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*(:[a-zA-Z0-9][a-zA-Z0-9._-]*)?(@sha256:[0-9a-f]{64})?$ ]] || return 1
+  [[ "$ref" =~ $image_form ]] || return 1
   [[ "$ref" == *@sha256:* ]] && return 0
   # What follows a path is a tag, never a port.
   [[ "$ref" == */*:* ]] && return 0
@@ -382,7 +384,10 @@ scan_manifests() {
 # Narrow by design: a workflow step that starts a container is part of the same
 # supply chain as a `services:` block (backend-test.yml runs OpenFGA this way
 # precisely because a service container cannot pass its `run` subcommand), so it
-# gets the same rule. Harnesses under scripts/ that run only against local
+# gets the same rule. Every word of the command with the form of a `name:tag` is
+# an image, whatever its name and tag, except a pair of numbers or addresses (a
+# port mapping, `uid:gid`); an option whose value has that form is written
+# `--option=value`. Harnesses under scripts/ that run only against local
 # fixtures are outside this scan; credential-custody helpers enforce their own
 # digest-only image contract before Docker runs. See the reviewed boundaries at
 # the top of this file.
@@ -394,11 +399,11 @@ scan_workflow_containers() {
     while IFS= read -r ref; do
       [ -n "$ref" ] || continue
       case "$ref" in *'{{'*|*'$'*) continue ;; esac
-      is_image_ref "$ref" || continue
+      [[ "$ref" =~ $image_form && ! "$ref" =~ ^[0-9.-]+:[0-9-]+(/[a-z]+)?$ ]] || continue
       record "$path" "$ref" "workflow docker run"
     done < <(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' "$path" |
       grep -hoE 'docker run [^|#]*' |
-      tr -s ' \t' '\n' | grep -vE '^-' | grep -E ':|@sha256:' || true)
+      tr -d "\"'" | tr -s ' \t' '\n' | grep -vE '^-' | grep -E ':|@sha256:' || true)
   done < <(tracked '*.yml' '*.yaml')
 }
 
