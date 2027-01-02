@@ -231,7 +231,47 @@ Measured on 2027-01-01 on a kind node with Kubernetes 1.35.8, held to eight equa
 | Xeon Skylake | 20.4 to 23.4 s | 8.2 to 9.4 s | 214 s, of 21.3 s CPU |
 
 - **The start needs about half the CPU time at 0.4 CPU that it needs at 0.1.** Why was not looked into. So a time computed from the first table for a plan with more CPU, as the paid plans' in [ADR018](ADR018/services-lifecycle.md) are, comes out too long.
-- **Every node was full.** The limit was read again after the start on thirteen instances, on two Rome nodes and the Skylake one. `CPURoom` had taken each back to the plan's CPU within 30 s, and none got the 0.4 back in up to four minutes. So for now the higher limit is a faster start, and a Free service answers requests on its plan's 0.1. [w8-routine/m1011](../.pm/w8-routine/m1011/README.md) has what may change that. How many of the eight nodes are as full was not read.
+- **Every node was full.** The limit was read again after the start on thirteen instances, on two Rome nodes and the Skylake one. `CPURoom` had taken each back to the plan's CPU within 30 s, and none got the 0.4 back in up to four minutes. So for now the higher limit is a faster start, and a Free service answers requests on its plan's 0.1. [What would change that](#letting-a-free-service-use-idle-cpu-measured-2027-01-02-w8-routinem1011) is built and waits for the user. How many of the eight nodes are as full was not read.
+
+### Letting a Free service use idle CPU (measured 2027-01-02, w8-routine/m1011)
+
+**Not decided: the user weighs it.** `CPURoom` takes the 0.4 CPU away on nodes that are requested in full, and production's are, while most of their CPU is idle. A rule that also counts a requested CPU that is idle is built and measured, and not shipped. When a quiet node turns busy at once, it lets paid services go short by more than the 2 to 8% of their plan that [the milestone](../.pm/w8-routine/blocked/m1011/README.md) accepts, for about half a minute.
+
+**The rule.** The limit is taken on the first 15-second pass that finds less than one CPU unrequested and less than one idle. On a node that is only quiet it comes back after ten quiet minutes in a row, in which the idle CPU also covers 0.3 CPU for every held instance. A node without a usable reading goes by what is unrequested alone, as today.
+
+**What it costs a paid service.** The full node of the table: a Pro, nine Starter and seven Free services, a Postgres and two platform pods, every CPU requested. The Free ones compute and the paid ones sleep for five minutes, then every paid one starts to compute in the same second. How far below its plan's CPU each stayed, in the seconds other sessions left the node's cores alone:
+
+|  | For | Starter, mean | Starter, worst | Postgres | Pro |
+| --- | --- | --- | --- | --- | --- |
+| Today's rule, five bursts | always | 4 to 7% | 6 to 8% | 5 to 8% | under 1% |
+| The idle rule until the limits are down, six bursts | **29 to 40 s** | **8 to 10%** | **11 to 14%** | 6 to 12% | up to 2% |
+| The idle rule after that, seven bursts | from then on | 5 to 8% | 6 to 12% | 5 to 11% | about 1% |
+| The table's state "0.4, without `CPURoom`", three times | as long as it lasts | 7 to 8% | 8 to 10% | 6 to 10% | about 1% |
+
+- **The rule itself adds about three points** of a paid plan, once: the limits stay down until ten quiet minutes have passed. The worst Starter missed about 2 CPU seconds in the half minute.
+- **Everything reads two to three points worse here than in the table above,** today's rule too. The load was a small Go program and not shell loops, and the host was busy with other sessions. By the difference alone the cost is what the table had led to expect, and by the figure itself it is over the line.
+- **A signal that stops costs nothing.** With metrics-server stopped a minute before the burst, the limits were down 13 seconds later, over a minute before it began. They came back 10 minutes and 22 seconds after the source did. A reading that began over a minute ago counts as none, so a late signal ends the same way, by 75 seconds at most. That case has a test and no load run.
+- **A wrong figure that looks right keeps the limits up** for as long as it stays wrong, and no check can tell. In 99 seconds of a full node read as quiet they never moved. Other sessions spoiled the shares of that run. The state is the last row's.
+- **No limit goes back and forth.** In 20 minutes no limit changed more than once: while eight Free services computed alone, beside a Pro service that computed 30 seconds of every 90 or of every 300, and with a cron run each minute on a nearly full node. These ran on a node of four CPUs, because nobody could have one of eight whole for that long.
+- **Nothing restarted,** in any run, nor when the operator with the rule replaced the one without it on the shared local cluster.
+
+**The signal is metrics-server's reading of the node.** On a kind node with Kubernetes 1.35.8 and production's metrics-server and cAdvisor scrape, held to eight equal cores: two idle minutes, then every pod computing at once, five times. The seconds run from the burst to the first answer with under one idle CPU:
+
+| Candidate | Five bursts, seconds | With its source stopped | What it needs |
+| --- | --- | --- | --- |
+| **metrics-server's nodes** | 19, 20, 25, 30, 32 | an error within a second, and a node whose kubelet stopped is missing after 6 | the operator's right to list them |
+| cAdvisor's row of the whole node, by Prometheus, `irate` | 20, 21, 25, 31, 33 | the rate ends after 42 s, and the counter's last value answers for 292 | a kept series, and a check of each sample's age |
+| the same as `rate` over a minute | 44, 46, 47, 55, 55 | as above | as above |
+| the sum of the containers' CPU, `irate` | 25, 31, 33, 35, 36 | 43 s | it misses load outside the pods: 0.02 CPU with six in use by the node itself, where metrics-server read 6.05 |
+| node-exporter's CPU collector, `irate` | 11, 16, 21, 23, 25 | 37 s | a collector that is off, a scrape four times as frequent on every node, and the same check |
+
+It is the kubelet's own figure for the whole node, as cAdvisor's row is, without Prometheus in between, and each answer carries its time and its window. In nearly 700 readings on a busy host the oldest began 40 seconds ago.
+
+**The ways on,** for the user:
+
+- **Take the rule as it is.** A started Free service keeps 0.4 CPU on a quiet node, and its bound stays the 300 CPU hours below, which it would come nearer to: an instance held at its plan burns about 82 a month. A paid service pays the half minute above when its node turns busy at once.
+- **Leave the `tenant-headroom` placeholders out of the sum of requests.** They never compute, so paid services lose nothing by the table's rows with a CPU to spare. It helps only the nodes that hold one of the three.
+- **Keep today's rule** and sign off that a started Free service on a full node runs on 0.1 CPU.
 
 **What a customer reads is the plan's CPU.** The CPU limit on every surface is the container's request. CPU usage is stated against the plan: multiplied by the plan's share of the limit the instance runs under, so an instance that uses all it may reads 0.1 CPU and 100%, and no point passes the limit, as Render's chart never does (`planCPUUsage`, [ADR010](ADR010-observability.md)). `RENDER_CPU_COUNT`, `WEB_CONCURRENCY`, the plan pickers and every bill read the catalog, as before.
 

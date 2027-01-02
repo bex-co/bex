@@ -80,7 +80,7 @@ Also read:
 
 - **An ordinary Free service,** image-backed with no health check path, went live in 8 s, slept after its 15 idle minutes, and answered the request that woke it in 5.7 s. The app, asleep, answered in 18.6 s.
 - **The roll restarted nothing.** None of the 14 running services that `bex-canary` and `bex` had before the walk got an instance after the roll at 02:15 UTC without a deploy of its own, and the oldest instances are from 2026-12-27. All 14 are paid: the two Free services there were asleep.
-- **After its start every instance runs at 0.1 CPU again.** All thirteen that were watched, on three nodes: those nodes are requested in full. [w8-routine/m1011](../../m1011/README.md) has it.
+- **After its start every instance runs at 0.1 CPU again.** All thirteen that were watched, on three nodes: those nodes are requested in full. [w8-routine/m1011](../m1011/README.md) has it.
 
 The fixtures were `srv-dcs73700jo1c739706jg` (Python image), `srv-dcs74ntoh93c73aupm6g` (the app) and `dpg-dcs739loh93c73aupm1g` (private Postgres 16), all (disposable), Free, deleted and checked `404`.
 
