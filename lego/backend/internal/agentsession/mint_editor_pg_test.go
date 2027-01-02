@@ -108,6 +108,8 @@ func TestPGGitMintAdmitsACompletedSessionsEditorSandbox(t *testing.T) {
 	if err := mint((*Minter).Mint, session, editorSandbox); err != nil {
 		t.Fatalf("the checkout's fetch while the start runs: %v", err)
 	}
+	refused(t, "the gh read route while the start runs", mint((*Minter).MintGitHubRead, session, editorSandbox))
+	refused(t, "the gh write route while the start runs", mint((*Minter).MintGitHubWrite, session, editorSandbox))
 	settled, err := pg.SettleAgentSessionEditorStart(ctx, session.ID, started.EditorStarts)
 	if err != nil {
 		t.Fatal(err)

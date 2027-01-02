@@ -578,7 +578,7 @@ func (f *fakeStore) RecordAgentSessionResult(_ context.Context, id string, turn 
 	defer f.rowMu.Unlock()
 	session, ok := f.rows[id]
 	row, hasTurn := f.turns[id][turn]
-	live := session.Phase == PhaseCreating || session.Phase == PhaseRunning || session.Phase == PhaseResuming || session.Phase == PhaseRedispatching
+	live := session.Phase == PhaseCreating || session.Phase == PhaseRunning || session.Phase == PhaseRedispatching
 	if !ok || !hasTurn || !live || session.Turns != turn || len(row.OutputSchema) == 0 {
 		return false, nil
 	}

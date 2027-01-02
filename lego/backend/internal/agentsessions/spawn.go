@@ -159,14 +159,14 @@ func childRepo(parent store.AgentSession, requested string) (string, error) {
 }
 
 // verifiedParent re-reads the session the gateway named and holds the Pod to
-// the same current-sandbox rule as every other gateway verb. A sandbox starting
-// for a person's editor (resuming) runs no turn, so there is no member it would
-// act for. A session that reviews a pull request (ADR047 D11) gets no
-// child-session verb: a child, one a person started under it too, can push and
-// merge, which it may not.
+// the same current-sandbox rule as every other gateway verb. The rule leaves
+// out a sandbox starting for a person's editor (resuming): it runs no turn, so
+// there is no member it would act for. A session that reviews a pull request
+// (ADR047 D11) gets no child-session verb: a child, one a person started under
+// it too, can push and merge, which it may not.
 func (s *Service) verifiedParent(ctx context.Context, envelope agentsession.SpawnEnvelope) (store.AgentSession, error) {
 	record, err := s.Store.GetAgentSession(ctx, envelope.SessionID)
-	if err != nil || record.Phase == PhaseResuming || !agentsession.CurrentSandboxCaller(record, envelope.Workspace, envelope.PodName, envelope.PodUID) {
+	if err != nil || !agentsession.CurrentSandboxCaller(record, envelope.Workspace, envelope.PodName, envelope.PodUID) {
 		return store.AgentSession{}, agentsession.NewSpawnError(agentsession.SpawnForbidden, "this session is not running a sandbox")
 	}
 	if record.IsReview() {

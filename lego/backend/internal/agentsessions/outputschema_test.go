@@ -378,10 +378,13 @@ func TestSubmitResultOnlyFromTheSessionsOwnLiveSandbox(t *testing.T) {
 			t.Errorf("%s: err = %v, want forbidden", name, err)
 		}
 	}
-	// A finished turn takes no more results, even from its own (grace-period) pod.
-	setSession(st, id, func(r *store.AgentSession) { r.Phase = PhaseCompleted })
-	if _, err := svc.SubmitResult(context.Background(), resultEnvelope(id, good, true)); resultCode(err) != agentsession.ResultForbidden {
-		t.Errorf("after the turn ended: err = %v, want forbidden", err)
+	// A finished turn takes no more results, neither from its own (grace-period)
+	// pod nor while a sandbox starts for an editor.
+	for _, phase := range []string{PhaseCompleted, PhaseResuming} {
+		setSession(st, id, func(r *store.AgentSession) { r.Phase, r.EditorSandboxID = phase, r.SandboxID })
+		if _, err := svc.SubmitResult(context.Background(), resultEnvelope(id, good, true)); resultCode(err) != agentsession.ResultForbidden {
+			t.Errorf("after the turn ended, %s: err = %v, want forbidden", phase, err)
+		}
 	}
 	if turn := st.turns[id][1]; turn.Result != nil {
 		t.Fatalf("a refused submission stored %s", turn.Result)

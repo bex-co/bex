@@ -121,6 +121,7 @@ func TestShareFileRefusesAnythingButTheCurrentSandbox(t *testing.T) {
 	}{
 		"terminal session":       {session: func(r *store.AgentSession) { r.Phase = PhaseCompleted }},
 		"canceled, in its grace": {session: func(r *store.AgentSession) { r.Phase = PhaseCanceling }},
+		"an editor's start":      {session: func(r *store.AgentSession) { r.Phase, r.EditorSandboxID = PhaseResuming, r.SandboxID }},
 		"no sandbox":             {session: func(r *store.AgentSession) { r.SandboxID = "" }},
 		"stale pod generation":   {envelope: func(e *agentsession.ShareFileEnvelope) { e.PodName = "sbx-old-0" }},
 		"no pod uid":             {envelope: func(e *agentsession.ShareFileEnvelope) { e.PodUID = "" }},

@@ -414,6 +414,11 @@ var TerminalAgentSessionPhases = []string{"completed", "failed", "canceled"}
 
 var activeAgentSessionPhasesSQL = "phase IN ('" + strings.Join(ActiveAgentSessionPhases, "', '") + "')"
 
+// turnPhasesSQL holds while a session's current turn starts or runs: the active
+// phases but resuming, in which a sandbox starts for an editor and the last
+// turn has ended. What belongs to a turn is written only then.
+const turnPhasesSQL = `phase IN ('creating','running','redispatching')`
+
 // AgentSessionCount narrows CountActiveAgentSessions.
 type AgentSessionCount struct {
 	// WithSandbox counts only sessions holding a sandbox id, plus running
@@ -978,12 +983,12 @@ func (s *PGStore) ClaimAgentSessionLiveHarvest(ctx context.Context, sessionID st
 }
 
 // RecordAgentSessionResult stores the structured result the agent submitted
-// for a session's current turn (ADR094 D5). It writes only while the session
-// is in a credential-eligible live phase and only to a turn that carries an
-// output schema; the last valid submission wins, except that a non-final
-// submission is accepted but never replaces one the agent already declared
-// final. It reports whether the turn took the submission, so a caller can tell
-// a turn that takes none (no schema, or no longer running) from an accepted one.
+// for a session's current turn (ADR094 D5). It writes only while that turn
+// runs (turnPhasesSQL) and only to a turn that carries an output schema; the
+// last valid submission wins, except that a non-final submission is accepted
+// but never replaces one the agent already declared final. It reports whether
+// the turn took the submission, so a caller can tell a turn that takes none (no
+// schema, or no longer running) from an accepted one.
 // The caller has already redacted result of the session's secrets
 // (agentsessions.SubmitResult), and the row records that it is.
 func (s *PGStore) RecordAgentSessionResult(ctx context.Context, sessionID string, turn int, result json.RawMessage, final bool) (bool, error) {
@@ -994,7 +999,7 @@ func (s *PGStore) RecordAgentSessionResult(ctx context.Context, sessionID string
 		    result_final = t.result_final OR $4
 		FROM agent_sessions s
 		WHERE t.session_id=$1 AND t.turn=$2 AND s.id=t.session_id AND s.turns=t.turn
-		  AND `+"s."+activeAgentSessionPhasesSQL+`
+		  AND s.`+turnPhasesSQL+`
 		  AND t.output_schema IS NOT NULL`, sessionID, turn, []byte(storableJSON(result)), final)
 	if err != nil {
 		return false, classify("agent session result", err)
@@ -1613,7 +1618,7 @@ func finalizeAgentSessionTx(ctx context.Context, tx pgx.Tx, id string, turn int,
 		    head_sha = CASE WHEN $4 <> '' THEN $4 ELSE head_sha END,
 		    delivery_note=$5,
 		    failure_reason=$6, failure_reason_code='', failure_cause='', updated_at=now()
-		WHERE id=$1 AND turns=$7 AND phase IN ('creating','running','redispatching')
+		WHERE id=$1 AND turns=$7 AND `+turnPhasesSQL+`
 		RETURNING `+agentSessionColumns,
 		id, phase, phase, headSHA, storable(deliveryNote), storable(failureReason), turn))
 	if err != nil {
@@ -1655,7 +1660,7 @@ func (s *PGStore) EndMemberAgentTurns(ctx context.Context, workspaceID string, s
 		rows, err := s.Pool.Query(ctx, `
 			SELECT s.id FROM agent_sessions s
 			LEFT JOIN agent_session_turns t ON t.session_id = s.id AND t.turn = s.turns
-			WHERE s.workspace_id = $1 AND s.phase IN ('creating','running','redispatching') AND `+startedByAnySQL+`
+			WHERE s.workspace_id = $1 AND s.`+turnPhasesSQL+` AND `+startedByAnySQL+`
 			ORDER BY s.id`, workspaceID, starters)
 		if err != nil {
 			return ended, err
@@ -1681,7 +1686,7 @@ func (s *PGStore) endAgentTurns(ctx context.Context, sessionIDs, starters []stri
 			// The lock first, and the turn in a statement of its own: only a
 			// snapshot taken under the lock sees a turn begun while it waited.
 			if err := tx.QueryRow(ctx, `SELECT id FROM agent_sessions
-				WHERE id = $1 AND phase IN ('creating','running','redispatching') FOR UPDATE`, id).Scan(new(string)); err != nil {
+				WHERE id = $1 AND `+turnPhasesSQL+` FOR UPDATE`, id).Scan(new(string)); err != nil {
 				return err
 			}
 			var turn int
@@ -1711,11 +1716,11 @@ func (s *PGStore) endAgentTurns(ctx context.Context, sessionIDs, starters []stri
 
 // RecordAgentSessionPullRequest persists the draft PR the agent just opened or
 // updated through the gateway PR verb (ADR090), mid-turn, so REST/GraphQL/MCP
-// show it before the Completer finalizes. It writes only while the session is
-// in a credential-eligible live phase (the verb's own gate) and never touches
-// phase, status or updated_at: the turn's lifecycle stays the Completer's. A
-// repeat sync of the same PR and head writes nothing, and neither does a
-// session that already left its live phase (the PR exists on GitHub either way).
+// show it before the Completer finalizes. It writes only while the turn runs
+// (turnPhasesSQL, the verb's own gate) and never touches phase, status or
+// updated_at: the turn's lifecycle stays the Completer's. A repeat sync of the
+// same PR and head writes nothing, and neither does one whose turn has ended
+// (the PR exists on GitHub either way).
 func (s *PGStore) RecordAgentSessionPullRequest(ctx context.Context, id, prURL string, prNumber int, headSHA string) error {
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE agent_sessions
@@ -1728,7 +1733,7 @@ func (s *PGStore) RecordAgentSessionPullRequest(ctx context.Context, id, prURL s
 		    pr_auto_merge = CASE WHEN pr_number IS DISTINCT FROM $3 THEN NULL ELSE pr_auto_merge END,
 		    pr_merge_queued = pr_merge_queued AND pr_number IS NOT DISTINCT FROM $3,
 		    pr_next_check_at = CASE WHEN pr_number IS DISTINCT FROM $3 AND $3 > 0 THEN now() ELSE pr_next_check_at END
-		WHERE id=$1 AND phase IN ('creating','running','resuming','redispatching')
+		WHERE id=$1 AND `+turnPhasesSQL+`
 		  AND (pr_url IS DISTINCT FROM $2 OR pr_number IS DISTINCT FROM $3
 		       OR ($4 <> '' AND head_sha IS DISTINCT FROM $4))`, id, prURL, prNumber, headSHA)
 	if err != nil {

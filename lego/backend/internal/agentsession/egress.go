@@ -162,7 +162,8 @@ func (g *EgressGranter) Grant(ctx context.Context, req ModelMintRequest) (respon
 }
 
 // currentCaller is ErrForbidden unless the request comes from the live
-// sandbox of its session, or the builder of its running build.
+// sandbox of its session, one starting for an editor included, or the builder
+// of its running build.
 func (g *EgressGranter) currentCaller(ctx context.Context, req ModelMintRequest) error {
 	if IsBuildPrincipal(req.SessionID) {
 		_, err := currentBuilder(ctx, g.Builds, req.SessionID, req.Workspace, req.PodName, req.PodUID)
@@ -177,7 +178,8 @@ func (g *EgressGranter) currentCaller(ctx context.Context, req ModelMintRequest)
 	}
 	// A review of a fork's pull request keeps the registries tier whatever its
 	// workspace's is.
-	if session.IsForkReview() || !CurrentSandboxCaller(session, req.Workspace, req.PodName, req.PodUID) {
+	if session.IsForkReview() || !CurrentSandboxCaller(session, req.Workspace, req.PodName, req.PodUID) &&
+		!startingEditorCaller(session, req.Workspace, req.PodName, req.PodUID) {
 		return ErrForbidden
 	}
 	return nil

@@ -202,6 +202,39 @@ func TestPGAgentTurnStructuredOutput(t *testing.T) {
 		}
 	})
 
+	t.Run("a finished turn keeps its result and its pull request while an editor's sandbox starts", func(t *testing.T) {
+		row := live(t, AgentTurnOutput{Schema: schema, Required: true})
+		if ok, err := s.RecordAgentSessionResult(ctx, row.ID, 1, json.RawMessage(`{"n":1}`), true); err != nil || !ok {
+			t.Fatalf("the running turn's result: ok=%v err=%v", ok, err)
+		}
+		if err := s.RecordAgentSessionPullRequest(ctx, row.ID, "https://github.com/bex-co/app/pull/7", 7, "abc"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.FinalizeAgentSession(ctx, row.ID, 1, "completed", "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		started, err := s.BeginAgentSessionEditorStart(ctx, row.ID, "", "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if started, err = s.BindAgentSessionEditorSandbox(ctx, row.ID, started.EditorStarts, "sbx-editor-"+row.ID); err != nil || started.Phase != "resuming" {
+			t.Fatalf("the editor's start = %+v err=%v", started, err)
+		}
+		if ok, err := s.RecordAgentSessionResult(ctx, row.ID, 1, json.RawMessage(`{"n":2}`), true); err != nil || ok {
+			t.Fatalf("the finished turn took a result: ok=%v err=%v", ok, err)
+		}
+		if err := s.RecordAgentSessionPullRequest(ctx, row.ID, "https://github.com/bex-co/app/pull/8", 8, "def"); err != nil {
+			t.Fatal(err)
+		}
+		if got := turn(t, row.ID, 1); string(got.Result) != `{"n": 1}` || !got.ResultFinal {
+			t.Fatalf("result = %s final=%v, want the final {n:1} kept", got.Result, got.ResultFinal)
+		}
+		got, err := s.GetAgentSession(ctx, row.ID)
+		if err != nil || got.PRNumber != 7 || got.PRURL != "https://github.com/bex-co/app/pull/7" || got.HeadSHA != "abc" {
+			t.Fatalf("pull request = #%d %s at %s err=%v, want #7 at abc", got.PRNumber, got.PRURL, got.HeadSHA, err)
+		}
+	})
+
 	t.Run("an earlier turn takes no result once the session moved to the next", func(t *testing.T) {
 		row := live(t, AgentTurnOutput{Schema: schema, Required: true})
 		if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET phase='completed' WHERE id=$1`, row.ID); err != nil {

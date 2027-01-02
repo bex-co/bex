@@ -33,7 +33,7 @@ const agentCreator = "agent"
 // of the session's current turn. The gateway has already bound the request to
 // a Pod carrying the session's labels and signed the envelope, so there is no
 // caller identity to authorize. The session row is re-read and the Pod held to
-// the same current-sandbox rule as every other gateway verb: an active phase,
+// the same current-sandbox rule as every other gateway verb: a turn's phase,
 // the session's workspace, and the current sandbox generation's Pod — so a
 // terminal session, a canceled one in its idle grace, or a stale Pod from a
 // failed teardown cannot share.

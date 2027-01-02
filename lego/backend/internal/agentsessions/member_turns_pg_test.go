@@ -748,7 +748,7 @@ func TestEndMemberTurnsEndsTheirEditorSandboxes(t *testing.T) {
 		e := editorEnv(t, gitStatus(undeliveredGit))
 		e.rs.setCheckout(store.TurnCheckout{Dirty: true, UnpushedCommits: 1})
 		resume(t, e, "alice")
-		served(t, e, "while it starts", allVerbs...)
+		served(t, e, "while it starts", "git")
 		end(t, e, "alice")
 		if row := e.session(t); row.Phase != PhaseCompleted || !row.EditorSandbox() {
 			t.Fatalf("session = %+v, want completed with the sandbox", row)

@@ -102,12 +102,13 @@ type SSHLoginStore interface {
 // closed, so neither the idle close nor the Git mint counts it.
 const SSHLoginCap = 4 * time.Hour
 
-// credentialMintPhases is deliberately a fail-closed allowlist shared by the
-// Git and model minters. A terminal row's old pod can still exist (idle grace,
-// failed teardown); a denylist would make every future phase
-// credential-eligible by default. The one exception is finishedGitCaller's.
+// credentialMintPhases are the phases a turn starts or runs in, deliberately a
+// fail-closed allowlist shared by every verb a sandbox calls. A terminal row's
+// old pod can still exist (idle grace, failed teardown); a denylist would make
+// every future phase credential-eligible by default. Outside them a sandbox
+// gets only what startingEditorCaller and finishedGitCaller name.
 var credentialMintPhases = map[string]bool{
-	"creating": true, "running": true, "resuming": true, "redispatching": true,
+	"creating": true, "running": true, "redispatching": true,
 }
 
 // CurrentSandboxCaller binds a gateway-resolved Pod to the exact durable
@@ -121,6 +122,17 @@ var credentialMintPhases = map[string]bool{
 // same rule as every other gateway verb.
 func CurrentSandboxCaller(session store.AgentSession, workspace, podName, podUID string) bool {
 	return credentialMintPhases[session.Phase] && boundPod(session.WorkspaceID, session.SandboxID, workspace, podName, podUID)
+}
+
+// startingEditorCaller admits the sandbox resume is starting for a person's
+// editor (ADR054 D8) to the Git mint and the egress grant, and to no other
+// verb: it runs no turn, and its driver checks the session branch out and, on
+// the full network tier, fetches that branch's Python through the egress proxy.
+// An archived session's gets neither, as no start binds to it and no terminal
+// of it pushes.
+func startingEditorCaller(session store.AgentSession, workspace, podName, podUID string) bool {
+	return session.Phase == "resuming" && session.ArchivedAt == nil && session.EditorSandbox() &&
+		boundPod(session.WorkspaceID, session.SandboxID, workspace, podName, podUID)
 }
 
 // finishedGitCaller admits the Git mint, and only it, to a finished,
@@ -336,7 +348,8 @@ func (m *Minter) mint(ctx context.Context, req MintRequest, kind mintKind) (resp
 	// a retained or compromised pod mint a fresh one-hour contents:write token
 	// after the task was completed, failed, or canceled. Fail closed unless the
 	// durable record is still active, in this workspace, and holds a live sandbox,
-	// or the Git mint's caller is a finished session's sandbox a person may be at.
+	// or the Git mint's caller is a sandbox starting for an editor or a finished
+	// session's sandbox a person may be at.
 	if m.Sessions == nil {
 		return MintResponse{}, fmt.Errorf("agent credentials unavailable")
 	}
@@ -347,7 +360,8 @@ func (m *Minter) mint(ctx context.Context, req MintRequest, kind mintKind) (resp
 		}
 		return MintResponse{}, sessErr
 	}
-	admitted := CurrentSandboxCaller(session, req.Workspace, req.PodName, req.PodUID)
+	admitted := CurrentSandboxCaller(session, req.Workspace, req.PodName, req.PodUID) ||
+		kind == mintGit && startingEditorCaller(session, req.Workspace, req.PodName, req.PodUID)
 	if !admitted && kind == mintGit {
 		if admitted, err = m.finishedGitCaller(ctx, session, req); err != nil {
 			return MintResponse{}, err
