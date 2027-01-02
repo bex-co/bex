@@ -42,8 +42,8 @@ import (
 // stopEndedRelease stops the instances of a release that ended before it served
 // (releaseEnded) and that the rolling update leaves beside the one that serves.
 // Kubernetes removes an old instance only while enough others are available, so
-// with the served release down a canceled one ran on, its lines in the same log,
-// for as long as that lasted (w8-routine/641).
+// with the served release down a canceled one (w8-routine/641) or a failed one
+// (w8-routine/646) ran on, its lines in the same log, for as long as that lasted.
 //
 // It takes away nothing that answers requests. An ended release that may have
 // answered one (mayAnswer) is left whole to the rolling update, which keeps it
@@ -51,17 +51,29 @@ import (
 // down it is all the service has.
 //
 // halted ends the pass until the Deployment controller has seen what this one
-// wrote. Nothing of the halted pass's release decision is stored: a later one
-// takes it again.
+// wrote, so that a newer release rolls only then. Nothing of the halted pass's
+// release decision is stored: a later one takes it again. Behind a failed release
+// that is still the newest nothing waits, and the pass goes on to its hold
+// (actHoldVerdict), which keeps the served release going.
 func (r *AppReconciler) stopEndedRelease(ctx context.Context, app *appv1alpha1.App) (res ctrl.Result, halted bool, err error) {
 	canceled, _ := canceledReleaseGeneration(app)
-	if !releaseHasServed(app) || !app.RollsDeployment() || (canceled <= successfulReleaseGeneration(app) && !overridesInFlight(app)) {
+	failed, _ := failedReleaseGeneration(app)
+	if !releaseHasServed(app) || !app.RollsDeployment() ||
+		(max(canceled, failed) <= successfulReleaseGeneration(app) && !overridesInFlight(app)) {
 		return ctrl.Result{}, false, nil
 	}
 	dep := &appsv1.Deployment{}
 	if err := r.Get(ctx, client.ObjectKeyFromObject(app), dep); err != nil {
 		err = client.IgnoreNotFound(err)
 		return ctrl.Result{}, err != nil, err
+	}
+	template := dep.Spec.Template.Labels[labelRevision]
+	if serving := app.Status.ServingNetwork; serving != nil && serving.Revision != template {
+		// The Services stayed with an ended release that alone answered. Once the
+		// served one does they follow it, whatever a newer release waits for.
+		if err := r.restoreServedRouting(ctx, app); err != nil {
+			return ctrl.Result{}, true, err
+		}
 	}
 	ended, err := r.endedReplicaSets(ctx, app, dep)
 	if err != nil {
@@ -71,28 +83,33 @@ func (r *AppReconciler) stopEndedRelease(ctx context.Context, app *appv1alpha1.A
 		return ctrl.Result{}, false, nil
 	}
 	again := ctrl.Result{RequeueAfter: settledReleaseRequeue}
-	if releaseEnded(app, dep.Spec.Template.Labels[labelRevision], "") {
+	held := failedRolloutOverServed(app)
+	if releaseEnded(app, template) {
 		// The Deployment still rolls it, and would start it again. The Services
 		// never left the served release: one they were moved to has answered.
-		if !servedGivesWay(app, dep, time.Now()) {
+		if held || !servedGivesWay(app, dep, time.Now()) {
 			return ctrl.Result{}, false, nil
 		}
 		restored, _, err := r.restoreServedTemplate(ctx, app, dep, specReplicas(dep))
 		return again, restored || err != nil, err
 	}
 	if dep.Status.ObservedGeneration < dep.Generation {
-		return again, true, nil
+		return again, !held, nil // its status update brings the next pass
 	}
 	for i := range ended {
 		rs := &ended[i]
-		// A conflict is a ReplicaSet that changed since it was read, perhaps
-		// because an instance turned ready. Any other refusal is never worth the
-		// release that waits.
-		if err := r.stopReplicaSet(ctx, rs); err != nil && !apierrors.IsConflict(err) && !apierrors.IsNotFound(err) {
+		err := r.stopReplicaSet(ctx, rs)
+		switch {
+		case apierrors.IsConflict(err):
+			// It changed since it was read, perhaps because an instance turned
+			// ready: a pass that reads it again decides.
+			r.wakeApp(client.ObjectKeyFromObject(app))
+		case err != nil && !apierrors.IsNotFound(err):
+			// Any other refusal is never worth the release that waits.
 			logf.FromContext(ctx).Error(err, "stop the instances of a release that ended before it served", "app", app.Name, "replicaSet", rs.Name)
 			continue
 		}
-		halted = true
+		halted = !held
 	}
 	return again, halted, nil
 }
@@ -128,7 +145,7 @@ func (r *AppReconciler) endedReplicaSets(ctx context.Context, app *appv1alpha1.A
 	for i := range sets.Items {
 		rs := &sets.Items[i]
 		stopped := ptr.Deref(rs.Spec.Replicas, 1) == 0 && rs.Status.ObservedGeneration >= rs.Generation
-		if stopped || !metav1.IsControlledBy(rs, dep) || !releaseEnded(app, rs.Spec.Template.Labels[labelRevision], "") {
+		if stopped || !metav1.IsControlledBy(rs, dep) || !releaseEnded(app, rs.Spec.Template.Labels[labelRevision]) {
 			continue
 		}
 		answers, err := r.mayAnswer(ctx, app, rs)

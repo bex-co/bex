@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -34,9 +35,43 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w8-routine/641: the served release is down when a newer one is canceled, so
-// the rolling update has no available instance to remove the canceled one for.
-// The operator stops it, and never one that may answer requests.
+// w8-routine/641 and w8-routine/646: the served release is down when a newer one
+// is canceled, or fails, so the rolling update has no available instance to
+// remove the ended one for. The operator stops it, and never one that may answer
+// requests.
+
+// How a release ends with no newer one to end it. The next pass settles the two
+// that fail.
+var (
+	endedCanceled = releaseEnds[0]
+	endedFailed   = releaseEnd{"failed at its deadline", func(*appv1alpha1.App) {}, failReleaseAt}
+	endedCrashed  = releaseEnd{"failed at startup", func(*appv1alpha1.App) {}, crashReleaseAt}
+)
+
+// failReleaseAt is the Deployment past its deadline, as unavailable as it was.
+func failReleaseAt(t *testing.T, cl client.Client, nn types.NamespacedName, _ int64) {
+	t.Helper()
+	status := liveDeployment(t, cl, nn).Status
+	status.Conditions = append(slices.Clone(status.Conditions), statusRolloutFailedAt(0, time.Now()).Conditions...)
+	setDeploymentStatus(t, cl, nn, status)
+}
+
+// crashReleaseAt has every instance of release generation waiting out the
+// back-off of a command that keeps exiting.
+func crashReleaseAt(t *testing.T, cl client.Client, nn types.NamespacedName, generation int64) {
+	t.Helper()
+	var pods corev1.PodList
+	if err := cl.List(context.Background(), &pods, client.InNamespace(nn.Namespace), client.MatchingLabels{labelRevision: "rev-" + strconv.FormatInt(generation, 10)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, pod := range pods.Items {
+		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: appContainerName, RestartCount: crashSettleRestarts,
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}}}}
+		if err := cl.Status().Update(context.Background(), &pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 // setStarted is when the instances of putReplicaSet started.
 var setStarted = time.Now().Add(-20 * time.Minute).Truncate(time.Second)
@@ -156,30 +191,35 @@ func seeTemplate(t *testing.T, cl client.Client, nn types.NamespacedName, down t
 
 const longDown = servedWakeBudget + time.Minute
 
-func TestCanceledInstanceStopsWhileTheServedOneIsDown(t *testing.T) {
+func TestEndedInstanceStopsWhileTheServedOneIsDown(t *testing.T) {
 	for _, service := range releaseServices {
-		for name, instance := range map[string]corev1.PodStatus{"never ready": instanceNeverReady, "not started": instancePending} {
-			t.Run(service.name+"/"+name, func(t *testing.T) {
-				r, cl, nn := endedBesideADownOne(t, firstReleaseApp(service.serviceType, service.tier), longDown, nil, instance)
-				cancelReleaseAt(t, cl, nn, 2)
+		for _, ended := range []releaseEnd{endedCanceled, endedFailed, endedCrashed} {
+			for name, instance := range map[string]corev1.PodStatus{"never ready": instanceNeverReady, "not started": instancePending} {
+				t.Run(service.name+"/"+ended.name+"/"+name, func(t *testing.T) {
+					r, cl, nn := endedBesideADownOne(t, firstReleaseApp(service.serviceType, service.tier), longDown, nil, instance)
+					ended.end(t, cl, nn, 2)
 
-				reconcileOnce(t, r, nn)
-				if got := deploymentTemplateRevision(t, cl, nn); got != "rev-1" {
-					t.Fatalf("template %s, want the served release's back", got)
-				}
-				// Scaled now, the Deployment controller would start it again.
-				requireEnded(t, cl, nn, "before the Deployment controller has the served template", 1)
-				reconcileOnce(t, r, nn)
-				requireEnded(t, cl, nn, "still before it", 1)
-				seeTemplate(t, cl, nn, longDown)
-				reconcileOnce(t, r, nn)
-				requireEnded(t, cl, nn, "after it", 0)
-				seeStop(t, cl, nn, "rev-2")
-				reconcileTwice(t, r, nn)
-				if got := deploymentReplicas(t, cl, nn); got != 1 {
-					t.Fatalf("replicas = %d, want the service kept running", got)
-				}
-			})
+					reconcileOnce(t, r, nn)
+					if got := deploymentTemplateRevision(t, cl, nn); got != "rev-1" {
+						t.Fatalf("template %s, want the served release's back", got)
+					}
+					// Scaled now, the Deployment controller would start it again.
+					requireEnded(t, cl, nn, "before the Deployment controller has the served template", 1)
+					reconcileOnce(t, r, nn)
+					requireEnded(t, cl, nn, "still before it", 1)
+					seeTemplate(t, cl, nn, longDown)
+					reconcileOnce(t, r, nn)
+					requireEnded(t, cl, nn, "after it", 0)
+					seeStop(t, cl, nn, "rev-2")
+					reconcileTwice(t, r, nn)
+					if got := deploymentReplicas(t, cl, nn); got != 1 {
+						t.Fatalf("replicas = %d, want the service kept running", got)
+					}
+					if got := liveApp(t, cl, nn).Status.ActiveRevision; got != "rev-1" {
+						t.Fatalf("activeRevision = %q, want the served release's", got)
+					}
+				})
+			}
 		}
 	}
 }
@@ -189,7 +229,7 @@ func TestCanceledInstanceStopsWhileTheServedOneIsDown(t *testing.T) {
 // back first, the ended one stops, and the newer one rolls beside the served.
 func TestWaitingReleaseRollsBesideTheDownServedOne(t *testing.T) {
 	for _, service := range releaseServices {
-		for _, ended := range releaseEnds {
+		for _, ended := range append(slices.Clone(releaseEnds), endedFailed, endedCrashed) {
 			for _, next := range []string{"rolls at once", "runs a step first"} {
 				t.Run(service.name+"/"+ended.name+"/the next one "+next, func(t *testing.T) {
 					r, cl, nn := endedBesideADownOne(t, firstReleaseApp(service.serviceType, service.tier), longDown, nil, instanceNeverReady)
@@ -235,38 +275,98 @@ func TestWaitingReleaseIsNotHeldForAServedOneJustDown(t *testing.T) {
 	requireEnded(t, cl, nn, "after it", 0)
 }
 
-// The canceled release answers, or may again in a moment, and nothing else does.
-// It stays until the rolling update has another one ready.
-func TestCanceledReleaseThatMayAnswerIsNotStopped(t *testing.T) {
+// The ended release answers, or may again in a moment, and nothing else does. It
+// stays until the rolling update has another one ready.
+func TestEndedReleaseThatMayAnswerIsNotStopped(t *testing.T) {
 	for name, instances := range map[string][]corev1.PodStatus{
 		"ready":                                   {instanceReady},
 		"was ready, and failed its last check":    {instanceFailsItsTest},
-		"one of two was ready":                    {instanceNeverReady, instanceReady},
+		"one of three was ready":                  {instanceNeverReady, instanceReady, instancePending},
 		"was ready, with a new instance starting": {instanceFailsItsTest, instancePending},
 	} {
-		for _, next := range []string{"nothing waits", "one rolls at once"} {
-			t.Run(name+"/"+next, func(t *testing.T) {
-				r, cl, nn := endedBesideADownOne(t, firstReleaseApp(appv1alpha1.TypeWebService, "starter"), longDown, nil, instances...)
-				want := "rev-1"
-				if next == "one rolls at once" {
-					want = "rev-3"
-					deployImageAt(t, cl, nn, "nginx:3", 3)
-				}
-				cancelReleaseAt(t, cl, nn, 2)
-				for range 3 {
-					reconcileOnce(t, r, nn)
-					seeTemplate(t, cl, nn, longDown)
-				}
-				requireEnded(t, cl, nn, "after the cancel", int32(len(instances)))
-				dep := liveDeployment(t, cl, nn)
-				if got := dep.Spec.Template.Labels[labelRevision]; got != want || specReplicas(&dep) != 1 {
-					t.Fatalf("template %s at %d replicas, want %s at 1", got, specReplicas(&dep), want)
-				}
-				if got := dep.Spec.Strategy.RollingUpdate; got == nil || got.MaxUnavailable.IntValue() != 0 {
-					t.Fatalf("strategy = %+v, want no available instance removed before another is", got)
-				}
-			})
+		for _, ended := range []releaseEnd{endedCanceled, endedFailed} {
+			for _, next := range []string{"nothing waits", "one rolls at once"} {
+				t.Run(name+"/"+ended.name+"/"+next, func(t *testing.T) {
+					r, cl, nn := endedBesideADownOne(t, firstReleaseApp(appv1alpha1.TypeWebService, "starter"), longDown, nil, instances...)
+					want := "rev-1"
+					if next == "one rolls at once" {
+						want = "rev-3"
+						deployImageAt(t, cl, nn, "nginx:3", 3)
+					}
+					ended.end(t, cl, nn, 2)
+					for range 3 {
+						reconcileOnce(t, r, nn)
+						seeTemplate(t, cl, nn, longDown)
+					}
+					requireEnded(t, cl, nn, "after its end", int32(len(instances)))
+					dep := liveDeployment(t, cl, nn)
+					if got := dep.Spec.Template.Labels[labelRevision]; got != want || specReplicas(&dep) != 1 {
+						t.Fatalf("template %s at %d replicas, want %s at 1", got, specReplicas(&dep), want)
+					}
+					if got := dep.Spec.Strategy.RollingUpdate; got == nil || got.MaxUnavailable.IntValue() != 0 {
+						t.Fatalf("strategy = %+v, want no available instance removed before another is", got)
+					}
+				})
+			}
 		}
+	}
+}
+
+// With no template of the served release left, its instances are gone for good
+// and the Deployment goes on with the failed release: nothing else is there.
+func TestFailedReleaseWithNothingToGoBackToIsNotStopped(t *testing.T) {
+	r, cl, nn := endedBesideADownOne(t, firstReleaseApp(appv1alpha1.TypeWebService, "starter"), longDown, nil, instanceNeverReady)
+	if err := cl.Delete(context.Background(), replicaSet(t, cl, nn, "rev-1")); err != nil {
+		t.Fatal(err)
+	}
+	record := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: nn.Namespace, Name: appv1alpha1.ReleaseRecordName(nn.Name, 1)}}
+	if err := cl.Delete(context.Background(), record); err != nil {
+		t.Fatal(err)
+	}
+	failReleaseAt(t, cl, nn, 2)
+	for range 3 {
+		reconcileOnce(t, r, nn)
+		failReleaseAt(t, cl, nn, 2)
+	}
+	if got, sets := deploymentTemplateRevision(t, cl, nn), *replicaSet(t, cl, nn, "rev-2").Spec.Replicas; got != "rev-2" || sets != 1 || deploymentReplicas(t, cl, nn) != 1 {
+		t.Fatalf("template %s, its ReplicaSet at %d, want release 2 left at 1", got, sets)
+	}
+}
+
+// A verdict counts against the release it names, and only until that one serves.
+func TestReleaseEnded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		revision string
+		served   string
+		current  int64
+		failed   int64
+		canceled string
+		want     bool
+	}{
+		"failed over a served one":             {revision: "rev-2", served: "rev-1", current: 2, failed: 2, want: true},
+		"failed, with a newer one adopted":     {revision: "rev-2", served: "rev-1", current: 3, failed: 2, want: true},
+		"the newer one":                        {revision: "rev-3", served: "rev-1", current: 3, failed: 2},
+		"a first release that failed":          {revision: "rev-1", current: 2, failed: 1, want: true},
+		"in flight":                            {revision: "rev-2", served: "rev-1", current: 2},
+		"served, and failed on a later wake":   {revision: "rev-2", served: "rev-2", current: 2, failed: 2},
+		"served, with a newer one that failed": {revision: "rev-1", served: "rev-1", current: 2, failed: 2},
+		"canceled":                             {revision: "rev-2", served: "rev-1", current: 1, canceled: "2", want: true},
+		"runs on past a cancel of a newer one": {revision: "rev-2", served: "rev-1", current: 2, canceled: "3"},
+		"no release's":                         {revision: "", served: "rev-1", current: 2, failed: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := firstReleaseApp(appv1alpha1.TypeWebService, "starter")
+			app.Status.ActiveRevision, app.Status.ReleaseGeneration = tc.served, tc.current
+			if tc.canceled != "" {
+				app.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = tc.canceled
+			}
+			if tc.failed != 0 {
+				app.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, ObservedGeneration: tc.failed}}
+			}
+			if got := releaseEnded(app, tc.revision); got != tc.want {
+				t.Fatalf("releaseEnded = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -371,6 +471,124 @@ func TestMayAnswer(t *testing.T) {
 				t.Fatalf("mayAnswer = %v, %v, want %v", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// routedPast is an image service whose release 2 took the routing early, off the
+// served release 1, and then failed: the Deployment is back on release 1's
+// template, or on that of release 3, which waited.
+func routedPast(t *testing.T, template string, served, ended corev1.PodStatus) (*AppReconciler, client.Client, *appv1alpha1.App) {
+	t.Helper()
+	network := func(revision string, primary int32, ports ...int32) *appv1alpha1.ImageNetworkStatus {
+		return &appv1alpha1.ImageNetworkStatus{HTTPSelection: appv1alpha1.HTTPSelectionDetected, Image: "nginx@sha256:" + revision, Revision: revision, PrimaryPort: primary, Ports: ports}
+	}
+	app := webImageApp(2)
+	app.Namespace = defaultAppsNamespace
+	app.Status.ActiveRevision = "rev-1"
+	app.Status.PriorServingNetwork, app.Status.ServingNetwork = network("rev-1", 3000, 22, 3000), network("rev-2", 8080, 8080)
+	app.Status.ImageNetwork = app.Status.ServingNetwork.DeepCopy()
+	app.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, ObservedGeneration: 2}}
+	r, cl, nn := lifecycleFixture(t, app)
+	if err := r.applyServingServices(t.Context(), app, 8080); err != nil {
+		t.Fatal(err)
+	}
+	if template == "rev-3" {
+		app.Status.ReleaseGeneration, app.Status.ImageNetwork = 3, network("rev-3", 80, 80)
+	}
+	dep := project(app, webParams())
+	dep.UID, dep.Spec.Template.Labels[labelRevision] = "uid-dep", template
+	if err := cl.Create(t.Context(), dep); err != nil {
+		t.Fatal(err)
+	}
+	putReplicaSet(t, cl, nn, "rev-1", served)
+	putReplicaSet(t, cl, nn, "rev-2", ended, instanceNeverReady)
+	return r, cl, app
+}
+
+// requireRouting checks the release the stable Service sends to, the port it
+// has first, and how many instances the failed release is to run.
+func requireRouting(t *testing.T, cl client.Client, app *appv1alpha1.App, when, revision string, port, instances int32) {
+	t.Helper()
+	var svc corev1.Service
+	if err := cl.Get(t.Context(), client.ObjectKeyFromObject(app), &svc); err != nil {
+		t.Fatal(err)
+	}
+	got := *replicaSet(t, cl, client.ObjectKeyFromObject(app), "rev-2").Spec.Replicas
+	if svc.Spec.Selector[labelRevision] != revision || svc.Spec.Ports[0].Port != port || got != instances {
+		t.Fatalf("%s: the Service sends to %v on %d and release 2 runs %d, want %s on %d and %d",
+			when, svc.Spec.Selector, svc.Spec.Ports[0].Port, got, revision, port, instances)
+	}
+}
+
+// A failed release that took the traffic before its verdict keeps it while the
+// served release is down, and that one gets it back as soon as it is ready.
+func TestRoutingStaysWithAFailedReleaseThatAloneAnswers(t *testing.T) {
+	for _, template := range []string{"rev-1", "rev-3"} {
+		for name, ended := range map[string]corev1.PodStatus{"ready": instanceReady, "failed its last check": instanceFailsItsTest} {
+			t.Run(template+"/"+name, func(t *testing.T) {
+				r, cl, app := routedPast(t, template, instanceFailsItsTest, ended)
+				for _, when := range []string{"at the verdict", "on a later pass"} {
+					if err := r.restoreServedRouting(t.Context(), app); err != nil {
+						t.Fatal(err)
+					}
+					if _, halted, err := r.stopEndedRelease(t.Context(), app); halted || err != nil {
+						t.Fatalf("%s: halted %v, err %v", when, halted, err)
+					}
+					requireRouting(t, cl, app, when, "rev-2", 8080, 2)
+				}
+				if app.Status.PriorServingNetwork == nil {
+					t.Fatal("the served release's network is gone: nothing to go back to")
+				}
+
+				var pod corev1.Pod
+				if err := cl.Get(t.Context(), types.NamespacedName{Namespace: app.Namespace, Name: app.Name + "-rev-1-0"}, &pod); err != nil {
+					t.Fatal(err)
+				}
+				pod.Status = instanceReady
+				if err := cl.Status().Update(t.Context(), &pod); err != nil {
+					t.Fatal(err)
+				}
+				waits := template == "rev-3"
+				if _, halted, err := r.stopEndedRelease(t.Context(), app); halted != waits || err != nil {
+					t.Fatalf("with the served release ready: halted %v, err %v, want %v: only a newer release waits for the stop", halted, err, waits)
+				}
+				requireRouting(t, cl, app, "with the served release ready", "rev-1", 22, 0)
+				if got := app.Status.ServingNetwork.Revision; got != "rev-1" || app.Status.PriorServingNetwork != nil {
+					t.Fatalf("serving network %s, prior %v, want the served release's and none", got, app.Status.PriorServingNetwork)
+				}
+			})
+		}
+	}
+}
+
+// Nothing holds the Services on a failed release that never answered, or beside
+// a served release that does.
+func TestRoutingLeavesAFailedReleaseThatIsNotNeeded(t *testing.T) {
+	for name, tc := range map[string]struct{ served, ended corev1.PodStatus }{
+		"the served release is ready": {instanceReady, instanceReady},
+		"it never answered":           {instanceFailsItsTest, instanceNeverReady},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, cl, app := routedPast(t, "rev-1", tc.served, tc.ended)
+			if err := r.restoreServedRouting(t.Context(), app); err != nil {
+				t.Fatal(err)
+			}
+			requireRouting(t, cl, app, "at the verdict", "rev-1", 22, 2)
+		})
+	}
+}
+
+// A newer release that takes the routing from a failed one leaves the served
+// release's network on record, so that its own failure goes back to that one.
+func TestRoutingTakenFromAFailedReleaseGoesBackToTheServedOne(t *testing.T) {
+	r, cl, app := routedPast(t, "rev-3", instanceFailsItsTest, instanceReady)
+	dep := liveDeployment(t, cl, client.ObjectKeyFromObject(app))
+	putReplicaSet(t, cl, client.ObjectKeyFromObject(app), "rev-3", instanceReady)
+	if _, err := r.promoteEarly(t.Context(), app, &dep, dep.Spec.Template.DeepCopy(), app.Status.ImageNetwork.Image, 80, 1); err != nil {
+		t.Fatal(err)
+	}
+	if serving, prior := app.Status.ServingNetwork, app.Status.PriorServingNetwork; serving.Revision != "rev-3" || prior == nil || prior.Revision != "rev-1" {
+		t.Fatalf("serving %+v, prior %+v, want release 3's with the served release's on record", serving, prior)
 	}
 }
 

@@ -61,14 +61,16 @@ func replacedFirstRelease(t *testing.T, serviceType, tier string) (*AppReconcile
 	return r, cl, nn
 }
 
-// releaseEnds are the two ways a newer deploy finds the one in progress ended.
-// before sets the policy up, and end is what ends release generation once the
-// newer one was requested.
-var releaseEnds = []struct {
+// releaseEnd is a way a release ends. before sets the policy up, and end is
+// what ends release generation, once a newer one was requested if one is.
+type releaseEnd struct {
 	name   string
 	before func(*appv1alpha1.App)
 	end    func(t *testing.T, cl client.Client, nn types.NamespacedName, generation int64)
-}{
+}
+
+// releaseEnds are the two ways a newer deploy finds the one in progress ended.
+var releaseEnds = []releaseEnd{
 	{"canceled", func(*appv1alpha1.App) {}, cancelReleaseAt},
 	{"replaced under Override", func(a *appv1alpha1.App) {
 		if a.Labels == nil {

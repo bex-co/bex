@@ -424,6 +424,17 @@ func TestWaitingReleaseRollsOnceTheFailedFirstReleaseHasStopped(t *testing.T) {
 	pass("a stale read of the App", "rev-2", 1, 2)
 }
 
+// A failed deploy is final: its instance stops for the next release though it
+// turned ready since the verdict, where a canceled one's would stay.
+func TestFailedFirstReleaseThatTurnedReadyStillStops(t *testing.T) {
+	r, cl, nn := replacedFirstRelease(t, appv1alpha1.TypePrivateService, "")
+	deployImageAt(t, cl, nn, "nginx:2", 2)
+	putReleasePod(t, cl, nn, crashLoopPodStatus(metav1.NewTime(time.Now().Add(-3*time.Minute)), crashSettleRestarts))
+	requirePass(t, r, cl, nn, "the settle", "rev-1", 1, 1)
+	putReleasePod(t, cl, nn, instanceReady)
+	requirePass(t, r, cl, nn, "the stop", "rev-1", 0, 1)
+}
+
 // The settle's own floor still holds for a first release: a crash with fewer
 // than crashSettleRestarts restarts, and a pod that was once Ready before it
 // crashed, keep their deadline budget and keep running.

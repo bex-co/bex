@@ -877,14 +877,13 @@ func (r *AppReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	// still only an in-memory status mutation on the success path — the normal
 	// runtime/status write persists it later in the reconcile.
 	dispatched := app.Status.ReleaseGeneration
-	failedRevision := failedFirstRevision(&app)
 	releaseDecision, view, err := r.decideRelease(ctx, &app)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	if releaseDecision.releaseChanged {
 		r.askForStaticPublishKey(ctx, &app)
-		if res, halted, err := r.stopReplacedFirstRelease(ctx, &app, failedRevision); halted {
+		if res, halted, err := r.stopReplacedFirstRelease(ctx, &app); halted {
 			return res, err
 		}
 	}
@@ -5131,12 +5130,12 @@ func stopsFirstRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
 
 // stopReplacedFirstRelease stops a first release that ended before it served,
 // which the Deployment still runs, before the newer one app has just adopted
-// takes its place (releaseEnded; failed is failedFirstRevision's). The
-// newer one's template alone does not stop it: it is written only once that
-// release has built, and a rolling update then keeps the old instance until a
-// new one is ready. All that time a failed command kept starting
-// (w3-routine/365), and a canceled instance ran on its old settings beside the
-// new one and took the service's traffic if it turned healthy (w8-routine/635).
+// takes its place (releaseEnded). The newer one's template alone does not stop
+// it: it is written only once that release has built, and a rolling update then
+// keeps the old instance until a new one is ready. All that time a failed
+// command kept starting (w3-routine/365), and a canceled instance ran on its old
+// settings beside the new one and took the service's traffic if it turned
+// healthy (w8-routine/635).
 //
 // A release that did not fail and has every instance ready serves in all but
 // the record, and nothing else does: it stays until the newer one is ready.
@@ -5145,7 +5144,7 @@ func stopsFirstRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
 // it would read a template written before that as an ordinary rolling update from
 // one instance. Nothing of the halted pass's release decision is stored: a later
 // one takes it again.
-func (r *AppReconciler) stopReplacedFirstRelease(ctx context.Context, app *appv1alpha1.App, failed string) (res ctrl.Result, halted bool, err error) {
+func (r *AppReconciler) stopReplacedFirstRelease(ctx context.Context, app *appv1alpha1.App) (res ctrl.Result, halted bool, err error) {
 	if releaseHasServed(app) || !app.RollsDeployment() {
 		return ctrl.Result{}, false, nil
 	}
@@ -5155,13 +5154,13 @@ func (r *AppReconciler) stopReplacedFirstRelease(ctx context.Context, app *appv1
 		return ctrl.Result{}, err != nil, err
 	}
 	revision := dep.Spec.Template.Labels[labelRevision]
-	if !releaseEnded(app, revision, failed) {
+	if !releaseEnded(app, revision) {
 		return ctrl.Result{}, false, nil
 	}
 	if specReplicas(dep) == 0 && dep.Status.ObservedGeneration >= dep.Generation {
 		return ctrl.Result{}, false, nil
 	}
-	if revision != failed && r.currentRevisionFullyReady(ctx, dep, specReplicas(dep)) {
+	if !revisionFailed(app, revision) && r.currentRevisionFullyReady(ctx, dep, specReplicas(dep)) {
 		return ctrl.Result{}, false, nil
 	}
 	if err := r.scaleDeploymentToZero(ctx, app); err != nil {
@@ -5171,17 +5170,18 @@ func (r *AppReconciler) stopReplacedFirstRelease(ctx context.Context, app *appv1
 }
 
 // releaseEnded reports that revision is a release that ended before it served:
-// one newer than the release that serves, if any does, and not the one app has
-// adopted, which settled failed (failed names it), which a cancel covers, or
-// which the Override policy replaced.
-func releaseEnded(app *appv1alpha1.App, revision, failed string) bool {
+// one newer than the release that serves, if any does, which settled failed
+// (revisionFailed), or which app has left for another because a cancel covers it
+// or the Override policy replaced it.
+func releaseEnded(app *appv1alpha1.App, revision string) bool {
 	generation, ok := appv1alpha1.RevisionGeneration(revision)
 	served, _ := appv1alpha1.RevisionGeneration(app.Status.ActiveRevision)
-	if !ok || generation <= served || revision == releaseRevision(app) {
+	if !ok || generation <= served {
 		return false
 	}
 	canceled, _ := canceledReleaseGeneration(app)
-	return revision == failed || generation <= canceled || overridesInFlight(app)
+	return revisionFailed(app, revision) ||
+		revision != releaseRevision(app) && (generation <= canceled || overridesInFlight(app))
 }
 
 // lastStallDiagnosis keeps the previous reconcile's stall diagnosis until the

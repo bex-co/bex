@@ -574,22 +574,62 @@ func promotedEarly(app *appv1alpha1.App) bool {
 // network it replaced is the served one. It reports whether it moved, so the
 // caller can re-apply the Services, which still pin the new revision.
 func restoreServedNetwork(app *appv1alpha1.App) bool {
-	prior, serving := app.Status.PriorServingNetwork, app.Status.ServingNetwork
-	if prior == nil || serving == nil || serving.Revision == app.Status.ActiveRevision || prior.Revision != app.Status.ActiveRevision {
+	if !routedPastServed(app) {
 		return false
 	}
-	app.Status.ServingNetwork, app.Status.PriorServingNetwork = prior.DeepCopy(), nil
+	app.Status.ServingNetwork, app.Status.PriorServingNetwork = app.Status.PriorServingNetwork.DeepCopy(), nil
 	return true
 }
 
-// restoreServedRouting is restoreServedNetwork for a failed rollout whose pod
-// template is already back on the served release: the Services move with it,
-// or they stay pinned to the failed release's pods as those drain.
+// routedPastServed reports that the Services send to a release that routed early
+// and has not served, with the served release's network on record.
+func routedPastServed(app *appv1alpha1.App) bool {
+	prior, serving := app.Status.PriorServingNetwork, app.Status.ServingNetwork
+	return prior != nil && serving != nil && serving.Revision != app.Status.ActiveRevision && prior.Revision == app.Status.ActiveRevision
+}
+
+// restoreServedRouting is restoreServedNetwork for an ended rollout that the
+// Deployment no longer rolls: the Services move with its pod template, or they
+// stay pinned to the ended release's pods as those drain. While that release
+// alone answers (endedReleaseAnswers) they stay with it: a later pass moves them
+// (stopEndedRelease).
 func (r *AppReconciler) restoreServedRouting(ctx context.Context, app *appv1alpha1.App) error {
-	if !restoreServedNetwork(app) {
+	if !routedPastServed(app) {
 		return nil
 	}
+	if answers, err := r.endedReleaseAnswers(ctx, app); err != nil || answers {
+		return err
+	}
+	restoreServedNetwork(app)
 	return r.applyServingServices(ctx, app, int(app.Status.ServingNetwork.PrimaryPort))
+}
+
+// endedReleaseAnswers reports that the release the Services send to, which
+// routed early and then ended, is all the service has: one of its instances may
+// answer (mayAnswer), and the served release has none ready. Moved back then,
+// the Services had no endpoint, and the site went down with the verdict
+// (w8-routine/646).
+func (r *AppReconciler) endedReleaseAnswers(ctx context.Context, app *appv1alpha1.App) (bool, error) {
+	release := func(revision string) []client.ListOption {
+		return []client.ListOption{client.InNamespace(app.Namespace), client.MatchingLabels{labelApp: app.Name, labelRevision: revision}}
+	}
+	var served corev1.PodList
+	if err := r.List(ctx, &served, release(app.Status.ActiveRevision)...); err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(served.Items, func(pod corev1.Pod) bool { return pod.DeletionTimestamp.IsZero() && podReady(&pod) }) {
+		return false, nil
+	}
+	var ended appsv1.ReplicaSetList
+	if err := r.List(ctx, &ended, release(app.Status.ServingNetwork.Revision)...); err != nil {
+		return false, err
+	}
+	for i := range ended.Items {
+		if answers, err := r.mayAnswer(ctx, app, &ended.Items[i]); err != nil || answers {
+			return answers, err
+		}
+	}
+	return false, nil
 }
 
 // applyServingServices writes both stable serving Services, the CR-named one
@@ -676,9 +716,13 @@ func (r *AppReconciler) promoteEarly(ctx context.Context, app *appv1alpha1.App, 
 	}
 	// Record the replaced network before projecting: the very first Service
 	// write must already pin the new revision and alias the old primary, or
-	// it selects old pods on a port they lack (w4/430).
+	// it selects old pods on a port they lack (w4/430). Over an ended release
+	// that kept the routing (endedReleaseAnswers) the record already names the
+	// served one, which is the one to go back to.
 	recorded := app.Status.PriorServingNetwork
-	app.Status.PriorServingNetwork = app.Status.ServingNetwork.DeepCopy()
+	if !routedPastServed(app) {
+		app.Status.PriorServingNetwork = app.Status.ServingNetwork.DeepCopy()
+	}
 	if moved, err = r.promoteImageNetwork(ctx, app, image, port); err != nil {
 		app.Status.PriorServingNetwork = recorded
 		return false, err

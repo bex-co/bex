@@ -404,19 +404,26 @@ func failedFirstRelease(app *appv1alpha1.App) bool {
 	return rolloutFailedFor(app, releaseGeneration(app))
 }
 
-// failedFirstRevision is the revision of the first release that settled failed
-// (failedFirstRelease), or "" when the current release is none.
-func failedFirstRevision(app *appv1alpha1.App) string {
-	if !failedFirstRelease(app) {
-		return ""
-	}
-	return releaseRevision(app)
-}
-
 // rolloutFailedFor reports a failed rollout verdict stored for release gen.
 func rolloutFailedFor(app *appv1alpha1.App, gen int64) bool {
+	failed, ok := failedReleaseGeneration(app)
+	return ok && failed == gen
+}
+
+// failedReleaseGeneration is the release whose rollout settled failed last. Its
+// verdict outlives the adoption of a newer one, until that one has its own.
+func failedReleaseGeneration(app *appv1alpha1.App) (int64, bool) {
 	c := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout)
-	return c != nil && c.Status == metav1.ConditionFalse && c.ObservedGeneration == gen
+	if c == nil || c.Status != metav1.ConditionFalse {
+		return 0, false
+	}
+	return c.ObservedGeneration, true
+}
+
+// revisionFailed is rolloutFailedFor by the revision a template carries.
+func revisionFailed(app *appv1alpha1.App, revision string) bool {
+	gen, ok := appv1alpha1.RevisionGeneration(revision)
+	return ok && rolloutFailedFor(app, gen)
 }
 
 // newerReleaseUnserved reports a current release newer than the one that served.
