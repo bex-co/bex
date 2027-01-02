@@ -346,6 +346,8 @@ said="$(PATH="$tmp/pods:$tmp/bin:$PATH" STATE="$tmp" HERE="$here" FUNCTIONS="$tm
 [ "$rc" = 0 ] || problem "probe_pod cannot use a pod that is never Ready: exit $rc: $said"
 jq -e '[.spec.readinessGates[]?.conditionType | select(startswith("bex.co/"))] | length > 0' "$tmp/pod.json" >/dev/null \
   || problem "a probe pod can become a ready endpoint of the Service whose labels it carries: $(cat "$tmp/pod.json")"
+jq -e '.spec.activeDeadlineSeconds | . > 1800 and . <= 3600' "$tmp/pod.json" >/dev/null \
+  || problem "a probe pod must outlive any run, and end within the hour when its run was killed: $(cat "$tmp/pod.json")"
 if grep -nE 'kubectl (-n|--namespace)[ =]"?(bex-system|traefik|opensandbox-system)"? (run|create|apply) ' "$SCRIPT"; then
   problem "a pod in a platform namespace is made without probe_pod (above), so a live Service may pick it"
 fi

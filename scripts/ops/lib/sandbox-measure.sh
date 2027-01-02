@@ -4,7 +4,7 @@
 # (BEX_VERIFY_PROBE): disposable, billing-excluded workspace A with one owner
 # token, the app-cluster admin kubeconfig, and nothing else. Source this file;
 # it installs an EXIT trap that terminates every sandbox a leg registered with
-# measure_register and removes its scratch directory.
+# measure_register, as create_sandbox does, and removes its scratch directory.
 #
 # Required environment (the live wrapper sets all of it):
 #   BEX_API_URL BEX_WORKSPACE_A BEX_WS_A_OWNER_TOKEN KUBECONFIG
@@ -38,7 +38,11 @@ api_url="${BEX_API_URL%/}"
 namespace_a="${BEX_WORKSPACE_A}-sandbox"
 fixture_dir="$(mktemp -d)"
 umask 077
-measure_ids=()
+# The sandboxes to terminate on exit, one id a line. A file, because legs call
+# create_sandbox in a command substitution, which loses a variable.
+measure_registered="$fixture_dir/registered-sandboxes"
+touch "$measure_registered"
+measure_register() { printf '%s\n' "$@" >>"$measure_registered"; }
 
 fail() {
   echo "FAIL: $*" >&2
@@ -77,18 +81,22 @@ in_flight() {
 }
 
 measure_cleanup() {
+  trap '' HUP INT TERM # a second signal would end this, or what it runs
   set +e
   local id
   pf_stop_all
-  for id in "${measure_ids[@]+"${measure_ids[@]}"}"; do
+  while read -r id; do
     api_call "$fixture_dir/owner.curl" POST "/v1/sandboxes/$id/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/cleanup-$id.json" >/dev/null 2>&1
-  done
+  done <"$measure_registered"
   # A terminated sandbox's image is reaped on the next meter poll rounds; leave
   # them time before the live wrapper deletes the workspace.
-  [ "${#measure_ids[@]}" -gt 0 ] && sleep "${BEX_MEASURE_REAP_WAIT:-90}"
+  [ -s "$measure_registered" ] && sleep "${BEX_MEASURE_REAP_WAIT:-90}"
   rm -rf "$fixture_dir"
 }
 trap measure_cleanup EXIT
+# bash runs the EXIT trap on INT and TERM by itself. After a hangup inside a $(...)
+# it often does not.
+trap 'trap "" HUP; exit 129' HUP
 
 printf 'header = "Authorization: Bearer %s"\n' "$BEX_WS_A_OWNER_TOKEN" >"$fixture_dir/owner.curl"
 
@@ -136,7 +144,7 @@ create_sandbox() {
     --header 'Content-Type: application/json' \
     --data "{\"ownerId\":\"$BEX_WORKSPACE_A\",\"networkPolicy\":$policy${extra:+,$extra}}"
   id="$(jq -er '.id' "$output")"
-  measure_ids+=("$id")
+  measure_register "$id"
   printf '%s\n' "$id"
 }
 

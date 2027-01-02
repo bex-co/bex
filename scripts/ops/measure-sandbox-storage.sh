@@ -185,6 +185,6 @@ check "the reaper removed no tag from the repository this run did not write" "$c
 reap_rows_after="$(db_query <<<"select count(*) from sandbox_storage_objects where reap_pending;")"
 measure reap-rows-fleetwide "$(jq -cn --argjson b "${reap_rows_before:-0}" --argjson a "${reap_rows_after:-0}" '{before: $b, after: $a}')"
 
-measure_ids=() # both are terminated; skip the cleanup trap's extra wait
+: >"$measure_registered" # both are terminated; skip the cleanup trap's extra wait
 [ "$failures" = 0 ] || fail "$failures storage check(s) failed (see the lines above)"
 pass "storage leg: sizing, accrual, resume and reaping behave as designed"

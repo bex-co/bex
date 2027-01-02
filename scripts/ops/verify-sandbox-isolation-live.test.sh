@@ -56,6 +56,15 @@ time.sleep(600)' "$local_port" "$remote"
   *" get secret bex-openfga -o "*) printf 'fga-token' | base64 ;;
   *" get secret bex-control-plane -o "*) printf 'cp-token' | base64 ;;
   *" get clusters.postgresql.cnpg.io bex-db "*) printf 'bex-db-1' ;;
+  *" get pods -o json "*)
+    [ ! -e "$STATE/pod-list-fails" ] || exit 1
+    jq -s --arg ns "$2" '{items: map(select(.metadata.namespace == $ns))}' "$STATE/pods.jsonl"
+    ;;
+  *" delete pod "*)
+    jq -c --arg ns "$2" --arg name "$5" 'select(.metadata.namespace != $ns or .metadata.name != $name)' \
+      "$STATE/pods.jsonl" >"$STATE/pods.next"
+    mv "$STATE/pods.next" "$STATE/pods.jsonl"
+    ;;
   *" exec -i "*)
     sql="$(cat)"
     { printf -- '--- %s\n' "$*"; printf '%s\n' "$sql"; } >>"$STATE/sql.log"
@@ -178,6 +187,7 @@ case "$method $path" in
     code=200 body='{"data":null,"errors":[{"message":"forbidden","extensions":{"code":"FORBIDDEN"}}]}'
     ;;
   "POST /internal/workspace-delete")
+    touch "$STATE/cleaning"
     if [ -e "$STATE/api-down" ]; then
       code=503 body='{"error":"upstream unavailable"}'
     elif [ "$token" != cp-token ]; then
@@ -233,6 +243,7 @@ new_state() {
   mkdir -p "$state"
   : >"$state/clients.jsonl"
   : >"$state/tuples.jsonl"
+  : >"$state/pods.jsonl"
   echo "$state"
 }
 
@@ -252,21 +263,23 @@ run_wrapper() {
   echo "$rc"
 }
 
-# interrupt_wrapper <state> <signal> — runs the wrapper in a process group of its
-# own and sends the group <signal> while the probe runs, as Ctrl-C, `timeout` and
-# a closed terminal do.
+# interrupt_wrapper <state> <signal> [<second signal>] — runs the wrapper in a
+# process group of its own and sends the group <signal> while the probe runs, as
+# Ctrl-C, `timeout` and a closed terminal do, and the second one once the cleanup
+# has begun.
 interrupt_wrapper() {
-  local state="$1" signal="$2" i=0 pid
+  local state="$1" first="$2" second="${3:-}" pid
   set -m
   exec_wrapper "$state" PROBE_MODE=hold </dev/null &
   pid=$!
   set +m
-  while [ ! -e "$state/holding" ] && [ "$i" -lt 300 ] && kill -0 "$pid" 2>/dev/null; do
-    sleep 0.2
-    i=$((i + 1))
-  done
   { # The braces hide bash's own "Terminated" notice too.
-    kill -s "$signal" -- "-$pid" || true
+    until [ -e "$state/holding" ] || ! kill -0 "$pid"; do sleep 0.1; done
+    kill -s "$first" -- "-$pid" || true
+    if [ -n "$second" ]; then
+      until [ -e "$state/cleaning" ] || ! kill -0 "$pid"; do sleep 0.02; done
+      kill -s "$second" -- "-$pid" || true
+    fi
     wait "$pid" || true
   } 2>/dev/null
 }
@@ -356,6 +369,35 @@ check "sweep: the run's own fixtures are gone too" \
 check "sweep: every Hydra page is read once, following rel=next past rel=first" \
   [ "$(grep '^GET /admin/clients?page_size=500' "$s/calls.log" | sort -u | wc -l | tr -d ' ')" = 3 ]
 
+# Probe pods: those past their own deadline go, whatever else is there.
+s="$(new_state sweep-pods)"
+pod() { # <namespace> <name> <seconds since it was created> [<spec>]
+  jq -nc --arg ns "$1" --arg name "$2" --arg at "$(iso_ago "$3")" --argjson spec "${4:-{\}}" \
+    '{metadata: {namespace: $ns, name: $name, creationTimestamp: $at}, spec: $spec}'
+}
+deadline='{"activeDeadlineSeconds":2700}'
+{
+  pod bex-system m35-20270101010101-7-ports-allowed 2800 "$deadline"
+  pod traefik m35-20270101010101-7-ports-traefik 2800 "$deadline"
+  pod opensandbox-system m35-20270101010101-7-controller 2800 "$deadline"
+  pod bex-system m35-20261231010101-7-platform 3700
+  pod bex-system m35-20270101020202-8-platform 2600 "$deadline"
+  pod bex-system bex-api-5d4f-x 900000
+  pod bex-system m35-someone-elses 900000
+  pod tea-dbsm1uuoou4c73fdrj6g m35-20261231010101-7-hosting 900000
+} >"$s/pods.jsonl"
+rc="$(run_wrapper "$s" PROBE_MODE=pass)"
+check "probe pod sweep: the run passes (0)" [ "$rc" = 0 ]
+check "probe pod sweep: only the pods past their deadline in the platform namespaces are gone" \
+  [ "$(jq -r .metadata.name "$s/pods.jsonl" | sort | tr '\n' ' ')" \
+  = "bex-api-5d4f-x m35-20261231010101-7-hosting m35-20270101020202-8-platform m35-someone-elses " ]
+s="$(new_state sweep-pods-down)"
+touch "$s/pod-list-fails"
+rc="$(run_wrapper "$s" PROBE_MODE=pass)"
+check "probe pod sweep down: the run still passes (0)" [ "$rc" = 0 ]
+check "probe pod sweep down: each namespace is reported" \
+  [ "$(grep -c 'WARNING: listing the probe pods in ' "$s/out.txt")" = 3 ]
+
 # --- 3. A sweep that cannot list Hydra warns and the run goes on.
 s="$(new_state sweep-down)"
 touch "$s/hydra-list-fails"
@@ -399,10 +441,12 @@ done
 SCRIPT="$real_script"
 
 # --- 6. A signal that ends the wrapper and its probe leaves the port-forwards to
-# the cleanup, which removes every fixture through them.
-for signal in INT TERM HUP; do
-  s="$(new_state "signal-$signal")"
-  interrupt_wrapper "$s" "$signal"
+# the cleanup, which removes every fixture through them, and which a second signal
+# does not stop.
+for signal in INT TERM HUP "INT INT" "INT TERM" "HUP HUP"; do
+  s="$(new_state "signal-${signal// /-}")"
+  read -r first second <<<"$signal"
+  interrupt_wrapper "$s" "$first" "$second"
   check "SIG$signal: the wrapper had minted its five clients and was running the probe" \
     [ "$(grep -c '^POST /admin/clients ' "$s/calls.log")$([ -e "$s/holding" ] && echo " held")" = "5 held" ]
   check "SIG$signal: no fixture holds a grant outside the run's two workspaces" \

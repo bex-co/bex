@@ -40,7 +40,8 @@ set -euo pipefail
 # Before it provisions, the wrapper removes what an earlier run left behind:
 # m35-* Hydra clients and m35-a-/m35-b- workspaces older than
 #   BEX_VERIFY_STALE_FIXTURE_SECONDS=21600
-# (six hours, longer than any GitHub-hosted job can run), w9/119.
+# (six hours, longer than any GitHub-hosted job can run), w9/119, and the probe
+# pods that are past their own deadline.
 #
 # Workspaces are created and deleted through bex-api's control-plane listener
 # (:8091, behind the bex-control-plane bearer): POST /v1/tenants and the
@@ -330,7 +331,29 @@ SQL
   return 0
 )
 
+# sweep_stale_probe_pods deletes the probe pods a killed run left in the platform
+# namespaces. verify-sandbox-isolation.sh gives each a deadline longer than any run,
+# so one that is past it belongs to no run. Like the sweep above it only warns.
+sweep_stale_probe_pods() {
+  local namespace pods pod
+  for namespace in bex-system traefik opensandbox-system; do
+    if ! pods="$(kubectl -n "$namespace" get pods -o json | jq -r '
+      .items[] | select(.metadata.name | test("^m35-[0-9]{14}-[0-9]+-"))
+      | select(now - (.metadata.creationTimestamp | fromdateiso8601) > (.spec.activeDeadlineSeconds // 3600))
+      | .metadata.name')"; then
+      echo "WARNING: listing the probe pods in $namespace failed" >&2
+      continue
+    fi
+    for pod in $pods; do
+      echo "    probe pod $namespace/$pod"
+      kubectl -n "$namespace" delete pod "$pod" --ignore-not-found --wait=false >/dev/null \
+        || echo "WARNING: deleting the probe pod $namespace/$pod failed; the next run's sweep retries it" >&2
+    done
+  done
+}
+
 cleanup() {
+  trap '' HUP INT TERM # a second signal would end this, or what it runs
   set +e
   # The workspaces go through the control-plane bearer, which no leg outlives.
   delete_workspace "$workspace_a" "$workspace_name_a"
@@ -423,6 +446,7 @@ done
 
 echo "==> remove fixtures an earlier run left behind"
 sweep_stale_fixtures
+sweep_stale_probe_pods
 
 # Workspaces must exist before sandbox create is payment-gated (ADR046 +
 # BEX_REQUIRE_PAYMENT_METHOD=all). createWorkspace on the public GraphQL surface

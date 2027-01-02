@@ -88,9 +88,6 @@ group_id="$(jq -er '.sandboxGroupId' "$fixture_dir/sandbox-1.json")"
 for i in $(seq 2 "$exec_sandboxes"); do
   sandbox_ids+=("$(create_sandbox "$fixture_dir/sandbox-$i.json" '{"type":"deny-all"}' "\"sandboxGroupId\":\"$group_id\"")")
 done
-# create_sandbox registers each for termination in the subshell that $(…) runs
-# it in, which the parent never sees: register them here.
-measure_ids+=("${sandbox_ids[@]}")
 for sandbox_id in "${sandbox_ids[@]}"; do
   wait_status "$sandbox_id" running 300
   sandbox_exec "$sandbox_id" true "$fixture_dir/warm-$sandbox_id.txt" || fail "the first exec in sandbox $sandbox_id did not complete: $(head -c 300 "$fixture_dir/warm-$sandbox_id.txt.sse" 2>/dev/null)"
@@ -200,7 +197,7 @@ for i in "${!api_pods[@]}"; do
 done
 # A create the group admitted after all started a sandbox: end it on exit.
 for created in "$fixture_dir"/create/*.json; do
-  [ "$(awk '{print $2}' "${created%.json}.result")" = created ] && measure_ids+=("$(jq -r '.id' "$created")")
+  [ "$(awk '{print $2}' "${created%.json}.result")" = created ] && measure_register "$(jq -r '.id' "$created")"
 done
 limited="$(count create limited)"
 # Admitted by the rate limiter: refused by the group's limit afterwards, or created.
@@ -300,7 +297,7 @@ expect_status 200 GET "/v1/sandboxes?ownerId=$BEX_WORKSPACE_A&limit=100" "$fixtu
 listed="$(jq -c --arg keep " ${sandbox_ids[*]} " '[.[].sandbox | select(.id as $id | $keep | contains(" \($id) ") | not) | {id, status}]' "$fixture_dir/list.json")"
 unregistered=0
 for id in $(jq -r '.[].id' <<<"$listed"); do
-  case " ${measure_ids[*]} " in *" $id "*) ;; *) unregistered=$((unregistered + 1)) ;; esac
+  grep -qxF -- "$id" "$measure_registered" || unregistered=$((unregistered + 1))
 done
 measure leftovers "$(jq -cn --argjson l "$listed" --argjson u "$unregistered" '{otherSandboxes: $l, notRegisteredForCleanup: $u}')"
 check "every sandbox the leg started is registered for termination on exit" "$([ "$unregistered" = 0 ] && echo true || echo false)" "$unregistered are not"

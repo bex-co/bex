@@ -176,6 +176,7 @@ api_call() {
 }
 
 cleanup() {
+  trap '' HUP INT TERM # a second signal would end this, or what it runs
   set +e
   if [ "$fixtures_started" != true ]; then
     rm -rf "$fixture_dir"
@@ -228,6 +229,9 @@ cleanup() {
   rm -rf "$fixture_dir"
 }
 trap 'verify_settle $?; cleanup; verify_leave' EXIT
+# bash runs the EXIT trap on INT and TERM by itself. After a hangup inside a $(...)
+# it often does not.
+trap 'trap "" HUP; exit 129' HUP
 
 # shellcheck source=lib/verify-agent-retention.sh
 . "$(dirname "$0")/lib/verify-agent-retention.sh"
@@ -451,10 +455,11 @@ probe_pod() {
   # The pod carries a live workload's labels, because the policies select them, and
   # so do that workload's Service and disruption budget. Nothing ever sets this
   # readiness gate, so the pod is never Ready: no Service sends it a request and no
-  # budget counts it.
+  # budget counts it. The deadline, three times the longest run, is for a run that was
+  # killed: verify-sandbox-isolation-live.sh deletes a probe pod that is past it.
   kubectl -n "$1" run "$2" --image "$python_image" --restart Never --labels "$3" --overrides="$(
     jq -cn --arg name "$2" --arg image "$python_image" --arg account "${4:-default}" '{spec: {
-      serviceAccountName: $account, automountServiceAccountToken: false,
+      serviceAccountName: $account, automountServiceAccountToken: false, activeDeadlineSeconds: 2700,
       readinessGates: [{conditionType: "bex.co/probe-pod-takes-no-traffic"}],
       securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: "RuntimeDefault"}},
       containers: [{name: $name, image: $image, command: ["sleep", "3600"],

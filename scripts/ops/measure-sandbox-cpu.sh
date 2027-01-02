@@ -37,7 +37,7 @@ idle_seconds="${BEX_MEASURE_IDLE_SECONDS:-600}"
 sys_runs=3
 ref_ns="${BEX_MEASURE_REF_NAMESPACE:-opensandbox-system}"
 ref="cpu-runc-ref-$(date -u +%H%M%S)"
-trap 'kubectl -n "$ref_ns" delete pod "$ref" --ignore-not-found --wait=false >/dev/null 2>&1; measure_cleanup' EXIT
+trap 'trap "" HUP INT TERM; kubectl -n "$ref_ns" delete pod "$ref" --ignore-not-found --wait=false >/dev/null 2>&1; measure_cleanup' EXIT
 
 echo "==> create a sandbox and find its pod"
 # No idle suspension: kubectl exec bypasses bex-api, which sees no activity, so
