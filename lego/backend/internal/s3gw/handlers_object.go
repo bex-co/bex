@@ -25,7 +25,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
@@ -268,22 +267,9 @@ func (rq *request) headObject() *Error {
 }
 
 // conditionsFrom reads the four conditional headers a read sends, or, with prefix
-// "X-Amz-Copy-Source-", the ones a copy sends about its source. A header that is not a
-// valid HTTP date is ignored, as S3 does.
+// "X-Amz-Copy-Source-", the ones a copy sends about its source.
 func conditionsFrom(h http.Header, prefix string) objectstorage.GetOptions {
-	o := objectstorage.GetOptions{IfMatch: h.Get(prefix + "If-Match"), IfNoneMatch: h.Get(prefix + "If-None-Match")}
-	o.IfModifiedSince = httpTime(h.Get(prefix + "If-Modified-Since"))
-	o.IfUnmodifiedSince = httpTime(h.Get(prefix + "If-Unmodified-Since"))
-	return o
-}
-
-// httpTime is v as an HTTP date, or the zero time when v is empty or not one.
-func httpTime(v string) time.Time {
-	t, err := http.ParseTime(v)
-	if err != nil {
-		return time.Time{}
-	}
-	return t
+	return objectstorage.ConditionsFromHeader(h, prefix)
 }
 
 func (rq *request) deleteObject() *Error {

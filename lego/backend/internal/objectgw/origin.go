@@ -32,14 +32,13 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/s3client"
 )
 
-// Origin fetches an object, or its headers, from the object store. The gateway
-// hands the visitor's Range and conditional headers to Wasabi and relays what it
-// answers, so partial content, 304 and 416 are Wasabi's own and the bytes are
-// byte-identical to what was stored (ADR112 D4).
+// Origin fetches an object, or its headers, from the object store, which judges the
+// range and the conditions it is sent. The gateway sends only what Wasabi answers as S3
+// does (serveJudgedMiss) and relays the answer, so the bytes are byte-identical to what
+// was stored (ADR112 D4).
 type Origin interface {
 	// Fetch asks region's store for the object at the full Wasabi key, with GET
-	// or HEAD, carrying the forwardable request headers. The caller closes the
-	// response body.
+	// or HEAD, carrying header (storeHeaders). The caller closes the response body.
 	Fetch(ctx context.Context, region objectstorage.Region, key, method string, header http.Header) (*http.Response, error)
 }
 
@@ -50,29 +49,24 @@ const presignTTL = time.Minute
 // responseHeaderTimeout is how long Wasabi may take to start answering.
 const responseHeaderTimeout = 30 * time.Second
 
-// forwardedRequestHeaders are the visitor's headers that Wasabi evaluates. If-Range
-// is not among them (S3 does not take it): see forwardHeaders.
-var forwardedRequestHeaders = []string{"Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"}
-
-// maxForwardedHeaderBytes bounds one forwarded header value.
+// maxForwardedHeaderBytes bounds one forwarded entity tag; a longer one is judged by the
+// gateway.
 const maxForwardedHeaderBytes = 512
 
-// forwardHeaders picks the headers of the visitor's request that go to Wasabi.
-// A request with If-Range is not partial here: the gateway cannot ask Wasabi to
-// check the validator, and a ranged answer for an object that changed would
-// corrupt a resumed download, so Range is dropped and the whole object served,
-// which the standard allows a server to do.
-func forwardHeaders(in http.Header) http.Header {
-	out := http.Header{}
-	for _, name := range forwardedRequestHeaders {
-		if name == "Range" && in.Get("If-Range") != "" {
-			continue
-		}
-		if v := in.Get(name); v != "" && len(v) <= maxForwardedHeaderBytes {
-			out.Set(name, v)
+// storeHeaders renders a read's range and conditions as the headers sent to the store.
+func storeHeaders(o objectstorage.GetOptions) http.Header {
+	h := http.Header{}
+	for name, v := range map[string]string{"Range": o.Range, "If-Match": o.IfMatch, "If-None-Match": o.IfNoneMatch} {
+		if v != "" {
+			h.Set(name, v)
 		}
 	}
-	return out
+	for name, t := range map[string]time.Time{"If-Modified-Since": o.IfModifiedSince, "If-Unmodified-Since": o.IfUnmodifiedSince} {
+		if !t.IsZero() {
+			h.Set(name, t.UTC().Format(http.TimeFormat))
+		}
+	}
+	return h
 }
 
 type wasabiOrigin struct {

@@ -128,7 +128,8 @@ func TestRangeRequestsAreServedPartial(t *testing.T) {
 
 // TestIfRangeServesTheWholeObject: Wasabi does not take If-Range, and a ranged
 // answer for an object that changed would corrupt a resumed download, so the
-// gateway serves the whole object whenever the header is present.
+// gateway judges If-Range itself: a stale validator serves the whole object
+// (a matching one serves the range, as TestConditionalAndRangeAnswersDoNotDependOnTheCache holds).
 func TestIfRangeServesTheWholeObject(t *testing.T) {
 	e := newGW(t)
 	body := randomBytes(t, CacheMaxObjectBytes+100) // large: not served from the cache

@@ -102,3 +102,27 @@ func TestConditionStatusPrecedence(t *testing.T) {
 		})
 	}
 }
+
+// TestSingleRange holds which Range headers AWS S3 answered with a part, with 416 and with the
+// whole object, on a public object and on an empty one on 2027-01-01 (#781).
+func TestSingleRange(t *testing.T) {
+	for _, c := range []struct {
+		header, want string
+		fits, empty  bool // satisfiable for an object of 100 bytes, and for an empty one
+	}{
+		{"bytes=0-9", "bytes=0-9", true, false}, {"bytes=0-", "bytes=0-", true, false}, {"bytes=99-500", "bytes=99-500", true, false},
+		{"bytes=0000-0009", "bytes=0-9", true, false}, {"bytes=100-", "bytes=100-", false, false},
+		{"bytes=-5", "bytes=-5", true, true}, {"bytes=-500", "bytes=-500", true, true}, {"bytes=-0", "bytes=-0", false, false},
+		{"bytes=0-9,20-29", "", true, true}, {"bytes=0-9,", "", true, true}, {"bytes=5-2", "", true, true}, {"bytes=-", "", true, true},
+		{"bytes=", "", true, true}, {"bytes=abc", "", true, true}, {"chars=0-9", "", true, true}, {"Bytes=0-9", "", true, true},
+		{"bytes = 0-9", "", true, true}, {"bytes=+5-9", "", true, true}, {"bytes=--5", "", true, true},
+		{"bytes=99999999999999999999-", "", true, true}, {"bytes=0-99999999999999999999", "", true, true}, {"", "", true, true},
+	} {
+		if got := objectstorage.SingleRange(c.header); got != c.want {
+			t.Errorf("SingleRange(%q) = %q, want %q", c.header, got, c.want)
+		}
+		if fits, empty := objectstorage.RangeSatisfiable(c.header, 100), objectstorage.RangeSatisfiable(c.header, 0); fits != c.fits || empty != c.empty {
+			t.Errorf("RangeSatisfiable(%q) = %t of 100 bytes and %t of none, want %t and %t", c.header, fits, empty, c.fits, c.empty)
+		}
+	}
+}
