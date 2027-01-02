@@ -834,6 +834,31 @@ refuses $ui "renders no ArgoChartValues openbao" 'select(.kind != "ArgoChartValu
 refuses_file $ui OPENBAO_BASE_VALUES deploy/gitops/base/values/openbao.values.yaml \
   "file: the config the OpenBao chart takes sets 'ui=true'" 's/ui = false/ui = true/'
 
+cookie=session-cookie-named-alike-everywhere
+kratos='(select(.kind == "ArgoChartValues" and .metadata.name == "kratos") | .spec.values.kratos.config)'
+# A yq edit of production's Kratos values, and what the check then says.
+while IFS='~' read -r edit message; do
+  refuses $cookie "$message" "$kratos |= ($edit)" argo-sources
+done <<'CASES'
+.session.cookie.name = "ory_kratos_session"~set session.cookie to {"name":"ory_kratos_session"
+.session.cookie.domain = "bex.co"~set session.cookie to {"domain":"bex.co"
+.session.cookie.path = "/kratos"~"path":"/kratos"
+.cookies.domain = "bex.co"~set cookies.domain to bex.co
+CASES
+refuses $cookie "renders no ArgoChartValues kratos" 'select(.kind != "ArgoChartValues" or .metadata.name != "kratos")' argo-sources
+# Each reader, with production's name after another or the local one gone.
+refuses_file $cookie API lego/backend/internal/api/auth.go \
+  "reads the session cookie as 'ory_kratos_session __Host-ory_kratos_session" \
+  's/{"__Host-ory_kratos_session", "ory_kratos_session"}/{"ory_kratos_session", "__Host-ory_kratos_session"}/'
+refuses_file $cookie DASHBOARD dashboard/src/common/server-fn/session.ts \
+  "does not read ory_kratos_session, the session cookie a local Kratos issues" '/^  "ory_kratos_session",$/d'
+refuses_file $cookie QA_LOGIN scripts/qa-login.sh "reads the session cookie as 'ory_kratos_session" \
+  's/^SESSION_COOKIES="__Host-ory_kratos_session /SESSION_COOKIES="/'
+refuses_file $cookie QA_MCP scripts/qa-mcp.py "reads the session cookie as ''" 's/^SESSION_COOKIES = (/SESSION_COOKIES = [/'
+# A local Kratos that issues a name no reader lists.
+refuses_file $cookie LOCAL_VALUES scripts/dev-env/values/kratos.values.yaml \
+  "does not read bex_local_session, the session cookie a local Kratos issues" 's/name: ory_kratos_session/name: bex_local_session/'
+
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"
   if GITOPS_RENDERS="$tmp/empty" bash "$check" >/dev/null 2>&1; then fail "$check passes without its render"; fi
