@@ -13,6 +13,12 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 `up` prints the dashboard command to point at it once bex-api is running. One shared implementation serves every workstream since `w1/m72`; `.pm/w5/dev-5/` keeps only `ports.env` (a generated record of the derivation), this README, and `.gitignore`.
 
+## Approved queue — 2027-01-02 (the API server's audit log)
+
+User decision 2027-01-02: build it as a milestone, then roll the control plane once for it alone, after the preparation and the drill.
+
+- [ ] **m1158** — [Production's Kubernetes API servers keep an audit log that answers who did what](m1158/README.md) (9 tasks) ← three investigations that could not say who made a request ([w5/218](done/218.md), [w5/m988](done/m988/README.md), 2027-01-01)
+
 ## Approved queue — 2026-12-23 (mobile security scan)
 
 User selection 2026-12-23: `/pmx them to w5`, after a triage of a static scan of `mobile/`. All eight findings point at real code; one claim looks wrong and is settled by w5/m1157/t002, and four severities were lowered. The user saw the behavior changes first.
