@@ -260,7 +260,8 @@ export interface MappedError {
   /**
    * The form's own copy for a refusal it words itself (the gh binding's,
    * w10/m561, an unconnected repository's, w9-routine/175, a spend limit's and
-   * a taken name's, w3-routine/390), shown instead of `message`.
+   * a taken name's, w3-routine/390, a schedule's and a model's,
+   * w3-routine/403), shown instead of `message`.
    */
   messageKey?: string;
   /** The params `messageKey` interpolates. */
@@ -326,14 +327,77 @@ function targetForField(
 const CODE_TARGETS: Record<string, ErrorTarget> = {
   AGENT_AUTOMATION_SCHEDULE_INVALID: "schedule",
   AGENT_AUTOMATION_SCHEDULE_PAST: "schedule",
-  AGENT_AUTOMATION_SCHEDULE_TOO_FREQUENT: "schedule",
   AGENT_SESSION_SPEND_LIMIT_INVALID: "spendLimit",
-  AGENT_SESSION_MODEL_NOT_OFFERED: "model",
-  AGENT_SESSION_MODEL_PINNED: "model",
 };
 
-/** The refusals the form words itself, two of them as the session composer. */
-const OWN_COPY: Record<string, Pick<MappedError, "target" | "messageKey">> = {
+/**
+ * The refusals the form words itself, in another page's words where one has
+ * them already. A code that covers several problems is followed by the
+ * refusal's reason or, when it gives none, by the field it names.
+ */
+const OWN_COPY: Record<
+  string,
+  Pick<MappedError, "target" | "scheduleField" | "messageKey">
+> = {
+  "AGENT_AUTOMATION_SCHEDULE_INVALID cron": {
+    target: "schedule",
+    scheduleField: "cron",
+    messageKey: "agentAutomations.problem.cronInvalid",
+  },
+  "AGENT_AUTOMATION_SCHEDULE_INVALID timezone": {
+    target: "schedule",
+    scheduleField: "timezone",
+    messageKey: "agentAutomations.problem.timezone",
+  },
+  // Every field is valid and no run is to come. The server names `cron` for
+  // both, whatever the frequency.
+  "AGENT_AUTOMATION_SCHEDULE_INVALID never_fires": {
+    target: "schedule",
+    scheduleField: "cron",
+    messageKey: "services.cronScheduleNeverFires",
+  },
+  "AGENT_AUTOMATION_SCHEDULE_INVALID ends_before_first_fire": {
+    target: "schedule",
+    scheduleField: "endsOn",
+    messageKey: "agentAutomations.problem.endsOnTooEarly",
+  },
+  AGENT_AUTOMATION_SCHEDULE_TOO_FREQUENT: {
+    target: "schedule",
+    scheduleField: "cron",
+    messageKey: "agentAutomations.problem.cronTooFrequent",
+  },
+  "AGENT_AUTOMATION_SCHEDULE_PAST runAt": {
+    target: "schedule",
+    scheduleField: "runAt",
+    messageKey: "agentAutomations.problem.runAtPast",
+  },
+  "AGENT_AUTOMATION_SCHEDULE_PAST endsAt": {
+    target: "schedule",
+    scheduleField: "endsOn",
+    messageKey: "agentAutomations.problem.endsOnPast",
+  },
+  "AGENT_SESSION_INPUT_INVALID agentConfig.model": {
+    target: "model",
+    messageKey: "agentEnvironment.modelInvalid",
+  },
+  AGENT_SESSION_MODEL_NOT_OFFERED: {
+    target: "model",
+    messageKey: "agentSessions.errors.AGENT_SESSION_MODEL_NOT_OFFERED",
+  },
+  AGENT_SESSION_MODEL_PINNED: {
+    target: "model",
+    messageKey: "agentSessions.errors.AGENT_SESSION_MODEL_PINNED",
+  },
+  // A gh binding refused as on (w10/m561): a creator who is not a workspace
+  // admin, or else the workspace's mandatory off.
+  "AGENT_AUTOMATION_GITHUB_CLI_LOCKED admin_required": {
+    target: "githubCli",
+    messageKey: "agentAutomations.problem.githubCliAdminRequired",
+  },
+  AGENT_AUTOMATION_GITHUB_CLI_LOCKED: {
+    target: "githubCli",
+    messageKey: "agentAutomations.problem.githubCliMandatory",
+  },
   AGENT_AUTOMATION_SPEND_LIMIT_REQUIRED: {
     target: "spendLimit",
     messageKey: SPEND_LIMIT_REQUIRED,
@@ -348,16 +412,6 @@ const OWN_COPY: Record<string, Pick<MappedError, "target" | "messageKey">> = {
     messageKey: "agentSessions.errors.AGENT_SESSION_REPO_NOT_CONNECTED",
   },
 };
-
-/**
- * The copy of a gh binding refused as on (w10/m561): the workspace's
- * mandatory off, or a creator who is not a workspace admin.
- */
-function githubCliLockedKey(reason: unknown): string {
-  return reason === "admin_required"
-    ? "agentAutomations.problem.githubCliAdminRequired"
-    : "agentAutomations.problem.githubCliMandatory";
-}
 
 /**
  * Maps a refused create/update onto the field it concerns: the `field`
@@ -396,15 +450,26 @@ export function mapAutomationError(
         };
       }
     }
-    if (code === "AGENT_AUTOMATION_GITHUB_CLI_LOCKED") {
+    const cause = String(first?.extensions?.["reason"] ?? field);
+    const own = code
+      ? (OWN_COPY[`${code} ${cause}`] ?? OWN_COPY[code])
+      : undefined;
+    if (own) {
       return {
-        target: "githubCli",
+        ...own,
         message,
-        messageKey: githubCliLockedKey(first?.extensions?.["reason"]),
+        ...(own.target === "model"
+          ? {
+              messageParams: {
+                // The server does not repeat a model it does not know.
+                model: sent?.template?.agentConfig.model ?? "",
+                pinnedModel: String(first?.extensions?.["pinnedModel"] ?? ""),
+              },
+            }
+          : {}),
         code,
       };
     }
-    if (code && OWN_COPY[code]) return { ...OWN_COPY[code], message, code };
     // A stale version shares the code. It is not the name's fault, and stays a
     // general message.
     if (code === "AGENT_AUTOMATION_CONFLICT" && /\bname\b/i.test(message)) {

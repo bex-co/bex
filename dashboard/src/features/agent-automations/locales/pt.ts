@@ -53,6 +53,10 @@ const ptAgentAutomations: Record<string, string> = {
     "A plataforma pausou esta automação. Retome-a quando a causa for corrigida.",
   "agentAutomations.pausedToast": "{name} pausada.",
   "agentAutomations.resumedToast": "{name} retomada.",
+  "agentAutomations.resumeTimePast":
+    "Não é possível retomar {name}: o horário definido para a execução já passou. Edite-a, escolha outro horário e depois retome-a.",
+  "agentAutomations.resumeEnded":
+    "Não é possível retomar {name}: não resta nenhuma execução antes da data de término do agendamento. Edite-a, escolha uma data de término posterior e depois retome-a.",
   "agentAutomations.runStartedToast": "{name} iniciou uma sessão.",
   "agentAutomations.runSettledToast": "{name} executada: {outcome}.",
   "agentAutomations.tookOverToast": "Agora você é o proprietário de {name}.",
@@ -228,6 +232,12 @@ const ptAgentAutomations: Record<string, string> = {
     "Insira cinco campos: minuto hora dia-do-mês mês dia-da-semana.",
   "agentAutomations.problem.endsOn": "Insira uma data válida.",
   "agentAutomations.problem.endsOnPast": "Escolha uma data no futuro.",
+  "agentAutomations.problem.cronInvalid":
+    "Esta expressão não é válida. Os valores são minuto 0-59, hora 0-23, dia do mês 1-31, mês 1-12 e dia da semana 0-6 (0 é domingo).",
+  "agentAutomations.problem.cronTooFrequent":
+    "Com esta expressão, há execuções com menos de 5 minutos de intervalo. Deixe pelo menos 5 minutos entre duas execuções.",
+  "agentAutomations.problem.endsOnTooEarly":
+    "Não há nenhuma execução até esta data. Escolha uma data posterior ou deixe o campo vazio.",
   "agentAutomations.startedBy": "Iniciada por automação",
 };
 

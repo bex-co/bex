@@ -54,6 +54,10 @@ const jaAgentAutomations: Record<string, string> = {
     "プラットフォームがこのオートメーションを一時停止しました。原因を修正したら再開してください。",
   "agentAutomations.pausedToast": "{name} を一時停止しました。",
   "agentAutomations.resumedToast": "{name} を再開しました。",
+  "agentAutomations.resumeTimePast":
+    "{name} を再開できません。設定された実行時刻を過ぎています。編集して別の時刻を選択してから、再開してください。",
+  "agentAutomations.resumeEnded":
+    "{name} を再開できません。終了日までに残っている実行がありません。編集してより後の終了日を選択してから、再開してください。",
   "agentAutomations.runStartedToast": "{name} がセッションを開始しました。",
   "agentAutomations.runSettledToast": "{name} を実行しました: {outcome}。",
   "agentAutomations.tookOverToast": "{name} を引き継ぎました。",
@@ -230,6 +234,12 @@ const jaAgentAutomations: Record<string, string> = {
     "5 つのフィールドを入力してください: 分 時 日 月 曜日。",
   "agentAutomations.problem.endsOn": "有効な日付を入力してください。",
   "agentAutomations.problem.endsOnPast": "未来の日付を選択してください。",
+  "agentAutomations.problem.cronInvalid":
+    "この式は無効です。指定できる値は、分 0～59、時 0～23、日 1～31、月 1～12、曜日 0～6（0 は日曜日）です。",
+  "agentAutomations.problem.cronTooFrequent":
+    "この式では実行間隔が 5 分未満になることがあります。実行と実行の間を 5 分以上空けてください。",
+  "agentAutomations.problem.endsOnTooEarly":
+    "この日付までに実行される予定がありません。より後の日付を選択するか、空のままにしてください。",
   "agentAutomations.startedBy": "オートメーションにより開始",
 };
 

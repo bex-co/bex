@@ -293,7 +293,7 @@ func (s AutomationSchedule) Validate(now time.Time) error {
 	}
 	prev, ok := c.next(now)
 	if !ok {
-		return scheduleInvalid("cron", "the schedule never fires")
+		return c.neverFires(now)
 	}
 	for i := 1; i < frequencyScanFires; i++ {
 		cur, ok := c.next(prev)
@@ -317,6 +317,25 @@ func (s AutomationSchedule) Validate(now time.Time) error {
 		return tooFrequent()
 	}
 	return nil
+}
+
+// The reasons a schedule whose every field is valid is refused as invalid
+// (w3-routine/403): no date matches it, or it ends before the first one does.
+const (
+	scheduleReasonNeverFires          = "never_fires"
+	scheduleReasonEndsBeforeFirstFire = "ends_before_first_fire"
+)
+
+// neverFires refuses a schedule with no fire after now. The reason param says
+// whether the end date or the schedule itself is what to change.
+func (c *compiledSchedule) neverFires(now time.Time) error {
+	reason := scheduleReasonNeverFires
+	endless := *c
+	endless.s.EndsAt = nil
+	if _, ok := endless.next(now); ok {
+		reason = scheduleReasonEndsBeforeFirstFire
+	}
+	return core.NewBadRequestError(CodeAutomationScheduleInvalid, "the schedule never fires", map[string]any{"field": "cron", "reason": reason})
 }
 
 // transitionScanYears bounds the transition scan when a schedule has no

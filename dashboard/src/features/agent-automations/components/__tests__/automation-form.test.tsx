@@ -357,22 +357,6 @@ describe("AutomationForm", () => {
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 
-  it("shows a too-frequent cron refusal under the schedule", async () => {
-    const onSave = vi.fn(async () => {
-      throw codedGraphQLError(
-        "AGENT_AUTOMATION_SCHEDULE_TOO_FREQUENT",
-        { field: "cron" },
-        "runs must be at least 5 minutes apart",
-      );
-    });
-    const { user } = setup(onSave);
-    await fillValid(user);
-    await user.click(screen.getByRole("button", { name: "Create automation" }));
-    expect(
-      await screen.findByText("Runs must be at least 5 minutes apart"),
-    ).toBeInTheDocument();
-  });
-
   it("shows an unplaced refusal as a general alert and re-enables the form", async () => {
     const onSave = vi.fn(async () => {
       throw codedGraphQLError(
@@ -500,6 +484,87 @@ describe("AutomationForm after a refusal", () => {
       }
     },
   );
+
+  // w3-routine/403. The server's answers, as bex-api sends them.
+  const INVALID = "AGENT_AUTOMATION_SCHEDULE_INVALID";
+  const BAD: Refusal = [
+    INVALID,
+    { field: "cron" },
+    "cron must be a valid five-field expression: minute hour day-of-month month day-of-week",
+  ];
+  const OFTEN: Refusal = [
+    "AGENT_AUTOMATION_SCHEDULE_TOO_FREQUENT",
+    { field: "cron", minIntervalSeconds: 300 },
+    "the schedule fires more often than every 5 minutes",
+  ];
+  const NEVER: Refusal = [
+    INVALID,
+    { field: "cron", reason: "never_fires" },
+    "the schedule never fires",
+  ];
+  const CRON = { en: "Cron expression", de: "Cron-Ausdruck" };
+
+  it.each([
+    {
+      cron: "61 * * * *",
+      refusal: BAD,
+      en: "This expression isn't valid. Values are minute 0-59, hour 0-23, day of month 1-31, month 1-12 and day of week 0-6 (0 is Sunday).",
+      de: "Dieser Ausdruck ist ungültig. Mögliche Werte: Minute 0–59, Stunde 0–23, Tag des Monats 1–31, Monat 1–12 und Wochentag 0–6 (0 ist Sonntag).",
+    },
+    {
+      cron: "* * * * *",
+      refusal: OFTEN,
+      en: "This expression has runs less than 5 minutes apart. Leave at least 5 minutes between two runs.",
+      de: "Bei diesem Ausdruck liegen Läufe weniger als 5 Minuten auseinander. Lass zwischen zwei Läufen mindestens 5 Minuten.",
+    },
+    {
+      cron: "0 0 30 2 *",
+      refusal: NEVER,
+      en: "This schedule never fires: no date matches its day of month and month (e.g. 31 2 is February 31).",
+      de: "Dieser Zeitplan wird nie ausgelöst: Kein Datum passt zu seinem Tag des Monats und seinem Monat (z. B. ist 31 2 der 31. Februar).",
+    },
+  ])(
+    "says what is wrong with the expression $cron, in that field",
+    async ({ cron, refusal, ...says }) => {
+      for (const lang of ["en", "de"] as const) {
+        await i18n.changeLanguage(lang);
+        const { user } = setup(refusing(refusal), {
+          ...filled,
+          schedule: {
+            ...emptyFormValues("Europe/Berlin").schedule,
+            frequency: "custom",
+            cron,
+          },
+        });
+        await user.click(screen.getByRole("button", { name: PRESS[lang] }));
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toBe(says[lang]);
+        const field = screen.getByLabelText(CRON[lang]);
+        expect(field).toHaveFocus();
+        expect(field).toHaveAccessibleDescription(
+          expect.stringContaining(says[lang]),
+        );
+        cleanup();
+      }
+    },
+  );
+
+  // A daily run at 09:00 that ends today, set in the afternoon.
+  it("puts a schedule that ends before its first run on the end date", async () => {
+    const { user } = setup(
+      refusing([
+        INVALID,
+        { field: "cron", reason: "ends_before_first_fire" },
+        "the schedule never fires",
+      ]),
+      filled,
+    );
+    await user.click(screen.getByRole("button", { name: PRESS.en }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The schedule has no run up to this date. Choose a later date, or leave the field empty.",
+    );
+    expect(screen.getByLabelText("Ends on (optional)")).toHaveFocus();
+  });
 
   it.each<{ what: string; refusal: Refusal; focused: () => HTMLElement }>([
     {
@@ -735,7 +800,8 @@ describe("AutomationForm model", () => {
     ).toEqual({ agent: "claude" });
   });
 
-  it("shows the server's model refusal under the model field", async () => {
+  it("says under the model field which model is refused, and reads the offer again", async () => {
+    const refetch = vi.spyOn(capabilitiesState, "refetch").mockClear();
     const onSave = vi.fn(async () => {
       throw codedGraphQLError(
         "AGENT_SESSION_MODEL_NOT_OFFERED",
@@ -749,9 +815,10 @@ describe("AutomationForm model", () => {
     await user.type(model, "gpt-x");
     await user.click(screen.getByRole("button", { name: "Create automation" }));
     await waitFor(() => expect(model).toHaveAttribute("aria-invalid", "true"));
-    expect(model).toHaveAccessibleDescription(
-      /agentConfig\.model is not one of them/,
+    expect(screen.getByRole("alert").textContent).toBe(
+      "This workspace's platform model doesn't offer gpt-x. Pick one from the model list.",
     );
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 });
 

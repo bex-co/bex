@@ -49,6 +49,10 @@ const zhAgentAutomations: Record<string, string> = {
     "平台已暂停此自动化。原因修复后请恢复。",
   "agentAutomations.pausedToast": "已暂停 {name}。",
   "agentAutomations.resumedToast": "已恢复 {name}。",
+  "agentAutomations.resumeTimePast":
+    "无法恢复 {name}：设定的运行时间已过。请编辑并选择其他时间，然后再恢复。",
+  "agentAutomations.resumeEnded":
+    "无法恢复 {name}：在结束日期之前已没有剩余的运行。请编辑并选择更晚的结束日期，然后再恢复。",
   "agentAutomations.runStartedToast": "{name} 已启动一个会话。",
   "agentAutomations.runSettledToast": "已运行 {name}：{outcome}。",
   "agentAutomations.tookOverToast": "你现在是 {name} 的所有者。",
@@ -214,6 +218,12 @@ const zhAgentAutomations: Record<string, string> = {
   "agentAutomations.problem.cron": "请输入五个字段：分 时 日 月 星期。",
   "agentAutomations.problem.endsOn": "请输入有效日期。",
   "agentAutomations.problem.endsOnPast": "请选择未来的日期。",
+  "agentAutomations.problem.cronInvalid":
+    "此表达式无效。可用的值为：分 0-59、时 0-23、日 1-31、月 1-12、星期 0-6（0 表示星期日）。",
+  "agentAutomations.problem.cronTooFrequent":
+    "此表达式会使两次运行的间隔不足 5 分钟。请让两次运行至少间隔 5 分钟。",
+  "agentAutomations.problem.endsOnTooEarly":
+    "截至此日期没有任何运行。请选择更晚的日期，或将此字段留空。",
   "agentAutomations.startedBy": "由自动化启动",
 };
 

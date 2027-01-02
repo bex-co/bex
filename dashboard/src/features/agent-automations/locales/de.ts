@@ -56,6 +56,10 @@ const deAgentAutomations: Record<string, string> = {
     "Die Plattform hat diese Automatisierung pausiert. Setze sie fort, sobald die Ursache behoben ist.",
   "agentAutomations.pausedToast": "{name} pausiert.",
   "agentAutomations.resumedToast": "{name} fortgesetzt.",
+  "agentAutomations.resumeTimePast":
+    "{name} kann nicht fortgesetzt werden: Der Zeitpunkt für den Lauf ist vorbei. Bearbeite die Automatisierung, wähle einen anderen Zeitpunkt und setze sie dann fort.",
+  "agentAutomations.resumeEnded":
+    "{name} kann nicht fortgesetzt werden: Vor dem Enddatum des Zeitplans gibt es keinen Lauf mehr. Bearbeite die Automatisierung, wähle ein späteres Enddatum und setze sie dann fort.",
   "agentAutomations.runStartedToast": "{name} hat eine Sitzung gestartet.",
   "agentAutomations.runSettledToast": "{name} ausgeführt: {outcome}.",
   "agentAutomations.tookOverToast": "{name} gehört jetzt dir.",
@@ -232,6 +236,12 @@ const deAgentAutomations: Record<string, string> = {
     "Gib fünf Felder ein: Minute Stunde Tag-des-Monats Monat Wochentag.",
   "agentAutomations.problem.endsOn": "Gib ein gültiges Datum ein.",
   "agentAutomations.problem.endsOnPast": "Wähle ein Datum in der Zukunft.",
+  "agentAutomations.problem.cronInvalid":
+    "Dieser Ausdruck ist ungültig. Mögliche Werte: Minute 0–59, Stunde 0–23, Tag des Monats 1–31, Monat 1–12 und Wochentag 0–6 (0 ist Sonntag).",
+  "agentAutomations.problem.cronTooFrequent":
+    "Bei diesem Ausdruck liegen Läufe weniger als 5 Minuten auseinander. Lass zwischen zwei Läufen mindestens 5 Minuten.",
+  "agentAutomations.problem.endsOnTooEarly":
+    "Bis zu diesem Datum gibt es keinen Lauf. Wähle ein späteres Datum oder lass das Feld leer.",
   "agentAutomations.startedBy": "Von Automatisierung gestartet",
 };
 

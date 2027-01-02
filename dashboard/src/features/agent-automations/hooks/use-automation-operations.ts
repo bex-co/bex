@@ -1,7 +1,10 @@
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  graphQLErrorExtensions,
+  mutationErrorMessage,
+} from "@/common/lib/graphql-error";
 import { useAutomationMutations } from "@/features/agent-automations/hooks/use-agent-automation";
 import {
   outcomeDisplay,
@@ -25,6 +28,23 @@ export interface AutomationOperations {
 }
 
 /**
+ * The copy for a Resume refused because the schedule has no run to come, or
+ * null for any other refusal (w3-routine/403). An automation that runs once is
+ * paused after its run, so Resume answers this until it has another time.
+ */
+function noRunToResumeKey(err: unknown): string | null {
+  const past = graphQLErrorExtensions(err, "AGENT_AUTOMATION_SCHEDULE_PAST");
+  if (past?.["field"] === "runAt") return "agentAutomations.resumeTimePast";
+  const invalid = graphQLErrorExtensions(
+    err,
+    "AGENT_AUTOMATION_SCHEDULE_INVALID",
+  );
+  return past || invalid?.["reason"] === "ends_before_first_fire"
+    ? "agentAutomations.resumeEnded"
+    : null;
+}
+
+/**
  * The list's switch and the detail page's actions, with their toasts. A
  * refusal shows the server's own reason (a resume that fails template
  * validation says why) instead of a generic failure.
@@ -34,14 +54,18 @@ export function useAutomationOperations(): AutomationOperations {
   const m = useAutomationMutations();
 
   const attempt = useCallback(
-    async (work: () => Promise<string | null>): Promise<boolean> => {
+    async (
+      work: () => Promise<string | null>,
+      ownWords?: (err: unknown) => string | null,
+    ): Promise<boolean> => {
       try {
         const success = await work();
         if (success) toast.success(success);
         return true;
       } catch (err) {
         toast.error(
-          mutationErrorMessage(err, t("agentAutomations.actionFailed")),
+          ownWords?.(err) ??
+            mutationErrorMessage(err, t("agentAutomations.actionFailed")),
         );
         return false;
       }
@@ -51,14 +75,20 @@ export function useAutomationOperations(): AutomationOperations {
 
   const toggle = useCallback(
     (a: Target) =>
-      attempt(async () => {
-        if (pauseToggleKind(a) === "pause") {
-          await m.pause(a.id);
-          return t("agentAutomations.pausedToast", { name: a.name });
-        }
-        await m.resume(a.id);
-        return t("agentAutomations.resumedToast", { name: a.name });
-      }),
+      attempt(
+        async () => {
+          if (pauseToggleKind(a) === "pause") {
+            await m.pause(a.id);
+            return t("agentAutomations.pausedToast", { name: a.name });
+          }
+          await m.resume(a.id);
+          return t("agentAutomations.resumedToast", { name: a.name });
+        },
+        (err) => {
+          const key = noRunToResumeKey(err);
+          return key ? t(key, { name: a.name }) : null;
+        },
+      ),
     [attempt, m, t],
   );
   const runNow = useCallback(

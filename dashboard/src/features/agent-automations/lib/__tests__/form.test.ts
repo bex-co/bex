@@ -247,44 +247,103 @@ describe("toAutomationInput", () => {
 describe("mapAutomationError (server refusals placed on their field)", () => {
   const fallback = "Couldn't save";
 
-  it("places a schedule refusal on the field the server names", () => {
-    const err = codedGraphQLError(
-      "AGENT_AUTOMATION_SCHEDULE_INVALID",
-      { field: "cron" },
-      "cron is not a valid five-field expression",
-    );
-    expect(mapAutomationError(err, fallback)).toEqual({
-      target: "schedule",
-      scheduleField: "cron",
-      message: "Cron is not a valid five-field expression",
-      code: "AGENT_AUTOMATION_SCHEDULE_INVALID",
-    });
+  // w3-routine/403: the code, the field and the reason choose the words, never
+  // the server's message, which is the same here for every row.
+  it.each([
+    ["INVALID", { field: "cron" }, "cron", "problem.cronInvalid"],
+    ["INVALID", { field: "timezone" }, "timezone", "problem.timezone"],
+    [
+      "INVALID",
+      { field: "cron", reason: "ends_before_first_fire" },
+      "endsOn",
+      "problem.endsOnTooEarly",
+    ],
+    ["TOO_FREQUENT", { field: "cron" }, "cron", "problem.cronTooFrequent"],
+    ["PAST", { field: "runAt" }, "runAt", "problem.runAtPast"],
+    ["PAST", { field: "endsAt" }, "endsOn", "problem.endsOnPast"],
+  ])(
+    "words a %s schedule refusal with %j on %s",
+    (kind, params, scheduleField, key) => {
+      const code = `AGENT_AUTOMATION_SCHEDULE_${kind}`;
+      expect(
+        mapAutomationError(
+          codedGraphQLError(code, params, "server wording"),
+          fallback,
+        ),
+      ).toEqual({
+        target: "schedule",
+        scheduleField,
+        message: "Server wording",
+        messageKey: `agentAutomations.${key}`,
+        code,
+      });
+    },
+  );
+
+  it("words an expression that never runs as a cron job's form does", () => {
     expect(
       mapAutomationError(
-        codedGraphQLError("AGENT_AUTOMATION_SCHEDULE_PAST", {
-          field: "endsAt",
+        codedGraphQLError("AGENT_AUTOMATION_SCHEDULE_INVALID", {
+          field: "cron",
+          reason: "never_fires",
         }),
         fallback,
       ),
-    ).toMatchObject({ target: "schedule", scheduleField: "endsOn" });
+    ).toMatchObject({
+      scheduleField: "cron",
+      messageKey: "services.cronScheduleNeverFires",
+    });
   });
 
-  it("places a too-frequent schedule on the schedule when the server names no field", () => {
+  it("keeps the server's words for a schedule refusal it has none for", () => {
     expect(
       mapAutomationError(
         codedGraphQLError(
-          "AGENT_AUTOMATION_SCHEDULE_TOO_FREQUENT",
-          {},
-          "runs must be 5 minutes apart",
+          "AGENT_AUTOMATION_SCHEDULE_PAST",
+          { field: "triggers" },
+          "the schedule has no future fire",
         ),
         fallback,
       ),
     ).toEqual({
       target: "schedule",
-      message: "Runs must be 5 minutes apart",
-      code: "AGENT_AUTOMATION_SCHEDULE_TOO_FREQUENT",
+      message: "The schedule has no future fire",
+      code: "AGENT_AUTOMATION_SCHEDULE_PAST",
     });
   });
+
+  it.each([
+    ["AGENT_SESSION_INPUT_INVALID", {}, "agentEnvironment.modelInvalid"],
+    [
+      "AGENT_SESSION_MODEL_NOT_OFFERED",
+      { models: ["a", "b"] },
+      "agentSessions.errors.AGENT_SESSION_MODEL_NOT_OFFERED",
+    ],
+    [
+      "AGENT_SESSION_MODEL_PINNED",
+      { pinnedModel: "muse-1" },
+      "agentSessions.errors.AGENT_SESSION_MODEL_PINNED",
+    ],
+  ])(
+    "words a model refused with %s, and names the model sent",
+    (code, params, messageKey) => {
+      const sent = toAutomationInput(valid({ model: "gpt-x" }));
+      expect(
+        mapAutomationError(
+          codedGraphQLError(code, { field: "agentConfig.model", ...params }),
+          fallback,
+          sent,
+        ),
+      ).toMatchObject({
+        target: "model",
+        messageKey,
+        messageParams: {
+          model: "gpt-x",
+          pinnedModel: "pinnedModel" in params ? params.pinnedModel : "",
+        },
+      });
+    },
+  );
 
   // w3-routine/390: the server's sentences name the API's field.
   it.each([

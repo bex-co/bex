@@ -393,6 +393,34 @@ func TestAutomationScheduleValidate(t *testing.T) {
 	}
 }
 
+// w3-routine/403: three refusals share the INVALID code and the cron field. Their
+// reason says which it is, so a client can word each without the message.
+func TestAutomationScheduleRefusalReason(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	tonight := tp(now.Add(12 * time.Hour))
+	for _, tc := range []struct {
+		name   string
+		s      AutomationSchedule
+		reason any
+	}{
+		{"not an expression", AutomationSchedule{Frequency: "custom", Cron: "61 * * * *", Timezone: "UTC"}, nil},
+		{"no such date", AutomationSchedule{Frequency: "custom", Cron: "0 0 30 2 *", Timezone: "UTC"}, "never_fires"},
+		{"no such date, with an end", AutomationSchedule{Frequency: "custom", Cron: "0 0 30 2 *", Timezone: "UTC", EndsAt: tonight}, "never_fires"},
+		{"ends before the first run", AutomationSchedule{Frequency: "custom", Cron: "0 9 * * *", Timezone: "UTC", EndsAt: tonight}, "ends_before_first_fire"},
+		{"ends before the first run, daily", AutomationSchedule{Frequency: "day", At: "09:00", Timezone: "UTC", EndsAt: tonight}, "ends_before_first_fire"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ce *core.CodedError
+			if err := tc.s.Validate(now); !errors.As(err, &ce) {
+				t.Fatalf("want a coded error, got %v", err)
+			}
+			if ce.Code != CodeAutomationScheduleInvalid || ce.Params["field"] != "cron" || ce.Params["reason"] != tc.reason {
+				t.Fatalf("refusal = %s %v, want %s on cron with reason %v", ce.Code, ce.Params, CodeAutomationScheduleInvalid, tc.reason)
+			}
+		})
+	}
+}
+
 // A date-pinned pair can escape both scans when its dangerous alignment is
 // years away: the 64-fire scan of a monthly schedule spans under three
 // years, and the transition scan must reach the year the pinned day falls

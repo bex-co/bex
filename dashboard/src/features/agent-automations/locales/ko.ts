@@ -55,6 +55,10 @@ const koAgentAutomations: Record<string, string> = {
     "플랫폼에서 이 자동화를 일시 중지했습니다. 원인을 해결한 후 재개하세요.",
   "agentAutomations.pausedToast": "{name} 자동화를 일시 중지했습니다.",
   "agentAutomations.resumedToast": "{name} 자동화를 재개했습니다.",
+  "agentAutomations.resumeTimePast":
+    "{name} 자동화를 재개할 수 없습니다. 실행하도록 설정한 시간이 지났습니다. 편집하여 다른 시간을 선택한 후 재개하세요.",
+  "agentAutomations.resumeEnded":
+    "{name} 자동화를 재개할 수 없습니다. 종료일까지 남은 실행이 없습니다. 편집하여 더 늦은 종료일을 선택한 후 재개하세요.",
   "agentAutomations.runStartedToast": "{name} 자동화가 세션을 시작했습니다.",
   "agentAutomations.runSettledToast": "{name} 실행 결과: {outcome}.",
   "agentAutomations.tookOverToast":
@@ -230,6 +234,12 @@ const koAgentAutomations: Record<string, string> = {
     "다섯 개 필드를 입력하세요: 분 시 일 월 요일.",
   "agentAutomations.problem.endsOn": "올바른 날짜를 입력하세요.",
   "agentAutomations.problem.endsOnPast": "미래의 날짜를 선택하세요.",
+  "agentAutomations.problem.cronInvalid":
+    "올바른 표현식이 아닙니다. 사용할 수 있는 값은 분 0~59, 시 0~23, 일 1~31, 월 1~12, 요일 0~6(0은 일요일)입니다.",
+  "agentAutomations.problem.cronTooFrequent":
+    "이 표현식에는 간격이 5분 미만인 실행이 있습니다. 실행 사이에 5분 이상 간격을 두세요.",
+  "agentAutomations.problem.endsOnTooEarly":
+    "이 날짜까지 예정된 실행이 없습니다. 더 늦은 날짜를 선택하거나 비워 두세요.",
   "agentAutomations.startedBy": "자동화로 시작됨",
 };
 

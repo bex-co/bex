@@ -188,6 +188,18 @@ const enAgentAutomations: Record<string, TranslationEntry> = {
     message: "Resumed {name}.",
     description: "Toast after resuming an automation",
   },
+  "agentAutomations.resumeTimePast": {
+    message:
+      "{name} can't be resumed: the time it was set to run has passed. Edit it and choose another time, then resume it.",
+    description:
+      "Toast when Resume is refused for an automation that runs once and whose time has passed, whether it ran or not",
+  },
+  "agentAutomations.resumeEnded": {
+    message:
+      "{name} can't be resumed: its schedule has no run left before its end date. Edit it and choose a later end date, then resume it.",
+    description:
+      "Toast when Resume is refused because the schedule's end date has passed, or comes before the next run",
+  },
   "agentAutomations.runStartedToast": {
     message: "{name} started a session.",
     description: "Toast after Run now started a session",
@@ -794,6 +806,23 @@ const enAgentAutomations: Record<string, TranslationEntry> = {
   "agentAutomations.problem.endsOnPast": {
     message: "Choose a date in the future.",
     description: "Form validation",
+  },
+  "agentAutomations.problem.cronInvalid": {
+    message:
+      "This expression isn't valid. Values are minute 0-59, hour 0-23, day of month 1-31, month 1-12 and day of week 0-6 (0 is Sunday).",
+    description:
+      "Under the cron field when the server refuses an expression that has five fields",
+  },
+  "agentAutomations.problem.cronTooFrequent": {
+    message:
+      "This expression has runs less than 5 minutes apart. Leave at least 5 minutes between two runs.",
+    description: "Under the cron field when the server refuses the schedule",
+  },
+  "agentAutomations.problem.endsOnTooEarly": {
+    message:
+      "The schedule has no run up to this date. Choose a later date, or leave the field empty.",
+    description:
+      "Under the end date when the server finds no run before the schedule ends",
   },
   "agentAutomations.startedBy": {
     message: "Started by automation",

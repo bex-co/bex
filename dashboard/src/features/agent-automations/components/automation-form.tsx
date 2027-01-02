@@ -100,8 +100,8 @@ interface AutomationFormProps {
  * caught here and shown beside their field; the server's named refusals (a
  * schedule too frequent, a missing spend limit, a taken name, a bad email
  * setting, an unknown sandbox template) are shown beside the field they name,
- * with the server's own wording or, where that names the API's field
- * (`mapAutomationError`), the form's. Either way the focus goes to the field.
+ * in the form's own words where it has them (`mapAutomationError`), else in
+ * the server's. Either way the focus goes to the field.
  */
 const subscribeNever = () => () => {};
 
@@ -200,10 +200,10 @@ export function AutomationForm({
       ? refusal.scheduleField
       : null;
   if (refusal && namedField) {
-    serverSchedule[namedField] = refusal.message;
+    serverSchedule[namedField] = refusalText(refusal);
   }
   const scheduleWideError =
-    refusal?.target === "schedule" && !namedField ? refusal.message : null;
+    refusal?.target === "schedule" && !namedField ? refusalText(refusal) : null;
 
   const toCorrect = () =>
     formRef.current?.querySelector<HTMLElement>(TO_CORRECT) ?? null;
@@ -236,10 +236,12 @@ export function AutomationForm({
         setSaving(false);
       });
       focusRefusedField(toCorrect(), focusedAtSubmit);
-      // The workspace may have gone to its own model key, or from it, since
-      // the offer was read. An old offer would go on asking for a limit that
-      // the server refuses.
-      if (mapped.target === "spendLimit") void refetchCapabilities();
+      // The workspace may have gone to its own model key, or from it, or had a
+      // model turned off since the offer was read. An old offer would go on
+      // asking for a limit, or listing a model, that the server refuses.
+      if (mapped.target === "spendLimit" || mapped.target === "model") {
+        void refetchCapabilities();
+      }
       return;
     }
     setSaving(false);

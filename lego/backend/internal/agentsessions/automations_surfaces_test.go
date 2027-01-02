@@ -149,6 +149,19 @@ func TestAutomationScheduleSpendAndUnavailableCodesAcrossSurfaces(t *testing.T) 
 		})
 	}
 
+	// What a client tells a schedule that never runs by (w3-routine/403): the
+	// reason, in REST's params and in GraphQL's extensions.
+	never := automationBody("never")
+	never["triggers"] = restTrigger(map[string]any{"frequency": "custom", "cron": "0 0 30 2 *", "timezone": "UTC"})
+	_, refused := a.rest(http.MethodPost, "/v1/agent-automations?ownerId=tea-a", never, "dev")
+	if params, _ := refused["params"].(map[string]any); params["reason"] != scheduleReasonNeverFires {
+		t.Fatalf("REST refusal of a schedule that never fires = %v", refused)
+	}
+	code, errs := gqlRefusal(t, a.svc, "dev", gqlCreate("never", `[{type: "schedule", schedule: {frequency: "custom", cron: "0 0 30 2 *", timezone: "UTC"}}]`, gqlTemplate), nil)
+	if code != CodeAutomationScheduleInvalid || !strings.Contains(errs, `"reason":"never_fires"`) {
+		t.Fatalf("GraphQL refusal of a schedule that never fires = %s", errs)
+	}
+
 	// A deployment without the automation table refuses every verb the same way.
 	a.svc.Automations = nil
 	status, body := a.rest(http.MethodGet, "/v1/agent-automations?ownerId=tea-a", nil, "dev")

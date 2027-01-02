@@ -57,6 +57,10 @@ const ruAgentAutomations: Record<string, string> = {
     "Платформа приостановила эту автоматизацию. Возобновите её, когда причина будет устранена.",
   "agentAutomations.pausedToast": "{name} приостановлена.",
   "agentAutomations.resumedToast": "{name} возобновлена.",
+  "agentAutomations.resumeTimePast":
+    "Не удалось возобновить {name}: назначенное время запуска уже прошло. Отредактируйте автоматизацию, выберите другое время и затем возобновите её.",
+  "agentAutomations.resumeEnded":
+    "Не удалось возобновить {name}: до даты завершения расписания запусков не осталось. Отредактируйте автоматизацию, выберите более позднюю дату завершения и затем возобновите её.",
   "agentAutomations.runStartedToast": "{name} запустила сессию.",
   "agentAutomations.runSettledToast": "Запуск {name}: {outcome}.",
   "agentAutomations.tookOverToast": "Теперь {name} принадлежит вам.",
@@ -234,6 +238,12 @@ const ruAgentAutomations: Record<string, string> = {
     "Введите пять полей: минута час день-месяца месяц день-недели.",
   "agentAutomations.problem.endsOn": "Введите допустимую дату.",
   "agentAutomations.problem.endsOnPast": "Выберите дату в будущем.",
+  "agentAutomations.problem.cronInvalid":
+    "Недопустимое выражение. Возможные значения: минута 0–59, час 0–23, день месяца 1–31, месяц 1–12 и день недели 0–6 (0 — воскресенье).",
+  "agentAutomations.problem.cronTooFrequent":
+    "При этом выражении между запусками проходит меньше 5 минут. Оставьте между запусками не менее 5 минут.",
+  "agentAutomations.problem.endsOnTooEarly":
+    "По эту дату включительно запусков нет. Выберите более позднюю дату или оставьте поле пустым.",
   "agentAutomations.startedBy": "Запущена автоматизацией",
 };
 
