@@ -28,6 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/disksnapshot"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
@@ -45,6 +46,15 @@ const (
 	// diskAgePrivateKeyKey is the data key of the private key in the Secret
 	// DiskSnapshotStore.AgeSecret names.
 	diskAgePrivateKeyKey = "private"
+	// annotDiskAgeRotatedAt and annotDiskSnapshotBinding are on that Secret.
+	// scripts/disk-snapshot-secret.sh writes the first when a new private key
+	// takes over, and leaves the second in its place once the older key is gone.
+	annotDiskAgeRotatedAt    = "app.bex.co/disk-snapshot-age-rotated-at"
+	annotDiskSnapshotBinding = "app.bex.co/disk-snapshot-binding"
+	// diskAgeRotationSettles is how long after a rotation a snapshot can still
+	// be the older key's: a Job that had already started uses that one. The
+	// script counts on the same (ROTATION_SETTLES).
+	diskAgeRotationSettles = 24 * time.Hour
 	// diskSnapshotOpenTimeout bounds reading a snapshot's header, on a pass of
 	// the App's reconcile.
 	diskSnapshotOpenTimeout = 15 * time.Second
@@ -63,11 +73,12 @@ func diskRestoreKeyName(appName string) string {
 }
 
 // openDiskSnapshot returns the file key of the snapshot at object, which has
-// to be one of app's own disk: nothing is read for any other. The private key
+// to be one of app's own disk: it lies under the disk's prefix, and nothing is
+// read for any other, and its header says it was written there. The private key
 // is read last, once there is a header for it to open.
 func (r *AppReconciler) openDiskSnapshot(ctx context.Context, app *appv1alpha1.App, object string) ([]byte, error) {
 	workspace := diskSnapshotWorkspace(app)
-	if backupWorkspaceName.MatchString(app.Namespace) && workspace != app.Namespace {
+	if workspace != app.Namespace {
 		return nil, fmt.Errorf("the App's workspace %q is not its namespace", workspace)
 	}
 	if err := disksnapshot.CheckKey(object, disksnapshot.DiskPrefix(workspace, app.Name)); err != nil {
@@ -85,7 +96,7 @@ func (r *AppReconciler) openDiskSnapshot(ctx context.Context, app *appv1alpha1.A
 	}
 	readCtx, cancel := context.WithTimeout(ctx, diskSnapshotOpenTimeout)
 	defer cancel()
-	header, err := store.Header(readCtx, object)
+	header, written, err := store.Header(readCtx, object)
 	switch {
 	case errors.Is(err, disksnapshot.ErrNoSnapshot):
 		return nil, err
@@ -96,7 +107,41 @@ func (r *AppReconciler) openDiskSnapshot(ctx context.Context, app *appv1alpha1.A
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: r.DiskSnapshots.AgeNamespace, Name: r.DiskSnapshots.AgeSecret}, &private); err != nil {
 		return nil, fmt.Errorf("%w: its private key: %w", errSnapshotUnread, err)
 	}
-	return disksnapshot.OpenHeader(header, string(private.Data[diskAgePrivateKeyKey]))
+	opened, err := disksnapshot.OpenHeader(header, string(private.Data[diskAgePrivateKeyKey]), object)
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Bound {
+		if err := checkUnboundSnapshot(private.Annotations, opened.NewestKey, written); err != nil {
+			return nil, err
+		}
+		logf.FromContext(ctx).Info("the disk snapshot to restore is from before snapshots named their disk", "app", app.Name, "snapshot", object)
+	}
+	return opened.FileKey, nil
+}
+
+// checkUnboundSnapshot says whether a snapshot whose header names no object, as
+// none did at first, may still be restored. The first key rotation since then
+// ends such snapshots, and the age Secret's annotations say how far it is: all
+// restore before it, none after it. While it is open those do that are from
+// before it: the older key opens them (newestKey is false), and the store last
+// wrote them (written) before the last Job with that key had ended.
+func checkUnboundSnapshot(annotations map[string]string, newestKey bool, written time.Time) error {
+	if _, required := annotations[annotDiskSnapshotBinding]; required {
+		return errors.New("the snapshot does not name its disk, and since the last key rotation every snapshot has to")
+	}
+	at := annotations[annotDiskAgeRotatedAt]
+	if at == "" {
+		return nil
+	}
+	rotatedAt, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return fmt.Errorf("the snapshot does not name its disk, and when the age key was rotated is unreadable: %w", err)
+	}
+	if newestKey || written.IsZero() || !written.Before(rotatedAt.Add(diskAgeRotationSettles)) {
+		return fmt.Errorf("the snapshot does not name its disk, and it is not from before the key rotation of %s", at)
+	}
+	return nil
 }
 
 // retryDiskRestoreOpen reports that err may pass and the restore was asked for

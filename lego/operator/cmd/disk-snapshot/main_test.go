@@ -16,6 +16,10 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +79,48 @@ func TestSnapshotNamesTheStageThatFailed(t *testing.T) {
 			t.Fatalf("stage=%q err=%v, want upload", stage, err)
 		}
 	})
+}
+
+// A snapshot names the object it is uploaded as, which is what it restores as.
+func TestASnapshotNamesTheObjectItIsUploadedAs(t *testing.T) {
+	uploads := make(map[string][]byte)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != http.MethodPut {
+			t.Errorf("%s %s: %v", r.Method, r.URL, err)
+		}
+		uploads[strings.TrimPrefix(r.URL.Path, "/b/disks/")] = body
+	}))
+	defer server.Close()
+	key, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGE_PUBLIC_KEY", key.Recipient().String())
+	t.Setenv("BEX_DISK_MOUNT_PATH", t.TempDir())
+	t.Setenv("AWS_ACCESS_KEY_ID", "x")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "y")
+	store := disksnapshot.Store{Endpoint: server.URL, Bucket: "b", Prefix: "disks"}
+	if stage, err := snapshot(t.Context(), store, "tea-x/app/"); err != nil {
+		t.Fatalf("%s: %v", stage, err)
+	}
+	if len(uploads) != 1 {
+		t.Fatalf("%d uploads, want 1", len(uploads))
+	}
+	for object, body := range uploads {
+		// The upload may frame the body, so the header is found in it.
+		start := bytes.Index(body, []byte("age-encryption.org/"))
+		if start < 0 {
+			t.Fatalf("no age header in the upload of %s", object)
+		}
+		header, err := age.ExtractHeader(bytes.NewReader(body[start:]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opened, err := disksnapshot.OpenHeader(header, key.String(), object); err != nil || !opened.Bound {
+			t.Errorf("the snapshot at %s: bound = %v, %v", object, opened.Bound, err)
+		}
+	}
 }
 
 // Against a real S3-compatible server (BEX_TEST_S3_ENDPOINT, see

@@ -405,8 +405,8 @@ fresh="{\"Contents\":[$(object 2026-12-03T02:00:00+00:00),{\"Key\":\"disks/tea-a
 for empty in "$fresh" ""; do
   seed rotate-finish "${finish[@]}" STUB_CRONS="$(cron age1new)" STUB_OBJECTS="$empty"
   if [ "$rc" = 0 ] && [ "$(jq -r '.to + " " + .stringData.private' <<<"$patched")" = "bex-system/bex-disk-snapshot-age AGE-SECRET-KEY-1NEW" ] &&
-     [ "$(jq -c '.metadata.annotations' <<<"$patched")" = '{"app.bex.co/disk-snapshot-age-rotated-at":null,"kubectl.kubernetes.io/last-applied-configuration":null}' ]; then
-    pass "rotate-finish drops the old private key once no snapshot needs it${empty:+ (snapshots left)}"
+     [ "$(jq -c '.metadata.annotations' <<<"$patched")" = '{"app.bex.co/disk-snapshot-age-rotated-at":null,"app.bex.co/disk-snapshot-binding":"required","kubectl.kubernetes.io/last-applied-configuration":null}' ]; then
+    pass "rotate-finish drops the old private key once no snapshot needs it, and requires snapshots to name their disk${empty:+ (snapshots left)}"
   else
     fail "rotate-finish (exit $rc) patched '$patched': $out"
   fi
@@ -420,6 +420,13 @@ for refused in "STUB_OBJECTS={\"Contents\":[$(object 2026-11-30T02:00:00Z)]}" "S
 done
 seed rotate-finish "${finish[@]}" STUB_AGE=AGE-SECRET-KEY-1NEW
 [ "$rc" = 0 ] && [ -z "$patched" ] && pass "rotate-finish has nothing to do with one key" || fail "rotate-finish with one key (exit $rc): $out"
+
+# The operator reads how far a rotation is from the same annotations, and allows
+# the same day after it.
+contract="$(grep -Eo '"app.bex.co/disk-snapshot-[a-z-]+"|diskAgeRotationSettles = .*' lego/operator/internal/controller/disk_restore_key.go | tr -d '"' | LC_ALL=C sort | paste -sd , -)"
+written="$(sed -nE 's/^(ROTATED_AT|BINDING)=//p; s/^ROTATION_SETTLES=86400$/diskAgeRotationSettles = 24 * time.Hour/p' "$SCRIPT" | LC_ALL=C sort | paste -sd , -)"
+[ -n "$written" ] && [ "$written" = "$contract" ] && pass "the operator and the script agree on what a rotation writes" ||
+  fail "a rotation writes '$written' and the operator reads '$contract'"
 
 # --- rotate-s3 replaces the shared key and revokes it last ---
 s3=("${pair[@]}" "${root[@]}" STUB_IAM_KEYS=shared-id)

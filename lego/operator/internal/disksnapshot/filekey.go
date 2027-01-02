@@ -25,6 +25,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"filippo.io/age"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -57,11 +58,54 @@ const (
 	maxHeaderSize = 64 << 10
 )
 
-// Header reads the age header at the start of the snapshot at key.
-func (s Store) Header(ctx context.Context, key string) ([]byte, error) {
-	client, err := s.client(ctx)
+// bindingStanza is the type of the header stanza that names the object a
+// snapshot was written as, and with it the workspace and the disk it is of: its
+// one argument is the object's key. The header is authenticated with the file
+// key, so the name stays as it was written, and an age reader skips a stanza of
+// a type it does not know.
+const bindingStanza = "bex.co/disk-snapshot"
+
+// boundRecipient wraps a file key for its recipient and names key beside it.
+type boundRecipient struct {
+	age.Recipient
+	key string
+}
+
+func (r boundRecipient) Wrap(fileKey []byte) ([]*age.Stanza, error) {
+	stanzas, err := r.Recipient.Wrap(fileKey)
 	if err != nil {
 		return nil, err
+	}
+	return append(stanzas, &age.Stanza{Type: bindingStanza, Args: []string{r.key}}), nil
+}
+
+// headerReader opens a header with the first of identities that can, and keeps
+// what age does not return: which one that was, and the header's stanzas.
+type headerReader struct {
+	identities []age.Identity
+	opener     int
+	stanzas    []*age.Stanza
+}
+
+func (r *headerReader) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
+	r.stanzas = stanzas
+	for i, identity := range r.identities {
+		fileKey, err := identity.Unwrap(stanzas)
+		if errors.Is(err, age.ErrIncorrectIdentity) {
+			continue
+		}
+		r.opener = i
+		return fileKey, err
+	}
+	return nil, age.ErrIncorrectIdentity
+}
+
+// Header reads the age header at the start of the snapshot at key, and when the
+// store says the object was last written: the zero time if it does not.
+func (s Store) Header(ctx context.Context, key string) ([]byte, time.Time, error) {
+	client, err := s.client(ctx)
+	if err != nil {
+		return nil, time.Time{}, err
 	}
 	out, err := client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.Bucket),
@@ -69,22 +113,22 @@ func (s Store) Header(ctx context.Context, key string) ([]byte, error) {
 		Range:  aws.String(fmt.Sprintf("bytes=0-%d", maxHeaderSize-1)),
 	})
 	if _, missing := errors.AsType[*types.NoSuchKey](err); missing || s.hidesAbsent(ctx, key, err) {
-		return nil, fmt.Errorf("%w at %s", ErrNoSnapshot, key)
+		return nil, time.Time{}, fmt.Errorf("%w at %s", ErrNoSnapshot, key)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get the header of %s: %w", key, err)
+		return nil, time.Time{}, fmt.Errorf("get the header of %s: %w", key, err)
 	}
 	defer func() { _ = out.Body.Close() }()
 	// A server that ignores the range sends the whole object.
 	start, err := io.ReadAll(io.LimitReader(out.Body, maxHeaderSize))
 	if err != nil {
-		return nil, fmt.Errorf("read the header of %s: %w", key, err)
+		return nil, time.Time{}, fmt.Errorf("read the header of %s: %w", key, err)
 	}
 	header, err := age.ExtractHeader(bytes.NewReader(start))
 	if err != nil {
-		return nil, fmt.Errorf("%w at %s: %w", ErrNoSnapshot, key, err)
+		return nil, time.Time{}, fmt.Errorf("%w at %s: %w", ErrNoSnapshot, key, err)
 	}
-	return header, nil
+	return header, aws.ToTime(out.LastModified), nil
 }
 
 // hidesAbsent reports whether err, the refusal of a read of key, stands for an
@@ -100,20 +144,45 @@ func (s Store) hidesAbsent(ctx context.Context, key string, err error) bool {
 	return err == nil && !slices.ContainsFunc(found, func(o Object) bool { return o.Key == key })
 }
 
-// OpenHeader returns the file key a snapshot's header holds, opened with
-// whichever of identities (an age identity file: one private key a line) the
+// OpenedHeader is what a snapshot's header says once a private key opened it.
+type OpenedHeader struct {
+	// FileKey decrypts that snapshot and no other.
+	FileKey []byte
+	// Bound reports that the header names the object it was opened as. One that
+	// names none is from before snapshots did.
+	Bound bool
+	// NewestKey reports that the first of the private keys opened it.
+	NewestKey bool
+}
+
+// OpenHeader opens the header of the snapshot at key with whichever of
+// identities (an age identity file: one private key a line, newest first) the
 // snapshot was encrypted to. More than one is how snapshots from before a key
-// rotation still open. An error never quotes an identity.
-func OpenHeader(header []byte, identities string) ([]byte, error) {
+// rotation still open. A header that names another object is refused: a snapshot
+// restores to the disk it was made from alone. An error never quotes an
+// identity.
+func OpenHeader(header []byte, identities, key string) (OpenedHeader, error) {
 	keys, err := age.ParseIdentities(strings.NewReader(strings.TrimSpace(identities)))
 	if err != nil {
-		return nil, fmt.Errorf("the age private key is malformed")
+		return OpenedHeader{}, fmt.Errorf("the age private key is malformed")
 	}
-	fileKey, err := age.DecryptHeader(header, keys...)
+	reader := &headerReader{identities: keys}
+	fileKey, err := age.DecryptHeader(header, reader)
 	if err != nil {
-		return nil, fmt.Errorf("open the snapshot's header: %w", err)
+		return OpenedHeader{}, fmt.Errorf("open the snapshot's header: %w", err)
 	}
-	return fileKey, nil
+	// Read only now that the header is authenticated.
+	opened := OpenedHeader{FileKey: fileKey, NewestKey: reader.opener == 0}
+	for _, stanza := range reader.stanzas {
+		if stanza.Type != bindingStanza {
+			continue
+		}
+		if opened.Bound || !slices.Equal(stanza.Args, []string{key}) {
+			return OpenedHeader{}, fmt.Errorf("the snapshot at %s was not written there", key)
+		}
+		opened.Bound = true
+	}
+	return opened, nil
 }
 
 // EncodeFileKey is how a file key travels in a Secret and an environment.

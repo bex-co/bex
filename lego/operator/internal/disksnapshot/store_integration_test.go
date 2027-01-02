@@ -65,15 +65,15 @@ func testStore(t *testing.T) Store {
 // storedFileKey opens the header of the stored snapshot at key with identity.
 func storedFileKey(t *testing.T, store Store, key, identity string) []byte {
 	t.Helper()
-	header, err := store.Header(t.Context(), key)
+	header, _, err := store.Header(t.Context(), key)
 	if err != nil {
 		t.Fatalf("Header: %v", err)
 	}
-	fileKey, err := OpenHeader(header, identity)
-	if err != nil {
-		t.Fatalf("OpenHeader: %v", err)
+	opened, err := OpenHeader(header, identity, key)
+	if err != nil || !opened.Bound {
+		t.Fatalf("OpenHeader: bound = %v, %v", opened.Bound, err)
 	}
-	return fileKey
+	return opened.FileKey
 }
 
 // The whole path end to end: a directory becomes an encrypted object in a real
@@ -90,7 +90,7 @@ func TestS3SnapshotRoundTripThroughTheObjectStore(t *testing.T) {
 	// length is not known when the upload starts.
 	key := SnapshotKey(prefix, time.Now())
 	var archive bytes.Buffer
-	if err := Backup(src, &archive, recipient); err != nil {
+	if err := Backup(src, &archive, recipient, key); err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
 	if err := store.Put(ctx, key, bytes.NewReader(archive.Bytes())); err != nil {
@@ -268,7 +268,7 @@ func TestS3PutStreamsABodyLargerThanOnePart(t *testing.T) {
 
 	key := SnapshotKey(DiskPrefix("tea-itest", "dsk-big"), time.Now())
 	var archive bytes.Buffer
-	if err := Backup(root, &archive, recipient); err != nil {
+	if err := Backup(root, &archive, recipient, key); err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
 	if err := store.Put(ctx, key, bytes.NewReader(archive.Bytes())); err != nil {

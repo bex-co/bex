@@ -53,6 +53,8 @@ type snapshotBucket struct {
 
 	mu      sync.Mutex
 	objects map[string][]byte
+	// written is when the store says it wrote an object, if it does.
+	written map[string]time.Time
 	reads   []string
 	// allows, when set, is the store's policy: whether accessKey may read key,
 	// or list what starts with it.
@@ -70,7 +72,7 @@ func newSnapshotBucket(tb testing.TB) *snapshotBucket {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	b := &snapshotBucket{identity: identity, objects: make(map[string][]byte)}
+	b := &snapshotBucket{identity: identity, objects: make(map[string][]byte), written: make(map[string]time.Time)}
 	b.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -98,6 +100,9 @@ func newSnapshotBucket(tb testing.TB) *snapshotBucket {
 		case !ok:
 			http.Error(w, "<Error><Code>NoSuchKey</Code></Error>", http.StatusNotFound)
 		default:
+			if at, ok := b.written[key]; ok {
+				w.Header().Set("Last-Modified", at.UTC().Format(http.TimeFormat))
+			}
 			_, _ = w.Write(body)
 		}
 	}))
@@ -125,12 +130,35 @@ func (b *snapshotBucket) put(tb testing.TB, workspace, app string) string {
 func (b *snapshotBucket) putAt(tb testing.TB, key string) {
 	tb.Helper()
 	var archive bytes.Buffer
-	if err := disksnapshot.Backup(tb.TempDir(), &archive, b.identity.Recipient().String()); err != nil {
+	if err := disksnapshot.Backup(tb.TempDir(), &archive, b.identity.Recipient().String(), key); err != nil {
 		tb.Fatal(err)
 	}
+	b.write(key, archive.Bytes(), time.Time{})
+}
+
+// putUnbound stores a snapshot that names no object, as all did once, made for
+// recipient. The zero time is a store that does not say when it was written.
+func (b *snapshotBucket) putUnbound(tb testing.TB, key string, recipient age.Recipient, written time.Time) {
+	tb.Helper()
+	var archive bytes.Buffer
+	encrypted, err := age.Encrypt(&archive, recipient)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if err := encrypted.Close(); err != nil {
+		tb.Fatal(err)
+	}
+	b.write(key, archive.Bytes(), written)
+}
+
+func (b *snapshotBucket) write(key string, body []byte, written time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.objects[key] = archive.Bytes()
+	b.objects[key] = body
+	delete(b.written, key)
+	if !written.IsZero() {
+		b.written[key] = written
+	}
 }
 
 func (b *snapshotBucket) remove(key string) {
@@ -148,11 +176,11 @@ func (b *snapshotBucket) fileKey(tb testing.TB, key string) string {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	fileKey, err := disksnapshot.OpenHeader(header, b.identity.String())
+	opened, err := disksnapshot.OpenHeader(header, b.identity.String(), key)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	return disksnapshot.EncodeFileKey(fileKey)
+	return disksnapshot.EncodeFileKey(opened.FileKey)
 }
 
 // readsOf is how often the object at key was asked for.
@@ -279,6 +307,57 @@ func (f *diskKeyFixture) passTwice() bool {
 	f.t.Helper()
 	f.pass()
 	return f.pass()
+}
+
+// wantRefused is a request that ended with nothing changed: the owner can ask
+// again, and the service runs on its disk.
+func (f *diskKeyFixture) wantRefused() {
+	f.t.Helper()
+	if !f.app.DiskRestoreRefused() {
+		f.t.Errorf("the request is not recorded as refused: %v", f.app.Annotations)
+	}
+	if f.restoreJob() != nil || f.exists(&corev1.Secret{}, f.app.Namespace, diskRestoreKeyName(f.app.Name)) {
+		f.t.Error("a refused restore has a Job, or left a file key")
+	}
+	if f.replicas() != 1 {
+		f.t.Errorf("a refused restore left %d replicas", f.replicas())
+	}
+}
+
+// moveTo puts the App, without labels, and its Deployment in namespace.
+func (f *diskKeyFixture) moveTo(namespace string) {
+	f.t.Helper()
+	if namespace == f.app.Namespace {
+		return
+	}
+	f.app = diskKeyApp(f.app.Name, namespace)
+	f.app.Labels = nil
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: f.app.Name, Namespace: namespace},
+		Spec:       appsv1.DeploymentSpec{Replicas: new(int32(1))},
+	}
+	for _, obj := range []client.Object{f.app, deployment} {
+		if err := f.cl.Create(f.t.Context(), obj); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// setAgeSecret is what scripts/disk-snapshot-secret.sh makes of the age Secret:
+// its private keys, newest first, and the annotations that say how far a
+// rotation is.
+func (f *diskKeyFixture) setAgeSecret(private string, annotations map[string]string) {
+	f.t.Helper()
+	store := f.r.DiskSnapshots
+	putSecret(f.t, f.cl, store.AgeNamespace, store.AgeSecret, map[string][]byte{diskAgePrivateKeyKey: []byte(private)})
+	var secret corev1.Secret
+	if !f.exists(&secret, store.AgeNamespace, store.AgeSecret) {
+		f.t.Fatal("no age Secret")
+	}
+	secret.Annotations = annotations
+	if err := f.cl.Update(f.t.Context(), &secret); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *diskKeyFixture) wantCondition(reason string) {
@@ -421,15 +500,145 @@ func TestDiskRestoreOpensOnlyTheDisksOwnSnapshots(t *testing.T) {
 		})
 	}
 
-	t.Run("an App labeled as another workspace's", func(t *testing.T) {
-		f := newDiskKeyFixture(t)
-		f.app.Labels[labelWorkspace] = other
-		object := f.bucket.put(t, other, f.app.Name)
-		f.ask(object, "2026-12-26T03:00:00Z")
-		if f.pass() || f.restoreJob() != nil || f.privateReads != 0 || f.bucket.readsOf(object) != 0 {
-			t.Fatal("the restore was not refused before anything was read")
-		}
-	})
+	for name, tc := range map[string]struct{ namespace, label string }{
+		"an App labeled as another workspace's":                    {backupTestWorkspace, labelWorkspace},
+		"an App of the apps namespace labeled as a workspace's":    {"default", labelWorkspace},
+		"an App of the apps namespace with a tenant's label alone": {"default", appv1alpha1.LabelTenant},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDiskKeyFixture(t)
+			f.moveTo(tc.namespace)
+			f.app.Labels = map[string]string{tc.label: other}
+			object := f.bucket.put(t, other, f.app.Name)
+			f.ask(object, "2026-12-26T03:00:00Z")
+			restoring, err := f.r.reconcileDiskRestore(t.Context(), f.app)
+			if err != nil || restoring || f.restoreJob() != nil || f.privateReads != 0 || f.bucket.readsOf(object) != 0 {
+				t.Fatalf("the restore was not refused before anything was read: %v", err)
+			}
+			f.wantRefused()
+		})
+	}
+}
+
+// A self-hosted App of the apps namespace has no workspace but that namespace,
+// and its snapshots restore.
+func TestDiskRestoreInTheAppsNamespace(t *testing.T) {
+	f := newDiskKeyFixture(t)
+	f.moveTo("default")
+	snapshot := f.bucket.put(t, "default", f.app.Name)
+	f.ask(snapshot, "2026-12-26T03:00:00Z")
+	if !f.passTwice() || f.jobFileKey() != f.bucket.fileKey(t, snapshot) {
+		t.Fatal("the restore did not start with its snapshot's key")
+	}
+}
+
+// A snapshot restores where it was written and nowhere else. Anything else that
+// lies under the disk's prefix is refused for good, before the service stops.
+func TestDiskRestoreOpensASnapshotWhereItWasWrittenAlone(t *testing.T) {
+	const night = "2026-08-23T02:00:00Z" + disksnapshot.SnapshotSuffix
+	own := disksnapshot.DiskPrefix(backupTestWorkspace, "web") + night
+	for name, tc := range map[string]struct {
+		from   string
+		rename bool // the header's name is changed to own afterwards
+	}{
+		"written for another workspace":           {from: "tea-00000000000000000002/web/" + night},
+		"written for another disk":                {from: backupTestWorkspace + "/api/" + night},
+		"written for another disk, named as this": {from: backupTestWorkspace + "/api/" + night, rename: true},
+		"written as another of this disk's":       {from: backupTestWorkspace + "/web/2026-08-22T02:00:00Z" + disksnapshot.SnapshotSuffix},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDiskKeyFixture(t)
+			f.bucket.putAt(t, tc.from)
+			body := f.bucket.objects[tc.from]
+			if tc.rename {
+				body = bytes.Replace(body, []byte(tc.from), []byte(own), 1)
+			}
+			f.bucket.write(own, body, time.Time{})
+			f.ask(own, time.Now().UTC().Format(time.RFC3339))
+			if f.pass() {
+				t.Error("the refused restore holds the service")
+			}
+			f.wantRefused()
+
+			// What was written there still restores.
+			f.bucket.putAt(t, own)
+			f.ask(own, time.Now().Add(time.Second).UTC().Format(time.RFC3339))
+			if !f.passTwice() || f.jobFileKey() != f.bucket.fileKey(t, own) {
+				t.Error("the disk's own snapshot does not restore")
+			}
+		})
+	}
+}
+
+// A snapshot from before snapshots named their disk restores until the age key
+// is rotated. While a rotation is open it has to be from before it: made for the
+// older key, and written no later than a day after the newer one took over. Once
+// one has finished it restores no more. One that names its disk always does.
+func TestDiskRestoreOfASnapshotThatNamesNoDisk(t *testing.T) {
+	rotated := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	before, settled := rotated.Add(-time.Hour), rotated.Add(24*time.Hour)
+	open := map[string]string{annotDiskAgeRotatedAt: rotated.Format(time.RFC3339)}
+	finished := map[string]string{annotDiskSnapshotBinding: "required"}
+	again := map[string]string{annotDiskSnapshotBinding: "required", annotDiskAgeRotatedAt: rotated.Format(time.RFC3339)}
+	for name, tc := range map[string]struct {
+		annotations map[string]string
+		oneKey      bool // the Secret holds the newest key alone
+		newest      bool // the snapshot was made for the newest key
+		written     time.Time
+		restores    bool
+	}{
+		"never rotated":                                 {oneKey: true, newest: true, written: before, restores: true},
+		"never rotated, no time from the store":         {oneKey: true, newest: true, restores: true},
+		"a rotation that stopped halfway, older key":    {written: settled, restores: true},
+		"a rotation that stopped halfway, newest key":   {newest: true, written: settled, restores: true},
+		"an open rotation, from before it":              {annotations: open, written: before, restores: true},
+		"an open rotation, a Job's that had started":    {annotations: open, written: settled.Add(-time.Second), restores: true},
+		"an open rotation, written a day after it":      {annotations: open, written: settled},
+		"an open rotation, written later":               {annotations: open, written: settled.Add(72 * time.Hour)},
+		"an open rotation, no time from the store":      {annotations: open},
+		"an open rotation, newest key":                  {annotations: open, newest: true, written: before},
+		"an open rotation whose time cannot be read":    {annotations: map[string]string{annotDiskAgeRotatedAt: "yesterday"}, written: before},
+		"a finished rotation":                           {annotations: finished, oneKey: true, newest: true, written: before},
+		"a second rotation, from before it":             {annotations: again, written: before},
+		"a second rotation that stopped, its older key": {annotations: finished, written: before},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDiskKeyFixture(t)
+			older, err := age.GenerateX25519Identity()
+			if err != nil {
+				t.Fatal(err)
+			}
+			private := f.bucket.identity.String() + "\n"
+			if !tc.oneKey {
+				private += older.String() + "\n"
+			}
+			f.setAgeSecret(private, tc.annotations)
+			madeFor := older
+			if tc.newest {
+				madeFor = f.bucket.identity
+			}
+			key := disksnapshot.DiskPrefix(f.app.Namespace, f.app.Name) + "2026-08-23T02:00:00Z" + disksnapshot.SnapshotSuffix
+			f.bucket.putUnbound(t, key, madeFor.Recipient(), tc.written)
+			f.ask(key, time.Now().UTC().Format(time.RFC3339))
+			restoring := f.passTwice()
+			if tc.restores {
+				if !restoring || f.jobFileKey() == "" {
+					t.Fatal("the restore did not start")
+				}
+				return
+			}
+			if restoring {
+				t.Error("the refused restore holds the service")
+			}
+			f.wantRefused()
+
+			f.bucket.putAt(t, key)
+			f.ask(key, time.Now().Add(time.Second).UTC().Format(time.RFC3339))
+			if !f.passTwice() || f.jobFileKey() != f.bucket.fileKey(t, key) {
+				t.Error("a snapshot that names its disk does not restore")
+			}
+		})
+	}
 }
 
 // A snapshot that cannot be opened costs the owner that attempt alone: the

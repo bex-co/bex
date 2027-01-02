@@ -391,6 +391,10 @@ use_current_recipient() {
 # started with the old one has ended.
 ROTATED_AT=app.bex.co/disk-snapshot-age-rotated-at
 ROTATION_SETTLES=86400
+# What a finished rotation leaves on the age Secret for good: every snapshot left
+# was made after it and names its disk in its header, so the operator restores no
+# other (annotDiskSnapshotBinding in disk_restore_key.go).
+BINDING=app.bex.co/disk-snapshot-binding
 
 # age_rotated_at prints when the Secret read_age_secret read was rotated, or
 # nothing when no rotation got that far.
@@ -470,13 +474,13 @@ finish_age_rotation() {
     exit 1
   }
   if [ "${DRY_RUN:-}" = "1" ]; then
-    echo "DRY_RUN: would drop the old private key from $namespace/$age_secret_name"
+    echo "DRY_RUN: would drop the old private key from $namespace/$age_secret_name, and restore no snapshot that does not name its disk"
     return
   fi
-  keys="$(jq -cRs --arg key "$ROTATED_AT" '{stringData: {private: .}, metadata: {annotations: {
-    ($key): null, "kubectl.kubernetes.io/last-applied-configuration": null}}}' <"$KEYDIR/current")"
+  keys="$(jq -cRs --arg rotated "$ROTATED_AT" --arg binding "$BINDING" '{stringData: {private: .}, metadata: {annotations: {
+    ($rotated): null, ($binding): "required", "kubectl.kubernetes.io/last-applied-configuration": null}}}' <"$KEYDIR/current")"
   "${KUBE[@]}" -n "$namespace" patch secret "$age_secret_name" --type=merge --patch-file=/dev/stdin >/dev/null <<<"$keys"
-  echo "dropped the old private key; $namespace/$age_secret_name holds the current one alone"
+  echo "dropped the old private key; $namespace/$age_secret_name holds the current one alone, and only a snapshot that names its disk restores"
 }
 
 require_workspace_keys() {

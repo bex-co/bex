@@ -34,6 +34,9 @@ import (
 	"filippo.io/age"
 )
 
+// testKey is the object the tests' snapshots are written as.
+const testKey = "tea-1/app/a.tar.gz.age"
+
 func newKeypair(t *testing.T) (recipient, identity string) {
 	t.Helper()
 	key, err := age.GenerateX25519Identity()
@@ -53,11 +56,11 @@ func fileKeyOf(t *testing.T, archive []byte, identity string) []byte {
 	if err != nil {
 		t.Fatalf("extract header: %v", err)
 	}
-	fileKey, err := OpenHeader(header, identity)
+	opened, err := OpenHeader(header, identity, testKey)
 	if err != nil {
 		t.Fatalf("open header: %v", err)
 	}
-	return fileKey
+	return opened.FileKey
 }
 
 // tree writes a directory shape and returns it. The shapes here are the ones a
@@ -140,7 +143,7 @@ func TestRoundTripRestoresTheTreeExactly(t *testing.T) {
 	want := snapshot(t, src)
 
 	var archive bytes.Buffer
-	if err := Backup(src, &archive, recipient); err != nil {
+	if err := Backup(src, &archive, recipient, testKey); err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
 	dst := t.TempDir()
@@ -223,7 +226,7 @@ func TestBackupNeverFollowsSymlinksOutOfTheVolume(t *testing.T) {
 	}
 
 	var archive bytes.Buffer
-	if err := Backup(volume, &archive, recipient); err != nil {
+	if err := Backup(volume, &archive, recipient, testKey); err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
 
@@ -345,7 +348,7 @@ func TestRestoreDiscardsEverythingWrittenAfterTheSnapshot(t *testing.T) {
 	recipient, identity := newKeypair(t)
 	volume := tree(t)
 	var archive bytes.Buffer
-	if err := Backup(volume, &archive, recipient); err != nil {
+	if err := Backup(volume, &archive, recipient, testKey); err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
 
@@ -378,7 +381,7 @@ func TestRestoreKeepsTheMountPointItself(t *testing.T) {
 	recipient, identity := newKeypair(t)
 	src := tree(t)
 	var archive bytes.Buffer
-	if err := Backup(src, &archive, recipient); err != nil {
+	if err := Backup(src, &archive, recipient, testKey); err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
 
@@ -457,7 +460,7 @@ func TestRestoreWithAnotherSnapshotsKeyFailsBeforeTouchingTheVolume(t *testing.T
 	src := tree(t)
 	var archive, other bytes.Buffer
 	for _, w := range []*bytes.Buffer{&archive, &other} {
-		if err := Backup(src, w, recipient); err != nil {
+		if err := Backup(src, w, recipient, testKey); err != nil {
 			t.Fatalf("Backup: %v", err)
 		}
 	}
@@ -482,7 +485,7 @@ func TestRestoreRejectsATruncatedSnapshot(t *testing.T) {
 	recipient, identity := newKeypair(t)
 	src := tree(t)
 	var archive bytes.Buffer
-	if err := Backup(src, &archive, recipient); err != nil {
+	if err := Backup(src, &archive, recipient, testKey); err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
 	truncated := archive.Bytes()[:archive.Len()/2]
@@ -493,7 +496,7 @@ func TestRestoreRejectsATruncatedSnapshot(t *testing.T) {
 }
 
 func TestBackupRefusesAnInvalidRecipient(t *testing.T) {
-	if err := Backup(t.TempDir(), io.Discard, "not-an-age-key"); err == nil {
+	if err := Backup(t.TempDir(), io.Discard, "not-an-age-key", testKey); err == nil {
 		t.Fatal("Backup accepted an invalid recipient; the snapshot would be unencrypted or unreadable")
 	}
 }
@@ -541,7 +544,7 @@ func TestBackupSkipsEntriesThatVanishMidWalk(t *testing.T) {
 	t.Cleanup(func() { testHookAfterReadDir = nil })
 
 	var archive bytes.Buffer
-	if err := Backup(volume, &archive, recipient); err != nil {
+	if err := Backup(volume, &archive, recipient, testKey); err != nil {
 		t.Fatalf("Backup: %v (a vanished entry must not fail the snapshot)", err)
 	}
 	entries := readArchive(t, archive.Bytes(), identity)
@@ -574,7 +577,7 @@ func TestBackupLeavesOutASocketAndRestoresTheRest(t *testing.T) {
 	}
 
 	var archive bytes.Buffer
-	if err := Backup(volume, &archive, recipient); err != nil {
+	if err := Backup(volume, &archive, recipient, testKey); err != nil {
 		t.Fatalf("Backup: %v (a socket must not fail the snapshot)", err)
 	}
 	dst := t.TempDir()

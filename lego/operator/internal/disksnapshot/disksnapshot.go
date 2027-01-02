@@ -50,16 +50,18 @@ import (
 // Backup writes root's contents to w as a gzip-compressed tar encrypted to
 // recipient. The recipient is an age X25519 public key, so the object that
 // lands in the store decrypts with the stock `age` CLI as well as with Restore.
+// key is where the object goes, and the snapshot restores from there alone
+// (bindingStanza).
 //
 // Symlinks are archived as symlinks rather than followed: a tenant's volume may
 // contain a link pointing outside the mount, and following it would copy data
 // the disk does not own into the disk's own snapshot.
-func Backup(root string, w io.Writer, recipient string) error {
+func Backup(root string, w io.Writer, recipient, key string) error {
 	id, err := age.ParseX25519Recipient(recipient)
 	if err != nil {
 		return fmt.Errorf("parse recipient: %w", err)
 	}
-	encrypted, err := age.Encrypt(w, id)
+	encrypted, err := age.Encrypt(w, boundRecipient{Recipient: id, key: key})
 	if err != nil {
 		return fmt.Errorf("open age writer: %w", err)
 	}

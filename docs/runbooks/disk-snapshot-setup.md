@@ -79,7 +79,14 @@ These are not obvious from the code and each one failed _late_ the first time �
 - **The age Secret holds the bare key**, not the file `age-keygen` writes. Its two comment lines make the restore fail with `parse identity: malformed secret key: mixed case` — discovered only when restoring a snapshot that had already been taken.
 - **`restoreSnapshot` takes the full object key** — `<workspace>/<app>/<timestamp>.tar.gz.age` — not just the filename. A bare filename is refused by the prefix-confinement check that stops one disk restoring another's snapshot.
 - **The restore Job is named per-App.** An unfinished one is left to end, and a request made meanwhile starts after it.
-- **A restore can be refused before anything is touched.** When the operator cannot open the snapshot (it is not under the disk's own prefix, it is gone, or no private key in `bex-system` opens it), it creates no Job, leaves the service running and records the request as failed; the snapshot routes answer reason `DiskRestoreRefused`. The operator's log has the cause.
+- **A restore can be refused before anything is touched.** When the operator cannot open the snapshot (it is not under the disk's own prefix, it was not written there, it is gone, or no private key in `bex-system` opens it), it creates no Job, leaves the service running and records the request as failed; the snapshot routes answer reason `DiskRestoreRefused`. The operator's log has the cause.
+- **A snapshot restores only to the disk it was made from.** Its header names the object it was written as (ADR082 D5), so a copy under another prefix or another name is refused. To get files out of a snapshot for anything else, decrypt it yourself with the `age` CLI, on a machine that may hold the private key:
+
+  ```bash
+  (umask 077 && kubectl -n bex-system get secret bex-disk-snapshot-age -o jsonpath='{.data.private}' | base64 -d >disk-age.key)
+  age -d -i disk-age.key <snapshot>.tar.gz.age | tar -xzf - -C <an empty directory>
+  rm disk-age.key
+  ```
 
 The first **production** arming (w2/m86, 2026-09-02 — everything above came from the CAPD drill, whose `local-path` volumes are 777 hostPath directories) added four more, each also invisible until it failed late:
 
@@ -108,7 +115,14 @@ Every step is a command a person runs, in this order. The first three put each w
 
 Go on only after **one more operator release**. An operator from before these keys copies both Secrets out of the apps namespace, so a rollback to one would find nothing there once they are gone.
 
-4. **Rotate the age key.** `rotate` puts a new private key before the old one in `bex-system/bex-disk-snapshot-age`, installs the new recipient and restarts the operator. Both keys open snapshots until step 7. If it stops halfway, run it again: it goes on with the key it made.
+4. **Rotate the age key**, once every disk's schedule runs an operator image that names the disk in its snapshots (ADR082 D5, 2027-01-01). A snapshot made for the new key has to name its disk, or it never restores. Each schedule runs the operator's own image, so both commands print the same one, and its commit has to contain `bindingStanza` in `lego/operator/internal/disksnapshot/filekey.go`:
+
+   ```bash
+   kubectl -n bex-system get deployment bex-controller-manager -o jsonpath='{.spec.template.spec.containers[*].image}{"\n"}'
+   kubectl get cronjobs -A -l app.bex.co/component=disk-backup -o jsonpath='{range .items[*]}{.spec.jobTemplate.spec.template.spec.containers[*].image}{"\n"}{end}' | sort | uniq -c
+   ```
+
+   `rotate` puts a new private key before the old one in `bex-system/bex-disk-snapshot-age`, installs the new recipient and restarts the operator. Both keys open snapshots until step 7. Do not roll the operator back past that image afterwards. If it stops halfway, run it again: it goes on with the key it made.
 
    ```bash
    scripts/disk-snapshot-secret.sh rotate
@@ -127,7 +141,7 @@ Go on only after **one more operator release**. An operator from before these ke
    scripts/disk-snapshot-secret.sh rotate-s3
    ```
 
-7. **Eight days later, drop the old age key.** `rotate-finish` refuses while a snapshot that may need it is left, or while a disk still encrypts to it.
+7. **Eight days later, drop the old age key.** `rotate-finish` refuses while a snapshot that may need it is left, or while a disk still encrypts to it. It also marks the Secret `app.bex.co/disk-snapshot-binding=required`: from then on the operator restores no snapshot that does not name its disk, for good. A self-hosted cluster that finishes a rotation can therefore no longer restore snapshots from before they did; one that never rotates still can.
 
    ```bash
    scripts/disk-snapshot-secret.sh rotate-finish
@@ -148,7 +162,7 @@ Re-running `provision` keeps existing keys: it takes the age recipient from the 
 
 - **A workspace's own key** is rotated by the operator, as a datastore's is (ADR050 §3).
 - **The operator's shared S3 key**: `rotate-s3`. Before disk Jobs use workspace keys, delete the access key in Wasabi IAM, clear the matching `.env` values and re-run `provision` instead; that is also how bex-api's list-only key is rotated.
-- **The age key**: `rotate`, then `rotate-finish` once the snapshots made before it have aged past the 7-day retention window. A snapshot can only be opened by the key it was encrypted to, so the old one must stay until then.
+- **The age key**: `rotate`, then `rotate-finish` once the snapshots made before it have aged past the 7-day retention window. A snapshot can only be opened by the key it was encrypted to, so the old one must stay until then. Steps 4 and 7 of _Moving to workspace keys_ say what has to hold before each, workspace keys or not.
 
 ## If it goes wrong
 

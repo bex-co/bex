@@ -141,7 +141,7 @@ func snapshot(ctx context.Context, store disksnapshot.Store, prefix string) (str
 	reader, writer := io.Pipe()
 	walked := make(chan error, 1)
 	go func() {
-		err := disksnapshot.Backup(mount, writer, recipient)
+		err := disksnapshot.Backup(mount, writer, recipient, key)
 		walked <- err
 		writer.CloseWithError(err)
 	}()

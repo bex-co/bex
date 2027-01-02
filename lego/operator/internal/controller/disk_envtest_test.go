@@ -663,7 +663,8 @@ var _ = Describe("Persistent disk snapshots", func() {
 
 		// Running on pro-plus (xl pool) with a save-only Spec.Tier change to pro (default pool).
 		app.Spec.Tier = "pro"
-		app.Spec.Disk.RestoreSnapshot = bucket.put(GinkgoTB(), "tea-snap", app.Name)
+		app.Labels = nil // a restore is of an App whose workspace is its namespace
+		app.Spec.Disk.RestoreSnapshot = bucket.put(GinkgoTB(), app.Namespace, app.Name)
 		Expect(k8sClient.Update(ctx, app)).To(Succeed())
 		app.Status.ServedTier = "pro-plus"
 		Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
@@ -782,15 +783,12 @@ var _ = Describe("Persistent disk restore", func() {
 
 	newRestoreApp := func(name string) (*AppReconciler, *appv1alpha1.App) {
 		bucket = newSnapshotBucket(GinkgoTB())
-		snapshot = bucket.put(GinkgoTB(), "tea-r", name)
+		snapshot = bucket.put(GinkgoTB(), "default", name)
 		store = bucket.store()
 		store.S3Secret, store.AgeSecret, store.AgeNamespace = name+"-s3", name+"-age", "default"
 		bucket.installFor(GinkgoTB(), k8sClient, store, "default")
 		app := &appv1alpha1.App{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: name, Namespace: "default",
-				Labels: map[string]string{"app.bex.co/workspace": "tea-r"},
-			},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
 			Spec: appv1alpha1.AppSpec{
 				Image: "nginx:1", Tier: "starter",
 				Disk: &appv1alpha1.DiskSpec{

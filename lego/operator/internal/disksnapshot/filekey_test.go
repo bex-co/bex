@@ -20,20 +20,25 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"filippo.io/age"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 )
 
 // The header is read with the store's own credentials and only from the start
-// of the object, however long that is.
+// of the object, however long that is, and comes with the time the store wrote
+// the object.
 func TestHeaderReadsTheStartOfTheSnapshot(t *testing.T) {
+	written := time.Date(2026, 12, 30, 2, 0, 0, 0, time.UTC)
 	recipient, identity := newKeypair(t)
 	var archive bytes.Buffer
-	if err := Backup(tree(t), &archive, recipient); err != nil {
+	if err := Backup(tree(t), &archive, recipient, testKey); err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
 	for name, ranged := range map[string]bool{"a store that serves ranges": true, "a store that ignores them": false} {
@@ -42,7 +47,7 @@ func TestHeaderReadsTheStartOfTheSnapshot(t *testing.T) {
 			t.Setenv("AWS_SECRET_ACCESS_KEY", "")
 			t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet || r.URL.Path != "/bucket/disks/tea-1/app/a.tar.gz.age" {
+				if r.Method != http.MethodGet || r.URL.Path != "/bucket/disks/"+testKey {
 					t.Errorf("request = %s %s", r.Method, r.URL.Path)
 				}
 				if got := r.Header.Get("Range"); got != "bytes=0-65535" {
@@ -51,6 +56,7 @@ func TestHeaderReadsTheStartOfTheSnapshot(t *testing.T) {
 				if auth := r.Header.Get("Authorization"); !strings.Contains(auth, "Credential=store-key/") {
 					t.Errorf("Authorization = %q, want the store's credentials", auth)
 				}
+				w.Header().Set("Last-Modified", written.Format(http.TimeFormat))
 				body := archive.Bytes()
 				if ranged {
 					body = body[:maxHeaderSize]
@@ -61,15 +67,18 @@ func TestHeaderReadsTheStartOfTheSnapshot(t *testing.T) {
 			defer server.Close()
 			store := Store{Endpoint: server.URL, Bucket: "bucket", Prefix: "disks",
 				Credentials: credentials.NewStaticCredentialsProvider("store-key", "store-secret", "")}
-			header, err := store.Header(t.Context(), "tea-1/app/a.tar.gz.age")
+			header, at, err := store.Header(t.Context(), testKey)
 			if err != nil {
 				t.Fatal(err)
 			}
-			fileKey, err := OpenHeader(header, identity)
+			if !at.Equal(written) {
+				t.Errorf("written at %s, want %s", at, written)
+			}
+			opened, err := OpenHeader(header, identity, testKey)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(fileKey, fileKeyOf(t, archive.Bytes(), identity)) {
+			if !bytes.Equal(opened.FileKey, fileKeyOf(t, archive.Bytes(), identity)) {
 				t.Fatal("the stored header gave another file key")
 			}
 		})
@@ -79,7 +88,7 @@ func TestHeaderReadsTheStartOfTheSnapshot(t *testing.T) {
 // A key that may list one prefix alone reads "access denied" for an object that
 // is not there, and for one it may not read. The listing tells them apart.
 func TestHeaderLooksForASnapshotItIsRefused(t *testing.T) {
-	const key = "tea-1/app/a.tar.gz.age"
+	const key = testKey
 	for name, tc := range map[string]struct {
 		listed []string // nil: the listing is refused too
 		gone   bool
@@ -107,11 +116,147 @@ func TestHeaderLooksForASnapshotItIsRefused(t *testing.T) {
 			defer server.Close()
 			store := Store{Endpoint: server.URL, Bucket: "bucket", Prefix: "disks",
 				Credentials: credentials.NewStaticCredentialsProvider("store-key", "store-secret", "")}
-			_, err := store.Header(t.Context(), key)
+			_, _, err := store.Header(t.Context(), key)
 			if err == nil || errors.Is(err, ErrNoSnapshot) != tc.gone {
 				t.Fatalf("Header = %v, want no snapshot: %v", err, tc.gone)
 			}
 		})
+	}
+}
+
+// headerFor is the header of a snapshot encrypted to recipient.
+func headerFor(t *testing.T, recipient age.Recipient) []byte {
+	t.Helper()
+	var archive bytes.Buffer
+	encrypted, err := age.Encrypt(&archive, recipient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := encrypted.Close(); err != nil {
+		t.Fatal(err)
+	}
+	header, err := headerOf(archive.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return header
+}
+
+// A snapshot names the object it was written as, and opens as that one alone:
+// not as another workspace's, another disk's or another night's.
+func TestASnapshotOpensOnlyAsTheObjectItWasWrittenAs(t *testing.T) {
+	recipient, identity := newKeypair(t)
+	var archive bytes.Buffer
+	if err := Backup(t.TempDir(), &archive, recipient, testKey); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	header, err := headerOf(archive.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := OpenHeader(header, identity, testKey); err != nil || !opened.Bound {
+		t.Fatalf("at its own key: bound = %v, %v", opened.Bound, err)
+	}
+	for _, key := range []string{"tea-2/app/a.tar.gz.age", "tea-1/api/a.tar.gz.age", "tea-1/app/b.tar.gz.age", ""} {
+		if opened, err := OpenHeader(header, identity, key); err == nil || opened.FileKey != nil {
+			t.Errorf("opened as %q: %v", key, err)
+		}
+	}
+}
+
+// What a header names is what the backup wrote: a header that was changed since
+// does not open at all, whatever it says now.
+func TestAChangedHeaderDoesNotOpen(t *testing.T) {
+	key, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const other = "tea-1/api/a.tar.gz.age"
+	header := string(headerFor(t, boundRecipient{Recipient: key.Recipient(), key: testKey}))
+	line := "-> " + bindingStanza + " " + testKey + "\n\n"
+	if strings.Count(header, line) != 1 {
+		t.Fatalf("the header does not hold %q once:\n%s", line, header)
+	}
+	otherLine := strings.Replace(line, testKey, other, 1)
+	for name, changed := range map[string]string{
+		"another name": strings.Replace(header, line, otherLine, 1),
+		"no name":      strings.Replace(header, line, "", 1),
+		"a second one": strings.Replace(header, line, line+otherLine, 1),
+	} {
+		for _, at := range []string{testKey, other} {
+			if _, err := OpenHeader([]byte(changed), key.String(), at); err == nil || !strings.Contains(err.Error(), "bad header MAC") {
+				t.Errorf("%s, opened as %s: %v, want a header that is not authentic", name, at, err)
+			}
+		}
+	}
+}
+
+// One name is a name: an authentic header that holds two, or an unreadable one,
+// does not open, and one that holds none says so.
+func TestOpenHeaderReadsExactlyOneName(t *testing.T) {
+	key, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	once := boundRecipient{Recipient: key.Recipient(), key: testKey}
+	for name, recipient := range map[string]age.Recipient{
+		"the same twice": boundRecipient{Recipient: once, key: testKey},
+		"another first":  boundRecipient{Recipient: boundRecipient{Recipient: key.Recipient(), key: "tea-1/api/a.tar.gz.age"}, key: testKey},
+		"another second": boundRecipient{Recipient: once, key: "tea-1/api/a.tar.gz.age"},
+		"no argument":    stanzaRecipient{key.Recipient(), age.Stanza{Type: bindingStanza}},
+		"two arguments":  stanzaRecipient{key.Recipient(), age.Stanza{Type: bindingStanza, Args: []string{testKey, testKey}}},
+	} {
+		if opened, err := OpenHeader(headerFor(t, recipient), key.String(), testKey); err == nil || opened.FileKey != nil {
+			t.Errorf("%s: opened", name)
+		}
+	}
+	for name, recipient := range map[string]age.Recipient{
+		"no name":                  key.Recipient(),
+		"another program's stanza": stanzaRecipient{key.Recipient(), age.Stanza{Type: "example.com/other", Args: []string{testKey}}},
+	} {
+		if opened, err := OpenHeader(headerFor(t, recipient), key.String(), testKey); err != nil || opened.Bound || len(opened.FileKey) != fileKeySize {
+			t.Errorf("%s: bound = %v with a %d-byte key, %v", name, opened.Bound, len(opened.FileKey), err)
+		}
+	}
+}
+
+// stanzaRecipient adds stanza beside its recipient's own.
+type stanzaRecipient struct {
+	age.Recipient
+	stanza age.Stanza
+}
+
+func (r stanzaRecipient) Wrap(fileKey []byte) ([]*age.Stanza, error) {
+	stanzas, err := r.Recipient.Wrap(fileKey)
+	return append(stanzas, &r.stanza), err
+}
+
+// The name costs no compatibility: an age reader that does not know it, the
+// stock CLI or an operator from before it, opens the snapshot with the private
+// key alone.
+func TestAnyAgeReaderOpensASnapshotThatNamesItsObject(t *testing.T) {
+	recipient, identity := newKeypair(t)
+	var archive bytes.Buffer
+	if err := Backup(tree(t), &archive, recipient, testKey); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	private, err := age.ParseX25519Identity(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := headerOf(archive.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileKey, err := age.DecryptHeader(header, private); err != nil || !bytes.Equal(fileKey, fileKeyOf(t, archive.Bytes(), identity)) {
+		t.Errorf("age.DecryptHeader: %v, or another file key", err)
+	}
+	plain, err := age.Decrypt(bytes.NewReader(archive.Bytes()), private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, plain); err != nil {
+		t.Errorf("age.Decrypt: %v", err)
 	}
 }
 
@@ -123,8 +268,15 @@ func TestOpenHeaderTriesEveryPrivateKeyItIsGiven(t *testing.T) {
 	both := "# current\n" + newIdentity + "\n# before the rotation\n" + oldIdentity + "\n"
 	for name, recipient := range map[string]string{"old": oldRecipient, "new": newRecipient} {
 		var archive bytes.Buffer
-		if err := Backup(tree(t), &archive, recipient); err != nil {
+		if err := Backup(tree(t), &archive, recipient, testKey); err != nil {
 			t.Fatalf("Backup: %v", err)
+		}
+		header, err := headerOf(archive.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opened, err := OpenHeader(header, both, testKey); err != nil || opened.NewestKey != (name == "new") {
+			t.Errorf("a snapshot made for the %s key: newest = %v, %v", name, opened.NewestKey, err)
 		}
 		volume := t.TempDir()
 		if err := Restore(volume, bytes.NewReader(archive.Bytes()), fileKeyOf(t, archive.Bytes(), both)); err != nil {
@@ -136,7 +288,7 @@ func TestOpenHeaderTriesEveryPrivateKeyItIsGiven(t *testing.T) {
 func TestOpenHeaderErrorsNeverQuoteThePrivateKey(t *testing.T) {
 	recipient, identity := newKeypair(t)
 	var archive bytes.Buffer
-	if err := Backup(t.TempDir(), &archive, recipient); err != nil {
+	if err := Backup(t.TempDir(), &archive, recipient, testKey); err != nil {
 		t.Fatalf("Backup: %v", err)
 	}
 	header, err := headerOf(archive.Bytes())
@@ -147,7 +299,7 @@ func TestOpenHeaderErrorsNeverQuoteThePrivateKey(t *testing.T) {
 	for name, identities := range map[string]string{
 		"another key": other, "damaged": identity[:len(identity)-1], "two on a line": identity + " " + other, "none": "",
 	} {
-		_, err := OpenHeader(header, identities)
+		_, err := OpenHeader(header, identities, testKey)
 		if err == nil {
 			t.Errorf("%s: opened", name)
 			continue
