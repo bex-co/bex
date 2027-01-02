@@ -18,6 +18,7 @@ resources:
   - node-pool-label-admission.yaml # API-server CEL guard: a kubelet registers its Node with its own pool's labels and changes none of them (ADR022)
   - operator-platform-hosts-admission.yaml # API-server CEL guard: the operator routes and certifies customers' hosts, none of the platform's own (ADR022)
   - render-v1-user-namespace-admission.yaml # API-server CEL guard: every render-v1 workload runs in a pod user namespace; remove before BEX_RENDER_V1_USER_NAMESPACES (ADR089 D2)
+  - sandbox-image-admission.yaml # API-server CEL guard: a sandbox runs bex's own sandbox images and the ones bex keeps for its workspace (ADR022)
   - sandbox-snapshot-job-admission.yaml # API-server CEL guard: the OpenSandbox controller's Jobs run the image committer on a sandbox node and nothing else (ADR042 D5)
 patches:
   # The retained production WAL outgrew the shared 512Mi cap (w4/m144).

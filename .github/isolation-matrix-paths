@@ -13,6 +13,7 @@ lego/backend/internal/store/namespaces.go
 # namespaces.
 lego/operator/config/api/**
 deploy/gitops/base/*admission*.yaml
+deploy/gitops/overlays/prod/sandbox-*admission*.yaml
 deploy/gitops/base/network-policies.yaml
 # The cluster-wide egress policies: a workspace's pods to nodes and metadata, the
 # sandbox and OpenSandbox pods, and the managed-Postgres pods to the API server.

@@ -376,6 +376,25 @@ refuses $callers '"traefik"}}} -> TCP/9104' \
 refuses $callers "neither the load balancer nor Prometheus connects to: postgres on 5432" "$edge_ports.postgres.port = 5432" argo-sources
 refuses $callers "}} -> TCP/9103" \
   '(select(.kind == "ArgoChartValues" and .metadata.name == "prometheus") | .spec.values.serverFiles."prometheus.yml".scrape_configs[] | select(.job_name == "traefik-request-hold") | .relabel_configs[] | select(.target_label == "__address__") | .replacement) = "${1}:9103"' argo-sources
+images=sandbox-images-admission-knows-every-image
+images_binding='select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-sandbox-images")'
+# sandbox_images NAME EDIT: the yq edit that changes the sandbox images policy's variable NAME so.
+sandbox_images() {
+  printf '(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-sandbox-images") | .spec.variables[] | select(.name == "%s") | .expression) |= %s' "$@"
+}
+refuses $images "must bind bex-sandbox-images with Warn,Audit, not ''" "del($images_binding)" prod-apps
+refuses $images "must bind bex-sandbox-images with Warn,Audit, not 'bex-sandbox-images Deny,Audit'" \
+  "($images_binding | .spec.validationActions) = [\"Deny\", \"Audit\"]" prod-apps
+refuses $images "the base image is 'ghcr.io/bex-co/bex-operator:sandbox-base-" "$(sandbox_images platformImages 'sub("bex-operator"; "bex-other")')" prod-apps
+refuses $images "the execd image is 'ghcr.io/bex-co/bex-operator:sandbox-execd-" "$(sandbox_images platformImages 'sub("bex-operator"; "bex-other")')" prod-apps
+refuses $images "the base image is 'ghcr.io/bex-co/bex-sandbox@sha256:x'" \
+  "($api | .spec.template.spec.containers[] | select(.name == \"api\") | .env) += [{\"name\": \"BEX_SANDBOX_IMAGE\", \"value\": \"ghcr.io/bex-co/bex-sandbox@sha256:x\"}]"
+refuses $images "the agent image is 'ghcr.io/bex-co/agent@sha256:x'" \
+  '(select(.kind == "Application" and .metadata.name == "bex-operator") | .spec.source.kustomize.images[] | select(test("^agent-image="))) = "agent-image=ghcr.io/bex-co/agent@sha256:x"' prod-apps
+refuses $images "an imported image is 'registry.example/snapshots/tea-x-sandbox/images/" \
+  "($api | .spec.template.spec.containers[] | select(.name == \"api\") | .env[] | select(.name == \"BEX_SANDBOX_SNAPSHOT_REGISTRY_URL\") | .value) = \"http://registry.example\""
+refuses $images "a suspended disk is 'zot.bex-registry.svc:5000/snapshots/tea-x-sandbox/" "$(sandbox_images workspaceImages 'sub("zot"; "registry")')" prod-apps
+refuses $images "a suspended disk is 'zot.bex-registry.svc:5000/snapshots/tea-x-sandbox/" "$(sandbox_images workspaceImages '"request.namespace"')" prod-apps
 snapshots=sandbox-snapshot-jobs-admission-knows-its-nodes
 snapshot_jobs='select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-sandbox-snapshot-jobs")'
 refuses $snapshots "the controller runs as system:serviceaccount:opensandbox-system:opensandbox-controller-manager" \

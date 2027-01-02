@@ -897,6 +897,7 @@ spec:
                     "bex-operator-service-namespaces",
                     "bex-operator-workloads",
                     "bex-sandbox-claims",
+                    "bex-sandbox-images",
                     "bex-sandbox-pods",
                     "bex-sandbox-snapshot-jobs",
                     "bex-service-external-ips",

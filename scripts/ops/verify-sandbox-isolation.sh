@@ -1020,7 +1020,6 @@ if [ -n "$ports_edge" ]; then
 fi
 exec_ports() { kubectl -n bex-system exec "$ports_allowed_pod" -- /tmp/m35-netprobe tcp "$@"; }
 
-busybox_image='busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0'
 if [ "$verify_agent_driver" = 1 ]; then
   echo "==> verify the m37 agent image and gateway-only driver listeners"
   driver_ready=false
@@ -1218,6 +1217,8 @@ grep -q 'bex-sandbox-pods' "$fixture_dir/session-relabel-deny.txt" \
   || fail "relabeling an existing sandbox Pod failed without bex-sandbox-pods immutability evidence: $(head -c 300 "$fixture_dir/session-relabel-deny.txt")"
 pass "bex-sandbox-pods refuses relabeling an existing sandbox Pod"
 
+# Every Pod this run offers a sandbox namespace names an image bex-sandbox-images
+# admits there, so that only the rule under test can refuse it.
 session_image="$(kubectl -n "$namespace_a" get pod "$pod_a" -o json | jq -er --arg c "$container_a" \
   'first(.spec.containers[] | select(.name == $c) | .image)')"
 kubectl create -f - >/dev/null <<YAML || broken "the agent-session fixture Pod could not be created"
@@ -1474,7 +1475,7 @@ spec:
     bex.co/pool: sandbox
   containers:
     - name: probe
-      image: $busybox_image
+      image: $session_image
       command: ["sleep", "60"]
 YAML
 then
@@ -1499,7 +1500,7 @@ spec:
     bex.co/pool: sandbox
   containers:
     - name: probe
-      image: $busybox_image
+      image: $session_image
       command: ["sleep", "60"]
 YAML
 then
@@ -1523,7 +1524,7 @@ spec:
     bex.co/pool: platform
   containers:
     - name: probe
-      image: $busybox_image
+      image: $session_image
       command: ["sleep", "60"]
 YAML
 then
@@ -1547,7 +1548,7 @@ spec:
     bex.co/pool: sandbox
   containers:
     - name: probe
-      image: $busybox_image
+      image: $session_image
       command: ["sleep", "60"]
 YAML
 then
@@ -1569,7 +1570,7 @@ spec:
     bex.co/pool: sandbox
   containers:
     - name: probe
-      image: $busybox_image
+      image: $session_image
       command: ["sleep", "60"]
 YAML
 then
@@ -1597,7 +1598,7 @@ spec:
         path: /
   containers:
     - name: probe
-      image: $busybox_image
+      image: $session_image
       command: ["sleep", "60"]
       volumeMounts:
         - name: host
@@ -1623,7 +1624,7 @@ spec:
     bex.co/pool: sandbox
   containers:
     - name: sandbox
-      image: $busybox_image
+      image: $session_image
       command: ["sleep", "60"]
       securityContext:
         capabilities:
@@ -1653,7 +1654,7 @@ spec:
       emptyDir: {}
   containers:
     - name: sandbox
-      image: $busybox_image
+      image: $session_image
       command: ["sleep", "60"]
       securityContext:
         capabilities:

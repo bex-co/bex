@@ -1,0 +1,79 @@
+# API-server CEL guard: a sandbox Pod runs bex's own sandbox images, each by
+# digest, and the images bex keeps for that workspace in the sandbox registry
+# (ADR022). It applies to every Pod creator, as bex-sandbox-pods does, whose
+# volume rule leaves no volume that is itself an image.
+#
+# Production only: local clusters run images built on the spot, under local tags.
+#
+# The base, agent or execd image moves to another repository, or the sandbox
+# registry to another address, only after platformImages or workspaceImages below
+# names it, in a push of its own: this file and the images' pins sync apart.
+# scripts/gitops-checks/sandbox-images-admission-knows-every-image.sh holds both
+# to what production deploys, and
+# lego/operator/internal/controller/sandbox_image_admission_test.go runs this
+# file in a real API server.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-sandbox-images
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        app.bex.co/regime: sandbox
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    # Every container's image: containers, init and ephemeral.
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.?image.orValue('')) +
+        object.spec.?initContainers.orValue([]).map(c, c.?image.orValue('')) +
+        object.spec.?ephemeralContainers.orValue([]).map(c, c.?image.orValue(''))
+    # An update keeps the images its Pod already has, whatever they are.
+    - name: oldImages
+      expression: >-
+        request.operation != 'UPDATE' ? [] :
+        oldObject.spec.containers.map(c, c.?image.orValue('')) +
+        oldObject.spec.?initContainers.orValue([]).map(c, c.?image.orValue('')) +
+        oldObject.spec.?ephemeralContainers.orValue([]).map(c, c.?image.orValue(''))
+    # The base and execd images are tags of bex-operator.
+    - name: platformImages
+      expression: >-
+        '^ghcr[.]io/bex-co/(bex-operator|bex-agent-sandbox)(:[A-Za-z0-9_.-]+)?@sha256:[0-9a-f]{64}$'
+    # Imported and built images, snapshots and suspended disks. A suspended disk
+    # may be named by its tag alone: its controller falls back to the tag when a
+    # save reports no digest (ADR042 D5).
+    - name: workspaceImages
+      expression: >-
+        '^zot[.]bex-registry[.]svc:5000/snapshots/' + request.namespace + '(/[a-z0-9][a-z0-9_.-]*)+(:[A-Za-z0-9_.-]+)?(@sha256:[0-9a-f]{64})?$'
+  validations:
+    - expression: >-
+        variables.images.all(i, i in variables.oldImages ||
+          i.matches(variables.platformImages) || i.matches(variables.workspaceImages))
+      reason: Forbidden
+      message: a sandbox Pod may run only bex's own sandbox images, by digest, and its own namespace's images in the sandbox registry
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-sandbox-images
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-sandbox-images
+  # Recorded, not refused, until the rule has met every image production's
+  # sandboxes start from: a fault here would keep them from starting or resuming.
+  # By 2027-01-15, after at least a day in which sandboxes started and resumed and
+  # no API server counted a failed check of this binding
+  # (apiserver_validating_admission_policy_check_total, which each server keeps
+  # for itself and loses on a restart), change this to [Deny, Audit], here and in
+  # the check named above. Warn has a server-side dry run, and the controller's
+  # log, say what Deny would.
+  validationActions: [Warn, Audit]

@@ -40,6 +40,8 @@
 # `bex.co/pool=sandbox`, unless `--i-know-this-is-production` is passed. With no
 # reachable kubectl context there is nothing to compare against; the script says
 # so and goes on (a local VM is the intended case).
+# In production's sandbox namespaces use --k8s-pod: bex-sandbox-images admits no
+# docker:<v>-dind Pod there.
 #
 # ISOLATION CHECKS (`--isolation`) are OPT-IN and never run by default. They
 # need a Kubernetes pod and a namespace that carries a Cilium policy, and exit 4
