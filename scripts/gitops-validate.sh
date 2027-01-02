@@ -205,6 +205,7 @@ independent bash scripts/gitops-checks/openbao-admits-its-callers.sh
 independent bash scripts/gitops-checks/openbao-serves-no-web-ui.sh
 independent bash scripts/gitops-checks/edge-admits-its-callers.sh
 independent bash scripts/gitops-checks/sandbox-snapshot-jobs-admission-knows-its-nodes.sh
+independent bash scripts/gitops-checks/node-pool-labels-know-every-pool.sh
 independent bash scripts/gitops-checks/snapshot-push-secret-belongs-to-the-operator.sh
 independent bash scripts/gitops-checks/argocd-install-needs-no-patch.sh
 independent bash scripts/gitops-checks/kpack-controller-holds-only-build-rights.sh

@@ -1,0 +1,83 @@
+# API-server CEL guard: Cluster API decides which pool a node belongs to
+# (ADR022). Pods are placed by a Node's bex.co and node.cluster.x-k8s.io labels.
+# A kubelet sets its own once, when it registers its Node (--node-labels): those
+# of the pool the Node is named after. Cluster API and administrators set the
+# rest, and no rule here reads what they write.
+#
+# Production only: it reads a node's pool from its name, and only production's
+# nodes are named after their pool.
+#
+# A new pool, or a new label on one, is added to poolLabels below in a push
+# before the one that adds it to infra/clusterapi/overlays/hetzner-caph, so that
+# its nodes can join.
+# lego/operator/internal/controller/node_pool_label_admission_test.go runs this
+# file in a real API server.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-kubelet-pool-labels
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["nodes", "nodes/status"]
+  matchConditions:
+    - name: kubelet
+      expression: "'system:nodes' in request.userInfo.groups"
+  variables:
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+    - name: oldLabels
+      expression: "request.operation == 'UPDATE' ? oldObject.metadata.?labels.orValue({}) : {}"
+    # The names of the labels that place pods: these two domains and every
+    # subdomain (egress.bex.co/gateway), as NodeRestriction reads kubernetes.io.
+    - name: placement
+      expression: variables.labels.filter(k, k.matches('^([^/]+[.])?(bex[.]co|node[.]cluster[.]x-k8s[.]io)/'))
+    - name: oldPlacement
+      expression: variables.oldLabels.filter(k, k.matches('^([^/]+[.])?(bex[.]co|node[.]cluster[.]x-k8s[.]io)/'))
+    # What a node registers with, by the MachineDeployment it is named after: the
+    # first line that fits. NodeRestriction holds the Node's name to the kubelet's
+    # certificate. scripts/gitops-checks/node-pool-labels-know-every-pool.sh reads
+    # these lines and holds them to every MachineDeployment.
+    - name: poolLabels
+      expression: >-
+        object.metadata.name.startsWith('bex-platform-') ? {'bex.co/pool': 'platform'} :
+        object.metadata.name.startsWith('bex-sandbox-') ? {'bex.co/pool': 'sandbox', 'bex.co/sandbox': 'true'} :
+        object.metadata.name.startsWith('bex-tenant-xl-') ? {'bex.co/pool': 'tenant', 'bex.co/serving-pool': 'xl'} :
+        object.metadata.name.startsWith('bex-tenant-xxl-') ? {'bex.co/pool': 'tenant', 'bex.co/serving-pool': 'xxl'} :
+        object.metadata.name.startsWith('bex-tenant-') ? {'bex.co/pool': 'tenant'} :
+        {}
+  validations:
+    - expression: >-
+        request.operation != 'UPDATE' || (
+          variables.placement.all(k, k in variables.oldLabels && variables.oldLabels[k] == variables.labels[k]) &&
+          variables.oldPlacement.all(k, k in variables.labels))
+      reason: Forbidden
+      message: a kubelet may not change its Node's bex.co or node.cluster.x-k8s.io labels
+    - expression: >-
+        request.operation != 'CREATE' ||
+        variables.placement.all(k, k in variables.poolLabels && variables.poolLabels[k] == variables.labels[k])
+      reason: Forbidden
+      message: a kubelet may register its Node only with the bex.co labels of the pool the Node is named after
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-kubelet-pool-labels
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-kubelet-pool-labels
+  # Recorded, not refused, until the rules have met every write production's
+  # kubelets make: a fault here would keep nodes from joining or from reporting
+  # their status. By 2027-01-15, after at least a day in which a new node joined
+  # and no API server counted a failed check of this binding
+  # (apiserver_validating_admission_policy_check_total, which each server keeps
+  # for itself and loses on a restart), change this to [Deny, Audit], here and in
+  # the check named above.
+  validationActions: [Audit]

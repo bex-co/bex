@@ -389,6 +389,23 @@ refuses $snapshots "MachineDeployment bex-tenant-0 (nodes like bex-tenant-0-abcd
 refuses $snapshots "must bind bex-sandbox-snapshot-jobs with Deny,Audit, not 'bex-sandbox-snapshot-jobs Audit'" \
   '(select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-sandbox-snapshot-jobs") | .spec.validationActions) = ["Audit"]' prod-apps
 refuses $snapshots "the policy has no rule on the node's name" "del($snapshot_jobs | .spec.validations[0])" prod-apps
+node_pools=node-pool-labels-know-every-pool
+node_labels_binding='select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "bex-kubelet-pool-labels")'
+# node_labels NAME EDIT: the yq edit that changes the kubelets' policy's variable NAME so.
+node_labels() {
+  printf '(select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-kubelet-pool-labels") | .spec.variables[] | select(.name == "%s") | .expression) |= %s' "$@"
+}
+refuses $node_pools "must bind bex-kubelet-pool-labels with Audit, not ''" "del($node_labels_binding)" prod-apps
+refuses $node_pools "must bind bex-kubelet-pool-labels with Audit, not 'bex-kubelet-pool-labels Deny,Audit'" \
+  "($node_labels_binding | .spec.validationActions) = [\"Deny\", \"Audit\"]" prod-apps
+refuses $node_pools "MachineDeployment bex-platform (nodes like bex-platform-abcde-fghij) registers bex.co/pool=platform" \
+  "$(node_labels poolLabels 'sub("bex-platform-"; "bex-system-")')" prod-apps
+refuses $node_pools "MachineDeployment bex-sandbox (nodes like bex-sandbox-abcde-fghij) registers bex.co/sandbox=true" \
+  "$(node_labels poolLabels "sub(\", 'bex.co/sandbox': 'true'\"; \"\")")" prod-apps
+refuses $node_pools "MachineDeployment bex-tenant-xl (nodes like bex-tenant-xl-abcde-fghij) registers bex.co/serving-pool=xl" \
+  "$(node_labels poolLabels 'sub("bex-tenant-xl-"; "bex-xl-")')" prod-apps
+refuses $node_pools "cannot read the policy's poolLabels" "$(node_labels poolLabels 'sub("startsWith"; "contains")')" prod-apps
+refuses $node_pools "cannot read the policy's poolLabels" "$(node_labels placement '"variables.labels"')" prod-apps
 push=snapshot-push-secret-belongs-to-the-operator
 push_binding='select(.kind == "RoleBinding" and .metadata.name == "bex-operator-snapshot-push")'
 refuses $push "< ClusterRole/bex-operator-snapshot-pull -> ServiceAccount bex-system/bex-controller-manager" "del($push_binding)" argo-sources

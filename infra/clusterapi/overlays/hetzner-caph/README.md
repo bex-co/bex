@@ -50,6 +50,10 @@ The sandbox pool kept downloading gVisor from a dead `latest` URL for months aft
 
 The sandbox pool's bootstrap refuses to join a node whose gVisor install did not verify (`scripts/capi-sandbox-bootstrap.test.sh` runs those exact commands), and the `bex-sandbox-unhealthy` MachineHealthCheck replaces a machine that never becomes Ready.
 
+### A new pool, or a new node label
+
+Production's API server knows the `bex.co` labels each pool's nodes register with by the MachineDeployment's name (`bex-kubelet-pool-labels`, [ADR022 § Cluster API decides a node's pool](../../../../docs/ADR022-tenant-isolation.md#cluster-api-decides-a-nodes-pool-2027-01-01)). Before you add or rename a MachineDeployment, or change its template's `node-labels`, add the name and its labels to `poolLabels` in [`node-pool-label-admission.yaml`](../../../../deploy/gitops/overlays/prod/node-pool-label-admission.yaml), in a push of its own: Argo CD syncs the policy, and the push to this directory applies `cluster.yaml` without waiting for it. `bash scripts/gitops-checks/node-pool-labels-know-every-pool.sh` names a pool the policy does not know, and so do the ship gate and `gitops.yml`.
+
 ### Changing a kubelet flag in place
 
 **The user approved this for the two image cleanup flags on 2026-12-28, and it was done on the three platform nodes and the sandbox node (w33/041, [ADR134](../../../../docs/ADR134-clean-up-platform-garbage-automatically.md) D2).** Ask again before any other flag. Replacing the three platform machines means unsealing three OpenBao members by hand and moving the platform databases, which is a lot of risk for a flag that only changes the kubelet's own housekeeping. The exception covers such a flag when all of these hold:

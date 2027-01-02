@@ -882,6 +882,7 @@ spec:
                     "bex-build-pods",
                     "bex-drain-guard-writes",
                     "bex-kpack-build-pods",
+                    "bex-kubelet-pool-labels",
                     "bex-node-fence-writes",
                     "bex-operator-daemonsets",
                     "bex-operator-daytoday-workloads",
