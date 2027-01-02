@@ -59,10 +59,8 @@ esac
 # tests assert is absent. Operators never set it.
 ENV_FILE="${BEX_ENV_FILE:-.env}"
 command -v jq >/dev/null || { echo "error: jq is required" >&2; exit 1; }
-if [ -f "$ENV_FILE" ]; then
-  # shellcheck source=scripts/ops/lib/env-file.sh
-  . scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
-fi
+# shellcheck source=scripts/ops/lib/env-file.sh
+. scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
 
 KUBE=(kubectl)
 if [ -n "${BEX_KUBE_CONTEXT:-}" ]; then

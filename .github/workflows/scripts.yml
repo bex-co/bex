@@ -143,7 +143,8 @@ jobs:
       # checks, and text must earn its bytes (2026-12-04 ablation).
       - name: Agent context budget
         run: python3 -B scripts/agent-context-budget.py
-      # `cp .env.example .env` names every secret a workflow reads.
+      # .env.example or infra/ops.conf (NAME_FILE) names every secret a workflow
+      # reads, and .env.example names nothing else.
       - name: .env.example covers workflow secrets
         run: bash scripts/env-example-validate.sh
       # A job that holds a production credential runs scripts only from

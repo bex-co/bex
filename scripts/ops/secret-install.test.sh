@@ -76,7 +76,7 @@ check "and shows kubectl's error" grep -q "TLS handshake timeout" <<<"$err"
 run() { # ENV=VALUE...: $SCRIPT; sets $rc, and $out to all it printed
   : >"$WRITES"
   out="$(env -u BEX_SANDBOX_EXEC_SECRET -u BEX_SHELL_TICKET_SECRET -u BEX_OPS_ROLE_TOKEN -u GRAFANA_ADMIN_PASSWORD \
-    -u ROTATE -u DRY_RUN BEX_OBS_ENV_FILE="$tmp/no-env-file" BEX_OPS_WORKSPACE=tea-example \
+    -u ROTATE -u DRY_RUN BEX_OBS_ENV_FILE="$tmp/no-env-file" \
     BEX_OBS_OAUTH_CLIENT_SECRET=stub-client-secret "$@" bash "$SCRIPT" 2>&1)"
   rc=$?
 }

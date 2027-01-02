@@ -51,6 +51,39 @@ chmod 600 "$f"
 got="$(bex_load_env "$f" && bash -c 'printf %s "${BEX_LOAD_PROBE:-}"')"
 if [ "$got" = loaded ]; then echo "ok: bex_load_env exports loaded assignments"; else echo "FAIL: bex_load_env did not export (got '$got')" >&2; fails=$((fails + 1)); fi
 
+# bex_load_config, in a checkout of its own: the environment and .env win, then
+# this machine's file, then the committed one; lines are data, never run.
+conf="$tmp/checkout"
+mkdir -p "$conf/scripts/ops/lib" "$conf/infra"
+cp "$here/lib/env-file.sh" "$conf/scripts/ops/lib/"
+printf '%s\n' '# a comment' '' 'A_SET=committed' 'B_SET=committed' 'C_SET=committed' 'D_SET=committed' \
+  'KEY_FILE=~/.ssh/a key' "RAW=\$(touch $tmp/ran) \`touch $tmp/ran\`; x=1" '#UNSET=' >"$conf/infra/ops.conf"
+printf 'B_SET=local\nC_SET=local\nD_SET=local' >"$conf/infra/ops.local.conf" # no newline at its end
+printf 'C_SET=dotenv\nA_SET=\n' >"$conf/.env"
+chmod 600 "$conf/.env"
+cat >"$conf/show.sh" <<'EOS'
+printf %s "$A_SET|$B_SET|$C_SET|$D_SET|$KEY_FILE|$RAW|${UNSET-unset}"
+EOS
+want="committed|local|dotenv|caller|$HOME/.ssh/a key|\$(touch $tmp/ran) \`touch $tmp/ran\`; x=1|unset"
+for shell in bash zsh; do
+  command -v "$shell" >/dev/null || continue
+  got="$(cd "$conf" && env -u A_SET D_SET=caller "$shell" -euc '. scripts/ops/lib/env-file.sh && bex_load_env ./.env && sh show.sh')" || true
+  if [ "$got" = "$want" ] && [ ! -e "$tmp/ran" ]; then echo "ok: settings load in order, as data ($shell)"; else
+    echo "FAIL: $shell loaded '$got', want '$want'" >&2; fails=$((fails + 1)); fi
+done
+got="$(cd "$conf" && bash -euc '. scripts/ops/lib/env-file.sh && bex_load_env ./missing.env && printf %s "$C_SET"')" || true
+if [ "$got" = local ]; then echo "ok: settings load without a .env"; else
+  echo "FAIL: without a .env, C_SET is '$got', want 'local'" >&2; fails=$((fails + 1)); fi
+printf 'GOOD=1\nhunter2 is no setting\n' >"$conf/infra/ops.conf"
+if err="$(cd "$conf" && bash -c '. scripts/ops/lib/env-file.sh && bex_load_config' 2>&1)"; then
+  echo "FAIL: a line that is no setting passed" >&2; fails=$((fails + 1))
+elif grep -q 'ops.conf line 2 is not NAME=value' <<<"$err" && ! grep -q hunter2 <<<"$err"; then
+  echo "ok: a line that is no setting is refused by its number"
+else echo "FAIL: the refusal does not name the line, or prints it: $err" >&2; fails=$((fails + 1)); fi
+# The committed file loads, and has no quotes or variables, which would be kept as written.
+if (bex_load_config) && ! grep -nE "^[^#].*[\"'\$\`]" "$here/../../infra/ops.conf"; then echo "ok: infra/ops.conf loads"; else
+  echo "FAIL: infra/ops.conf does not load, or has the line above" >&2; fails=$((fails + 1)); fi
+
 # No script loads .env except through bex_load_env.
 #
 # direct_loads FILE...: "<file> <argument>" for each `.` or `source` that starts

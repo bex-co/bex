@@ -45,6 +45,9 @@ resources:
 transformers:
   - ../agent-image
 patches:
+  # bex-api's settings that are no secret: billing, the GitHub App, the ops
+  # workspace.
+  - path: api-settings.yaml
   # Tenant Postgres physical backups resolve through the namespaced Barman
   # Cloud ObjectStore, while logical exports and finalizer purge Jobs consume
   # the same non-secret coordinates directly. Keep this prod-only: the local

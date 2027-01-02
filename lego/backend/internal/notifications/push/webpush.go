@@ -45,6 +45,10 @@ import (
 	"github.com/bex-co/bex/lego/types/netutil"
 )
 
+// DefaultSubscriber is the contact push services see (RFC 8292 `sub`) where an
+// installation names none of its own.
+const DefaultSubscriber = "mailto:webpush@bex.local"
+
 // Web Push is implemented in-tree (RFC 8291 aes128gcm + RFC 8292 VAPID) with
 // stdlib crypto plus the repo's existing jwt and hkdf modules. A third-party
 // webpush SDK is deliberately not added: Expo was hand-rolled the same way,
@@ -58,10 +62,10 @@ const (
 	vapidMaxAge           = 12 * time.Hour
 )
 
-// WebPushConfig is the complete VAPID composition. All three fields empty is
-// the only disabled state and returns (nil, nil) before allocating a client.
-// A partial set fails closed at construction so a misconfigured replica cannot
-// silently skip browser delivery.
+// WebPushConfig is the complete VAPID composition. No key pair is the only
+// disabled state and returns (nil, nil) before allocating a client. Half a pair,
+// or a pair without a subscriber, fails closed at construction so a
+// misconfigured replica cannot silently skip browser delivery.
 type WebPushConfig struct {
 	PublicKey  string
 	PrivateKey string
@@ -78,12 +82,14 @@ type WebPush struct {
 	http       httpDoer
 }
 
-// NewWebPush constructs the VAPID sender. Empty config returns (nil, nil).
+// NewWebPush constructs the VAPID sender. Without a key pair it returns
+// (nil, nil): the subscriber is a setting, not a credential, and turns nothing
+// on by itself.
 func NewWebPush(config WebPushConfig, options ...Option) (*WebPush, error) {
 	pub := strings.TrimSpace(config.PublicKey)
 	priv := strings.TrimSpace(config.PrivateKey)
 	sub := strings.TrimSpace(config.Subscriber)
-	if pub == "" && priv == "" && sub == "" {
+	if pub == "" && priv == "" {
 		return nil, nil
 	}
 	if pub == "" || priv == "" || sub == "" {

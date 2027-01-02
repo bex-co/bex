@@ -31,8 +31,7 @@ git -C "$repo" init -q
 git -C "$repo" config user.email test@example.invalid
 git -C "$repo" config user.name test
 # Listed names that are not secrets, and user and local-stack tokens.
-public_names=(BEX_GITHUB_OIDC_CLIENT_ID EXPO_ASC_KEY_ID EXPO_ASC_ISSUER_ID BEX_SSH_PUBLIC_KEY
-  BEX_SSH_KNOWN_HOSTS TF_STATE_BUCKET TF_STATE_ENDPOINT TF_STATE_REGION)
+public_names=(BEX_SSH_PUBLIC_KEY BEX_SSH_KNOWN_HOSTS)
 user_names=(RENDER_API_KEY BEX_API_TOKEN CP_TOKEN)
 # A list without the operator-held names: the gate covers them whether or not
 # they are listed.

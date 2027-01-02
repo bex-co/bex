@@ -15,7 +15,7 @@ STUBS="$(mktemp -d)"
 trap 'rm -rf "$STUBS"' EXIT
 mkdir -p "$STUBS/bin" "$STUBS/repo/scripts/ops/lib" "$STUBS/repo/infra"
 cp scripts/backup-s3-credentials.sh "$STUBS/repo/scripts/"
-cp scripts/ops/lib/require-bash.sh scripts/ops/lib/wasabi-root.sh "$STUBS/repo/scripts/ops/lib/"
+cp scripts/ops/lib/env-file.sh scripts/ops/lib/require-bash.sh scripts/ops/lib/wasabi-root.sh "$STUBS/repo/scripts/ops/lib/"
 mkdir "$STUBS/repo/scripts/lib"
 cp scripts/lib/toolchains-path.sh "$STUBS/repo/scripts/lib/"
 cp -R infra/wasabi "$STUBS/repo/infra/"

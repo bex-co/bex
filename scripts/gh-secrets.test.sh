@@ -34,7 +34,7 @@ expect "scalar pushed to first environment" "$out" "set   TOKEN_A (environment: 
 expect "scalar pushed to second environment" "$out" "set   TOKEN_A (environment: production-observe)"
 expect "file-backed value read from NAME_FILE" "$out" "set   KEY_B  (from $tmp/kb) (environment: production-release)"
 expect "multi-environment file secret pushed to each" "$out" "set   BEX_SSH_PRIVATE_KEY  (from $tmp/priv) (environment: production-cluster)"
-expect "optional empty secret skipped" "$out" "skip  OPTIONAL_C (empty in .env)"
+expect "optional empty secret skipped" "$out" "skip  OPTIONAL_C (not in .env, and no OPTIONAL_C_FILE in infra/ops.conf)"
 if printf '%s\n' "$out" | grep -E '^set   ' | grep -qv '(environment: '; then
   echo "FAIL: a secret was pushed at repository scope" >&2; fails=$((fails + 1))
 else echo "ok: nothing pushed at repository scope"; fi

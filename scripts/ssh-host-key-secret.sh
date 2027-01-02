@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Install the stable app-SSH gateway host key without ever rendering its bytes
 # to stdout or checking them into Git. This is unrelated to node-admin SSH.
-key_file="${BEX_SSH_HOST_KEY_FILE:-$HOME/.ssh/bex_gateway_host}"
+. "$(dirname "${BASH_SOURCE[0]}")/ops/lib/env-file.sh" && bex_load_config || exit 1
+key_file="${BEX_SSH_HOST_KEY_FILE:?}"
 namespace="${BEX_SYSTEM_NAMESPACE:-bex-system}"
 
 for command in kubectl ssh-keygen; do

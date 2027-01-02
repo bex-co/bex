@@ -48,12 +48,10 @@ grep -q 'pinned by sha256 digest' <<<"$out" \
 
 # --- install requires every credential, including both identities ---
 for missing in BEX_DISK_SNAPSHOT_ACCESS_KEY BEX_DISK_SNAPSHOT_SECRET_KEY \
-               BEX_DISK_SNAPSHOT_READ_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_SECRET_KEY \
-               BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY; do
+               BEX_DISK_SNAPSHOT_READ_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_SECRET_KEY; do
   args=(env DRY_RUN=1)
   for v in BEX_DISK_SNAPSHOT_ACCESS_KEY BEX_DISK_SNAPSHOT_SECRET_KEY \
-           BEX_DISK_SNAPSHOT_READ_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_SECRET_KEY \
-           BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY; do
+           BEX_DISK_SNAPSHOT_READ_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_SECRET_KEY; do
     [ "$v" = "$missing" ] || args+=("$v=set")
   done
   out="$(run "${args[@]}" bash "$SCRIPT" install 2>&1 || true)"
@@ -66,7 +64,7 @@ done
 out="$(run env DRY_RUN=1 \
   BEX_DISK_SNAPSHOT_ACCESS_KEY=a BEX_DISK_SNAPSHOT_SECRET_KEY=b \
   BEX_DISK_SNAPSHOT_READ_ACCESS_KEY=c BEX_DISK_SNAPSHOT_READ_SECRET_KEY=d \
-  BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1test bash "$SCRIPT" install 2>&1 || true)"
+  bash "$SCRIPT" install 2>&1 || true)"
 grep -q 'DRY_RUN: would install' <<<"$out" \
   && pass "DRY_RUN reports without touching the cluster" \
   || fail "DRY_RUN should report the Secrets it would install"
@@ -175,6 +173,10 @@ case "$all" in
     keys="${all#*--from-file=private=}"
     paste -sd , - <"${keys%% *}" >"$STUB_PRIVATE"
     printf '{"metadata":{"namespace":"%s","name":"%s"}}\n' "$2" "$6" ;;
+  "-n "*" create secret generic bex-disk-snapshot --from-env-file="*)
+    env_file="${all#*--from-env-file=}"
+    sed -n "s#^BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=#$2 #p" "${env_file%% *}" >>"$STUB_RECIPIENTS"
+    printf '{"metadata":{"namespace":"%s","name":"%s"}}\n' "$2" "$6" ;;
   "-n "*" create secret generic "*) printf '{"metadata":{"namespace":"%s","name":"%s"}}\n' "$2" "$6" ;;
   "apply -f -") jq -r '"\(.metadata.namespace)/\(.metadata.name)\(if .metadata.labels == {"app.bex.co/protected-from-tenant-mount":"true"} then "" else " UNLABELED" end)"' >>"$STUB_APPLIED" ;;
   "-n "*" patch secret "*" --type=merge --patch-file=/dev/stdin") jq -c --arg to "$2/$5" '{to: $to} + .' >>"$STUB_PATCHED" ;;
@@ -230,23 +232,25 @@ chmod +x "$STUBS"/bin/*
 # seed <command> [ENV=VALUE ...]: sets $out, $rc, $labeled, the Secrets given
 # a label in place, $applied, the namespace/name of every Secret applied, marked
 # when it lacks the protected label, $deleted, $patched, $private, the private
-# keys applied, $calls and $env_file. No run may print a key.
+# keys applied, $recipients, the age recipient in each write Secret applied,
+# $calls and $env_file. No run may print a key.
 seed() {
   local command="$1" file
   shift
-  for file in applied labeled deleted patched private calls; do : >"$STUBS/$file"; done
+  for file in applied labeled deleted patched private recipients calls; do : >"$STUBS/$file"; done
   # One key is recorded already, so that a new value replaces one.
   (umask 077 && echo BEX_DISK_SNAPSHOT_SECRET_KEY=old-value >"$STUBS/repo/.env")
   rc=0
   out="$(env -i PATH="$STUBS/bin:$PATH" HOME="$HOME" BEX_ENV_FILE=/dev/null BEX_RETRY_SECONDS=0 \
     STUB_APPLIED="$STUBS/applied" STUB_LABELED="$STUBS/labeled" STUB_DELETED="$STUBS/deleted" \
-    STUB_PATCHED="$STUBS/patched" STUB_PRIVATE="$STUBS/private" STUB_CALLS="$STUBS/calls" "$@" \
+    STUB_PATCHED="$STUBS/patched" STUB_PRIVATE="$STUBS/private" STUB_RECIPIENTS="$STUBS/recipients" STUB_CALLS="$STUBS/calls" "$@" \
     bash "$STUBS/repo/scripts/disk-snapshot-secret.sh" "$command" 2>&1)" || rc=$?
   applied="$(LC_ALL=C sort "$STUBS/applied" | paste -sd ' ' -)"
   labeled="$(LC_ALL=C sort "$STUBS/labeled" | paste -sd ' ' -)"
   deleted="$(sed -E 's#^/api/v1/namespaces/([^/]*)/secrets/([^ ]*) .*#\1/\2#' "$STUBS/deleted" | LC_ALL=C sort | paste -sd ' ' -)"
   patched="$(cat "$STUBS/patched")"
   private="$(cat "$STUBS/private")"
+  recipients="$(LC_ALL=C sort "$STUBS/recipients" | paste -sd ' ' -)"
   calls="$(cat "$STUBS/calls")"
   env_file="$(grep -v '=old-value$' "$STUBS/repo/.env" || true)"
   if grep -Eq 'AGE-SECRET-KEY|stub-value' <<<"$out$calls"; then fail "$command printed a key or passed one as an argument"; fi
@@ -256,8 +260,9 @@ write_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-read UNL
 system_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-read UNLABELED"
 all_copies="bex-system/bex-disk-snapshot bex-system/bex-disk-snapshot-age bex-system/bex-disk-snapshot-read UNLABELED default/bex-disk-snapshot"
 root=(AWS_ACCESS_KEY_ID=a AWS_SECRET_ACCESS_KEY=b BEX_DISK_SNAPSHOT_ENDPOINT=https://s3.example.test BEX_DISK_SNAPSHOT_REGION=r)
+# Both credentials, and a cluster that already holds an age key.
 pair=(BEX_DISK_SNAPSHOT_ACCESS_KEY=a BEX_DISK_SNAPSHOT_SECRET_KEY=b BEX_DISK_SNAPSHOT_READ_ACCESS_KEY=c
-  BEX_DISK_SNAPSHOT_READ_SECRET_KEY=d BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1test)
+  BEX_DISK_SNAPSHOT_READ_SECRET_KEY=d STUB_AGE=AGE-SECRET-KEY-1TEST)
 
 # age private keys, as the stubbed age-keygen makes them
 stub=AGE-SECRET-KEY-1STUB
@@ -265,7 +270,7 @@ old=AGE-SECRET-KEY-1OLD
 two_keys=$'AGE-SECRET-KEY-1NEW\nAGE-SECRET-KEY-1OLD'
 
 seed provision "${root[@]}"
-if [ "$rc" = 0 ] && [ "$applied" = "$all_copies" ] && [ "$private" = "$stub" ]; then
+if [ "$rc" = 0 ] && [ "$applied" = "$all_copies" ] && [ "$private" = "$stub" ] && [ "$recipients" = "bex-system age1stub default age1stub" ]; then
   pass "provision installs the age private key in bex-system alone, and the S3 credential there and in the apps namespace"
 else
   fail "provision (exit $rc) applied '$applied', want '$all_copies': $out"
@@ -292,26 +297,28 @@ for kept_by in "STUB_APPS=$disk_app" "STUB_APPS=$purging_app" STUB_NO_APPS=1; do
     fail "install with $kept_by (exit $rc) applied '$applied', want '$write_copies': $out"
   fi
 done
-seed install "${pair[@]}" STUB_AGE=AGE-SECRET-KEY-1TEST
-[ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && pass "install accepts the installed key's recipient" ||
-  fail "install with the current recipient (exit $rc): $out"
-seed install "${pair[@]}" STUB_AGE=AGE-SECRET-KEY-1OTHER
-[ "$rc" != 0 ] && [ -z "$applied" ] && pass "install refuses a recipient that is not the newest installed key's" ||
-  fail "install with a stale recipient (exit $rc) applied '$applied': $out"
+# A checkout whose .env is from before a rotation, or from before the recipient
+# left it.
+seed install "${pair[@]}" STUB_AGE="$two_keys" BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1old
+[ "$rc" = 0 ] && [ "$recipients" = "bex-system age1new default age1new" ] && pass "install takes the recipient from the newest installed key, not from .env" ||
+  fail "install with a stale recipient (exit $rc) installed '$recipients': $out"
+seed install "${pair[@]}" STUB_AGE=
+[ "$rc" != 0 ] && [ -z "$applied" ] && pass "install refuses when there is no age key" ||
+  fail "install without an age key (exit $rc) applied '$applied': $out"
 for command in install provision rotate; do
-  seed "$command" "${root[@]}" "${pair[@]}" STUB_AGE=AGE-SECRET-KEY-1TEST STUB_NO_READ=1
+  seed "$command" "${root[@]}" "${pair[@]}" STUB_NO_READ=1
   [ "$rc" != 0 ] && [ -z "$applied$patched" ] && ! grep -q create-access-key <<<"$calls" &&
     pass "$command changes nothing when the age Secret cannot be read" ||
     fail "$command without the age Secret (exit $rc) applied '$applied': $out"
 done
-# A checkout whose .env is from before a rotation.
-seed provision "${root[@]}" "${pair[@]}" STUB_AGE="$two_keys" STUB_IAM_KEYS="a c"
-if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && grep -qx BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1new <<<"$env_file"; then
-  pass "provision takes the recipient from the installed key, not from .env"
+seed provision "${root[@]}" "${pair[@]}" STUB_AGE="$two_keys" STUB_IAM_KEYS="a c" BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1old
+if [ "$rc" = 0 ] && [ "$applied" = "$write_copies" ] && [ "$recipients" = "bex-system age1new default age1new" ] &&
+   [ "$(cut -d= -f1 <<<"$env_file" | LC_ALL=C sort | paste -sd ' ' -)" = "BEX_DISK_SNAPSHOT_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_SECRET_KEY BEX_DISK_SNAPSHOT_SECRET_KEY" ]; then
+  pass "provision takes the recipient from the installed key, and records the credentials alone in .env"
 else
   fail "provision with a stale recipient (exit $rc) applied '$applied': $out"
 fi
-seed provision "${root[@]}" "${pair[@]}" STUB_AGE=AGE-SECRET-KEY-1TEST STUB_IAM_KEYS=newer-id
+seed provision "${root[@]}" "${pair[@]}" STUB_IAM_KEYS=newer-id
 [ "$rc" != 0 ] && [ -z "$applied" ] && pass "provision refuses an S3 key that was replaced" ||
   fail "provision with a replaced S3 key (exit $rc) applied '$applied': $out"
 seed install "${pair[@]}" STUB_AGE_UNLABELED="default tea-b tea-b-sandbox"
@@ -360,7 +367,7 @@ done
 seed rotate STUB_AGE="$old"
 if [ "$rc" = 0 ] && [ "$applied" = bex-system/bex-disk-snapshot-age ] && [ "$private" = "$stub,$old" ] &&
    [ "$(jq -r '.to + " " + .stringData.BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY' <<<"$patched" | paste -sd ' ' -)" = "bex-system/bex-disk-snapshot age1stub default/bex-disk-snapshot age1stub" ] &&
-   grep -qx BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1stub <<<"$env_file" &&
+   [ -z "$env_file" ] &&
    [ "$(grep -Eo 'create secret|patch secret|rollout restart|annotate' <<<"$calls" | uniq | paste -sd , -)" = "create secret,patch secret,rollout restart,annotate" ]; then
   pass "rotate keeps the old private key behind the new one, then moves the operator to the new recipient"
 else

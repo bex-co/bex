@@ -316,7 +316,7 @@ deployment:
   # these git-committed values — instead scripts/ops/auth-secrets.sh writes an
   # `oidc.yaml` fragment (scripts/ops/lib/kratos-oidc-fragment.sh) into the
   # out-of-band `kratos` Secret (always present: each provider whose
-  # BEX_*_OIDC_* pair is set in .env, else `enabled: false`; the guard always),
+  # BEX_*_OIDC_* pair is set, else `enabled: false`; the guard always),
   # which Kratos merges over the main config. Kratos accepts repeated --config
   # flags and deep-merges them.
   extraArgs:

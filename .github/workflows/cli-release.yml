@@ -103,7 +103,7 @@ jobs:
           TAP_KEY: ${{ secrets.BEX_TAP_PUSH_KEY }}
         run: |
           if [ -z "$TAP_KEY" ]; then
-            echo "::error::BEX_TAP_PUSH_KEY is not set on the production-release environment, so Homebrew would stay on the previous release. See .env.example to replace the key, then re-run this job." >&2
+            echo "::error::BEX_TAP_PUSH_KEY is not set on the production-release environment, so Homebrew would stay on the previous release. See infra/ops.conf (BEX_TAP_PUSH_KEY_FILE) to replace the key, then re-run this job." >&2
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -4,7 +4,7 @@
 
 This runbook enables **browser** Web Push for the dashboard. It is independent of native Expo push ([mobile-push.md](mobile-push.md)). There are **no Apple, Google, Expo, or app-store prerequisites**: bex talks to the browser vendor's push service with a VAPID keypair you mint locally.
 
-With all three `BEX_WEBPUSH_*` variables unset, bex-api constructs no VAPID sender, makes no push-service network calls, and the dashboard reports that browser push is not configured. Native Expo availability is unchanged.
+Without the VAPID keypair, bex-api constructs no VAPID sender, makes no push-service network calls, and the dashboard reports that browser push is not configured. Native Expo availability is unchanged.
 
 ## 1. Preconditions
 
@@ -23,19 +23,13 @@ DRY_RUN=1 scripts/webpush-secret.sh
 scripts/webpush-secret.sh
 ```
 
-Override the contact URI if you do not want the installer default `mailto:webpush@bex.local`:
+The contact push services see (RFC 8292 `sub`) is not in the Secret. Production sets it in `lego/operator/config/prod/api-settings.yaml` as `BEX_WEBPUSH_SUBSCRIBER`, a `mailto:` address or an `https:` origin; elsewhere it is `mailto:webpush@bex.local`.
 
-```text
-BEX_WEBPUSH_SUBSCRIBER=mailto:ops@example.com
-```
-
-`BEX_WEBPUSH_SUBSCRIBER` must be a `mailto:` address or an `https:` origin (RFC 8292 `sub`).
-
-The installer creates or updates the Secret through a mode-0600 temporary env file and waits for the bex-api rollout. The checked-in Deployment uses three `optional: true` Secret references, so an absent Secret is the honest disabled state. No Git file holds it, so a cluster rebuild loses it; `PushTransportNotConfigured` warns for `webpush` while a bex-api replica runs without it ([mobile-push.md § 6](mobile-push.md#6-disable-and-rollback) says how to leave a transport off on purpose).
+The installer creates or updates the Secret through a mode-0600 temporary env file and waits for the bex-api rollout. The checked-in Deployment reads both keys through `optional: true` Secret references, so an absent Secret is the honest disabled state. No Git file holds it, so a cluster rebuild loses it; `PushTransportNotConfigured` warns for `webpush` while a bex-api replica runs without it ([mobile-push.md § 6](mobile-push.md#6-disable-and-rollback) says how to leave a transport off on purpose).
 
 For rotation:
 
-1. Run `scripts/webpush-secret.sh` (it mints a new pair when the env keys are empty, or re-applies the pair already in `.env`).
+1. Run `scripts/webpush-secret.sh` (it mints a new pair, or installs the one whose private key `BEX_WEBPUSH_VAPID_PRIVATE_KEY` in `.env` holds).
 2. Wait for every bex-api replica to become Ready.
 3. Members must **re-enable** browser notifications: a public-key change invalidates existing `PushManager` subscriptions. Dead endpoints return 404/410 and are pruned.
 
@@ -73,7 +67,7 @@ Payloads contain only short status copy and an allowlisted **relative** route. T
 3. Confirm an OS notification appears and that clicking it opens the in-app route.
 4. In DevTools → Application → Notifications / Push, unsubscribe the browser (or revoke the site permission) and induce another event: the worker should log a prune (`410` / `404`) and the subscription list should drop that browser.
 
-To prove the disabled path, remove `bex-system/bex-webpush` (or unset the three env vars on a host-run bex-api), restart, and confirm `GET /v1/notification-settings/push/availability` returns `"webPushAvailable": false` with no `vapidPublicKey`.
+To prove the disabled path, remove `bex-system/bex-webpush` (or unset both keys on a host-run bex-api), restart, and confirm `GET /v1/notification-settings/push/availability` returns `"webPushAvailable": false` with no `vapidPublicKey`.
 
 ## 6. Browser caveats
 
@@ -86,7 +80,7 @@ To prove the disabled path, remove `bex-system/bex-webpush` (or unset the three 
 ## 7. Troubleshooting
 
 - **Permission denied** — the dashboard says so; recover in the browser site settings, then enable again.
-- **Toggle missing / “server has not enabled”** — Secret absent or partial `BEX_WEBPUSH_*` (partial set fails bex-api startup).
+- **Toggle missing / “server has not enabled”** — Secret absent or holding one key of the two (which fails bex-api startup).
 - **Notification click does nothing** — the envelope `route` must be a same-origin path starting with `/` and not `//`.
 - **Alerts arrive late, all at once** — bex-api could not reach Kratos's admin API (`BEX_KRATOS_ADMIN_URL`) and held them; look for `read a browser's session` in its log.
 - **Repeated 410** — the browser dropped the subscription (key rotation, site data cleared); the member re-subscribes.

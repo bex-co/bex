@@ -92,9 +92,7 @@ case "$COMMAND" in
 esac
 shift || true
 
-if [ -f .env ]; then
-  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
-fi
+. scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 . scripts/ops/lib/wasabi-root.sh
 bex_wasabi_root
 

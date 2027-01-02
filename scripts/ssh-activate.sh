@@ -15,7 +15,8 @@ if [[ -n "$mode" && "$mode" != "--check" ]]; then
   exit 2
 fi
 : "${BEX_SSH_HOST:?set the public gateway hostname}"
-key_file="${BEX_SSH_HOST_KEY_FILE:-$HOME/.ssh/bex_gateway_host}"
+. "$repo_root/scripts/ops/lib/env-file.sh" && bex_load_config || exit 1
+key_file="${BEX_SSH_HOST_KEY_FILE:?}"
 namespace="${BEX_SYSTEM_NAMESPACE:-bex-system}"
 
 if [[ ! "$BEX_SSH_HOST" =~ ^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]]; then

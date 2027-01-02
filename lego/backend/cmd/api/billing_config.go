@@ -84,6 +84,12 @@ const (
 // marker store (the control-plane database, which bex-api always has); without
 // it every paid create would brick with no possible recovery path. An unknown value fails startup
 // rather than silently running a weaker policy than the operator asked for.
+//
+// The manifest names the policy, the bex-stripe Secret holds the keys. With no
+// key at all, billing is off and so is the gate: a rebuilt cluster meters
+// without Stripe until its export floor is chosen
+// (docs/runbooks/control-plane-restore.md §6). Some of the keys without the
+// runtime one is a broken Secret and fails startup.
 func paymentMethodGate(getenv func(string) string) (paymentMethodMode, error) {
 	value := strings.TrimSpace(getenv("BEX_REQUIRE_PAYMENT_METHOD"))
 	var mode paymentMethodMode
@@ -98,6 +104,9 @@ func paymentMethodGate(getenv func(string) string) (paymentMethodMode, error) {
 		return paymentMethodOff, fmt.Errorf("BEX_REQUIRE_PAYMENT_METHOD must be 1 (paid-intent-only) or all (every plan, ADR075 D7) when enabled (got %q)", value)
 	}
 	if getenv("BEX_STRIPE_SECRET_KEY") == "" {
+		if getenv("BEX_STRIPE_PUBLISHABLE_KEY")+getenv("BEX_STRIPE_WEBHOOK_SECRET") == "" {
+			return paymentMethodOff, nil
+		}
 		return paymentMethodOff, fmt.Errorf("BEX_REQUIRE_PAYMENT_METHOD=%s requires BEX_STRIPE_SECRET_KEY so a refused workspace can add a payment method", value)
 	}
 	if _, err := stripePublishableKey(getenv, getenv("BEX_STRIPE_SECRET_KEY"), true); err != nil {

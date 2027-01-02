@@ -32,12 +32,13 @@ bex-api's ServiceAccount is bound to the ClusterRole `bex-tenant-api` (`deploy/g
 
 - For `provision` and `rotate-s3`, which make the bucket, the IAM users and their keys: Wasabi's root key in `.env` as `WASABI_ROOT_ACCESS_KEY`/`WASABI_ROOT_SECRET_KEY`, or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` exported in the environment. Not `TF_STATE_ACCESS_KEY`/`TF_STATE_SECRET_KEY`: that is an IAM user's key for Terraform state and `bex-tfstate`, which Wasabi refused `iam:ListPolicies` and `iam:CreatePolicy` (w22/m1174), and the script never reads it ([ADR019](../ADR019-infra-credentials.md)). `install`, `rotate`, `rotate-finish` and `retire-copies` need no Wasabi key of their own.
 - `docker`, `jq`, `kubectl` on PATH, with `kubectl` pointing at the target cluster (or set `BEX_KUBE_CONTEXT`).
-- `BEX_DISK_SNAPSHOT_ENDPOINT` and `BEX_DISK_SNAPSHOT_REGION` set, or inheritable from `TF_STATE_*` / `BEX_STATIC_S3_*`.
+- The script takes the store's endpoint and region from `TF_STATE_*`; `BEX_DISK_SNAPSHOT_ENDPOINT` and `BEX_DISK_SNAPSHOT_REGION` in its environment override them. The operator and bex-api read theirs from their manifests (`lego/operator/config/manager/manager.yaml` and `lego/operator/config/api/deployment.yaml`), so another store is a change there too.
 
 ## Steps
 
 ```bash
-# 1. Bucket, both IAM users, the age keypair, .env, and all three Secrets.
+# 1. Bucket, both IAM users, the age keypair, the two S3 keys in .env, and all
+#    three Secrets.
 #    Idempotent: re-running keeps an existing bucket, policy, and keypair.
 scripts/disk-snapshot-secret.sh provision
 

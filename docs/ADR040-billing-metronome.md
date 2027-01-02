@@ -187,6 +187,8 @@ The dashboard consumes the GraphQL contract with its existing Kratos HttpOnly se
 
 ### 9. Runtime configuration
 
+The three credentials (`BEX_STRIPE_SECRET_KEY`, `_PUBLISHABLE_KEY` and `_WEBHOOK_SECRET`) are in the `bex-stripe` Secret, which `scripts/stripe-billing-secret.sh` installs. Everything else is committed: production's values are in `lego/operator/config/prod/api-settings.yaml`.
+
 | Variable | Meaning |
 | --- | --- |
 | `BEX_STRIPE_SECRET_KEY` | Restricted runtime API key. Unset disables all Stripe behavior and network access. Requires `BEX_CP_DB_URI`. |
@@ -200,7 +202,7 @@ The dashboard consumes the GraphQL contract with its existing Kratos HttpOnly se
 | `BEX_STRIPE_PORTAL_CONFIGURATION_ID` | Optional operator-owned `bpc_*` configuration used for every Portal session. |
 | `BEX_STRIPE_TAX_CODE` | Operator-confirmed canonical Product tax code. Requires `BEX_STRIPE_TAX_BEHAVIOR` and an active same-mode registration; otherwise Tax stays unconfigured. |
 | `BEX_STRIPE_TAX_BEHAVIOR` | Explicit `exclusive` or `inclusive` Price behavior. Requires `BEX_STRIPE_TAX_CODE`. |
-| `BEX_STRIPE_DUNNING_ENABLED` | `1` enables the durable grace/enforcement workers. Test mode only at m52; live-mode enable is refused. |
+| `BEX_STRIPE_DUNNING_ENABLED` | `1` enables the durable grace/enforcement workers, in test and live mode. |
 | `BEX_STRIPE_GRACE_PERIOD` | Go duration for the grace deadline; default `168h`, minimum `1m`, parsed only when dunning is enabled. |
 | `BEX_STRIPE_RECONCILE_INTERVAL` | Stripe polling backstop cadence; default `5m`, minimum `1m`. |
 | `BEX_DASHBOARD_URL` | Trusted first-party dashboard origin for Checkout success/cancel and Portal return URLs. Missing/invalid configuration makes hosted-session creation fail closed. |
@@ -209,9 +211,9 @@ The dashboard consumes the GraphQL contract with its existing Kratos HttpOnly se
 
 ## Activation and rollback
 
-Follow [`docs/runbooks/stripe-billing-setup.md`](runbooks/stripe-billing-setup.md). Test mode is mandatory before live mode. Provision and validate the complete catalog and coupon, create a restricted runtime key, create the version-pinned webhook endpoint, choose an explicit epoch, then deploy the secrets.
+Follow [`docs/runbooks/stripe-billing-setup.md`](runbooks/stripe-billing-setup.md). Test mode is mandatory before live mode. Provision and validate the complete catalog and coupon, create a restricted runtime key, create the version-pinned webhook endpoint, choose an explicit epoch, then deploy the settings, and the secrets last.
 
-Rollback is non-destructive: remove `BEX_STRIPE_SECRET_KEY` and `BEX_STRIPE_WEBHOOK_SECRET` and restart bex-api. Metering and advisory estimates continue; Stripe calls stop. Do not delete Customers, Subscriptions, Prices, meters, or the coupon during rollback. Decide separately whether to pause/cancel live Subscriptions, because disabling emission alone leaves collection policy in Stripe.
+Rollback is non-destructive: remove the `bex-system/bex-stripe` Secret and restart bex-api. (Removing some of its keys is refused at startup while the payment gate is set.) Metering and advisory estimates continue; Stripe calls stop. Do not delete Customers, Subscriptions, Prices, meters, or the coupon during rollback. Decide separately whether to pause/cancel live Subscriptions, because disabling emission alone leaves collection policy in Stripe.
 
 ## Security and operations
 

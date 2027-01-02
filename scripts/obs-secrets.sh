@@ -8,8 +8,9 @@ cd "$script_dir/.."
 # Install the out-of-band Secrets for the platform observability UI
 # (docs/ADR088-platform-observability-ui.md, w5/m86):
 #
-#   bex-system/bex-ops        BEX_OPS_WORKSPACE + BEX_OPS_ROLE_TOKEN — bex-api's
-#                             ops-role verb + workspace guards
+#   bex-system/bex-ops        BEX_OPS_ROLE_TOKEN — bex-api's ops-role verb (the
+#                             workspace it answers for is BEX_OPS_WORKSPACE in
+#                             lego/operator/config/prod/api-settings.yaml)
 #   dashboard/bex-ops         BEX_OPS_ROLE_TOKEN — the consent acceptor's bearer
 #                             for that verb (same value)
 #   monitoring/grafana-oauth  client-secret — the bex-obs Hydra client secret
@@ -17,8 +18,7 @@ cd "$script_dir/.."
 #   monitoring/grafana-admin  admin-user + admin-password — break-glass local
 #                             admin; OIDC is the normal sign-in path
 #
-# Reads .env (see .env.example). BEX_OPS_WORKSPACE is REQUIRED (a real tea-*
-# workspace id cannot be minted). BEX_OBS_OAUTH_CLIENT_SECRET is required and
+# Reads .env (see .env.example). BEX_OBS_OAUTH_CLIENT_SECRET is required and
 # must match what scripts/ops/auth-bootstrap-client.sh provisioned into Hydra.
 # BEX_OPS_ROLE_TOKEN and GRAFANA_ADMIN_PASSWORD follow cp-token-secret.sh's
 # precedence: environment value → existing in-cluster value (idempotent
@@ -36,21 +36,13 @@ if [ -f "$env_file" ]; then
   . scripts/ops/lib/env-file.sh && bex_load_env "$env_file" || exit 1
 fi
 
-if [ -z "${BEX_OPS_WORKSPACE:-}" ]; then
-  echo "error: BEX_OPS_WORKSPACE must be set (the designated tea-* ops workspace id)" >&2
-  exit 1
-fi
-case "$BEX_OPS_WORKSPACE" in
-  tea-*) ;;
-  *) echo "error: BEX_OPS_WORKSPACE must be a tea-* workspace id, got: $BEX_OPS_WORKSPACE" >&2; exit 1 ;;
-esac
 if [ -z "${BEX_OBS_OAUTH_CLIENT_SECRET:-}" ]; then
   echo "error: BEX_OBS_OAUTH_CLIENT_SECRET must be set (provision the bex-obs client first: scripts/ops/auth-bootstrap-client.sh)" >&2
   exit 1
 fi
 
 if [ "${DRY_RUN:-0}" = "1" ]; then
-  echo "would apply Secret $system_ns/bex-ops (keys: BEX_OPS_WORKSPACE BEX_OPS_ROLE_TOKEN)"
+  echo "would apply Secret $system_ns/bex-ops (keys: BEX_OPS_ROLE_TOKEN)"
   echo "would apply Secret $dashboard_ns/bex-ops (keys: BEX_OPS_ROLE_TOKEN)"
   echo "would apply Secret $monitoring_ns/grafana-oauth (keys: client-secret)"
   echo "would apply Secret $monitoring_ns/grafana-admin (keys: admin-user admin-password)"
@@ -103,7 +95,6 @@ ensure_ns "$dashboard_ns"
 ensure_ns "$monitoring_ns"
 
 apply_secret "$system_ns" bex-ops Opaque \
-  BEX_OPS_WORKSPACE "$BEX_OPS_WORKSPACE" \
   BEX_OPS_ROLE_TOKEN "$ops_token"
 apply_secret "$dashboard_ns" bex-ops Opaque \
   BEX_OPS_ROLE_TOKEN "$ops_token"

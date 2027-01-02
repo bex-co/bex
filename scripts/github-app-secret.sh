@@ -4,18 +4,16 @@
 # or Argo-managed manifests — repo rule; the private key is a credential).
 #
 # Reads the repo-local .env (gitignored — never commit or print it). Keys:
-#   BEX_GITHUB_APP_ID           numeric app id (General → App ID)
 #   BEX_GITHUB_APP_PRIVATE_KEY  the app's RSA private key, PEM (multi-line; the
 #                               whole .pem GitHub generated)
-#   BEX_GITHUB_APP_SLUG         the app slug (e.g. bex-co)
-#   BEX_GITHUB_APP_CLIENT_ID    OAuth client id (required to prove the callback
-#                               user administers the installation)
-#   BEX_GITHUB_APP_CLIENT_SECRET OAuth client secret (out-of-band)
+#   BEX_GITHUB_APP_CLIENT_SECRET OAuth client secret (required to prove the
+#                               callback user administers the installation)
 #   BEX_GITHUB_WEBHOOK_SECRET   the app's webhook HMAC secret (optional but needed
 #                               for zero-config push-to-deploy)
 #
 # The Secret's key names are what lego/operator/config/api/deployment.yaml
-# references via secretKeyRef.
+# references via secretKeyRef. The app's ID, slug and client ID are no secret:
+# they are in lego/operator/config/prod/api-settings.yaml.
 #
 # Usage: scripts/github-app-secret.sh             # create/update the Secret (idempotent)
 #        DRY_RUN=1 scripts/github-app-secret.sh   # print what would be applied (names only)
@@ -42,10 +40,7 @@ require() {
   [ "${#val}" -ge "$len" ] || { echo "error: $name must be at least $len characters (got ${#val})" >&2; exit 1; }
 }
 
-require BEX_GITHUB_APP_ID 1
 require BEX_GITHUB_APP_PRIVATE_KEY 100 # a PEM is always well over 100 chars
-require BEX_GITHUB_APP_SLUG 1
-require BEX_GITHUB_APP_CLIENT_ID 1
 require BEX_GITHUB_APP_CLIENT_SECRET 1
 
 # The webhook secret is optional (private-repo deploys work without it; only
@@ -54,17 +49,14 @@ WEBHOOK_SECRET="${BEX_GITHUB_WEBHOOK_SECRET:-}"
 
 if [ "${DRY_RUN:-}" = "1" ]; then
   echo "would ensure namespace $NS"
-  echo "would apply secret $NS/bex-github-app (keys: app-id private-key slug client-id client-secret webhook-secret)"
+  echo "would apply secret $NS/bex-github-app (keys: private-key client-secret webhook-secret)"
   exit 0
 fi
 
 kubectl get namespace "$NS" >/dev/null 2>&1 || kubectl create namespace "$NS" >/dev/null
 
 apply_secret "$NS" bex-github-app Opaque \
-  app-id "$BEX_GITHUB_APP_ID" \
   private-key "$BEX_GITHUB_APP_PRIVATE_KEY" \
-  slug "$BEX_GITHUB_APP_SLUG" \
-  client-id "$BEX_GITHUB_APP_CLIENT_ID" \
   client-secret "$BEX_GITHUB_APP_CLIENT_SECRET" \
   webhook-secret "$WEBHOOK_SECRET"
 

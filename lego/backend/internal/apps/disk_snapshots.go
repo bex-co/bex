@@ -496,10 +496,13 @@ type S3DiskSnapshotConfig struct {
 
 // NewS3DiskSnapshotLister returns nil when the store is not configured, which
 // the verbs report as unavailable rather than failing at startup — the same
-// shape every other optional bex subsystem has.
-func NewS3DiskSnapshotLister(cfg S3DiskSnapshotConfig) *S3DiskSnapshotLister {
-	if strings.TrimSpace(cfg.Bucket) == "" || strings.TrimSpace(cfg.Endpoint) == "" {
-		return nil
+// shape every other optional bex subsystem has. The manifest names the bucket in
+// every installation, so one without the credential is not configured.
+func NewS3DiskSnapshotLister(cfg S3DiskSnapshotConfig) DiskSnapshotLister {
+	for _, required := range []string{cfg.Bucket, cfg.Endpoint, cfg.AccessKey, cfg.SecretKey} {
+		if strings.TrimSpace(required) == "" {
+			return nil
+		}
 	}
 	client := s3client.New(s3client.Config{Endpoint: cfg.Endpoint, Region: cfg.Region, AccessKey: cfg.AccessKey, SecretKey: cfg.SecretKey})
 	return &S3DiskSnapshotLister{client: client, bucket: cfg.Bucket, prefix: strings.Trim(cfg.Prefix, "/")}

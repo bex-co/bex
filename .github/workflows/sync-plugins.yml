@@ -8,8 +8,8 @@ name: sync plugin repositories
 #
 # To add a repository (public, empty, default branch main):
 #   1. give it a write deploy key; put the private half in production-release
-#      as BEX_<NAME>_PUSH_KEY, and that name in scripts/production-secrets.txt
-#      and .env.example;
+#      as BEX_<NAME>_PUSH_KEY, that name in scripts/production-secrets.txt and
+#      BEX_<NAME>_PUSH_KEY_FILE in infra/ops.conf;
 #   2. add one step below that writes its tree and runs
 #      scripts/ops/sync-plugin-repo.sh.
 

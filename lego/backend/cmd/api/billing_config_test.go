@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,9 +88,9 @@ func TestPaymentMethodGateRequiresStripe(t *testing.T) {
 		want string
 	}{
 		{name: "invalid value", env: map[string]string{"BEX_REQUIRE_PAYMENT_METHOD": "true"}, want: "must be 1"},
-		{name: "missing Stripe", env: map[string]string{"BEX_REQUIRE_PAYMENT_METHOD": "1"}, want: "BEX_STRIPE_SECRET_KEY"},
+		{name: "only the publishable key", env: map[string]string{"BEX_REQUIRE_PAYMENT_METHOD": "1", "BEX_STRIPE_PUBLISHABLE_KEY": "pk_test_x"}, want: "BEX_STRIPE_SECRET_KEY"},
 		{name: "missing publishable key", env: map[string]string{"BEX_REQUIRE_PAYMENT_METHOD": "1", "BEX_STRIPE_SECRET_KEY": "rk_test"}, want: "BEX_STRIPE_PUBLISHABLE_KEY"},
-		{name: "all missing Stripe", env: map[string]string{"BEX_REQUIRE_PAYMENT_METHOD": "all"}, want: "BEX_STRIPE_SECRET_KEY"},
+		{name: "only the webhook secret", env: map[string]string{"BEX_REQUIRE_PAYMENT_METHOD": "all", "BEX_STRIPE_WEBHOOK_SECRET": "whsec_x"}, want: "BEX_STRIPE_SECRET_KEY"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mode, err := paymentMethodGate(envGetter(tc.env))
@@ -110,6 +111,22 @@ func TestPaymentMethodGateRequiresStripe(t *testing.T) {
 		}))
 		if err != nil || mode != want {
 			t.Fatalf("fully configured %q = mode %v err %v, want %v", value, mode, err, want)
+		}
+	}
+}
+
+// The policy is in the manifest and the keys are in a Secret, so a cluster whose
+// bex-stripe Secret is not installed yet must start, and say the gate is off.
+func TestPaymentMethodGateWithoutAnyStripeKey(t *testing.T) {
+	for _, value := range []string{"1", "all"} {
+		cfg, warnings, err := loadFor(t, map[string]string{"BEX_REQUIRE_PAYMENT_METHOD": value})
+		if err != nil || cfg.RequirePaymentMethod != paymentMethodOff {
+			t.Fatalf("%q without a Stripe key: err=%v, want startup with the gate off", value, err)
+		}
+		if !slices.ContainsFunc(warnings, func(w string) bool {
+			return strings.Contains(w, "BEX_REQUIRE_PAYMENT_METHOD="+value+" is not enforced")
+		}) {
+			t.Errorf("%q without a Stripe key: no warning that it is not enforced, got %v", value, warnings)
 		}
 	}
 }

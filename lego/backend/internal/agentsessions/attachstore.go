@@ -50,10 +50,12 @@ type S3AttachmentConfig struct {
 	Endpoint, Bucket, Region, AccessKey, SecretKey string
 }
 
-// Configured reports whether any setting is present; a partial set is a
-// startup error (cmd/api config), not a silently disabled feature.
+// Configured reports whether a credential is present, which alone turns
+// attachments on: the manifest names the bucket in every installation. Half a
+// credential, or one without its bucket, is a startup error (cmd/api config),
+// not a silently disabled feature.
 func (c S3AttachmentConfig) Configured() bool {
-	return c.Endpoint+c.Bucket+c.Region+c.AccessKey+c.SecretKey != ""
+	return c.AccessKey+c.SecretKey != ""
 }
 
 // Missing names the required settings a configured store lacks.
@@ -76,7 +78,7 @@ type s3AttachmentObjects struct {
 	bucket    string
 }
 
-// NewS3AttachmentObjects returns nil when the bucket is not configured; every
+// NewS3AttachmentObjects returns nil without a credential; every
 // attachment verb then answers AGENT_ATTACHMENTS_UNAVAILABLE.
 func NewS3AttachmentObjects(cfg S3AttachmentConfig) AttachmentObjects {
 	if !cfg.Configured() || len(cfg.Missing()) > 0 {

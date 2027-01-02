@@ -7,6 +7,8 @@
 # table, so the job allowed to read a secret and the environment holding it
 # cannot disagree. DRY_RUN=1 prints the plan without calling gh.
 #   1. cp .env.example .env     2. fill .env (gitignored)     3. bash scripts/gh-secrets.sh
+# A secret that is a file is named by its path, NAME_FILE, in infra/ops.conf or
+# infra/ops.local.conf.
 # Requires the gh CLI, authed (`gh auth login`). Repo is inferred from the origin remote.
 # Secrets go in via stdin/file — never as command-line args (which would leak in ps).
 set -euo pipefail
@@ -45,7 +47,7 @@ set_file() {
 
 # Every production-class secret, into each environment the table names. A
 # value comes from $NAME in .env, or from the file at $NAME_FILE (keys, certs,
-# multi-line material). REQUIRED names abort when unset; every other name is
+# multi-line material; infra/ops.conf). REQUIRED names abort when unset; every other name is
 # optional and skipped when empty (its consuming step then soft-skips or fails
 # loudly by its own design).
 REQUIRED=" BEX_CLOUDFLARE_DNS_TOKEN BEX_CLOUDFLARE_SANDBOX_DNS_TOKEN BEX_ACME_DELEGATION_DNS_TOKEN BEX_SSH_PUBLIC_KEY BEX_SSH_PRIVATE_KEY "
@@ -54,9 +56,9 @@ push_production_secret() {
   value_file="${!file_var:-}"
   if [ -z "$value_file" ] && [ -z "${!name:-}" ]; then
     case "$REQUIRED" in
-      *" $name "*) echo "ERROR: $name is required: set $name or ${name}_FILE in .env" >&2; exit 1 ;;
+      *" $name "*) echo "ERROR: $name is required: set $name in .env, or ${name}_FILE in infra/ops.local.conf" >&2; exit 1 ;;
     esac
-    echo "skip  $name (empty in .env)"
+    echo "skip  $name (not in .env, and no ${name}_FILE in infra/ops.conf)"
     return
   fi
   for env in ${envs//,/ }; do

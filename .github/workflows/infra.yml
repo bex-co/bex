@@ -16,17 +16,18 @@ name: infra (terraform)
 # Required repo secrets (exposed only to the `terraform` job):
 #   HCLOUD_TOKEN          Hetzner Cloud API token
 #   BEX_SSH_PUBLIC_KEY    public key uploaded as the `bex` hcloud key
-#   TF_STATE_BUCKET       Hetzner Object Storage bucket for remote state (create once, out-of-band)
-#   TF_STATE_ENDPOINT     e.g. https://fsn1.your-objectstorage.com
-#   TF_STATE_REGION       e.g. fsn1
 #   TF_STATE_ACCESS_KEY / TF_STATE_SECRET_KEY   Object Storage S3 credentials
+# Where the remote state is (TF_STATE_BUCKET, _ENDPOINT and _REGION) is no
+# secret: infra/ops.conf has it.
 
 on:
   pull_request:
-    paths: ["infra/terraform/**", ".github/workflows/infra.yml"]
+    paths:
+      ["infra/terraform/**", "infra/ops.conf", ".github/workflows/infra.yml"]
   push:
     branches: [main]
-    paths: ["infra/terraform/**", ".github/workflows/infra.yml"]
+    paths:
+      ["infra/terraform/**", "infra/ops.conf", ".github/workflows/infra.yml"]
   schedule:
     - cron: "17 6 * * *" # daily drift detection (plan only)
   workflow_dispatch: {}
@@ -115,11 +116,13 @@ jobs:
 
       - name: init
         run: |
+          . ../../scripts/ops/lib/env-file.sh
+          bex_load_config
           terraform init \
-            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
             -backend-config="key=infra/terraform.tfstate" \
-            -backend-config="region=${{ secrets.TF_STATE_REGION }}" \
-            -backend-config="endpoints={s3=\"${{ secrets.TF_STATE_ENDPOINT }}\"}" \
+            -backend-config="region=${TF_STATE_REGION}" \
+            -backend-config="endpoints={s3=\"${TF_STATE_ENDPOINT}\"}" \
             -backend-config="access_key=${{ secrets.TF_STATE_ACCESS_KEY }}" \
             -backend-config="secret_key=${{ secrets.TF_STATE_SECRET_KEY }}"
 

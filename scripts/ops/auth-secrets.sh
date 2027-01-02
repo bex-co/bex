@@ -25,8 +25,9 @@
 #
 # Optional (social sign-in via Kratos oidc — docs/ADR012-auth.md §10). Each pair
 # enables its provider in the kratos Secret's `oidc.yaml` fragment on its own;
-# neither set ⇒ the fragment is written disabled (a valid no-op), so flipping
-# social login on is purely `.env` + a re-run, no git change:
+# none set ⇒ the fragment is written disabled (a valid no-op). Turning one on
+# takes its client id in infra/ops.conf, its secret in .env (and GitHub) and a
+# re-run:
 #   BEX_GITHUB_OIDC_CLIENT_ID     GitHub OAuth app client id
 #   BEX_GITHUB_OIDC_CLIENT_SECRET GitHub OAuth app client secret
 #   BEX_GOOGLE_OIDC_CLIENT_ID     Google OAuth client id (w7/m465)
@@ -79,10 +80,9 @@ cd "$(dirname "$0")/../.."
 NS=auth
 
 # Load .env when present (local use); in CI the keys arrive as environment
-# variables instead (deploy.yml exports them from GitHub Actions secrets).
-if [ -f .env ]; then
-  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
-fi
+# variables instead (deploy.yml exports them from GitHub Actions secrets). The
+# client ids below are no secret and come from infra/ops.conf.
+. scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 
 # require NAME LEN [exact] — assert the .env key exists and is at least (or,
 # with "exact", exactly) LEN characters. Never prints the value.

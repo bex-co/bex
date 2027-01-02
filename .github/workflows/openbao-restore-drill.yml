@@ -119,9 +119,6 @@ jobs:
         env:
           TARGET_NAMESPACE: ${{ inputs.target_namespace }}
           CONFIRM: ${{ inputs.confirm }}
-          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
-          TF_STATE_ENDPOINT: ${{ secrets.TF_STATE_ENDPOINT }}
-          TF_STATE_REGION: ${{ secrets.TF_STATE_REGION }}
           BEX_BACKUP_READER_OPENBAO_ACCESS_KEY_ID: ${{ secrets.BEX_BACKUP_READER_OPENBAO_ACCESS_KEY_ID }}
           BEX_BACKUP_READER_OPENBAO_SECRET_ACCESS_KEY: ${{ secrets.BEX_BACKUP_READER_OPENBAO_SECRET_ACCESS_KEY }}
           BAO_UNSEAL_KEY_1: ${{ secrets.BAO_UNSEAL_KEY_1 }}

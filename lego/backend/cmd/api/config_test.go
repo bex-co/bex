@@ -29,6 +29,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
+	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
@@ -257,10 +258,18 @@ func TestLoadConfigFatalKnobs(t *testing.T) {
 		{"dev model route on production", map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "openrouter"}, "dev-only"},
 		{"dev model route on explicit production", map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "openrouter", "BEX_CP_IDENTITY": "production"}, "dev-only"},
 		{"unknown dev model route", map[string]string{"BEX_AGENT_DEV_MODEL_ROUTE": "anthropic", "BEX_CP_IDENTITY": "dev-10"}, "not supported"},
-		{"partial agent attachments", map[string]string{
-			"BEX_AGENT_ATTACHMENTS_S3_ENDPOINT": "https://s3.example",
-			"BEX_AGENT_ATTACHMENTS_S3_BUCKET":   "bex-agent-attachments",
-		}, "also set BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY, BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY"},
+		{"agent attachments with half a credential", map[string]string{
+			"BEX_AGENT_ATTACHMENTS_S3_ENDPOINT":   "https://s3.example",
+			"BEX_AGENT_ATTACHMENTS_S3_BUCKET":     "bex-agent-attachments",
+			"BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY": "AKIAEXAMPLE",
+		}, "also set BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY"},
+		{"agent attachments credential without a bucket", map[string]string{
+			"BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY": "AKIAEXAMPLE",
+			"BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY": "secret",
+		}, "also set BEX_AGENT_ATTACHMENTS_S3_BUCKET, BEX_AGENT_ATTACHMENTS_S3_ENDPOINT"},
+		{"slack secret without the client id", map[string]string{
+			"BEX_SLACK_CLIENT_SECRET": "secret",
+		}, "BEX_SLACK_CLIENT_SECRET is set without BEX_SLACK_CLIENT_ID"},
 		{"object storage access key without the secret", map[string]string{
 			"BEX_OBJECT_STORAGE_ACCESS_KEY": "AKIAEXAMPLE",
 		}, "object storage is partly configured; also set BEX_OBJECT_STORAGE_SECRET_KEY"},
@@ -282,6 +291,43 @@ func TestLoadConfigFatalKnobs(t *testing.T) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// TestLoadConfigSettingsWithoutCredentials pins that the settings the manifests
+// carry in every installation turn nothing on by themselves: bex-api starts
+// before an installation's credentials are in its Secrets, with the feature off.
+func TestLoadConfigSettingsWithoutCredentials(t *testing.T) {
+	cfg, _, err := loadFor(t, map[string]string{
+		"BEX_SLACK_CLIENT_ID":               "1234.5678",
+		"BEX_WEBPUSH_SUBSCRIBER":            "https://bex.example",
+		"BEX_AGENT_ATTACHMENTS_S3_ENDPOINT": "https://s3.example",
+		"BEX_AGENT_ATTACHMENTS_S3_BUCKET":   "bex-agent-attachments",
+		"BEX_AGENT_ATTACHMENTS_S3_REGION":   "eu-central-2",
+		"BEX_DISK_SNAPSHOT_ENDPOINT":        "https://s3.example",
+		"BEX_DISK_SNAPSHOT_BUCKET":          "bex-disk-snapshots",
+		"BEX_DISK_SNAPSHOT_REGION":          "eu-central-2",
+		"BEX_DISK_SNAPSHOT_PREFIX":          "disks",
+		"BEX_GITHUB_APP_ID":                 "1",
+		"BEX_GITHUB_APP_SLUG":               "bex-example",
+		"BEX_GITHUB_APP_CLIENT_ID":          "Iv1.example",
+		"BEX_STRIPE_EPOCH":                  "2026-07-01T00:00:00Z",
+		"BEX_STRIPE_DUNNING_ENABLED":        "0",
+	})
+	if err != nil {
+		t.Fatalf("settings without credentials must not stop startup: %v", err)
+	}
+	if cfg.AgentAttachments.Configured() {
+		t.Error("agent attachments are configured without a credential")
+	}
+	if lister := apps.NewS3DiskSnapshotLister(cfg.DiskSnapshot); lister != nil {
+		t.Error("disk snapshots are listed without a credential")
+	}
+	if _, webPush := newPushTransports(cfg); webPush != nil {
+		t.Error("web push is on without a key pair")
+	}
+	if cfg.StripeEnabled {
+		t.Error("Stripe is enabled without a key")
 	}
 }
 

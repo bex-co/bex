@@ -41,6 +41,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/highegress"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
+	pushtransport "github.com/bex-co/bex/lego/backend/internal/notifications/push"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/publichost"
 	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
@@ -494,7 +495,7 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	cfg.ExpoPushURL = getenv("BEX_EXPO_PUSH_URL")
 	cfg.WebPushVAPIDPublicKey = getenv("BEX_WEBPUSH_VAPID_PUBLIC_KEY")
 	cfg.WebPushVAPIDPrivateKey = getenv("BEX_WEBPUSH_VAPID_PRIVATE_KEY")
-	cfg.WebPushSubscriber = getenv("BEX_WEBPUSH_SUBSCRIBER")
+	cfg.WebPushSubscriber = p.str("BEX_WEBPUSH_SUBSCRIBER", pushtransport.DefaultSubscriber)
 
 	// Observability.
 	cfg.LokiURL = getenv("BEX_LOKI_URL")
@@ -518,8 +519,9 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	cfg.SlackClientID = getenv("BEX_SLACK_CLIENT_ID")
 	cfg.SlackClientSecret = getenv("BEX_SLACK_CLIENT_SECRET")
 	cfg.SlackOAuthBaseURL = strings.TrimSpace(getenv("BEX_SLACK_OAUTH_BASE_URL"))
-	if (cfg.SlackClientID == "") != (cfg.SlackClientSecret == "") {
-		p.errorf("BEX_SLACK_CLIENT_ID and BEX_SLACK_CLIENT_SECRET must be set together")
+	// The client ID is a setting; the secret is what turns Connect Slack on.
+	if cfg.SlackClientID == "" && cfg.SlackClientSecret != "" {
+		p.errorf("BEX_SLACK_CLIENT_SECRET is set without BEX_SLACK_CLIENT_ID")
 	}
 
 	// SMTP.
@@ -533,6 +535,9 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	mode, err := paymentMethodGate(getenv)
 	p.err(err)
 	cfg.RequirePaymentMethod = mode
+	if v := strings.TrimSpace(getenv("BEX_REQUIRE_PAYMENT_METHOD")); err == nil && mode == paymentMethodOff && v != "" && v != "0" {
+		p.warnf("WARNING: BEX_REQUIRE_PAYMENT_METHOD=%s is not enforced: there is no Stripe key, so nothing is billed and nobody can add a payment method", v)
+	}
 
 	p.controlPlane(cfg, now)
 	// The cluster-internal listener: the control plane's API and the ADR088
@@ -996,7 +1001,8 @@ func (p *parser) storage(cfg *Config) {
 		AccessKey: getenv("BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY"),
 		SecretKey: getenv("BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY"),
 	}
-	// Half a configuration would silently disable attachments; refuse it.
+	// Half a credential, or one without its bucket, would silently disable
+	// attachments; refuse it.
 	if cfg.AgentAttachments.Configured() {
 		if missing := cfg.AgentAttachments.Missing(); len(missing) > 0 {
 			slices.Sort(missing)

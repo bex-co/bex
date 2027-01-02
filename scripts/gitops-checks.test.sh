@@ -52,6 +52,16 @@ refuses $tls "issuer/secret" "($cert | .spec.issuerRef.name) = \"selfsigned\""
 refuses $tls "regional-tls mount" "($kv | .spec.template.spec.volumes[] | select(.name == \"regional-tls\") | .secret.optional) = false"
 refuses agent-session-hibernation-stays-retired "retired agent-snapshot env: BEX_AGENT_SNAPSHOT_X" \
   "($api | .spec.template.spec.containers[] | select(.name == \"api\") | .env) += [{\"name\": \"BEX_AGENT_SNAPSHOT_X\", \"value\": \"1\"}]"
+billing=prod-bex-api-declares-billing-settings
+api_env="$api | .spec.template.spec.containers[] | select(.name == \"api\") | .env"
+refuses $billing "must declare BEX_STRIPE_EPOCH once as an RFC 3339 time" \
+  "($api_env | .[] | select(.name == \"BEX_STRIPE_EPOCH\")) = {\"name\": \"BEX_STRIPE_EPOCH\", \"valueFrom\": {\"secretKeyRef\": {\"name\": \"bex-stripe\", \"key\": \"BEX_STRIPE_EPOCH\"}}}"
+refuses $billing "got: '2026-12-16'" "($api_env | .[] | select(.name == \"BEX_STRIPE_EPOCH\") | .value) = \"2026-12-16\""
+refuses $billing "must declare BEX_STRIPE_PORTAL_CONFIGURATION_ID once" "del($api_env | .[] | select(.name == \"BEX_STRIPE_PORTAL_CONFIGURATION_ID\"))"
+refuses $billing "must declare BEX_REQUIRE_PAYMENT_METHOD once as 1 or all" "($api_env | .[] | select(.name == \"BEX_REQUIRE_PAYMENT_METHOD\") | .value) = \"0\""
+refuses $billing "must declare BEX_STRIPE_TAX_BEHAVIOR once" "($api_env) += [{\"name\": \"BEX_STRIPE_TAX_CODE\", \"value\": \"txcd_10102000\"}]"
+refuses disk-snapshot-location-agrees-across-operator-bex-api "must list disk snapshots where the operator writes them" \
+  "($api_env | .[] | select(.name == \"BEX_DISK_SNAPSHOT_BUCKET\") | .value) = \"elsewhere\""
 waves=daemonsets-sync-in-last-wave
 wave='.metadata.annotations."argocd.argoproj.io/sync-wave"'
 refuses $waves "DaemonSet bex-system/bex-kv-sni-proxy is in sync wave 0 of bex-operator-prod, whose last is 1" "del($kv | $wave)"

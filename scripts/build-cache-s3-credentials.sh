@@ -84,10 +84,8 @@ if [ "$DRY_RUN" = true ]; then
 fi
 
 ENV_FILE="${BEX_ENV_FILE:-.env}"
-if [ -f "$ENV_FILE" ]; then
-  # shellcheck source=scripts/ops/lib/env-file.sh
-  . scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
-fi
+# shellcheck source=scripts/ops/lib/env-file.sh
+. scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
 
 AWS_CLI_IMAGE="${AWS_CLI_IMAGE:-amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2}"
 [[ "$AWS_CLI_IMAGE" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] || {

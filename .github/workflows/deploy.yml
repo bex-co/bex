@@ -1455,18 +1455,15 @@ jobs:
           HYDRA_OIDC_PAIRWISE_SALT: ${{ secrets.HYDRA_OIDC_PAIRWISE_SALT }}
           OPENFGA_PRESHARED_KEY: ${{ secrets.OPENFGA_PRESHARED_KEY }}
           # Optional social login (docs/ADR012-auth.md § Social login) — unset secrets
-          # resolve empty, so auth-secrets.sh leaves that provider out (both
-          # unset: the oidc.yaml fragment is written disabled).
-          BEX_GITHUB_OIDC_CLIENT_ID: ${{ secrets.BEX_GITHUB_OIDC_CLIENT_ID }}
+          # resolve empty, so auth-secrets.sh leaves that provider out (none
+          # set: the oidc.yaml fragment is written disabled). The client ids are
+          # no secret: auth-secrets.sh reads them from infra/ops.conf.
           BEX_GITHUB_OIDC_CLIENT_SECRET: ${{ secrets.BEX_GITHUB_OIDC_CLIENT_SECRET }}
-          # Sign in with Google (w7/m465): the same shape, its own pair.
-          BEX_GOOGLE_OIDC_CLIENT_ID: ${{ secrets.BEX_GOOGLE_OIDC_CLIENT_ID }}
+          # Sign in with Google (w7/m465): the same shape.
           BEX_GOOGLE_OIDC_CLIENT_SECRET: ${{ secrets.BEX_GOOGLE_OIDC_CLIENT_SECRET }}
-          # Sign in with GitLab and with Bitbucket (w7/m468): each on its own
-          # pair. Bitbucket's also brings up Dex, its OIDC bridge (auth/dex).
-          BEX_GITLAB_OIDC_CLIENT_ID: ${{ secrets.BEX_GITLAB_OIDC_CLIENT_ID }}
+          # Sign in with GitLab and with Bitbucket (w7/m468). Bitbucket's also
+          # brings up Dex, its OIDC bridge (auth/dex).
           BEX_GITLAB_OIDC_CLIENT_SECRET: ${{ secrets.BEX_GITLAB_OIDC_CLIENT_SECRET }}
-          BEX_BITBUCKET_OIDC_CLIENT_ID: ${{ secrets.BEX_BITBUCKET_OIDC_CLIENT_ID }}
           BEX_BITBUCKET_OIDC_CLIENT_SECRET: ${{ secrets.BEX_BITBUCKET_OIDC_CLIENT_SECRET }}
           # Shared SMTP relay (docs/ADR012-auth.md §11): the courier URI (required — the
           # courier is enabled) into the kratos Secret, and the bex-api invite

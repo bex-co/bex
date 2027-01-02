@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stale production SSH key name gate (w21/089). The production key is ~/.ssh/bex:
-# scripts/ops/fetch-app-kubeconfig.sh uses it by default and .env.example names it
+# scripts/ops/fetch-app-kubeconfig.sh uses it by default and infra/ops.conf names it
 # BEX_SSH_PRIVATE_KEY_FILE. Runbooks, skills and notes kept calling it by an
 # older name, a worker saw no such file, concluded "no production access" and
 # parked three milestones on a gate that did not exist.
@@ -36,7 +36,7 @@ echo "FAIL: the stale production SSH key name \"$stale\" appears in:" >&2
 printf '%s\n' "$hits" | cut -c1-200 | sed 's/^/  /' >&2
 cat >&2 <<'EOF'
 
-The production SSH key is ~/.ssh/bex (BEX_SSH_PRIVATE_KEY_FILE in .env.example;
+The production SSH key is ~/.ssh/bex (BEX_SSH_PRIVATE_KEY_FILE in infra/ops.conf;
 scripts/ops/fetch-app-kubeconfig.sh uses it by default, so most examples need no
 BEX_SSH_KEY_PATH at all). A runbook that names a different file makes the next
 reader conclude there is no production access: run the fetch before writing

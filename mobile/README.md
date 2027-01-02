@@ -167,9 +167,10 @@ mechanics; mobile versions independently of the platform).
 builds both platforms on EAS with `--auto-submit` (iOS to TestFlight, Android to the Play
 `internal` track), waits for every build and submission, and only then
 publishes the GitHub release. It needs `EXPO_TOKEN` plus the App Store Connect
-API key (`EXPO_ASC_API_KEY_P8`, `EXPO_ASC_KEY_ID`, `EXPO_ASC_ISSUER_ID`) on the
-`production-release` environment. Without the ASC key a non-interactive build
-cannot regenerate an expired or outgrown provisioning profile.
+API key (`EXPO_ASC_API_KEY_P8`) on the `production-release` environment, and that
+key's `EXPO_ASC_KEY_ID` and `EXPO_ASC_ISSUER_ID` in `infra/ops.conf`. Without the
+ASC key a non-interactive build cannot regenerate an expired or outgrown
+provisioning profile.
 
 Every iOS build names its image, and with it its Xcode, in `eas.json`
 (`build.base.ios.image`, from

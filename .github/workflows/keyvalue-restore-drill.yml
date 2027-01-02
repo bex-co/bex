@@ -117,9 +117,6 @@ jobs:
           EXPECTED_VALUE: ${{ inputs.expected_value }}
           TARGET_NAMESPACE: ${{ inputs.target_namespace }}
           CONFIRM: ${{ inputs.confirm }}
-          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
-          TF_STATE_ENDPOINT: ${{ secrets.TF_STATE_ENDPOINT }}
-          TF_STATE_REGION: ${{ secrets.TF_STATE_REGION }}
           BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID: ${{ secrets.BEX_BACKUP_READER_KEYVALUE_ACCESS_KEY_ID }}
           BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY: ${{ secrets.BEX_BACKUP_READER_KEYVALUE_SECRET_ACCESS_KEY }}
           AGE_BACKUP_PRIVATE_KEY: ${{ secrets.AGE_BACKUP_PRIVATE_KEY }}

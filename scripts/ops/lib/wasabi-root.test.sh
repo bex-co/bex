@@ -58,7 +58,7 @@ run() {
   : >"$REPO/calls"
   rc=0
   out="$(cd "$REPO" && env -i PATH="$REPO/bin:$PATH" HOME="$HOME" STUB_CALLS="$REPO/calls" "${state[@]}" \
-    TF_STATE_ENDPOINT=https://s3.example.test TF_STATE_REGION=eu-central-2 BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1test \
+    TF_STATE_ENDPOINT=https://s3.example.test TF_STATE_REGION=eu-central-2 \
     bash "scripts/$script.sh" "$@" 2>&1)" || rc=$?
   calls="$(cat "$REPO/calls")"
 }
@@ -102,8 +102,10 @@ echo "kubectl: $*" >>"$STUB_CALLS"
 case "$*" in
   *" create secret generic "*) echo '{"metadata":{}}' ;;
   "apply -f -") cat >/dev/null ;;
+  *" get secret bex-disk-snapshot-age "*) echo '{"data":{"private":"'"$(printf AGE-SECRET-KEY-1STUB | base64)"'"}}' ;;
 esac
 EOF_STUB
+printf '#!/usr/bin/env bash\necho age1stub\n' >"$REPO/docker-bin/age-keygen"
 cat >"$REPO/docker-bin/docker" <<'EOF_STUB'
 #!/usr/bin/env bash
 echo "docker as $AWS_ACCESS_KEY_ID: ${*#*@sha256:}" >>"$STUB_CALLS"
@@ -111,7 +113,7 @@ echo "docker as $AWS_ACCESS_KEY_ID: ${*#*@sha256:}" >>"$STUB_CALLS"
 echo "$STUB_ANSWER" >&2
 exit 254
 EOF_STUB
-chmod +x "$REPO/home/.local/toolchains/bin/kubectl" "$REPO/docker-bin/docker"
+chmod +x "$REPO/home/.local/toolchains/bin/kubectl" "$REPO/docker-bin/docker" "$REPO/docker-bin/age-keygen"
 path="$REPO/docker-bin"
 IFS=: read -ra dirs <<<"$PATH"
 for i in "${!dirs[@]}"; do
@@ -137,7 +139,7 @@ on_dev_host() {
   : >"$REPO/calls"
   rc=0
   out="$(cd "$REPO" && env -i PATH="$path" HOME="$REPO/home" STUB_CALLS="$REPO/calls" STUB_ANSWER="$DENIED" \
-    TF_STATE_ENDPOINT=https://s3.example.test TF_STATE_REGION=r BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=age1test "$@" \
+    TF_STATE_ENDPOINT=https://s3.example.test TF_STATE_REGION=r "$@" \
     bash "scripts/${command[0]}.sh" "${command[@]:1}" 2>&1 </dev/null)" || rc=$?
   calls="$(cat "$REPO/calls")"
 }

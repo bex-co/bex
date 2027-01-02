@@ -177,33 +177,29 @@ An invalid or missing `Stripe-Signature`, or a mode mismatch, returns 400. Strip
 
 ## 4. Verify test-mode behavior
 
-Create a dedicated test restricted key in Stripe Workbench, then put the test key, test webhook secret, and an explicit recent test epoch in the gitignored `.env`:
+Create a dedicated test restricted key in Stripe Workbench, then put the test credentials in the gitignored `.env`:
 
 ```text
 BEX_STRIPE_SECRET_KEY=<out-of-band restricted test key>
-BEX_STRIPE_EPOCH=2026-07-26T00:00:00Z
-BEX_STRIPE_SEAL_HOURS=48
+BEX_STRIPE_PUBLISHABLE_KEY=<the same account's pk_test_* key>
 BEX_STRIPE_WEBHOOK_SECRET=<out-of-band test endpoint secret>
-BEX_STRIPE_COMP_COUPON_ID=bex-comp-100
-BEX_STRIPE_PORTAL_CONFIGURATION_ID=<non-secret bpc_* id from setup>
-BEX_STRIPE_DUNNING_ENABLED=1
-BEX_STRIPE_GRACE_PERIOD=168h
-BEX_STRIPE_RECONCILE_INTERVAL=5m
-# Set these only after the optional Tax gate above passes:
-# BEX_STRIPE_TAX_CODE=<operator-confirmed txcd_*>
-# BEX_STRIPE_TAX_BEHAVIOR=exclusive
 ```
 
-Leave `BEX_STRIPE_API_URL` unset outside stub tests.
+The rest is not secret. Production has it in `lego/operator/config/prod/api-settings.yaml`, which a test cluster does not use, so set it there on the Deployment, with an explicit recent epoch. Add `BEX_STRIPE_TAX_CODE` and `BEX_STRIPE_TAX_BEHAVIOR` only after the optional Tax gate above passes, and leave `BEX_STRIPE_API_URL` unset outside stub tests:
 
-Install the values into the cluster selected by `KUBECONFIG`/the current kubectl context. The installer rejects unrestricted `sk_*` keys, malformed webhook secrets, a missing/naive epoch, and a zero seal horizon; it never prints secret bytes:
+```bash
+kubectl -n bex-system set env deployment/bex-api BEX_STRIPE_EPOCH=2026-07-26T00:00:00Z \
+  BEX_STRIPE_PORTAL_CONFIGURATION_ID=<bpc_* id from setup> BEX_STRIPE_DUNNING_ENABLED=1
+```
+
+Then install the credentials into the cluster selected by `KUBECONFIG`/the current kubectl context. The installer rejects unrestricted `sk_*` keys, a publishable key of the other mode, malformed webhook secrets and a bex-api without an epoch of its own; it never prints secret bytes:
 
 ```bash
 DRY_RUN=1 scripts/stripe-billing-secret.sh
 scripts/stripe-billing-secret.sh
 ```
 
-This creates or updates `bex-system/bex-stripe` and rolls bex-api when its Deployment exists. The Deployment references every Secret key as optional, so deleting/omitting the Secret preserves estimate-only behavior. Do not use the Stripe CLI login key as the durable runtime credential: create the dedicated restricted key from §2 even for a long-lived test environment. On macOS, the installer may read a missing test `BEX_STRIPE_WEBHOOK_SECRET` from the login keychain item `bex-stripe-test-webhook`; this fallback is never used with an `rk_live_*` runtime key.
+This creates or updates `bex-system/bex-stripe` and rolls bex-api. The Deployment references every Secret key as optional, so deleting/omitting the Secret preserves estimate-only behavior. Do not use the Stripe CLI login key as the durable runtime credential: create the dedicated restricted key from §2 even for a long-lived test environment. On macOS, the installer may read a missing test `BEX_STRIPE_WEBHOOK_SECRET` from the login keychain item `bex-stripe-test-webhook`; this fallback is never used with an `rk_live_*` runtime key.
 
 Verify all of the following before live activation:
 
@@ -379,7 +375,7 @@ Live catalog mutation is explicit and irreversible enough to require a second op
 
 1. **Stripe account live activation** — business verification complete and a payout bank account attached in the Stripe Dashboard. Without it, live charges fail regardless of anything below.
 2. **Tax decision** — an accountable operator (with tax counsel as needed) confirms the canonical product tax code and behavior. Researched recommendation on record (2026-08-15): `txcd_10102000` (Platform as a Service — business use; bex is Render-class app hosting), alternative `txcd_10101000` (IaaS — business use) if positioned as raw metered compute; behavior `exclusive` (the USD/US/B2B convention). Both are effectively immutable once stamped on the catalog — the setup script refuses behavior changes after the fact. Then create the **live** Tax registration(s) per jurisdiction (Dashboard → Tax → Registrations; status must be Collecting). A test registration does not authorize live collection, and Stripe silently calculates **zero tax** in unregistered jurisdictions. Skipping tax entirely is a supported, explicitly-accepted-risk configuration: omit the pair and collection stays off.
-3. **Epoch decision** — pick the exact cutover instant for `BEX_STRIPE_EPOCH` (RFC3339, with timezone). The emitter floor is `max(epoch, now − 34d)`: with epoch = cutover, every pre-cutover (test-period) `usage_hourly` row is permanently below the floor and is never billed to live customers. ⚠️ If the variable is omitted, the binary defaults the floor to `now − 34d` and would backfill up to 34 days of pre-cutover usage onto live cards — `scripts/stripe-billing-secret.sh` requires the variable, so **never** deploy the live Secret by raw `kubectl` edit, only through the installer. Real usage below the epoch (the last test-period hours) raises `BillingUsageBelowFloor` for up to 34 days: write it off as [the restore runbook §6](control-plane-restore.md#6-billing-choose-the-export-floor-and-settle-the-gap) shows. After a database restore, choose the epoch by that section, not by this one.
+3. **Epoch decision** — pick the exact cutover instant for `BEX_STRIPE_EPOCH` (RFC3339, with timezone). The emitter floor is `max(epoch, now − 34d)`: with epoch = cutover, every pre-cutover (test-period) `usage_hourly` row is permanently below the floor and is never billed to live customers. ⚠️ If the variable is omitted, the binary defaults the floor to `now − 34d` and would backfill up to 34 days of pre-cutover usage onto live cards — `scripts/stripe-billing-secret.sh` refuses to install a key until the deployed bex-api has the variable, so **never** deploy the live Secret by raw `kubectl` edit, only through the installer. Real usage below the epoch (the last test-period hours) raises `BillingUsageBelowFloor` for up to 34 days: write it off as [the restore runbook §6](control-plane-restore.md#6-billing-choose-the-export-floor-and-settle-the-gap) shows. After a database restore, choose the epoch by that section, not by this one.
 4. **Dunning decision** — live enforcement is an operator choice (the w7/m52 test-only fence is lifted): `BEX_STRIPE_DUNNING_ENABLED=1` runs the grace → enforcement → recovery lifecycle against live non-payment; `0` means invoices are collected by Stripe's own retries only and nothing suspends a non-paying workspace. Record the choice.
 
 Also note the cycle-anchor semantics: every subscription the client creates backdates its start to the **global epoch** (`BackdateStartDate`), so a workspace onboarded months after cutover still gets invoice periods aligned to the cutover anchor, not to its own signup. This bills only actual metered usage — it is a period-boundary alignment, not a retroactive charge.
@@ -395,7 +391,7 @@ python3 scripts/stripe-billing-setup.py --live \
 python3 scripts/stripe-billing-setup.py --live --dashboard-url ... --webhook-url ...   # identical second run
 ```
 
-The second run must reuse every object (`exists` on all 14 meters/prices, the coupon, the portal configuration, and the webhook endpoint). The run emits two values to carry into the live `.env`: the scoped portal id (`BEX_STRIPE_PORTAL_CONFIGURATION_ID=bpc_…` — **required** in live mode; the installer refuses a live key without it because the account-default portal allows subscription cancellation) and the webhook signing secret (written to a mode-0600 file under `infra/local/`, never echoed — feed it to the installer as `BEX_STRIPE_WEBHOOK_SECRET`, then delete the file).
+The second run must reuse every object (`exists` on all 14 meters/prices, the coupon, the portal configuration, and the webhook endpoint). The run emits two values: the scoped portal id for `lego/operator/config/prod/api-settings.yaml` (`BEX_STRIPE_PORTAL_CONFIGURATION_ID`, a `bpc_…` — **required** in live mode; the installer refuses a live key without it because the account-default portal allows subscription cancellation) and the webhook signing secret for `.env` (written to a mode-0600 file under `infra/local/`, never echoed — feed it to the installer as `BEX_STRIPE_WEBHOOK_SECRET`, then delete the file).
 
 Before the first live cycle boundary, the Stripe admin also adds the 72-hour finalization grace rule on the live account ([§2, Invoice finalization grace rule](#invoice-finalization-grace-rule)).
 
@@ -408,7 +404,7 @@ Separately create the **live** restricted key with the §2 permission inventory 
 3. Confirm the webhook endpoint URL, API version, and exact sixteen-event allowlist from §3 (the `--webhook-url` provisioning enforces these; this is the human double-check).
 4. Confirm Stripe's account-level invoice, retry, and email settings, and that the recorded dunning decision matches `BEX_STRIPE_DUNNING_ENABLED`.
 5. Confirm Checkout setup and the scoped Customer Portal round trip in test mode, including replay-safe completion and trusted returns.
-6. Confirm `BEX_STRIPE_EPOCH` in the live `.env` equals the decided cutover instant; understand that sealed rows after that instant and within the 34-day safety window can be backfilled and charged.
+6. Confirm `BEX_STRIPE_EPOCH` in `lego/operator/config/prod/api-settings.yaml` equals the decided cutover instant; understand that sealed rows after that instant and within the 34-day safety window can be backfilled and charged.
 
 ### 6.3 Cutover window (staffed)
 
@@ -418,8 +414,8 @@ Separately create the **live** restricted key with the §2 permission inventory 
    UPDATE billing_provider_mappings SET payment_method_bound_at = NULL WHERE livemode = false;
    ```
 
-2. Fill the live `.env`: `BEX_STRIPE_SECRET_KEY=rk_live_…`, `BEX_STRIPE_WEBHOOK_SECRET=whsec_…`, `BEX_STRIPE_EPOCH=<cutover>`, `BEX_STRIPE_PORTAL_CONFIGURATION_ID=bpc_…`, the dunning decision, and the tax pair if activated. Export `BEX_STRIPE_ALLOW_LIVE=1` — the single deliberate live gate.
-3. `DRY_RUN=1 bash scripts/stripe-billing-secret.sh`, review the key list and mode line, then run it for real (it writes `bex-system/bex-stripe` and rolls bex-api).
+2. Ship the settings first, in `lego/operator/config/prod/api-settings.yaml`: the epoch (the cutover), the portal id, the payment gate, the dunning decision, and the tax pair if activated. Wait until Argo CD has deployed them. Then fill the live `.env`: `BEX_STRIPE_SECRET_KEY=rk_live_…`, `BEX_STRIPE_PUBLISHABLE_KEY=pk_live_…` and `BEX_STRIPE_WEBHOOK_SECRET=whsec_…`. Export `BEX_STRIPE_ALLOW_LIVE=1` — the single deliberate live gate.
+3. `DRY_RUN=1 bash scripts/stripe-billing-secret.sh`, review the key list and the mode and epoch line, then run it for real (it writes `bex-system/bex-stripe` and rolls bex-api).
 4. Verify startup: the log line reports Stripe Billing enabled with the decided epoch and webhook `true`; `bex_billing_enabled` is 1.
 
 ### 6.4 Post-cutover verification
@@ -438,7 +434,7 @@ Separately create the **live** restricted key with the §2 permission inventory 
 
 To stop new Stripe activity without affecting operational metering:
 
-1. Remove `BEX_STRIPE_SECRET_KEY` and `BEX_STRIPE_WEBHOOK_SECRET` from bex-api.
+1. Remove the `bex-system/bex-stripe` Secret. The payment-method gate goes off with it, and bex-api logs so; removing the secret key alone stops bex-api from starting while that gate is set.
 2. Restart bex-api and verify estimate-only usage plus no Stripe calls.
 3. Preserve `usage_hourly`, `billing_export_state`, first-attempt metadata, `billing_export_issues`, Customers, meters, Prices, coupon, and invoice evidence.
 4. Decide separately whether live Subscriptions should remain active, pause, or cancel. Disabling emission does not cancel collection policy in Stripe.

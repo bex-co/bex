@@ -31,9 +31,7 @@ case "$COMMAND" in
   *) echo "usage: $0 {provision|verify|revoke-legacy}" >&2; exit 2 ;;
 esac
 
-if [ -f .env ]; then
-  . scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
-fi
+. scripts/ops/lib/env-file.sh && bex_load_env ./.env || exit 1
 . scripts/ops/lib/wasabi-root.sh
 bex_wasabi_root
 
@@ -47,8 +45,8 @@ AWS_CLI_IMAGE="${AWS_CLI_IMAGE:-amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28f
   exit 1
 }
 IAM_ENDPOINT="${WASABI_IAM_ENDPOINT:-https://iam.wasabisys.com}"
-S3_ENDPOINT="${TF_STATE_ENDPOINT:-${BEX_STATIC_S3_ENDPOINT:-}}"
-S3_REGION="${TF_STATE_REGION:-${BEX_STATIC_S3_REGION:-}}"
+S3_ENDPOINT="${TF_STATE_ENDPOINT:-}"
+S3_REGION="${TF_STATE_REGION:-}"
 STATIC_BUCKET="${BEX_STATIC_S3_BUCKET:-bex-static}"
 TFSTATE_BUCKET="${TF_STATE_BUCKET:-bex-tfstate}"
 READ_USER="${BEX_STATIC_READ_IAM_USER:-bex-static-reader}"

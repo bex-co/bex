@@ -13,7 +13,9 @@
 # A presigned URL it hands a client grants GET on one object for 15 minutes,
 # never the credential itself.
 #
-# Secret material stays out of argv, stdout, Git, and generated manifests.
+# Secret material stays out of argv, stdout, Git, and generated manifests. The
+# Secret holds the credential alone: bex-api's manifest names the bucket
+# (lego/operator/config/api/deployment.yaml).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,10 +27,8 @@ esac
 
 ENV_FILE="${BEX_ENV_FILE:-.env}"
 command -v jq >/dev/null || { echo "error: jq is required" >&2; exit 1; }
-if [ -f "$ENV_FILE" ]; then
-  # shellcheck source=scripts/ops/lib/env-file.sh
-  . scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
-fi
+# shellcheck source=scripts/ops/lib/env-file.sh
+. scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
 
 KUBE=(kubectl)
 if [ -n "${BEX_KUBE_CONTEXT:-}" ]; then
@@ -152,9 +152,6 @@ provision() {
     }
     echo "kept existing access key for $IAM_USER"
   fi
-  upsert_env BEX_AGENT_ATTACHMENTS_S3_ENDPOINT "$S3_ENDPOINT"
-  upsert_env BEX_AGENT_ATTACHMENTS_S3_REGION "$S3_REGION"
-  upsert_env BEX_AGENT_ATTACHMENTS_S3_BUCKET "$BUCKET"
 }
 
 # verify proves the credential can write, read and delete one probe object and
@@ -187,16 +184,12 @@ verify() {
 install() {
   require_nonempty BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY "${BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY:-}"
   require_nonempty BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY "${BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY:-}"
-  require_nonempty S3_ENDPOINT "$S3_ENDPOINT"
   local env_file
   env_file="$(mktemp)"
   chmod 600 "$env_file"
   # shellcheck disable=SC2064
   trap "rm -f '$env_file'" EXIT
   {
-    printf 'BEX_AGENT_ATTACHMENTS_S3_ENDPOINT=%s\n' "$S3_ENDPOINT"
-    printf 'BEX_AGENT_ATTACHMENTS_S3_BUCKET=%s\n' "$BUCKET"
-    printf 'BEX_AGENT_ATTACHMENTS_S3_REGION=%s\n' "$S3_REGION"
     printf 'BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY=%s\n' "$BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY"
     printf 'BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY=%s\n' "$BEX_AGENT_ATTACHMENTS_S3_SECRET_KEY"
   } >"$env_file"

@@ -28,10 +28,11 @@
 #         a notice; a host-key failure then stops after one pass, since a stale
 #         local entry never heals by retrying.
 #         CLUSTER_NAME        cluster name (default bex)
-# When it loads .env, only this script's own inputs come from it (HCLOUD_TOKEN,
+# When it loads .env (and with it infra/ops.local.conf and infra/ops.conf, where
+# the paths are), only this script's own inputs come from it (HCLOUD_TOKEN,
 # BEX_SSH_PRIVATE_KEY_FILE and the three pin inputs above), each only when the
-# caller has not set it. The file is read in a subshell and the values are
-# assigned, not exported, so the rest of it (S3 keys, proxy or KUBECONFIG
+# caller has not set it. The files are read in a subshell and the values are
+# assigned, not exported, so the rest of them (S3 keys, proxy or KUBECONFIG
 # settings, ...) never reaches the curl/ssh/kubectl children. A group- or
 # other-readable .env is refused by scripts/ops/lib/env-file.sh. The token is never
 # printed, and never on a command line: curl reads it from stdin
@@ -191,8 +192,9 @@ if [ -n "$hostkey_failed_ips" ] && [ "$BEX_SSH_HOSTKEY_TIER" = tofu ]; then
 elif [ -n "$hostkey_failed_ips" ]; then
   echo "error: control-plane host keys still do not match the pinned BEX_SSH_KNOWN_HOSTS after $attempt attempt(s)." >&2
   echo "       Either a control-plane roll is still running, or the pin is stale: re-pin the" >&2
-  echo "       current control-plane host keys (BEX_SSH_KNOWN_HOSTS secret + .env) from an" >&2
-  echo "       authenticated source (docs/ADR019-infra-credentials.md). Never trust on first use." >&2
+  echo "       current control-plane host keys from an authenticated source, in the file that" >&2
+  echo "       BEX_SSH_KNOWN_HOSTS_FILE names (infra/ops.local.conf), then push them to GitHub with" >&2
+  echo "       scripts/gh-secrets.sh (docs/ADR019-infra-credentials.md). Never trust on first use." >&2
 fi
 echo "no reachable, healthy control-plane server found for $CLUSTER" >&2
 exit 1

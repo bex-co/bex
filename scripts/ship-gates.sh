@@ -117,8 +117,8 @@
 #      since 2026-10 were formatting.
 #  17. A Go file the push adds under lego/ lacks the Apache-2.0 header of
 #      lego/operator/hack/boilerplate.go.txt (generated files exempt). Blocks.
-#  18. At HEAD, a workflow reads a secret with no .env.example line, or
-#      .env.example has more names than its limit
+#  18. At HEAD, a workflow reads a secret that neither .env.example nor
+#      infra/ops.conf knows, or .env.example holds a value or a setting
 #      (scripts/env-example-validate.sh --rev HEAD; a local .env's extra names
 #      only warn), or agent-facing prose is over its context budget
 #      (scripts/agent-context-budget.py --rev HEAD). Blocks: conventions live
@@ -716,8 +716,8 @@ if [ "${#go_unlicensed[@]}" -gt 0 ]; then
   printf '  %s\n' "${go_unlicensed[@]}" >&2
   exit 1
 fi
-# Gate 18: at HEAD, every workflow secret has a .env.example line (a local
-# .env's extra names only warn), and agent-facing prose stays within its
+# Gate 18: at HEAD, .env.example or infra/ops.conf knows every workflow secret,
+# and .env.example holds nothing but secrets' names; agent-facing prose stays within its
 # context budget. Both read HEAD's git objects, never the working tree.
 bash scripts/env-example-validate.sh --rev HEAD >/dev/null
 python3 -B scripts/agent-context-budget.py --rev HEAD

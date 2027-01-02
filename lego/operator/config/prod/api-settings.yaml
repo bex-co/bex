@@ -1,0 +1,67 @@
+# bex-api's settings on this installation that are no secret. The credentials
+# beside them are in out-of-band Secrets, and each feature stays off until its
+# credential is there, so a setting here turns nothing on by itself. Never put a
+# credential in this file. A change rolls bex-api.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bex-api
+  namespace: bex-system
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          env:
+            # The ops workspace (docs/ADR088-platform-observability-ui.md §4):
+            # its members may sign in to Grafana and openstatus, and its
+            # services may claim the operator's own hosts.
+            - name: BEX_OPS_WORKSPACE
+              value: tea-d98210cbbpdc73dcrkvg
+            # Stripe Billing (docs/ADR040-billing-metronome.md). Live: each of
+            # these decides what customers are charged.
+            #
+            # Every plan needs a payment method, the free one included (ADR075
+            # D7). 1 = paid plans only; 0 = off.
+            - name: BEX_REQUIRE_PAYMENT_METHOD
+              value: all
+            # Usage before this instant is never billed. Moving it back charges
+            # customers for earlier usage. After a database restore raise it
+            # before bex-api starts with a Stripe key, or sent usage is billed
+            # twice (docs/runbooks/control-plane-restore.md §6).
+            - name: BEX_STRIPE_EPOCH
+              value: "2026-12-16T00:00:00Z"
+            - name: BEX_STRIPE_SEAL_HOURS
+              value: "48"
+            - name: BEX_STRIPE_COMP_COUPON_ID
+              value: bex-comp-100
+            # bex's own Customer Portal configuration. The account's default one
+            # lets a customer cancel the subscription bex bills through.
+            - name: BEX_STRIPE_PORTAL_CONFIGURATION_ID
+              value: bpc_1U50YGEqsEqs2tLVMKM3P7CP
+            # 1 = suspend a workspace whose invoice stays unpaid for the grace
+            # period; 0 = leave collection to Stripe's own retries.
+            - name: BEX_STRIPE_DUNNING_ENABLED
+              value: "0"
+            - name: BEX_STRIPE_GRACE_PERIOD
+              value: 168h
+            - name: BEX_STRIPE_RECONCILE_INTERVAL
+              value: 5m
+            # Stripe Tax is off. To collect it, add both: BEX_STRIPE_TAX_CODE (a
+            # confirmed txcd_*) and BEX_STRIPE_TAX_BEHAVIOR (exclusive or
+            # inclusive).
+            #
+            # bex's GitHub App (docs/ADR026-github-integration.md).
+            - name: BEX_GITHUB_APP_ID
+              value: "2091812"
+            - name: BEX_GITHUB_APP_SLUG
+              value: bex-co
+            - name: BEX_GITHUB_APP_CLIENT_ID
+              value: Iv23lil8ErzBmFL5VUjf
+            # Connect Slack (deploy/slack/manifest.yaml) has no app yet. Add
+            # BEX_SLACK_CLIENT_ID here when scripts/slack-app-secret.sh installs
+            # its secret.
+            #
+            # The contact push services see (RFC 8292 `sub`).
+            - name: BEX_WEBPUSH_SUBSCRIBER
+              value: https://bex.co

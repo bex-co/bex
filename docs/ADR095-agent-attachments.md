@@ -65,7 +65,7 @@ Nothing for agent sessions. The parts below exist (the 2026-11-02 code survey) a
 - **Writer:** bex-api. It puts and deletes objects.
 - **Reader:** bex-api's presigner, plus the dispatch copy (D5).
 - **Object key:** `<workspace>/<session or "unbound">/<att-id>`. The key is the id, never the user's filename, so a filename can neither traverse a path nor collide.
-- **Configuration:** `BEX_AGENT_ATTACHMENTS_S3_{ENDPOINT,BUCKET,REGION,ACCESS_KEY,SECRET_KEY}` on bex-api, installed out of band like `bex-disk-snapshot` (`scripts/agent-attachments-s3-credentials.sh`, ADR019 inventory row).
+- **Configuration:** on bex-api, `BEX_AGENT_ATTACHMENTS_S3_{ENDPOINT,BUCKET,REGION}` in its manifest (`lego/operator/config/api/deployment.yaml`) and `BEX_AGENT_ATTACHMENTS_S3_{ACCESS_KEY,SECRET_KEY}` installed out of band like `bex-disk-snapshot` (`scripts/agent-attachments-s3-credentials.sh`, ADR019 inventory row).
 - **When unconfigured:** every attachment verb answers `503 AGENT_ATTACHMENTS_UNAVAILABLE`, never a silent drop.
 
 **Record.** A new id kind, `att` (`id.New(id.KindAttachment)`, registered in `internal/id`), and one table:
@@ -339,7 +339,7 @@ Where phase 1 differs from the decisions above, and why:
   - The hourly sweep (`core.Poll`) deletes retired objects in bulk (`DeleteObjects`), then the rows. A row whose object fails to delete moves behind untried rows (`purge_attempted_at`), and a pass stops at a two-minute budget.
 - **Turns store an attachment snapshot.** `agent_session_turns.attachments` is a `jsonb` snapshot of `[{id, name, mediaType, size}]` taken at binding, so the gateway replays `data-user-prompt.attachments` without a new database grant. REST and GraphQL transcript turns always carry the list, empty or not.
 - **GraphQL lists attachments at the root.** The list is `agentSessionAttachments(id, direction, turn, cursor, limit)`. A given `turn` must be at least 1 on every surface. Every attachment view carries a fresh 15-minute `downloadUrl`.
-- **One IAM user, not a pair.** bex-api is the bucket's only reader and writer: `infra/wasabi/agent-attachments-s3-policy.json`, installed by `scripts/agent-attachments-s3-credentials.sh`. A partly set `BEX_AGENT_ATTACHMENTS_S3_*` stops bex-api at startup.
+- **One IAM user, not a pair.** bex-api is the bucket's only reader and writer: `infra/wasabi/agent-attachments-s3-policy.json`, installed by `scripts/agent-attachments-s3-credentials.sh`. The credential turns attachments on: half of it, or one without the bucket's place, stops bex-api at startup.
 - **Deleting an attached file returns `409 AGENT_ATTACHMENT_BOUND`.** Bound files go with their session; only the uploader's unbound upload can be deleted directly.
 - **Live-turn `file` parts are dropped.** The dashboard's live POST turn is disabled, and every client attaches files on create or steer.
 - **MCP create and send accept `attachmentIds` now.** The ids are bound exactly as on REST, and the agent MCP golden records the schema. Uploading through MCP (`upload_agent_attachment`) is phase 4 (w9-routine/m171); until then MCP callers upload over REST.

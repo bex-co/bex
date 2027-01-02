@@ -50,7 +50,7 @@ Consistent with [.pm/DO_NOT_DO.md](../.pm/DO_NOT_DO.md) ("Enterprise/managed-inf
 
 ## Consequences
 
-- Social login is live and extensible at near-zero marginal cost; new consumer providers are `.env` + a redeploy, gated per installation.
+- Social login is live and extensible at near-zero marginal cost; new consumer providers are a client id in `infra/ops.conf`, a secret in `.env` and GitHub, and a redeploy, gated per installation.
 - bex has **no** enterprise SSO / SAML / SCIM; the [render-parity.md](ADR018-render-parity.md) SSO row stays `—` on purpose. A future enterprise deal that requires SAML/SCIM is a real project (broker + connection management + SCIM), scoped only if and when demand appears.
 - **Kratos remains the single identity plane.** Any future enterprise SSO federates into Kratos via the broker pattern (shape **b**), so workspace members, roles, MFA, and the audit log ([auth.md](ADR012-auth.md)) all continue to work unchanged — the deferral costs nothing structurally.
 

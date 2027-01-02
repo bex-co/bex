@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
 # env-example-validate.sh — `cp .env.example .env` must never fall out of date,
-# and it only becomes shorter.
+# and .env holds secrets alone.
 #
-#   1. Every `secrets.NAME` a workflow reads (GITHUB_TOKEN aside) is a
-#      `NAME=` or `NAME_FILE=` line in .env.example, since scripts/gh-secrets.sh
-#      pushes each one from .env (as NAME, or from the file NAME_FILE names).
-#      Fails.
-#   2. When a local .env exists, each name it sets is in .env.example: a name
-#      only one checkout knows is lost to the next. Names only, never values.
-#      Warns (exit 0): the local file is not part of any push.
-#   3. .env.example has at most max_example names. It is for secrets: a setting
-#      that is none has its default in code and its value in a manifest
-#      (lego/operator/config/), and how many of those there are is not counted.
-#      Fails above; warns below, where the number is to be lowered.
+#   1. Every `secrets.NAME` a workflow reads (GITHUB_TOKEN aside) is a `NAME=`
+#      line in .env.example, or a `NAME_FILE=` line in infra/ops.conf (commented
+#      out or not), since scripts/gh-secrets.sh pushes each one from .env or from
+#      the file NAME_FILE names. Fails.
+#   2. Every line of .env.example is a secret's name with no value: a name that
+#      says what the secret is (SECRET, TOKEN, PASSWORD, KEY, SALT, _URI), or one
+#      of the user names in paired_names. What is no secret has another place, and
+#      infra/ops.conf has none of these names. Fails.
+#   3. When a local .env exists, each name it sets is in .env.example: a name
+#      only one checkout knows is lost to the next, and a setting there hides the
+#      committed one. Names only, never values. Warns (exit 0): the local file is
+#      not part of any push.
 #
 #   bash scripts/env-example-validate.sh [repo-root]
 #       the files on disk
 #   bash scripts/env-example-validate.sh --rev <rev> [repo-root]
-#       .env.example and the workflows at <rev>: /land's gate judges the
+#       .env.example, infra/ops.conf and the workflows at <rev>: /land's gate judges the
 #       commit being pushed, never an uncommitted edit beside it
 set -euo pipefail
-max_example=132
+# The user name of a password in the list. An access key id passes by its name.
+paired_names='QA_EMAIL BEX_SMTP_USERNAME'
+secret_name='SECRET|TOKEN|PASSWORD|KEY|SALT|_URI$'
+other_name='PUBLIC_KEY|CLIENT_ID|KNOWN_HOSTS|_FILE$'
 rev=""
 if [ "${1:-}" = --rev ]; then
   rev=${2:?usage: $0 --rev <rev> [repo-root]}
@@ -31,42 +35,57 @@ fi
 cd "$root"
 
 names() { { grep -oE '^(export[[:space:]]+)?[A-Z][A-Z0-9_]*=' || true; } | sed -E 's/^export[[:space:]]+//; s/=$//' | LC_ALL=C sort -u; }
+list() { sed '/^$/d; s/^/  /' <<<"$1" >&2; }
 
 if [ -n "$rev" ]; then
-  example=$(git show "$rev:.env.example" | names)
+  example_file=$(git show "$rev:.env.example")
+  config=$(git show "$rev:infra/ops.conf" 2>/dev/null || true)
   workflows=$(git grep -h -o -E 'secrets\.[A-Z][A-Z0-9_]*' "$rev" -- '.github/workflows/*.yml' || true)
 else
-  example=$(names <.env.example)
+  example_file=$(<.env.example)
+  config=$(cat infra/ops.conf 2>/dev/null || true)
   workflows=$(cat .github/workflows/*.yml | grep -oE 'secrets\.[A-Z][A-Z0-9_]*' || true)
 fi
-# A NAME_FILE= line covers a secret named NAME and one named NAME_FILE.
+example=$(names <<<"$example_file")
+settings=$(sed 's/^#//' <<<"$config" | names)
 known=$({
   printf '%s\n' "$example"
-  printf '%s\n' "$example" | sed -E 's/_FILE$//'
+  printf '%s\n' "$settings" | sed -n 's/_FILE$//p'
 } | LC_ALL=C sort -u)
 secrets=$(printf '%s\n' "$workflows" | sed 's/^secrets\.//' | { grep -vx -e GITHUB_TOKEN -e '' || true; } | LC_ALL=C sort -u)
 missing=$(LC_ALL=C comm -23 <(printf '%s\n' "$secrets") <(printf '%s\n' "$known") | sed '/^$/d')
 if [ -n "$missing" ]; then
-  echo "env-example-validate: workflows read these secrets, but .env.example has no NAME= or NAME_FILE= line for them (scripts/gh-secrets.sh pushes them from .env):" >&2
-  # shellcheck disable=SC2086 # one name per word
-  printf '  %s\n' $missing >&2
+  echo "env-example-validate: workflows read these secrets, but neither .env.example (NAME=) nor infra/ops.conf (NAME_FILE=) has them, where scripts/gh-secrets.sh finds what it pushes. What is no secret is no GitHub secret either: read it from infra/ops.conf." >&2
+  list "$missing"
   exit 1
 fi
 
-count=$(grep -c . <<<"$example" || true)
-if [ "$count" -gt "$max_example" ]; then
-  echo "env-example-validate: .env.example has $count names, over the limit of $max_example. It is for secrets: give a setting that is none its default in code and, where an installation changes it, its value in a manifest (lego/operator/config/). For a new secret, remove a name that is none, or raise max_example in $0 and say why in the commit message." >&2
+elsewhere="What bex-api, the gateway or the operator reads belongs in a manifest (lego/operator/config/), what a script or a workflow reads in infra/ops.conf, and a path on one machine in its infra/ops.local.conf."
+valued=$(sed -nE 's/^(export[[:space:]]+)?([A-Z][A-Z0-9_]*)=.+/\2/p' <<<"$example_file")
+if [ -n "$valued" ]; then
+  echo "env-example-validate: .env.example gives these a value. A secret's is never committed, and what has a value to commit is no secret. $elsewhere" >&2
+  list "$valued"
   exit 1
-elif [ "$count" -lt "$max_example" ]; then
-  echo "env-example-validate: warning: .env.example is down to $count names; lower max_example in $0 to match" >&2
+fi
+plain=$(printf '%s\n' "$example" | awk -v secret="$secret_name" -v other="$other_name" -v paired=" $paired_names " \
+  '$0 != "" && !index(paired, " " $0 " ") && ($0 !~ secret || $0 ~ other)')
+if [ -n "$plain" ]; then
+  echo "env-example-validate: .env.example is for secrets, and these names are not a secret's. $elsewhere The user name of a password goes in paired_names in $0." >&2
+  list "$plain"
+  exit 1
+fi
+both=$(LC_ALL=C comm -12 <(printf '%s\n' "$example") <(printf '%s\n' "$settings") | sed '/^$/d')
+if [ -n "$both" ]; then
+  echo "env-example-validate: these are in both .env.example and infra/ops.conf; a secret belongs in the first alone, anything else in the second:" >&2
+  list "$both"
+  exit 1
 fi
 
 if [ -f .env ]; then
   local_only=$(LC_ALL=C comm -23 <(names <.env) <(printf '%s\n' "$example") | sed '/^$/d')
   if [ -n "$local_only" ]; then
-    echo "env-example-validate: warning: .env sets names .env.example lacks; add them there (no values) or drop stale ones from .env:" >&2
-    # shellcheck disable=SC2086 # one name per word
-    printf '  %s\n' $local_only >&2
+    echo "env-example-validate: warning: .env sets names .env.example lacks. Drop from .env each that is stale or that a manifest or infra/ops.conf sets (this machine's own path goes in infra/ops.local.conf), and add a new secret to .env.example (no value):" >&2
+    list "$local_only"
   fi
 fi
 echo "env-example-validate: OK"

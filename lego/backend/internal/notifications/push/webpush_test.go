@@ -30,10 +30,14 @@ import (
 	"testing"
 )
 
-func TestNewWebPushAllUnsetIsNil(t *testing.T) {
-	got, err := NewWebPush(WebPushConfig{})
-	if err != nil || got != nil {
-		t.Fatalf("NewWebPush(empty) = (%v, %v), want (nil, nil)", got, err)
+// The manifest names a subscriber in every installation, so without a key pair
+// web push is off, not partly configured.
+func TestNewWebPushWithoutKeysIsNil(t *testing.T) {
+	for _, cfg := range []WebPushConfig{{}, {Subscriber: DefaultSubscriber}} {
+		got, err := NewWebPush(cfg)
+		if err != nil || got != nil {
+			t.Fatalf("NewWebPush(%+v) = (%v, %v), want (nil, nil)", cfg, got, err)
+		}
 	}
 }
 

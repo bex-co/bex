@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Mint or install the browser Web Push VAPID keypair as bex-system/bex-webpush.
-# Secret bytes are never printed or passed as process arguments. Re-running
-# atomically rotates the keypair and rolls bex-api; browsers must re-subscribe
-# after a public-key change.
+# BEX_WEBPUSH_VAPID_PRIVATE_KEY, from .env or the environment, is the keypair:
+# its public half is computed from it. Without one a new pair is minted, so
+# re-running rotates the keypair and rolls bex-api; browsers must re-subscribe
+# after a public-key change. Secret bytes are never printed or passed as process
+# arguments. Who push services may contact (BEX_WEBPUSH_SUBSCRIBER) is in
+# lego/operator/config/prod/api-settings.yaml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-. scripts/ops/lib/require-bash.sh
-require_bash 4
 
 namespace="${BEX_SYSTEM_NAMESPACE:-bex-system}"
 secret_name="${BEX_WEBPUSH_SECRET_NAME:-bex-webpush}"
@@ -19,71 +20,60 @@ fi
 command -v openssl >/dev/null || { echo "error: openssl is required" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "error: python3 is required" >&2; exit 1; }
 
-umask 077
-secret_dir="$(mktemp -d)"
-pem="$secret_dir/vapid.pem"
-secret_env="$secret_dir/webpush.env"
-cleanup() {
-  rm -f "$pem" "$secret_env"
-  rmdir "$secret_dir" 2>/dev/null || true
-}
-trap cleanup EXIT
+# The two halves, public first. The private one arrives in the environment and
+# goes to openssl on stdin.
+keypair="$(BEX_WEBPUSH_VAPID_PRIVATE_KEY="${BEX_WEBPUSH_VAPID_PRIVATE_KEY:-}" python3 - <<'PY'
+import base64, os, subprocess, sys
 
-if [ -z "${BEX_WEBPUSH_VAPID_PUBLIC_KEY:-}" ] || [ -z "${BEX_WEBPUSH_VAPID_PRIVATE_KEY:-}" ]; then
-  openssl ecparam -name prime256v1 -genkey -noout -out "$pem"
-  mapfile -t keys < <(python3 - "$pem" <<'PY'
-import base64, re, subprocess, sys
-pem = sys.argv[1]
-text = subprocess.check_output(
-    ["openssl", "ec", "-in", pem, "-noout", "-text", "-conv_form", "uncompressed"],
-    stderr=subprocess.DEVNULL, text=True)
-# Only the indented continuation lines belong to the field: the unindented
-# "ASN1 OID: prime256v1" that follows `pub:` starts with a hex-digit letter,
-# so a looser character-class match swallows its "A" and yields an odd nibble
-# count.
-priv_m = re.search(r"^\s*priv:\s*\n((?:[ \t]+[0-9a-fA-F:]+\n)+)", text, re.M)
-pub_m = re.search(r"^\s*pub:\s*\n((?:[ \t]+[0-9a-fA-F:]+\n)+)", text, re.M)
-if not priv_m or not pub_m:
-    sys.exit("openssl did not emit a P-256 key")
-def hx(s):
-    return bytes.fromhex(re.sub(r"[^0-9a-fA-F]", "", s))
-priv, pub = hx(priv_m.group(1)), hx(pub_m.group(1))
-if len(priv) == 33 and priv[0] == 0:
-    priv = priv[1:]
-if len(priv) != 32 or len(pub) != 65 or pub[0] != 4:
-    sys.exit("unexpected VAPID key length")
-print(base64.urlsafe_b64encode(pub).decode().rstrip("="))
-print(base64.urlsafe_b64encode(priv).decode().rstrip("="))
+
+def openssl(*args, stdin=None):
+    done = subprocess.run(["openssl", *args], input=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if done.returncode != 0:
+        sys.exit("error: openssl refused the P-256 key")
+    return done.stdout
+
+
+# A SEC1 private key (RFC 5915): version 1, then the 32-byte scalar.
+HEAD = bytes.fromhex("0201010420")
+given = os.environ["BEX_WEBPUSH_VAPID_PRIVATE_KEY"]
+if given:
+    try:
+        private = base64.b64decode(given + "=" * (-len(given) % 4), altchars=b"-_", validate=True)
+    except ValueError:
+        private = b""
+    if len(private) != 32:
+        sys.exit("error: BEX_WEBPUSH_VAPID_PRIVATE_KEY must be a 32-byte key in base64url")
+else:
+    minted = openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-outform", "DER")
+    at = minted.find(HEAD)
+    if at < 0:
+        sys.exit("error: openssl did not emit a P-256 key")
+    private = minted[at + len(HEAD):][:32]
+p256 = bytes.fromhex("a00a06082a8648ce3d030107")
+body = HEAD + private + p256
+public = openssl("ec", "-inform", "DER", "-pubout", "-outform", "DER", stdin=bytes([0x30, len(body)]) + body)[-65:]
+if len(public) != 65 or public[0] != 4:
+    sys.exit("error: unexpected VAPID public key")
+for half in (public, private):
+    print(base64.urlsafe_b64encode(half).decode().rstrip("="))
 PY
-)
-  BEX_WEBPUSH_VAPID_PUBLIC_KEY="${keys[0]}"
-  BEX_WEBPUSH_VAPID_PRIVATE_KEY="${keys[1]}"
-fi
-
-BEX_WEBPUSH_SUBSCRIBER="${BEX_WEBPUSH_SUBSCRIBER:-mailto:webpush@bex.local}"
-case "$BEX_WEBPUSH_SUBSCRIBER" in
-  mailto:*|https://*) ;;
-  *) echo "error: BEX_WEBPUSH_SUBSCRIBER must be a mailto: or https: URI" >&2; exit 1 ;;
-esac
+)"
+BEX_WEBPUSH_VAPID_PUBLIC_KEY="${keypair%%$'\n'*}"
+BEX_WEBPUSH_VAPID_PRIVATE_KEY="${keypair##*$'\n'}"
 
 if [ "${DRY_RUN:-0}" = "1" ]; then
-  echo "would apply Secret $namespace/$secret_name (keys: BEX_WEBPUSH_VAPID_PUBLIC_KEY BEX_WEBPUSH_VAPID_PRIVATE_KEY BEX_WEBPUSH_SUBSCRIBER) and roll bex-api"
+  echo "would apply Secret $namespace/$secret_name (keys: BEX_WEBPUSH_VAPID_PUBLIC_KEY BEX_WEBPUSH_VAPID_PRIVATE_KEY) and roll bex-api"
   echo "VAPID public key: $BEX_WEBPUSH_VAPID_PUBLIC_KEY"
   exit 0
 fi
 
 command -v kubectl >/dev/null || { echo "error: kubectl is required" >&2; exit 1; }
-
-{
-  printf 'BEX_WEBPUSH_VAPID_PUBLIC_KEY=%s\n' "$BEX_WEBPUSH_VAPID_PUBLIC_KEY"
-  printf 'BEX_WEBPUSH_VAPID_PRIVATE_KEY=%s\n' "$BEX_WEBPUSH_VAPID_PRIVATE_KEY"
-  printf 'BEX_WEBPUSH_SUBSCRIBER=%s\n' "$BEX_WEBPUSH_SUBSCRIBER"
-} >"$secret_env"
+. scripts/ops/lib/secret-install.sh
 
 kubectl get namespace "$namespace" >/dev/null 2>&1 || kubectl create namespace "$namespace" >/dev/null
-kubectl -n "$namespace" create secret generic "$secret_name" \
-  --from-env-file="$secret_env" \
-  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+apply_secret "$namespace" "$secret_name" Opaque \
+  BEX_WEBPUSH_VAPID_PUBLIC_KEY "$BEX_WEBPUSH_VAPID_PUBLIC_KEY" \
+  BEX_WEBPUSH_VAPID_PRIVATE_KEY "$BEX_WEBPUSH_VAPID_PRIVATE_KEY"
 
 if kubectl -n "$namespace" get deployment/bex-api >/dev/null 2>&1; then
   kubectl -n "$namespace" rollout restart deployment/bex-api >/dev/null

@@ -487,14 +487,14 @@ func main() {
 	// browser back to dashboard settings on success and with a bounded error code
 	// on state/install failures.
 	deps.DashboardURL = dashboardURL
-	if cfg.SlackClientID != "" && cfg.APIPublicURL != "" {
+	if cfg.SlackClientSecret != "" && cfg.APIPublicURL != "" {
 		deps.SlackApp = notifications.SlackApp{
 			ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret,
 			CallbackURL:  strings.TrimRight(cfg.APIPublicURL, "/") + notifications.SlackCallbackPath,
 			OAuthBaseURL: cfg.SlackOAuthBaseURL,
 		}
-	} else if cfg.SlackClientID != "" {
-		log.Printf("bex-api: WARNING: BEX_SLACK_CLIENT_ID is set but BEX_API_PUBLIC_URL is not — Connect Slack is unavailable")
+	} else if cfg.SlackClientSecret != "" {
+		log.Printf("bex-api: WARNING: BEX_SLACK_CLIENT_SECRET is set but BEX_API_PUBLIC_URL is not — Connect Slack is unavailable")
 	}
 	deps.DeployHookBaseURL = cfg.APIPublicURL
 	deps.SSHHost = cfg.SSHHost
@@ -2231,7 +2231,7 @@ func wireAgentSessions(deps *api.Deps, cfg *Config) {
 	// Optional override of the in-cluster Git smart-HTTP proxy origin. The
 	// sandbox receives this non-secret URL, never a GitHub credential.
 	deps.AgentGitProxyURL = cfg.AgentGitProxyURL
-	// ADR095: nil when BEX_AGENT_ATTACHMENTS_S3_* is unset.
+	// ADR095: nil without the credential (BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY).
 	deps.AgentAttachments = agentsessions.NewS3AttachmentObjects(cfg.AgentAttachments)
 	// Sandbox lifecycle (w2/m67, w10/m15): idle grace before a finished
 	// session's sandbox is terminated (default 5m; 0 ⇒ ADR054 D6 immediate

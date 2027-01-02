@@ -66,7 +66,7 @@ Without the old database, these services come back after the cutover. Find them 
 
 ## 3. Cut over
 
-**First keep bex-api from billing twice.** The recovered database reads usage sent after the restore point as unsent, and bex-api would send it again on its first pass. Before it starts on that database, raise `BEX_STRIPE_EPOCH` as [step 6](#6-billing-choose-the-export-floor-and-settle-the-gap) says, or remove the `bex-stripe` Secret until you have.
+**First keep bex-api from billing twice.** The recovered database reads usage sent after the restore point as unsent, and bex-api would send it again on its first pass. Before it starts on that database, remove the `bex-stripe` Secret, or raise `BEX_STRIPE_EPOCH` in `lego/operator/config/prod/api-settings.yaml` as [step 6](#6-billing-choose-the-export-floor-and-settle-the-gap) says and wait until Argo CD has deployed it. On a rebuilt cluster the Secret is not there yet; the epoch Git holds is the one from before the restore.
 
 Then follow ADR031: point the GitOps Cluster and connection Secret at the recovered authority. bex-api restarts on the new `BEX_CP_DB_URI` and runs its migrations. Then watch what the prunes keep:
 
@@ -197,7 +197,7 @@ sum by (kind, reason) (increase(bex_controlplane_prune_refused_total[10m]))   # 
 
 bex-api sends each `usage_hourly` row to Stripe once, about two days after its hour (`agent_model_cost_microusd` after about an hour), and marks it `emitted`. A recovered database has forgotten every mark made after the restore point, so rows Stripe already holds read `pending` again. Stripe refuses a repeated event only for 24 hours; after that, sending such a row again bills it twice. `BEX_STRIPE_EPOCH` is what prevents it: bex-api never sends an hour before it.
 
-**Keep billing off until the floor is chosen.** Without the `bex-stripe` Secret bex-api still meters and sends nothing, and rows wait up to 34 days. Install the Secret last, with the floor in it (`scripts/stripe-billing-secret.sh`, [Stripe setup §4](stripe-billing-setup.md#4-verify-test-mode-behavior)).
+**Keep billing off until the floor is chosen.** Without the `bex-stripe` Secret bex-api still meters and sends nothing, and rows wait up to 34 days. The payment-method gate is off for that time too, and bex-api logs so. Set the floor first: `BEX_STRIPE_EPOCH` in `lego/operator/config/prod/api-settings.yaml`, shipped and deployed. Install the Secret last (`scripts/stripe-billing-secret.sh`, [Stripe setup §4](stripe-billing-setup.md#4-verify-test-mode-behavior)): with `DRY_RUN=1` it prints the `epoch=` the running bex-api has, which has to be the new floor.
 
 **Write down three times while the old cluster can still tell you:**
 

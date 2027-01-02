@@ -244,7 +244,7 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/repo/scripts/ops/lib" "$work/bin" "$work/out"
 cp scripts/ops/auth-secrets.sh "$work/repo/scripts/ops/"
-cp scripts/ops/lib/secret-install.sh scripts/ops/lib/kratos-oidc-fragment.sh "$work/repo/scripts/ops/lib/"
+cp scripts/ops/lib/env-file.sh scripts/ops/lib/secret-install.sh scripts/ops/lib/kratos-oidc-fragment.sh "$work/repo/scripts/ops/lib/"
 # The stub's cluster is $HELD, one <name>.json a Secret, kept from run to run;
 # $OUT gets a file for each write of this run. FAIL_READ names a Secret whose
 # read the API server does not answer.

@@ -629,11 +629,17 @@ def main(live=False, tax_code=None, tax_behavior=None, dashboard_url=None, webho
     print("\n== Mode-B comp coupon ==")
     print(f"  {COMP_COUPON_ID}: {ensure_comp_coupon(coupons)}")
 
+    where = (
+        "lego/operator/config/prod/api-settings.yaml"
+        if live
+        else "the test cluster's bex-api (docs/runbooks/stripe-billing-setup.md §4), never in production's settings"
+    )
+
     print("\n== Customer Portal ==")
     portal_id, portal_status = ensure_portal_configuration(dashboard_url)
     if portal_id:
         print(f"  configuration: {portal_status} ({portal_id})")
-        print(f"  set BEX_STRIPE_PORTAL_CONFIGURATION_ID={portal_id} in the runtime Secret")
+        print(f"  set BEX_STRIPE_PORTAL_CONFIGURATION_ID={portal_id} in {where}")
     else:
         print("  skipped (pass --dashboard-url to provision the scoped portal)")
 
@@ -648,7 +654,7 @@ def main(live=False, tax_code=None, tax_behavior=None, dashboard_url=None, webho
     print("\n== Stripe Tax gate ==")
     if tax_code:
         print(f"  ready: code={tax_code} behavior={tax_behavior} active_registrations={registration_count}")
-        print("  set BEX_STRIPE_TAX_CODE and BEX_STRIPE_TAX_BEHAVIOR in the runtime Secret")
+        print(f"  set BEX_STRIPE_TAX_CODE and BEX_STRIPE_TAX_BEHAVIOR in {where}")
     else:
         print("  unconfigured (safe): no tax code was guessed and automatic tax stays off")
     print("\nDone.")

@@ -227,18 +227,11 @@ spec:
             - name: BEX_CP_APPS_NAMESPACE # namespace the projector writes App CRs into
               value: default
             # Ops-workspace gate (w5/m86, docs/ADR088-platform-observability-ui.md §4):
-            # the designated tea-* workspace whose membership is the Grafana ACL,
-            # plus the static bearer for the cluster-internal ops-role verb on
-            # :8091 (consumed only by the dashboard's consent acceptor). Both
-            # ride the out-of-band bex-ops Secret; either absent => the route is
-            # not registered and the workspace guards are inert — byte-identical
-            # prior behavior.
-            - name: BEX_OPS_WORKSPACE
-              valueFrom:
-                secretKeyRef:
-                  name: bex-ops
-                  key: BEX_OPS_WORKSPACE
-                  optional: true
+            # the static bearer for the cluster-internal ops-role verb on :8091
+            # (consumed only by the dashboard's consent acceptor), from the
+            # out-of-band bex-ops Secret. The workspace whose membership is the
+            # Grafana ACL is BEX_OPS_WORKSPACE, in config/prod/api-settings.yaml.
+            # Either absent => the route is not registered.
             - name: BEX_OPS_ROLE_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -258,13 +251,13 @@ spec:
                   key: BEX_KRATOS_SETTINGS_GUARD_TOKEN
                   optional: true
             # Direct Stripe Billing (w7/m50, docs/ADR040-billing-metronome.md):
-            # all values arrive together in the out-of-band bex-stripe Secret
+            # the keys arrive together in the out-of-band bex-stripe Secret
             # installed by scripts/stripe-billing-secret.sh. Every reference is
-            # optional so a cluster with no Secret remains byte-identical:
-            # estimate-only usage, no Stripe client/network, and no public Stripe
-            # webhook route. The installer requires an explicit epoch and a
-            # restricted rk_test_/rk_live_ runtime key before it will create the
-            # Secret; BEX_STRIPE_API_URL is intentionally never set in a cluster.
+            # optional, so a cluster with no Secret has estimate-only usage, no
+            # Stripe client/network, and no public Stripe webhook route. What is
+            # billed from when, the payment gate (ADR046), dunning and the other
+            # settings are in config/prod/api-settings.yaml.
+            # BEX_STRIPE_API_URL is intentionally never set in a cluster.
             - name: BEX_STRIPE_SECRET_KEY
               valueFrom:
                 secretKeyRef:
@@ -277,31 +270,11 @@ spec:
                   name: bex-stripe
                   key: BEX_STRIPE_PUBLISHABLE_KEY
                   optional: true
-            # ADR046 paid-intent gate. Kept in the same optional out-of-band
-            # bundle so enabling it cannot race the Stripe key it requires.
-            - name: BEX_REQUIRE_PAYMENT_METHOD
-              valueFrom:
-                secretKeyRef:
-                  name: bex-stripe
-                  key: BEX_REQUIRE_PAYMENT_METHOD
-                  optional: true
             - name: BEX_STRIPE_WEBHOOK_SECRET
               valueFrom:
                 secretKeyRef:
                   name: bex-stripe
                   key: BEX_STRIPE_WEBHOOK_SECRET
-                  optional: true
-            - name: BEX_STRIPE_EPOCH
-              valueFrom:
-                secretKeyRef:
-                  name: bex-stripe
-                  key: BEX_STRIPE_EPOCH
-                  optional: true
-            - name: BEX_STRIPE_SEAL_HOURS
-              valueFrom:
-                secretKeyRef:
-                  name: bex-stripe
-                  key: BEX_STRIPE_SEAL_HOURS
                   optional: true
             # ADR091 D3: the agent_model_cost_microusd meter + Price exist on
             # test and live Stripe (created 2026-11-08), so the meter is no
@@ -383,51 +356,6 @@ spec:
             # workspace: size it to that key's rate limits (ADR108).
             - name: BEX_AGENT_META_ROUTE_MAX_SESSIONS
               value: "6"
-            - name: BEX_STRIPE_COMP_COUPON_ID
-              valueFrom:
-                secretKeyRef:
-                  name: bex-stripe
-                  key: BEX_STRIPE_COMP_COUPON_ID
-                  optional: true
-            - name: BEX_STRIPE_PORTAL_CONFIGURATION_ID
-              valueFrom:
-                secretKeyRef:
-                  name: bex-stripe
-                  key: BEX_STRIPE_PORTAL_CONFIGURATION_ID
-                  optional: true
-            - name: BEX_STRIPE_TAX_CODE
-              valueFrom:
-                secretKeyRef:
-                  name: bex-stripe
-                  key: BEX_STRIPE_TAX_CODE
-                  optional: true
-            - name: BEX_STRIPE_TAX_BEHAVIOR
-              valueFrom:
-                secretKeyRef:
-                  name: bex-stripe
-                  key: BEX_STRIPE_TAX_BEHAVIOR
-                  optional: true
-            # w7/m52: durable dunning is an explicit, test-mode-only opt-in.
-            # The process refuses rk_live_* when enabled; omitting these keys
-            # preserves payment onboarding without enforcement.
-            - name: BEX_STRIPE_DUNNING_ENABLED
-              valueFrom:
-                secretKeyRef:
-                  name: bex-stripe
-                  key: BEX_STRIPE_DUNNING_ENABLED
-                  optional: true
-            - name: BEX_STRIPE_GRACE_PERIOD
-              valueFrom:
-                secretKeyRef:
-                  name: bex-stripe
-                  key: BEX_STRIPE_GRACE_PERIOD
-                  optional: true
-            - name: BEX_STRIPE_RECONCILE_INTERVAL
-              valueFrom:
-                secretKeyRef:
-                  name: bex-stripe
-                  key: BEX_STRIPE_RECONCILE_INTERVAL
-                  optional: true
             # Native push (ADR048 D2): all values arrive atomically in the
             # out-of-band bex-push Secret. Every reference is optional, so a
             # cluster with no Secret constructs no transport and makes no Expo
@@ -444,11 +372,13 @@ spec:
                   name: bex-push
                   key: BEX_EXPO_PUSH_ACCESS_TOKEN
                   optional: true
-            # Browser web push (VAPID): all three values arrive atomically in
-            # the out-of-band bex-webpush Secret. Every reference is optional,
-            # so a cluster with no Secret constructs no transport. A partial
-            # Secret fails bex-api startup rather than delivering unsigned
-            # pushes. scripts/webpush-secret.sh owns mint/rotation.
+            # Browser web push (VAPID): the key pair arrives atomically in the
+            # out-of-band bex-webpush Secret. Both references are optional, so a
+            # cluster with no Secret constructs no transport. Half a pair fails
+            # bex-api startup rather than delivering unsigned pushes.
+            # scripts/webpush-secret.sh owns mint/rotation. The contact push
+            # services see is BEX_WEBPUSH_SUBSCRIBER, in
+            # config/prod/api-settings.yaml.
             - name: BEX_WEBPUSH_VAPID_PUBLIC_KEY
               valueFrom:
                 secretKeyRef:
@@ -460,12 +390,6 @@ spec:
                 secretKeyRef:
                   name: bex-webpush
                   key: BEX_WEBPUSH_VAPID_PRIVATE_KEY
-                  optional: true
-            - name: BEX_WEBPUSH_SUBSCRIBER
-              valueFrom:
-                secretKeyRef:
-                  name: bex-webpush
-                  key: BEX_WEBPUSH_SUBSCRIBER
                   optional: true
             # REQUIRED once BEX_CP_DB_URI is set: the internal tenant API (:8091)
             # grants workspace-admin and cross-tenant writes, so bex-api refuses
@@ -491,51 +415,30 @@ spec:
             - name: BEX_KPACK_BUILD_NAMESPACE
               value: bex-build-kpack
             # GitHub App integration (docs/ADR026-github-integration.md): private-repo
-            # deploys + zero-config push-to-deploy. Created out-of-band by
-            # scripts/github-app-secret.sh (reads .env). optional:true so bex-api
-            # still starts on a cluster with no GitHub App configured — the
-            # git-connect verbs then 503 (any BEX_GITHUB_APP_* empty).
-            - name: BEX_GITHUB_APP_ID
-              valueFrom:
-                secretKeyRef:
-                  name: bex-github-app
-                  key: app-id
-                  optional: true
+            # deploys + zero-config push-to-deploy. The app's ID, slug and client
+            # ID are in config/prod/api-settings.yaml; its keys are created
+            # out-of-band by scripts/github-app-secret.sh (reads .env).
+            # optional:true so bex-api still starts on a cluster with no GitHub
+            # App configured — the git-connect verbs then 503 (any
+            # BEX_GITHUB_APP_* empty).
             - name: BEX_GITHUB_APP_PRIVATE_KEY
               valueFrom:
                 secretKeyRef:
                   name: bex-github-app
                   key: private-key
                   optional: true
-            - name: BEX_GITHUB_APP_SLUG
-              valueFrom:
-                secretKeyRef:
-                  name: bex-github-app
-                  key: slug
-                  optional: true
             # Installation binding fails closed unless GitHub's user OAuth proof
-            # is configured. Both values come from the same out-of-band Secret.
-            - name: BEX_GITHUB_APP_CLIENT_ID
-              valueFrom:
-                secretKeyRef:
-                  name: bex-github-app
-                  key: client-id
-                  optional: true
+            # is configured.
             - name: BEX_GITHUB_APP_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
                   name: bex-github-app
                   key: client-secret
                   optional: true
-            # Connect Slack (w6/m1034): bex's Slack app. Created out-of-band by
-            # scripts/slack-app-secret.sh; optional, so a cluster without the app
-            # starts and reports Slack unavailable.
-            - name: BEX_SLACK_CLIENT_ID
-              valueFrom:
-                secretKeyRef:
-                  name: bex-slack-app
-                  key: client-id
-                  optional: true
+            # Connect Slack (w6/m1034): bex's Slack app. Its secret is created
+            # out-of-band by scripts/slack-app-secret.sh; optional, so a cluster
+            # without the app starts and reports Slack unavailable. Its client
+            # ID, BEX_SLACK_CLIENT_ID, goes in config/prod/api-settings.yaml.
             - name: BEX_SLACK_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
@@ -641,11 +544,12 @@ spec:
               value: http://bex-ssh-gateway.bex-system.svc:8081/sandbox-broker-ca.crt
             # Disk-snapshot LISTING (ADR082 D5/D6). bex-api only ever LISTS:
             # it never writes, never decrypts, and never holds the age key —
-            # which is why these come from a separate, READ-ONLY identity
+            # which is why the credential is a separate, READ-ONLY identity
             # (bex-disk-snapshot-read) rather than the operator's write
-            # credential. Installed by scripts/disk-snapshot-secret.sh.
+            # credential. Installed by scripts/disk-snapshot-secret.sh. The
+            # bucket is the one config/manager/manager.yaml names.
             #
-            # Optional throughout: with no Secret, GET /v1/disks/{diskId}/
+            # Optional: with no Secret, GET /v1/disks/{diskId}/
             # snapshots and the restore verb answer a coded
             # DISK_SNAPSHOTS_NOT_CONFIGURED 503 and the dashboard says so
             # plainly. Disks themselves are unaffected.
@@ -653,29 +557,13 @@ spec:
             # The 24h snapshotKey is signed with BEX_SHELL_TICKET_SECRET — a
             # reference to an object, not its contents.
             - name: BEX_DISK_SNAPSHOT_ENDPOINT
-              valueFrom:
-                secretKeyRef:
-                  name: bex-disk-snapshot-read
-                  key: BEX_DISK_SNAPSHOT_ENDPOINT
-                  optional: true
+              value: https://s3.eu-central-2.wasabisys.com
             - name: BEX_DISK_SNAPSHOT_BUCKET
-              valueFrom:
-                secretKeyRef:
-                  name: bex-disk-snapshot-read
-                  key: BEX_DISK_SNAPSHOT_BUCKET
-                  optional: true
+              value: bex-disk-snapshots
             - name: BEX_DISK_SNAPSHOT_REGION
-              valueFrom:
-                secretKeyRef:
-                  name: bex-disk-snapshot-read
-                  key: BEX_DISK_SNAPSHOT_REGION
-                  optional: true
+              value: eu-central-2
             - name: BEX_DISK_SNAPSHOT_PREFIX
-              valueFrom:
-                secretKeyRef:
-                  name: bex-disk-snapshot-read
-                  key: BEX_DISK_SNAPSHOT_PREFIX
-                  optional: true
+              value: disks
             - name: BEX_DISK_SNAPSHOT_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
@@ -688,27 +576,16 @@ spec:
                   name: bex-disk-snapshot-read
                   key: BEX_DISK_SNAPSHOT_SECRET_KEY
                   optional: true
-            # ADR095 agent attachments: the out-of-band bex-agent-attachments
-            # Secret installed by scripts/agent-attachments-s3-credentials.sh.
+            # ADR095 agent attachments: the credential is the out-of-band
+            # bex-agent-attachments Secret installed by
+            # scripts/agent-attachments-s3-credentials.sh.
             # Optional: absent ⇒ every attachment verb answers 503.
             - name: BEX_AGENT_ATTACHMENTS_S3_ENDPOINT
-              valueFrom:
-                secretKeyRef:
-                  name: bex-agent-attachments
-                  key: BEX_AGENT_ATTACHMENTS_S3_ENDPOINT
-                  optional: true
+              value: https://s3.eu-central-2.wasabisys.com
             - name: BEX_AGENT_ATTACHMENTS_S3_BUCKET
-              valueFrom:
-                secretKeyRef:
-                  name: bex-agent-attachments
-                  key: BEX_AGENT_ATTACHMENTS_S3_BUCKET
-                  optional: true
+              value: bex-agent-attachments
             - name: BEX_AGENT_ATTACHMENTS_S3_REGION
-              valueFrom:
-                secretKeyRef:
-                  name: bex-agent-attachments
-                  key: BEX_AGENT_ATTACHMENTS_S3_REGION
-                  optional: true
+              value: eu-central-2
             - name: BEX_AGENT_ATTACHMENTS_S3_ACCESS_KEY
               valueFrom:
                 secretKeyRef:

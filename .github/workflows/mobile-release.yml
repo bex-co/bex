@@ -195,8 +195,6 @@ jobs:
           # predates (the 2026-09-05 expiry blocked iOS for a month). With the
           # key, eas-cli regenerates the profile and syncs capabilities itself.
           EXPO_ASC_API_KEY_P8: ${{ secrets.EXPO_ASC_API_KEY_P8 }}
-          EXPO_ASC_KEY_ID: ${{ secrets.EXPO_ASC_KEY_ID }}
-          EXPO_ASC_ISSUER_ID: ${{ secrets.EXPO_ASC_ISSUER_ID }}
           EXPO_APPLE_TEAM_ID: PTLM7BZQMM
           # Not a secret, and required or eas-cli prompts for it and then fails.
           EXPO_APPLE_TEAM_TYPE: COMPANY_OR_ORGANIZATION
@@ -213,6 +211,9 @@ jobs:
             (umask 177 && printf '%s' "$EXPO_ASC_API_KEY_P8" > "$KEY_FILE")
             trap 'rm -f -- "$KEY_FILE"' EXIT
             export EXPO_ASC_API_KEY_PATH="$KEY_FILE"
+            # Which key it is, EXPO_ASC_KEY_ID and EXPO_ASC_ISSUER_ID: infra/ops.conf.
+            . "$GITHUB_WORKSPACE/scripts/ops/lib/env-file.sh"
+            bex_load_config
           else
             echo "::warning::No ASC API key; an iOS profile that needs regenerating will fail this build."
           fi

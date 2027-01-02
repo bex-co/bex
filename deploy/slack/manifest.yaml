@@ -1,7 +1,8 @@
 # bex's Slack app (w6/m1034): create it at https://api.slack.com/apps with
 # "From an app manifest", paste this file, then turn public distribution on
 # (Manage Distribution) so any workspace's Admin can connect their own Slack.
-# Put the app's client ID and secret in .env as BEX_SLACK_CLIENT_ID and
+# Put the app's client ID in lego/operator/config/prod/api-settings.yaml as
+# BEX_SLACK_CLIENT_ID and deploy it, then its client secret in .env as
 # BEX_SLACK_CLIENT_SECRET and run scripts/slack-app-secret.sh.
 #
 # The only scope is incoming-webhook: Slack's consent screen asks the user for

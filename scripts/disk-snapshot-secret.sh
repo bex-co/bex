@@ -47,9 +47,7 @@ esac
 # operator's .env, sourcing it here would satisfy every refusal the tests
 # assert. Operators never set it.
 ENV_FILE="${BEX_ENV_FILE:-.env}"
-if [ -f "$ENV_FILE" ]; then
-  . scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
-fi
+. scripts/ops/lib/env-file.sh && bex_load_env "$ENV_FILE" || exit 1
 
 KUBE=(kubectl)
 if [ -n "${BEX_KUBE_CONTEXT:-}" ]; then
@@ -77,8 +75,8 @@ SNAPSHOT_BUCKET="${BEX_DISK_SNAPSHOT_BUCKET:-bex-disk-snapshots}"
 SNAPSHOT_PREFIX="${BEX_DISK_SNAPSHOT_PREFIX:-disks}"
 TFSTATE_BUCKET="${TF_STATE_BUCKET:-bex-tfstate}"
 IAM_ENDPOINT="${WASABI_IAM_ENDPOINT:-https://iam.wasabisys.com}"
-S3_ENDPOINT="${BEX_DISK_SNAPSHOT_ENDPOINT:-${TF_STATE_ENDPOINT:-${BEX_STATIC_S3_ENDPOINT:-}}}"
-S3_REGION="${BEX_DISK_SNAPSHOT_REGION:-${TF_STATE_REGION:-${BEX_STATIC_S3_REGION:-}}}"
+S3_ENDPOINT="${BEX_DISK_SNAPSHOT_ENDPOINT:-${TF_STATE_ENDPOINT:-}}"
+S3_REGION="${BEX_DISK_SNAPSHOT_REGION:-${TF_STATE_REGION:-}}"
 AWS_CLI_IMAGE="${AWS_CLI_IMAGE:-amazon/aws-cli:2.22.35@sha256:6977c83ae3dc99f28fcf8276b9ea5eec33833cd5be40574b34112e98113ec7a2}"
 AGE_IMAGE="${AGE_IMAGE:-}"
 
@@ -295,6 +293,10 @@ ensure_user_and_keys() {
   fi
 }
 
+# The public half of the age key new snapshots are encrypted to, always read from
+# the installed private key (use_current_recipient) or a new one.
+AGE_RECIPIENT=""
+
 # KEYDIR is a 0700 directory for key files, deleted on exit. A key goes to
 # kubectl as a file in it, never as a --from-literal argument, which every local
 # user could read with ps.
@@ -317,14 +319,14 @@ age_keygen() {
 }
 
 # generate_age_key writes a new private key to $KEYDIR/private and sets
-# BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY to its recipient.
+# AGE_RECIPIENT to its recipient.
 generate_age_key() {
   # A path that does NOT yet exist: age-keygen refuses to overwrite its -o
   # target, so a mktemp file would make it fail.
   age_keygen -o "$KEYDIR/key.age" >/dev/null || true
   [ -s "$KEYDIR/key.age" ] || { echo "error: could not generate an age keypair" >&2; exit 1; }
-  BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY="$(grep -o 'age1[0-9a-z]*' "$KEYDIR/key.age" | head -1)"
-  require_nonempty BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
+  AGE_RECIPIENT="$(grep -o 'age1[0-9a-z]*' "$KEYDIR/key.age" | head -1)"
+  require_nonempty "the new key's recipient" "$AGE_RECIPIENT"
   # The BARE key, not the file: age-keygen writes two comment lines above it,
   # and reading the whole file as a key fails with "malformed secret key: mixed
   # case" — the comments are the mixed case. Found by the w1/m87/t004 drill,
@@ -360,9 +362,8 @@ current_recipient() {
 # stdout or .env.
 ensure_age_keypair() {
   if read_age_secret; then
-    # Its own recipient, whatever .env says: that may be from before a rotation.
-    BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY="$(current_recipient)"
-    require_nonempty "the recipient of $namespace/$age_secret_name" "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
+    AGE_RECIPIENT="$(current_recipient)"
+    require_nonempty "the recipient of $namespace/$age_secret_name" "$AGE_RECIPIENT"
     echo "kept existing disk age keypair: $namespace/$age_secret_name"
     return
   fi
@@ -370,18 +371,19 @@ ensure_age_keypair() {
   "${KUBE[@]}" get namespace "$namespace" >/dev/null 2>&1 || "${KUBE[@]}" create namespace "$namespace" >/dev/null
   install_protected "$namespace" "$age_secret_name" --from-file=private="$KEYDIR/private"
   echo "installed $namespace/$age_secret_name (private half never printed)"
-  echo "recipient (safe to record): $BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
+  echo "recipient (safe to record): $AGE_RECIPIENT"
 }
 
-# require_current_recipient refuses any recipient but the newest installed
-# private key's: an older key goes with the next rotate-finish, and with it
-# every snapshot encrypted to it.
-require_current_recipient() {
-  read_age_secret || return 0
-  [ "$(current_recipient)" = "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY" ] || {
-    echo "error: BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY is not the recipient of the current key in $namespace/$age_secret_name" >&2
+# use_current_recipient sets AGE_RECIPIENT to the newest installed private key's.
+# Nothing else may name it: an older key goes with the next rotate-finish, and
+# with it every snapshot encrypted to it.
+use_current_recipient() {
+  read_age_secret || {
+    echo "error: $namespace/$age_secret_name holds no key; run provision" >&2
     exit 1
   }
+  AGE_RECIPIENT="$(current_recipient)"
+  require_nonempty "the recipient of $namespace/$age_secret_name" "$AGE_RECIPIENT"
 }
 
 # When the current age key took over, on its Secret while an older one is kept
@@ -415,19 +417,18 @@ rotate_age_key() {
   fi
   if [ -n "$resume" ]; then
     echo "an earlier rotate stopped after it installed the new private key; going on from there"
-    BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY="$(current_recipient)"
-    require_nonempty "the current key's recipient" "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
+    AGE_RECIPIENT="$(current_recipient)"
+    require_nonempty "the current key's recipient" "$AGE_RECIPIENT"
   else
     generate_age_key
     cat "$KEYDIR/installed" >>"$KEYDIR/private"
     # Both private keys are in place before anything is encrypted to the new one.
     install_protected "$namespace" "$age_secret_name" --from-file=private="$KEYDIR/private"
   fi
-  upsert_env BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
   for ns in "$namespace" "$apps_namespace"; do
     held="$("${KUBE[@]}" -n "$ns" get secret "$write_secret_name" --ignore-not-found -o name)"
     [ -n "$held" ] || continue
-    jq -cn --arg recipient "$BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY" '{stringData: {BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY: $recipient}}' \
+    jq -cn --arg recipient "$AGE_RECIPIENT" '{stringData: {BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY: $recipient}}' \
       | "${KUBE[@]}" -n "$ns" patch secret "$write_secret_name" --type=merge --patch-file=/dev/stdin >/dev/null
   done
   # The operator reads the recipient when it starts.
@@ -435,7 +436,7 @@ rotate_age_key() {
   "${KUBE[@]}" -n "$namespace" rollout status "deployment/$OPERATOR_DEPLOYMENT" --timeout=10m >/dev/null
   "${KUBE[@]}" -n "$namespace" annotate secret "$age_secret_name" --overwrite "$ROTATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null
   echo "rotated $namespace/$age_secret_name; the old private key stays beside the new one"
-  echo "recipient (safe to record): $BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY"
+  echo "recipient (safe to record): $AGE_RECIPIENT"
   echo "next: scripts/disk-snapshot-secret.sh rotate-finish, once every disk's snapshots are from after the rotation (8 days)"
 }
 
@@ -625,7 +626,7 @@ install_write_secret() {
   {
     printf 'AWS_ACCESS_KEY_ID=%s\n' "${BEX_DISK_SNAPSHOT_ACCESS_KEY:-}"
     printf 'AWS_SECRET_ACCESS_KEY=%s\n' "${BEX_DISK_SNAPSHOT_SECRET_KEY:-}"
-    printf 'BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=%s\n' "${BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY:-}"
+    printf 'BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY=%s\n' "$AGE_RECIPIENT"
   } >"$KEYDIR/write.env"
   namespaces="$(shared_namespaces)"
   for ns in $namespaces; do
@@ -645,12 +646,9 @@ install_secrets() {
     "${KUBE[@]}" -n "$ns" label secret "$age_secret_name" --overwrite "$PROTECTED_LABEL=true" >/dev/null
   done
 
-  # bex-api: LIST only. No age key, no write authority.
+  # bex-api: LIST only. No age key, no write authority. Where it lists is in its
+  # manifest (lego/operator/config/api/deployment.yaml).
   {
-    printf 'BEX_DISK_SNAPSHOT_ENDPOINT=%s\n' "$S3_ENDPOINT"
-    printf 'BEX_DISK_SNAPSHOT_BUCKET=%s\n' "$SNAPSHOT_BUCKET"
-    printf 'BEX_DISK_SNAPSHOT_REGION=%s\n' "$S3_REGION"
-    printf 'BEX_DISK_SNAPSHOT_PREFIX=%s\n' "$SNAPSHOT_PREFIX"
     printf 'BEX_DISK_SNAPSHOT_ACCESS_KEY=%s\n' "${BEX_DISK_SNAPSHOT_READ_ACCESS_KEY:-}"
     printf 'BEX_DISK_SNAPSHOT_SECRET_KEY=%s\n' "${BEX_DISK_SNAPSHOT_READ_SECRET_KEY:-}"
   } >"$env_file"
@@ -694,15 +692,10 @@ case "$COMMAND" in
     ensure_user_and_keys "$READ_IAM_USER" "$READ_POLICY_NAME" disk-snapshot-read-s3-policy.json \
       BEX_DISK_SNAPSHOT_READ_ACCESS_KEY BEX_DISK_SNAPSHOT_READ_SECRET_KEY
 
-    upsert_env BEX_DISK_SNAPSHOT_ENDPOINT "$S3_ENDPOINT"
-    upsert_env BEX_DISK_SNAPSHOT_BUCKET "$SNAPSHOT_BUCKET"
-    upsert_env BEX_DISK_SNAPSHOT_REGION "$S3_REGION"
-    upsert_env BEX_DISK_SNAPSHOT_PREFIX "$SNAPSHOT_PREFIX"
     upsert_env BEX_DISK_SNAPSHOT_ACCESS_KEY "${BEX_DISK_SNAPSHOT_ACCESS_KEY:-}"
     upsert_env BEX_DISK_SNAPSHOT_SECRET_KEY "${BEX_DISK_SNAPSHOT_SECRET_KEY:-}"
     upsert_env BEX_DISK_SNAPSHOT_READ_ACCESS_KEY "${BEX_DISK_SNAPSHOT_READ_ACCESS_KEY:-}"
     upsert_env BEX_DISK_SNAPSHOT_READ_SECRET_KEY "${BEX_DISK_SNAPSHOT_READ_SECRET_KEY:-}"
-    upsert_env BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "${BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY:-}"
 
     install_secrets
     echo
@@ -714,13 +707,12 @@ case "$COMMAND" in
     require_nonempty BEX_DISK_SNAPSHOT_SECRET_KEY "${BEX_DISK_SNAPSHOT_SECRET_KEY:-}"
     require_nonempty BEX_DISK_SNAPSHOT_READ_ACCESS_KEY "${BEX_DISK_SNAPSHOT_READ_ACCESS_KEY:-}"
     require_nonempty BEX_DISK_SNAPSHOT_READ_SECRET_KEY "${BEX_DISK_SNAPSHOT_READ_SECRET_KEY:-}"
-    require_nonempty BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "${BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY:-}"
     if [ "${DRY_RUN:-}" = "1" ]; then
       echo "DRY_RUN: would install $namespace/{$write_secret_name,$read_secret_name}"
       exit 0
     fi
     make_keydir
-    require_current_recipient
+    use_current_recipient
     install_secrets
     ;;
 
@@ -742,10 +734,9 @@ case "$COMMAND" in
     bex_prove_wasabi_root
     require_nonempty BEX_DISK_SNAPSHOT_ENDPOINT "$S3_ENDPOINT"
     require_nonempty BEX_DISK_SNAPSHOT_REGION "$S3_REGION"
-    require_nonempty BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY "${BEX_DISK_SNAPSHOT_AGE_PUBLIC_KEY:-}"
     require_workspace_keys
     make_keydir
-    require_current_recipient
+    use_current_recipient
     rotate_s3_key
     ;;
 
