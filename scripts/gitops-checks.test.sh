@@ -656,12 +656,13 @@ refuses $stages "> secrets/openbao-backup upload mounts a ServiceAccount token" 
 refuses $stages "here-string, which needs a writable /tmp: prometheus-backup-scripts-" \
   '(select(.kind == "ConfigMap" and .metadata.name == "prometheus-backup-scripts-*") | .data["s3.sh"]) += "tr a b <<<a"' argo-sources
 # refuses_file CHECK VARIABLE FILE MESSAGE SED_EDIT: CHECK, which reads FILE or
-# the path in VARIABLE, with FILE changed by SED_EDIT.
+# the path in VARIABLE, with FILE changed by SED_EDIT. The changed file keeps
+# FILE's extension, by which a check may tell what it reads.
 refuses_file() {
-  local check="scripts/gitops-checks/$1.sh"
-  sed "$5" "$3" >"$tmp/file"
-  ! cmp -s "$3" "$tmp/file" || fail "the edit for $1 changed nothing: $5"
-  if env "$2=$tmp/file" GITOPS_RENDERS="$tmp/good" bash "$check" >"$tmp/out" 2>&1; then fail "$1 passes a $3 with: $5"; fi
+  local check="scripts/gitops-checks/$1.sh" edited="$tmp/file.${3##*.}"
+  sed "$5" "$3" >"$edited"
+  ! cmp -s "$3" "$edited" || fail "the edit for $1 changed nothing: $5"
+  if env "$2=$edited" GITOPS_RENDERS="$tmp/good" bash "$check" >"$tmp/out" 2>&1; then fail "$1 passes a $3 with: $5"; fi
   grep -qF "$4" "$tmp/out" || fail "$1 did not say '$4': $(cat "$tmp/out")"
 }
 # refuses_workflow CHECK MESSAGE SED_EDIT: CHECK with deploy.yml changed by SED_EDIT.
@@ -832,7 +833,30 @@ done <<'CASES'
 CASES
 refuses $ui "renders no ArgoChartValues openbao" 'select(.kind != "ArgoChartValues" or .metadata.name != "openbao")' argo-sources
 refuses_file $ui OPENBAO_BASE_VALUES deploy/gitops/base/values/openbao.values.yaml \
-  "file: the config the OpenBao chart takes sets 'ui=true'" 's/ui = false/ui = true/'
+  "file.yaml: the config the OpenBao chart takes sets 'ui=true'" 's/ui = false/ui = true/'
+# The one check that reads files of the tree and no render: Kratos's values, and
+# the code that reads the cookie they name.
+cookie=session-cookie-named-alike-everywhere
+bash "scripts/gitops-checks/$cookie.sh" >"$tmp/out" 2>&1 || fail "$cookie refuses this tree: $(cat "$tmp/out")"
+tested+="scripts/gitops-checks/$cookie.sh "
+no_render="scripts/gitops-checks/$cookie.sh"
+base_values=deploy/gitops/base/values/kratos.values.yaml
+refuses_file $cookie BASE $base_values 'session.cookie is {"name":"ory_kratos_session"' 's/name: __Host-ory_kratos_session/name: ory_kratos_session/'
+refuses_file $cookie BASE $base_values '"domain":"bex.co"' 's/^\( *\)name: __Host-ory_kratos_session/&\n\1domain: bex.co/'
+refuses_file $cookie BASE $base_values "cookies.domain is bex.co" 's/^    session:$/    cookies:\n      domain: bex.co\n&/'
+refuses_file $cookie PROD deploy/gitops/overlays/prod/values/kratos.values.yaml "overrides Kratos's cookies" \
+  '$a\kratos: {config: {session: {cookie: {name: ory_kratos_session}}}}'
+# Each reader without production's name, then without the local one.
+while read -r variable reader; do
+  refuses_file $cookie "$variable" "$reader" "reads the session cookie as 'ory_kratos_session " 's/__Host-ory_kratos_session/ory_kratos_session/g'
+  refuses_file $cookie "$variable" "$reader" "does not read ory_kratos_session, the session cookie a local Kratos issues" \
+    's/\([" ]\)ory_kratos_session/\1renamed_session/g'
+done <<'READERS'
+API lego/backend/internal/api/auth.go
+DASHBOARD dashboard/src/common/server-fn/session.ts
+QA_LOGIN scripts/qa-login.sh
+QA_MCP scripts/qa-mcp.py
+READERS
 
 cookie=session-cookie-named-alike-everywhere
 kratos='(select(.kind == "ArgoChartValues" and .metadata.name == "kratos") | .spec.values.kratos.config)'
@@ -861,7 +885,7 @@ refuses_file $cookie LOCAL_VALUES scripts/dev-env/values/kratos.values.yaml \
 
 while read -r check; do
   [[ "$tested" == *" $check "* ]] || fail "$check has no manifest it must refuse; add one here"
-  if GITOPS_RENDERS="$tmp/empty" bash "$check" >/dev/null 2>&1; then fail "$check passes without its render"; fi
+  if [ "$check" != "$no_render" ] && GITOPS_RENDERS="$tmp/empty" bash "$check" >/dev/null 2>&1; then fail "$check passes without its render"; fi
   grep -qxF "independent bash $check" scripts/gitops-validate.sh || fail "gitops-validate.sh does not run $check"
 done < <(grep -lxF '. scripts/lib/gitops-check.sh' scripts/gitops-checks/*.sh)
 
