@@ -115,6 +115,7 @@ var _ = Describe("Sandbox Pod admission images", func() {
 				"another workspace's image":                 registry + "snapshots/tea-11111111111111111111-sandbox/images/sbb-cph1rs3idesc73a2b2mg" + digest,
 				"a namespace that begins like the Pod's":    registry + "snapshots/" + sandboxAdmissionNamespace + "-x/disk" + digest,
 				"another workspace's image by a climb":      own + "../tea-11111111111111111111-sandbox/disk" + digest,
+				"a climb from an image of its own":          own + "disk/../../tea-11111111111111111111-sandbox/disk" + digest,
 				"a service's image in the sandbox registry": registry + sandboxAdmissionWorkspace + "/app" + digest,
 				"the namespace's path at another port":      "zot.bex-registry.svc:443/snapshots/" + sandboxAdmissionNamespace + "/disk" + digest,
 				"the namespace's path in another registry":  "registry.example/snapshots/" + sandboxAdmissionNamespace + "/disk" + digest,
