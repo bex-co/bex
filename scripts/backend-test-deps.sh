@@ -226,13 +226,17 @@ up() {
     -H 'Content-Type: application/json' -d @"$root/deploy/gitops/authz/model.json" >/dev/null
 
   if ! command -v promtool >/dev/null; then
-    # promtool reads the rule file it is given; mount its directory. It runs
-    # as the caller: the image's own user cannot read a test's 0700 tempdir
-    # (w32/007).
+    # promtool reads the file it is given and the rule files a test file
+    # names, which a Go test may keep in another of its t.TempDir()s: mount
+    # the file's directory, or all of TMPDIR when the file is under it. It
+    # runs as the caller: the image's own user cannot read a test's 0700
+    # tempdir (w32/007).
     cat >"$shim_dir/promtool" <<EOF
 #!/bin/sh
 last=""; for a in "\$@"; do last=\$a; done
 dir=\$(dirname "\$last")
+tmp=\${TMPDIR:-/tmp}; tmp=\${tmp%/}
+case "\$dir" in "\$tmp"/*) dir=\$tmp ;; esac
 export DOCKER_CONFIG='$DOCKER_CONFIG'
 exec docker run --rm --user "\$(id -u):\$(id -g)" -v "\$dir:\$dir" --entrypoint promtool $promtool_image "\$@"
 EOF
