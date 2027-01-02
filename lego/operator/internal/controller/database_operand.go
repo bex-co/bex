@@ -122,14 +122,25 @@ import (
 // this map as of 751a1c1786 (52df93d108 for 13-15, f52e1cb7cf for 16-18,
 // 7b9c362944 for 19) with bexExportImages' 8036373033 entries back, one more
 // restart.
+//
+// 13-19 re-adopted 2027-01-02 from pg-operand-image.yml run 53274320613
+// (574d9408e9), gated on both architectures: every admitted extension's create
+// and update keeps to the search_path PostgreSQL gives it, PostGIS Topology and
+// the tiger geocoder take their fixed schema anew, and pg_ivm 1.17 is built
+// from upstream's source with one patch (owner_lures, fixed_schemas,
+// owner_types, owner_shadows and superuser_restore_pg_ivm=PASS on every major).
+// PGDG's pg_ivm package goes; every other package, every extension version and
+// the export and restore helpers are unchanged. Every managed cluster restarts
+// once (no preload hold). Rollback: this map as of 913ae28f13 (9d755d18fd), one
+// more restart.
 var bexOperandImages = map[string]string{
-	"13": "ghcr.io/bex-co/bex-operator:13.22-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:9b553cc8726b878e0e6ca54c21c1b86d1d234ac0fa0c8b568e91dba24fefab6d",
-	"14": "ghcr.io/bex-co/bex-operator:14.25-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:dc20dbb609eb9bb968b7c23a1d9f4f39be11bb659896f73853cc216572e432d3",
-	"15": "ghcr.io/bex-co/bex-operator:15.20-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:0f11945c807ed4f5631d70960a7dfe97e5cec07ea4ac16abf0494dbc7e9cf2aa",
-	"16": "ghcr.io/bex-co/bex-operator:16.16-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:9ee050af2a961f7a126124177d9a950a6c9b25a23445b18e9e01fd4bddc59a2e",
-	"17": "ghcr.io/bex-co/bex-operator:17.12-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:b96b6df412eba032b266f505bd09af585e27ad6e0ac62149fdf76bdbffa6ed16",
-	"18": "ghcr.io/bex-co/bex-operator:18.7-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:f6134626d90810079f8852f3ee9cfca7006ce3c4fa4babe90a5f3fbf2cae09e7",
-	"19": "ghcr.io/bex-co/bex-operator:19.0-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:9aeef7f39f535e7ff11b16909e324bdb3bc14655852db080c56b252226564fa1",
+	"13": "ghcr.io/bex-co/bex-operator:13.22-postgres-574d9408e99b33b76cc9cb2ec1e69649f90f5afd@sha256:250bffbb3f333fea4807e446683066f5787ffa8fa86545b9d36dab3407461b54",
+	"14": "ghcr.io/bex-co/bex-operator:14.25-postgres-574d9408e99b33b76cc9cb2ec1e69649f90f5afd@sha256:228f68b92209b66d836af3d4399e0b6837fc1a5472a40eca17a51f7ad627790a",
+	"15": "ghcr.io/bex-co/bex-operator:15.20-postgres-574d9408e99b33b76cc9cb2ec1e69649f90f5afd@sha256:c7ffb3ce8b5008fbe679782afbeb4cf03e9e4a44a9a920dffd757f4143fd338d",
+	"16": "ghcr.io/bex-co/bex-operator:16.16-postgres-574d9408e99b33b76cc9cb2ec1e69649f90f5afd@sha256:6e6d29b8013abdf3a50912cd8ed083019c5e88ac6ca09e91708381b9ae5b89b4",
+	"17": "ghcr.io/bex-co/bex-operator:17.12-postgres-574d9408e99b33b76cc9cb2ec1e69649f90f5afd@sha256:d180681ed7a61970f1b07196213b311b132cc4c098a9aaa49485f7ad8afff804",
+	"18": "ghcr.io/bex-co/bex-operator:18.7-postgres-574d9408e99b33b76cc9cb2ec1e69649f90f5afd@sha256:30aa3271c64a25a92d3b7c74ee626c296af230a73ae75cb139d92e11ed9f3249",
+	"19": "ghcr.io/bex-co/bex-operator:19.0-postgres-574d9408e99b33b76cc9cb2ec1e69649f90f5afd@sha256:03d65bd948ea4e125bd1f4c2f48c232862a322e71b4c1f6a02d89c9b625ffa13",
 }
 
 const (

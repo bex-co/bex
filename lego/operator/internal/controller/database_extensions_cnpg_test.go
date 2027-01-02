@@ -1512,8 +1512,8 @@ const (
 	// In ownDefinitionDatabase pg_ivm is installed, but its get_immv_def
 	// belongs to the database's owner, who rewrote it. In the other two, made
 	// after the upgrade, all of schema pgivm is the owner's: ownPgivmDatabase has no pg_ivm, and
-	// ownPgivmBesideDatabase has 1.9, the last version that keeps its objects
-	// in another schema (and that pg_upgrade cannot carry).
+	// ownPgivmBesideDatabase has one whose objects are in another schema, as
+	// 1.9 and earlier keep them (which the operand updates but cannot create).
 	ownDefinitionDatabase  = "own_definition"
 	ownPgivmDatabase       = "own_pgivm"
 	ownPgivmBesideDatabase = "own_pgivm_beside"
@@ -1577,12 +1577,18 @@ func verifyOwnPgivmAfterUpgrade(t *testing.T, ctx context.Context, cl client.Cli
 		t.Errorf("after upgrade: %s IMMV = %q, want the rows it had", ownDefinitionDatabase, got)
 	}
 
-	// What the owner runs in each database before making its schema pgivm.
-	databases := map[string]string{ownPgivmDatabase: "", ownPgivmBesideDatabase: "CREATE EXTENSION pg_ivm VERSION '1.9';\n"}
+	databases := []string{ownPgivmDatabase, ownPgivmBesideDatabase}
 	record := make([]map[string]any, 0, len(databases))
-	for database, before := range databases {
+	for _, database := range databases {
 		mustOwner(t, asOwner, "CREATE DATABASE "+database)
-		mustOwner(t, asOwnerIn(asOwner, database), before+ownPgivm+
+		in := asOwnerIn(asOwner, database)
+		if database == ownPgivmBesideDatabase {
+			mustOwner(t, in, "CREATE EXTENSION pg_ivm")
+			if out, err := execCNPGSuperuserSQL(kubeconfig, ns, database, "ALTER SCHEMA pgivm RENAME TO ivm_own"); err != nil {
+				t.Fatalf("move pg_ivm's objects to another schema in %s: %v %s", database, err, out)
+			}
+		}
+		mustOwner(t, in, ownPgivm+
 			`SELECT pgivm.restore_immv('public.totals', '', false, true), pgivm.refresh_immv('public.totals', false)`)
 		verifyOwnPgivmCalls(t, asOwner, database, "before a restore", "refresh_immv/false,restore_immv/false")
 		record = append(record, map[string]any{"database": database, "name": "public.totals", "definition": "SELECT 1 AS one", "populated": false})
@@ -1590,7 +1596,7 @@ func verifyOwnPgivmAfterUpgrade(t *testing.T, ctx context.Context, cl client.Cli
 	restoreIMMVsAgainOnCNPG(t, ctx, cl, kubeconfig, ns, "own-pgivm", record)
 
 	errorLines := extensionUpgradeLogMessages(readCNPGPrimaryLogs(t, kubeconfig, ns), "error")
-	for database := range databases {
+	for _, database := range databases {
 		verifyOwnPgivmCalls(t, asOwner, database, "after a restore", "refresh_immv/false,restore_immv/false")
 		want := fmt.Sprintf("Could not restore pg_ivm view public.totals in database %q after the major upgrade: schema pgivm does not hold extension pg_ivm's own objects", database)
 		if !slices.ContainsFunc(errorLines, func(line string) bool { return strings.HasPrefix(line, want) }) {
@@ -1818,7 +1824,7 @@ func verifyPostUpgradeExtensionFailureOnCNPG(t *testing.T, ctx context.Context, 
 	}
 
 	primaryLogs := readCNPGPrimaryLogs(t, kubeconfig, ns)
-	// own_pgivm_beside's pg_ivm cannot update either: read extra_db's line.
+	// update_probe's ltree cannot update either: read extra_db's line.
 	var errMsg string
 	for _, line := range extensionUpgradeLogMessages(primaryLogs, "error") {
 		if strings.Contains(line, `in database "extra_db"`) {
