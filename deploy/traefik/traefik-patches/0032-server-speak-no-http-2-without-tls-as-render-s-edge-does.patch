@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 1 Jan 2027 22:40:17 -0800
+Subject: [PATCH] server: speak no HTTP/2 without TLS, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Render's edge answers HTTP/2's client preface on port 80 with Cloudflare's 400
+page over HTTP/1.1 and closes the connection (httpbin.onrender.com,
+wc3v.onrender.com and a custom domain, 2027-01-02, bex
+docs/render-artifacts/edge-headers.md § HTTP/2 without TLS). An entrypoint's
+plain-HTTP server spoke HTTP/2 to it, and no option turns that off.
+
+It now speaks HTTP/1 alone, and patches/0058's server answers the preface. HTTP/2
+over TLS is as before.
+---
+ pkg/server/server_entrypoint_tcp.go      |  3 +-
+ pkg/server/server_entrypoint_tcp_test.go | 41 +++++++-----------------
+ 2 files changed, 14 insertions(+), 30 deletions(-)
+
+diff --git a/pkg/server/server_entrypoint_tcp.go b/pkg/server/server_entrypoint_tcp.go
+index be9b799f..9f5fc1f9 100644
+--- a/pkg/server/server_entrypoint_tcp.go
++++ b/pkg/server/server_entrypoint_tcp.go
+@@ -245,7 +245,8 @@ func NewTCPEntryPoint(ctx context.Context, name string, config *static.EntryPoin
+ 	// which is called once for the HTTP server and once for the HTTPS server.
+ 	logHeaderNamesStrategiesWarnings(ctx, config)
+ 
+-	httpServer, err := newHTTPServer(ctx, listener, config, true, reqDecorator)
++	// bex: Render's edge speaks no HTTP/2 without TLS.
++	httpServer, err := newHTTPServer(ctx, listener, config, false, reqDecorator)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("creating HTTP server: %w", err)
+ 	}
+diff --git a/pkg/server/server_entrypoint_tcp_test.go b/pkg/server/server_entrypoint_tcp_test.go
+index 0c3f599e..32c0471c 100644
+--- a/pkg/server/server_entrypoint_tcp_test.go
++++ b/pkg/server/server_entrypoint_tcp_test.go
+@@ -346,10 +346,12 @@ func TestKeepAliveMaxTime(t *testing.T) {
+ 	require.NoError(t, err)
+ }
+ 
+-func TestKeepAliveH2c(t *testing.T) {
++// bex: an entrypoint answers HTTP/2's client preface without TLS as the
++// HTTP/1 request line it reads in it, and speaks no HTTP/2 to it, as Render's
++// edge does.
++func TestEntrypointSpeaksNoHTTP2WithoutTLS(t *testing.T) {
+ 	epConfig := &static.EntryPointsTransport{}
+ 	epConfig.SetDefaults()
+-	epConfig.KeepAliveMaxRequests = 1
+ 
+ 	entryPoint, err := NewTCPEntryPoint(t.Context(), "", &static.EntryPoint{
+ 		Address:          ":0",
+@@ -362,38 +364,19 @@ func TestKeepAliveH2c(t *testing.T) {
+ 	router, err := tcprouter.NewRouter(nil)
+ 	require.NoError(t, err)
+ 
+-	router.SetHTTPHandler(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+-		rw.WriteHeader(http.StatusOK)
+-	}))
+-
+ 	conn, err := startEntrypoint(t, entryPoint, router)
+ 	require.NoError(t, err)
++	defer conn.Close()
+ 
+-	http2Transport := &http2.Transport{
+-		AllowHTTP: true,
+-		DialTLSContext: func(ctx context.Context, network, addr string, cfg *tls.Config) (net.Conn, error) {
+-			return conn, nil
+-		},
+-	}
+-
+-	client := &http.Client{Transport: http2Transport}
+-
+-	resp, err := client.Get("http://" + entryPoint.listener.Addr().String())
+-	require.NoError(t, err)
+-	require.False(t, resp.Close)
+-	err = resp.Body.Close()
++	_, err = io.WriteString(conn, http2.ClientPreface)
+ 	require.NoError(t, err)
+ 
+-	_, err = client.Get("http://" + entryPoint.listener.Addr().String())
+-	require.Error(t, err)
+-	// Unlike HTTP/1, where we can directly check `resp.Close`, HTTP/2 uses a different
+-	// mechanism: it sends a GOAWAY frame when the connection is closing.
+-	// We can only check the error type. The error received should be poll.ErrClosed from
+-	// the `internal/poll` package, but we cannot directly reference the error type due to
+-	// package restrictions. Since this error message ("use of closed network connection")
+-	// is distinct and specific, we rely on its consistency, assuming it is stable and unlikely
+-	// to change.
+-	require.Contains(t, err.Error(), "use of closed network connection")
++	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
++	require.NoError(t, err)
++	defer resp.Body.Close()
++	require.Equal(t, "HTTP/1.1", resp.Proto)
++	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
++	require.True(t, resp.Close)
+ }
+ 
+ func Test_denyOpaque(t *testing.T) {

@@ -448,6 +448,11 @@
 # one Link field and no other, and names "earlyhints" in the Server-Timing of the
 # answer that follows, as Render's edge does (w8-routine/m1006).
 #
+# patches/0058-net-http-answer-http-2-s-client-preface-without-tls-as-a-line-it-refuses-as-render-s-edge-does.patch
+# answers HTTP/2's client preface where no HTTP/2 was agreed, PRI * HTTP/2.0, at
+# its "*" with Cloudflare's 400 page, as any other "*", and closes the connection,
+# where it waited for the header and kept the connection beside a Host.
+#
 # traefik-patches/ holds bex's patches to Traefik's own source, for an answer
 # Traefik's handlers write, not Go's server:
 #
@@ -667,6 +672,11 @@
 # client reads is the same. The proxy takes the workspace the edge plugin names
 # on a route with no compress middleware too.
 #
+# traefik-patches/0032-server-speak-no-http-2-without-tls-as-render-s-edge-does.patch
+# has an entrypoint speak HTTP/2 over TLS alone, as Render's edge does, where it
+# spoke it on port 80 to a client that opens with the preface patches/0058
+# answers.
+#
 # Each patch comes out once Go or Traefik lets a server give these answers
 # itself.
 #
@@ -728,7 +738,7 @@ RUN for patch in /bex/traefik-patches/*.patch; do \
 RUN --mount=type=cache,target=/root/.cache/go-build \
     go vet ./pkg/codecbudget/ ./pkg/muxer/http/ ./pkg/proxy/... ./pkg/server/ ./pkg/server/router/ ./pkg/server/router/tcp/ ./pkg/server/service/ ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
     && go test ./pkg/codecbudget/ ./pkg/server/router/ ./pkg/proxy/... ./pkg/middlewares/compress/ ./pkg/middlewares/metrics/ ./pkg/observability/metrics/ \
-    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestTLSConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown|TestEntrypointAsksItsRoutesForAHost' ./pkg/server/ ./pkg/server/router/tcp/ \
+    && go test -run 'TestEntrypointWrappersGiveTheSocket|TestPeekConnGivesTheConnection|TestTLSConnGivesTheConnection|TestEntrypointReadGapTimeout|TestEntrypointUpgradedGraceTimeOut|TestStopLastServesMetricsThroughTheDrain|TestStopLastWaitsForAPluginMeter|TestShutdown|TestEntrypointAsksItsRoutesForAHost|TestEntrypointSpeaksNoHTTP2WithoutTLS' ./pkg/server/ ./pkg/server/router/tcp/ \
     && go test -run 'ResponseGapTimeout|TestDisableHTTP2|TestKeepConnectionWhenSameConfiguration' ./pkg/server/service/
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build . /bex/UPSTREAM \

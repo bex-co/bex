@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tian Pan <puncsky@gmail.com>
+Date: Fri, 1 Jan 2027 22:40:17 -0800
+Subject: [PATCH] net/http: answer HTTP/2's client preface without TLS as a
+ line it refuses, as Render's edge does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Render's edge speaks no HTTP/2 without TLS: Cloudflare's front, nginx, reads the
+client preface (PRI * HTTP/2.0) as a request line whose target is "*", and
+answers its 400 page at the "*", whatever follows, a Host among it, and closes
+the connection (httpbin.onrender.com, wc3v.onrender.com and a custom domain, on
+port 80, as plain HTTP to port 443 and inside TLS that agreed on HTTP/1.1,
+2027-01-02, bex docs/render-artifacts/edge-headers.md § HTTP/2 without TLS).
+
+The server had that line wait for its header, since a Handler may take the
+preface's "*". It now reads it as any other "*": only a server whose
+DisableGeneralOptionsHandler hands "*" to its Handler still does.
+
+bex's entrypoints no longer turn UnencryptedHTTP2 on, so what the server added
+to Go's reading of the preface, a byte at a time and not on an HTTPS port, comes
+out.
+---
+ src/net/http/edgehttpsport_test.go | 17 ++---------------
+ src/net/http/edgeline_test.go      |  5 +++++
+ src/net/http/edgerequest.go        |  5 ++---
+ src/net/http/serve_test.go         |  7 ++++---
+ src/net/http/server.go             | 23 ++++++-----------------
+ 5 files changed, 19 insertions(+), 38 deletions(-)
+
+diff --git a/src/net/http/edgehttpsport_test.go b/src/net/http/edgehttpsport_test.go
+index 2f2dbdb6..795b9795 100644
+--- a/src/net/http/edgehttpsport_test.go
++++ b/src/net/http/edgehttpsport_test.go
+@@ -62,7 +62,6 @@ func edgeRoutedServer(t *testing.T, port int, h Handler, takes func(*Request) bo
+ 	var protocols Protocols
+ 	protocols.SetHTTP1(true)
+ 	protocols.SetHTTP2(true)
+-	protocols.SetUnencryptedHTTP2(true)
+ 	srv := &Server{Handler: h, Protocols: &protocols, EdgeTakesHost: takes}
+ 	var l net.Listener = edgePortListener{ln, port}
+ 	if wrap != nil {
+@@ -221,9 +220,8 @@ func TestEdgeAnswersPlainHTTPToHTTPSPort(t *testing.T) {
+ }
+ 
+ // Every HTTPS port Cloudflare proxies answers so, and no other: a
+-// plain-HTTP port serves the Handler, keeps a cut-short escape's own answer
+-// and speaks HTTP/2 to the client preface. TLS on an HTTPS port serves the
+-// Handler.
++// plain-HTTP port serves the Handler and keeps a cut-short escape's own
++// answer. TLS on an HTTPS port serves the Handler.
+ func TestEdgeAnswersPlainHTTPOnlyToHTTPSPorts(t *testing.T) {
+ 	var served atomic.Int32
+ 	h := HandlerFunc(func(w ResponseWriter, r *Request) {
+@@ -250,17 +248,6 @@ func TestEdgeAnswersPlainHTTPOnlyToHTTPSPorts(t *testing.T) {
+ 		if res.StatusCode != 400 || body != "400 Bad Request" || res.Header.Get("Cf-Cache-Status") != "DYNAMIC" {
+ 			t.Errorf("port %d: GET /100%%: %d %q, want the cut-short escape's plain-text 400", port, res.StatusCode, body)
+ 		}
+-		conn, err := net.Dial("tcp", addr)
+-		if err != nil {
+-			t.Fatal(err)
+-		}
+-		conn.SetDeadline(time.Now().Add(10 * time.Second))
+-		io.WriteString(conn, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+-		frame := make([]byte, 9)
+-		if _, err := io.ReadFull(conn, frame); err != nil || frame[3] != 0x4 {
+-			t.Errorf("port %d: the client preface got %q (%v), want the server's SETTINGS frame", port, frame, err)
+-		}
+-		conn.Close()
+ 	}
+ 	cert, err := tls.X509KeyPair(testcert.LocalhostCert, testcert.LocalhostKey)
+ 	if err != nil {
+diff --git a/src/net/http/edgeline_test.go b/src/net/http/edgeline_test.go
+index 20c6d561..9eb2edea 100644
+--- a/src/net/http/edgeline_test.go
++++ b/src/net/http/edgeline_test.go
+@@ -54,6 +54,11 @@ func TestEdgeAnswersALineAsItEnds(t *testing.T) {
+ 		"\r\n\rg":                                 badRequest,
+ 		" ":                                       badRequest,
+ 		"HEAD *":                                  head,
++		"PRI ":                                    "",
++		"PRI *":                                   badRequest,
++		"PRI * HTTP/2.0\r\n":                      badRequest,
++		"PRI * HTTP/2.0\r\n" + host + "\r\n":      badRequest,
++		"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n":        badRequest,
+ 		"GET http:x":                              badRequest,
+ 		"GET http://a_":                           badRequest,
+ 		"GET http://a:x":                          badRequest,
+diff --git a/src/net/http/edgerequest.go b/src/net/http/edgerequest.go
+index 58307b83..e0ebe847 100644
+--- a/src/net/http/edgerequest.go
++++ b/src/net/http/edgerequest.go
+@@ -132,11 +132,10 @@ func edgeCutLine(cut string) error {
+ // edgeRefusesLine reports whether Cloudflare's front refuses r, whose header is
+ // still to come, by its request line. CONNECT's authority and a path that climbs
+ // above the root wait for the header here: what the edge answers them is not
+-// settled (bex w8-routine/498). So does HTTP/2's client preface, whose "*" a
+-// Handler may take.
++// settled (bex w8-routine/498). HTTP/2's client preface is a line like any other.
+ func (srv *Server) edgeRefusesLine(r *Request) bool {
+ 	return r.edgeRefusal == httpcommon.BadTarget || !httpcommon.EdgeMethod(r.Method) || strings.IndexByte(r.URL.Path, 0) >= 0 ||
+-		r.RequestURI == "*" && r.ProtoMajor == 1 && !srv.DisableGeneralOptionsHandler ||
++		r.RequestURI == "*" && !srv.DisableGeneralOptionsHandler ||
+ 		r.edgeRefusal == httpcommon.CutEscape && edgeFrontRefuses(r, r.edgeRefusal)
+ }
+ 
+diff --git a/src/net/http/serve_test.go b/src/net/http/serve_test.go
+index 4904acd5..14efcd2c 100644
+--- a/src/net/http/serve_test.go
++++ b/src/net/http/serve_test.go
+@@ -5341,8 +5341,9 @@ func TestServerValidatesHostHeader(t *testing.T) {
+ 		{"HTTP/1.0", "Host: first\r\nHost: second\r\n", 400},
+ 		{"HTTP/1.0", "Host: \xff\r\n", 400},
+ 
+-		// Make an exception for HTTP upgrade requests:
+-		{"PRI * HTTP/2.0", "", 200},
++		// bex: HTTP/2's client preface gets the 400 page every "*" gets, as
++		// Cloudflare's front speaks no HTTP/2 to it.
++		{"PRI * HTTP/2.0", "", 400},
+ 
+ 		// Also an exception for CONNECT requests: (Issue 18215)
+ 		{"CONNECT golang.org:443 HTTP/1.1", "", 200},
+@@ -5405,7 +5406,7 @@ func testServerHandlersCanHandleH2PRI(t *testing.T, mode testMode) {
+ 			return
+ 		}
+ 		io.WriteString(conn, upgradeResponse)
+-	})).ts
++	}), func(s *Server) { s.DisableGeneralOptionsHandler = true }).ts // bex: else the "*" gets Cloudflare's 400 page
+ 
+ 	c, err := net.Dial("tcp", ts.Listener.Addr().String())
+ 	if err != nil {
+diff --git a/src/net/http/server.go b/src/net/http/server.go
+index 67b57f85..20d990d7 100644
+--- a/src/net/http/server.go
++++ b/src/net/http/server.go
+@@ -2134,9 +2134,7 @@ func (c *conn) serve(ctx context.Context) {
+ 	}
+ 
+ 	protos := c.server.protocols()
+-	// bex: Cloudflare speaks no HTTP/2 without TLS on an HTTPS port, and
+-	// answers the client preface as an HTTP/1 request.
+-	if c.tlsState == nil && protos.UnencryptedHTTP2() && !c.edgeHTTPSPort {
++	if c.tlsState == nil && protos.UnencryptedHTTP2() {
+ 		if c.maybeServeUnencryptedHTTP2(ctx) {
+ 			return
+ 		}
+@@ -2341,18 +2339,9 @@ func (c *conn) maybeServeUnencryptedHTTP2(ctx context.Context) bool {
+ 	}
+ 	hasPreface := func(c *conn, preface []byte) bool {
+ 		c.r.setReadLimit(int64(len(preface)) - int64(c.bufr.Buffered()))
+-		defer c.r.setInfiniteReadLimit()
+-		// bex: a request shorter than the preface, such as HTTP/0.9's
+-		// "GET /", is read once it differs from it, not once the
+-		// preface's length arrives, as Render's hosts answer it at once
+-		// (w8-routine/516).
+-		for n := 1; n <= len(preface); n++ {
+-			got, err := c.bufr.Peek(n)
+-			if err != nil || got[n-1] != preface[n-1] {
+-				return false
+-			}
+-		}
+-		return true
++		got, err := c.bufr.Peek(len(preface))
++		c.r.setInfiniteReadLimit()
++		return err == nil && bytes.Equal(got, preface)
+ 	}
+ 	if !hasPreface(c, []byte("PRI * HTTP/2.0")) {
+ 		return false
+@@ -3145,8 +3134,8 @@ type Server struct {
+ 	Handler Handler // handler to invoke, http.DefaultServeMux if nil
+ 
+ 	// DisableGeneralOptionsHandler, if true, passes "OPTIONS *" requests to the Handler,
+-	// otherwise answers every "*" request target but PRI's as Render's edge
+-	// does, with Cloudflare's 400 page (bex, w8-routine/m993).
++	// otherwise answers every "*" request target, but PRI's over HTTP/2, as
++	// Render's edge does, with Cloudflare's 400 page (bex, w8-routine/m993).
+ 	DisableGeneralOptionsHandler bool
+ 
+ 	// TLSConfig optionally provides a TLS configuration for use
