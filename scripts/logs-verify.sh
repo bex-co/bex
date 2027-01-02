@@ -99,7 +99,7 @@ HYDRA_PUBLIC=""
 HYDRA_ADMIN=""
 API_PID=""
 OP_PID=""
-BINDIR="" # this run's bex-api build, about 150 MB
+BINDIR="" # this run's bex-api build, about 150 MB, and its log
 
 cleanup() {
   [ -n "$OP_PID" ] && { kill "$OP_PID" 2>/dev/null || true; }
@@ -180,9 +180,9 @@ start_api() { # $1 = BEX_LOKI_URL (empty => fallback)
   BEX_API_ADDR="$API" BEX_LOKI_URL="$1" \
     BEX_HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" BEX_ALLOW_INSECURE_AUTHZ=1 \
     BEX_CP_DB_URI="$CP_DB_URI" BEX_CP_ADDR="$CP" BEX_CP_TOKEN="$CP_TOKEN" BEX_CP_IDENTITY="$CP_IDENTITY" \
-    "$BINDIR/bex-api" >/tmp/logs-verify-api.log 2>&1 &
+    "$BINDIR/bex-api" >"$BINDIR/api.log" 2>&1 &
   API_PID=$!
-  wait_server "http://$API/healthz" 30 "$API_PID" /tmp/logs-verify-api.log || fail "bex-api did not come up"
+  wait_server "http://$API/healthz" 30 "$API_PID" "$BINDIR/api.log" || fail "bex-api did not come up"
 }
 
 start_api "http://$LOKI"
@@ -194,7 +194,7 @@ info "creating this run's workspace through the control-plane API"
 # on Hobby every type=request read below is refused before it reaches a store.
 tenant="$(bex_curl_bearer CP_TOKEN -s -X POST -H 'Content-Type: application/json' \
   -d "$(jq -nc '{name:"logs-verify",plan:"pro",admin:"bex-bootstrap"}')" "http://$CP/v1/tenants")" \
-  || fail "the control-plane API did not answer (see /tmp/logs-verify-api.log)"
+  || { tail -n 40 "$BINDIR/api.log" >&2; fail "the control-plane API did not answer; the end of bex-api's log is above"; }
 OWNER="$(jq -r '.id // ""' <<<"$tenant" 2>/dev/null || true)"
 [ -n "$OWNER" ] || fail "the control-plane API created no workspace: $(head -c 400 <<<"$tenant")"
 APP_NS="$OWNER"
