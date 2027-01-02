@@ -1219,7 +1219,8 @@ func probeOfFiles(entries []RepoTreeEntry) RepoTreeProbe {
 // string-comparison key, so it must not reuse core.CanonicalRepo, which drops
 // what decides an origin (the scheme, userinfo) and keeps any path. It parses
 // the URL structurally: an HTTPS URL must have Hostname exactly github.com, no
-// userinfo, the default port and a path of exactly owner/repo; a GitHub SSH
+// userinfo, the default port and a path of exactly owner/repo, each a name
+// GitHub can have (splitOwnerRepo); a GitHub SSH
 // spelling is matched against its fixed prefix
 // (appv1alpha1.GitHubSSHRepoPrefixes) and checked as the URL every operator
 // fetch plane fetches in its place, appv1alpha1.GitHubHTTPSRepo (w8/130), so it
@@ -1294,15 +1295,40 @@ func (r installationResolver) WorkspacesForInstallation(ctx context.Context, ins
 // onto apps.GitWebhook in the composition root, codex #7).
 func (s *Service) InstallationResolver() installationResolver { return installationResolver{s} }
 
-// splitOwnerRepo reduces a repo path ("/owner/repo.git", "owner/repo") to its
-// exactly-two non-empty segments, lowercased; ok=false otherwise.
-func splitOwnerRepo(path string) (owner, repo string, ok bool) {
-	p := strings.TrimSuffix(strings.ToLower(strings.Trim(path, "/")), ".git")
-	parts := strings.Split(p, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+// splitOwnerRepo reduces an escaped repo path ("/owner/repo.git",
+// "owner/%61pp") to its owner and repository, lowercased, and answers ok only
+// when both are names GitHub can have: ASCII letters, digits, '.', '_' and '-',
+// never empty, "." or "..". Every GitHub API call that writes the two into its
+// URL relies on that.
+//
+// The order holds the rule: split before decoding, so an escaped '/' separates
+// nothing; check the characters before lowercasing, so no other spelling (a
+// Unicode letter whose lowercase is ASCII) becomes a different name.
+func splitOwnerRepo(escapedPath string) (owner, repo string, ok bool) {
+	parts := strings.Split(strings.Trim(escapedPath, "/"), "/")
+	if len(parts) != 2 {
 		return "", "", false
 	}
+	for i, part := range parts {
+		name, err := url.PathUnescape(part)
+		if err != nil || strings.IndexFunc(name, notGitHubNameChar) >= 0 {
+			return "", "", false
+		}
+		name = strings.ToLower(name)
+		if i == 1 {
+			name = strings.TrimSuffix(name, ".git")
+		}
+		if name == "" || name == "." || name == ".." {
+			return "", "", false
+		}
+		parts[i] = name
+	}
 	return parts[0], parts[1], true
+}
+
+// notGitHubNameChar reports a rune GitHub allows in no owner or repository name.
+func notGitHubNameChar(r rune) bool {
+	return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-')
 }
 
 // CloneGrant is the deploy clone-access verdict for one repository (w6/224):

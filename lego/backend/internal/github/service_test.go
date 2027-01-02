@@ -653,6 +653,31 @@ func TestGithubOwnerRepo(t *testing.T) {
 		{"https://github.com:8443/acme/app", "", "", false},              // non-default port
 		{"ssh://git@github.com/acme/app", "acme", "app", true},           // fetched over HTTPS through the helper (w8/130)
 		{"ssh://git@evil.example/acme/app", "", "", false},               // another host's ssh never mints
+		// The owner and the repository are names GitHub can have: ASCII letters,
+		// digits, '.', '_' and '-', never empty, "." or "..". An escape decodes to
+		// the name it spells, an escaped '/' separates nothing, and no other
+		// spelling becomes a different name.
+		{"https://github.com/acme/..", "", "", false},
+		{"https://github.com/acme/.", "", "", false},
+		{"https://github.com/acme/%2e%2e", "", "", false},
+		{"https://github.com/acme/..%2fother%2fprivate", "", "", false},
+		{"https://github.com/acme%2f..%2fother/private", "", "", false},
+		{"https://github.com/../rate_limit", "", "", false},
+		{"https://github.com/acme/app%3fx", "", "", false},
+		{"https://github.com/acme/app%23x", "", "", false},
+		{"https://github.com/acme/app%252fx", "", "", false},
+		{"git@github.com:acme/..", "", "", false},
+		{"https://github.com/acme/%E2%84%AAit", "", "", false}, // KELVIN SIGN lowercases to an ASCII k
+		{"https://github.com/acme/\u212ait", "", "", false},
+		{"https://github.com/acme%2fapp", "", "", false},
+		{"https://github.com/acme/a%2fb", "", "", false},
+		{"https://github.com/acme/a b", "", "", false},
+		{"https://github.com/acme/...git", "", "", false},
+		{"https://github.com/acme/.git", "", "", false},
+		{"https://github.com/Acme/My.App_1-x.git/", "acme", "my.app_1-x", true},
+		{"https://github.com/acme/%61pp", "acme", "app", true},
+		{"https://github.com/acme/.github", "acme", ".github", true},
+		{"https://github.com/acme_corp/-", "acme_corp", "-", true},
 	} {
 		owner, repo, ok := githubOwnerRepo(c.url)
 		if ok != c.ok || owner != c.owner || repo != c.repo {
