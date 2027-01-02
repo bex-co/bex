@@ -84,7 +84,7 @@ type Choice struct {
 	Source string
 	// Exact is the fully qualified version to run instead of Patch: one the
 	// request pinned (w8/175), or Render's dated default, when either differs
-	// from the reviewed patch. The official image of it is ExactImage.
+	// from the reviewed patch. ImageFor names its official image.
 	Exact string
 }
 

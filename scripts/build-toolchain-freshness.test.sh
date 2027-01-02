@@ -923,7 +923,7 @@ python3 - "$tmp/movement" <<'PYFIXTURE'
 import json, sys
 from pathlib import Path
 root = Path(sys.argv[1])
-d = lambda c: "sha256:" + c * 64
+d = lambda c: "sha256:" + (c * 64)[:64]
 native = root / "lego/operator/internal/build/native.go"
 native.parent.mkdir(parents=True)
 native.write_text(
@@ -943,6 +943,8 @@ entries = [
     ("pnpm-tag", "npm-package", "registry.npmjs.org/pnpm:latest-10", "pnpm-10.34.9.tgz", "c", "e", "2026-12-27T00:00:00Z"),
     ("own-tag", "native-base", "ghcr.io/bex-co/bex-cnb-run:native-common-bookworm", "ghcr.io/bex-co/bex-cnb-run", "d", "f", "2026-11-01T00:00:00Z"),
     ("families-tag", "native-base", "ghcr.io/bex-co/bex-cnb-run:native-common-bookworm-families", "ghcr.io/bex-co/bex-cnb-run", "0", "a", "2026-12-27T00:00:00Z"),
+    ("helper-release", "helper", "docker.io/valkey/valkey:8-alpine", "valkey/valkey", "12", "13", "2026-12-27T00:00:00Z"),
+    ("helper-rebuild", "helper", "docker.io/valkey/valkey:7-alpine", "valkey/valkey", "14", "15", "2026-12-27T00:00:00Z"),
 ]
 images = [{"id": i, "kind": k, "upstream": u, "committed": n + "@" + d(c), "resolved_at": r, "source": "x",
            "files": [str(native.relative_to(root)) if k == "native-base" and not u.startswith("ghcr") else "pin.go"]}
@@ -953,7 +955,8 @@ images = [{"id": i, "kind": k, "upstream": u, "committed": n + "@" + d(c), "reso
 (root / "versions.json").write_text(json.dumps({
     d("1"): "24.22.3", d("6"): "24.24.0", d("2"): "3.4.13", d("7"): "3.4.13", d("3"): "3.3.14", d("8"): "3.3.14",
     d("4"): {"version": "v1.18.6", "otp": "28.5.0.9"}, d("9"): {"version": "v1.18.6", "otp": "28.5.0.11"},
-    d("5"): {"version": "v1.20.5", "otp": "29.1.3"}, d("b"): {"version": "v1.20.5", "otp": "30.0.1"}}))
+    d("5"): {"version": "v1.20.5", "otp": "29.1.3"}, d("b"): {"version": "v1.20.5", "otp": "30.0.1"},
+    d("12"): "8.1.9", d("13"): "8.1.13", d("14"): "7.2.17", d("15"): "7.2.17"}))
 PYFIXTURE
 movement_resolve() {
   printf '%s\n' "$1" >"$tmp/movement/lines.json"
@@ -968,18 +971,35 @@ import json, sys
 report = {image["id"]: image for image in json.load(open(sys.argv[1]))["images"]}
 want = {"cnb-builder": (None, False), "new-release": ("release", True), "fresh-rebuild": ("rebuild", False),
         "old-rebuild": ("rebuild", True), "otp-patch": ("rebuild", False), "otp-major": ("release", True),
-        "pnpm-tag": ("release", True), "own-tag": ("own", False), "families-tag": ("release", True)}
+        "pnpm-tag": ("release", True), "own-tag": ("own", False), "families-tag": ("release", True),
+        "helper-release": ("release", True), "helper-rebuild": ("rebuild", False)}
 got = {ident: (image.get("movement"), image["changed"]) for ident, image in report.items()}
 sys.exit(0 if got == want else f"got {got}")
 PYCHECK
 then
-  echo "ok: a new release, an OTP major and a families image report at once, a rebuild after 30 days, bex's own tag never"
+  echo "ok: a new release, a Key Value image's included, an OTP major and a families image report at once, a rebuild after 30 days, bex's own tag never"
 else
   echo "FAIL: movement classes: $(cat "$tmp/movement/report.json")" >&2
   fails=$((fails + 1))
 fi
 assert_stdout "the issue says an old rebuild is the same release" \
   'the same release rebuilt upstream; the pin is over 30 days old' "$SCRIPT" issue-body "$tmp/movement/report.json"
+# Every digest in this report moved, and none of them is for a person yet: it
+# opens no issue and closes an open one.
+python3 - "$tmp/movement/report.json" >"$tmp/movement/quiet.json" <<'PYQUIET'
+import json, sys
+report = json.load(open(sys.argv[1]))
+report["images"] = [image for image in report["images"] if image["id"] in ("fresh-rebuild", "otp-patch", "own-tag", "helper-rebuild")]
+assert len(report["images"]) == 4 and all(image["observed"] != image["committed"] for image in report["images"])
+print(json.dumps(report))
+PYQUIET
+quiet="$(action '' "$tmp/movement/quiet.json") $(action 12 "$tmp/movement/quiet.json")"
+if [ "$quiet" = "noop close" ]; then
+  echo "ok: rebuilds alone open no issue and close an open one"
+else
+  echo "FAIL: rebuilds alone should noop without an issue and close one, got: $quiet" >&2
+  fails=$((fails + 1))
+fi
 # Ruby 4.1 shipped while the lines stopped at 4.0 (w37/m1151): a released
 # Ruby or Elixir line newer than every pinned one is a missing line.
 movement_resolve '{"docker.io/library/ruby":"4.1.0","docker.io/library/elixir":"1.21.0"}' >"$tmp/movement/missing.json"

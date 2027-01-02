@@ -121,6 +121,10 @@ def digest_of(value: str) -> str:
     return match.group(0)
 
 
+def parse_utc(stamp: str) -> datetime:
+    return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
 def parse_inventory(raw: str) -> dict:
     try:
         data = json.loads(raw)
@@ -169,7 +173,7 @@ def parse_inventory(raw: str) -> dict:
         if not isinstance(image["source"], str) or not image["source"].strip():
             fail(f"{prefix}.source must be a non-empty resolution source")
         try:
-            datetime.strptime(image["resolved_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            parse_utc(image["resolved_at"])
         except (TypeError, ValueError):
             fail(f"{prefix}.resolved_at must be UTC RFC3339 YYYY-MM-DDTHH:MM:SSZ")
         files = image["files"]
@@ -437,6 +441,12 @@ IMAGE_VERSION_KEYS = {
     "library/rust": ("Env", "RUST_VERSION"),
     "oven/bun": ("Labels", "org.opencontainers.image.version"),
 }
+# The same for a Key Value's images. They follow a moving tag (8-alpine) as a
+# line does, but no version field of bex's names their release.
+HELPER_VERSION_KEYS = {
+    "valkey/valkey": ("Env", "VALKEY_VERSION"),
+    "oliver006/redis_exporter": ("Labels", "org.opencontainers.image.version"),
+}
 
 
 def pinned_line_versions() -> dict[str, dict[str, str | None]]:
@@ -458,8 +468,8 @@ def image_versions(upstream: str, digest: str) -> dict[str, str | None]:
     {"version": …, "otp": …}; with the FRESHNESS_DIGESTS fixture alone
     nothing is read from a registry.
     """
-    repo = parse_upstream(upstream)[1]
-    if repo not in IMAGE_VERSION_KEYS:
+    key = (IMAGE_VERSION_KEYS | HELPER_VERSION_KEYS).get(parse_upstream(upstream)[1])
+    if not key:
         return {"version": None, "otp": None}
     fixture = os.environ.get("FRESHNESS_IMAGE_VERSIONS")
     if fixture or os.environ.get("FRESHNESS_DIGESTS"):
@@ -470,7 +480,7 @@ def image_versions(upstream: str, digest: str) -> dict[str, str | None]:
         version, otp = (value.get("version"), value.get("otp")) if isinstance(value, dict) else (value, None)
     else:
         config = platform_configs(upstream, digest, ("linux/amd64",)).get("linux/amd64", {})
-        section, name = IMAGE_VERSION_KEYS[repo]
+        section, name = key
         version = config_env(config, name) if section == "Env" else (config.get("Labels") or {}).get(name)
         otp = config_env(config, "OTP_VERSION")
     return {"version": version.removeprefix("v") if isinstance(version, str) else None,
@@ -812,9 +822,9 @@ def copies(args: list[str]) -> None:
 
 # A moved digest is reported by what moved (w37/m1151), so the issue opens
 # for something to act on and can stay closed:
-#   release  a new version: a line image carrying another patch (or an
-#            Elixir image another OTP major), a moved npm dist-tag or release
-#            asset, or a newer families-qualified common image. At once.
+#   release  a new version: a line or Key Value image carrying another patch
+#            (or an Elixir image another OTP major), a moved npm dist-tag or
+#            release asset, or a newer families-qualified common image. At once.
 #   rebuild  the same version rebuilt (Debian, a newer OTP patch, Paketo's
 #            latest): only once the pin is over REBUILD_GRACE old, the age
 #            ClusterBuilderImageStale allows a builder (ADR060 D7).
@@ -834,10 +844,12 @@ def movement(image: dict, observed: str, fields: dict[str, dict[str, str | None]
         return "release" if upstream.endswith(FAMILIES_TAG) else "own"
     if image["kind"] in ("npm-package", "release-asset"):
         return "release"
-    field = fields.get(digest_of(image["committed"]))
-    if not field:
+    committed = digest_of(image["committed"])
+    field = fields.get(committed)
+    if not field and parse_upstream(upstream)[1] not in HELPER_VERSION_KEYS:
         return "rebuild"
     try:
+        field = field or image_versions(upstream, committed)
         carried = image_versions(upstream, observed)
     except (RuntimeError, KeyError, TypeError, AttributeError) as err:
         print(f"warning: {image['id']}: observed image version unavailable: {err}", file=sys.stderr)
@@ -849,8 +861,7 @@ def movement(image: dict, observed: str, fields: dict[str, dict[str, str | None]
 def pin_age(image: dict) -> timedelta:
     """How long ago the pin was reviewed, at FRESHNESS_NOW (tests) or now."""
     now = os.environ.get("FRESHNESS_NOW")
-    at = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if now else datetime.now(timezone.utc)
-    return at - datetime.strptime(image["resolved_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return (parse_utc(now) if now else datetime.now(timezone.utc)) - parse_utc(image["resolved_at"])
 
 
 # LINE_SOURCES are the native toolchains whose pinned LINE (not just digest)

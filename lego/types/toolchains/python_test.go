@@ -47,6 +47,7 @@ func TestResolvePython(t *testing.T) {
 		{name: "PYTHON_VERSION naming the reviewed patch runs it", created: created, env: map[string]string{"PYTHON_VERSION": "3.12.16"}, line: "3.12", version: "3.12.16", source: "PYTHON_VERSION=3.12.16"},
 		{name: "a major.minor PYTHON_VERSION runs the line's patch", created: created, env: map[string]string{"PYTHON_VERSION": " 3.12 "}, line: "3.12", version: "3.12.16", source: "PYTHON_VERSION=3.12"},
 		{name: ".python-version with a line gets the line's patch", created: created, files: map[string]string{".python-version": "3.13\n"}, line: "3.13", version: "3.13.18", source: ".python-version"},
+		{name: ".python-version 3.14 gets the line's newest patch, not the default's 3.14.10", created: created, files: map[string]string{".python-version": "3.14\n"}, line: "3.14", version: "3.14.11", source: ".python-version"},
 		{name: ".python-version skips comments and blank lines", created: created, files: map[string]string{".python-version": "# pyenv\n\n  python-3.10.4  \n3.12\n"}, line: "3.10", version: "3.10.4", source: ".python-version", exact: "3.10.4"},
 		{name: "an empty .python-version is no signal", created: created, files: map[string]string{".python-version": "\n# none\n"}, line: "3.14", version: "3.14.10", exact: "3.14.10"},
 		{name: "no signal gets Render's dated default", created: created, line: "3.14", version: "3.14.10", exact: "3.14.10"},

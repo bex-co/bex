@@ -1,6 +1,6 @@
 # w37 · m1151 — Node, Python and Ruby versions that Render builds also build on bex, and the build-image pins are current
 
-**Worker:** worker37 **Goal:** a customer's version signal gives the release Render gives, on images that carry the current security fixes. **Status:** blocked (t001, t002, t003, t004, t005, t006 done; the production check waits for the deploy)
+**Worker:** worker37 **Goal:** a customer's version signal gives the release Render gives, on images that carry the current security fixes. **Status:** done
 
 ## Tasks (in order)
 
@@ -12,11 +12,11 @@
 | [t004](done/t004.md) | The Paketo builder, its stacks and the run image move together — **DONE** | 40m | — |
 | [t005](done/t005.md) | The freshness monitor tells a release from a rebuild — **DONE** | 1h | — |
 | [t006](done/t006.md) | A families run qualifies the new common image — **DONE** | 45m | t001, t002, t003 |
-| [t007](t007.md) | Production check | 45m | t001, t002, t003, t004, t005, t006 |
-| [t008](t008.md) | Render parity | 20m | t001, t002, t003, t004, t005, t006, t007 |
-| [t009](t009.md) | Simplify | 15m | t008 |
-| [t010](t010.md) | Test coverage | 30m | t008 |
-| [t011](t011.md) | Closeout | 10m | t009, t010 |
+| [t007](done/t007.md) | Production check — **DONE** | 45m | t001, t002, t003, t004, t005, t006 |
+| [t008](done/t008.md) | Render parity — **DONE** | 20m | t001, t002, t003, t004, t005, t006, t007 |
+| [t009](done/t009.md) | Simplify — **DONE** | 15m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 30m | t008 |
+| [t011](done/t011.md) | Closeout — **DONE** | 10m | t009, t010 |
 
 Total: **11 tasks, about 7h25m**, plus about 70 minutes of CI in t006.
 
@@ -52,6 +52,8 @@ bex's column is a throwaway test at `3226883b1c`, not a production build. Render
 
 ## Open question for the user (blocks nothing)
 
+Moved to [w37/106](../../106.md) on 2027-01-02.
+
 How should Node and Python keep up after this? Recommended: a bump workflow like the ones ADR060 D7 already accepts for Go and Rust. Looking up the newest release at build time would follow Render sooner, but builds would leave the reviewed images.
 
 ## Source + Goal linkage
@@ -80,3 +82,16 @@ How should Node and Python keep up after this? Recommended: a bump workflow like
 1. w37/m1151/t007 in `bex-canary`, as the QA user (`bash scripts/qa-login.sh`), with Free services created for the walk and deleted after it, each marked `(disposable)`: native services with `engines.node` `^24.24.0`, `NODE_VERSION=24`, `.python-version` `3.14` and `.ruby-version` `4.1.0`, whose build logs name 24.24.0, 24.24.0, 3.14.11 and 4.1.0 (or newer) and which answer 200; one `buildpack` service that answers 200; then each deleted and checked `404`. Read `ALERTS{alertname="ClusterBuilderImageStale"}` again.
 2. DoD 3, second half: the scheduled `build-toolchain-freshness.yml` run of 2026-12-31 ends `noop` and opens no issue labelled `build-toolchain-stale`.
 3. w37/m1151/t008: compare each signal with Render's version pages again, and read on Render itself, if the user's rules for that account allow it, whether Ruby 4.1.0 builds and how a partial Ruby version resolves; update the rows in [ADR018 § services lifecycle](../../../../docs/ADR018/services-lifecycle.md). Then w37/m1151/t009, w37/m1151/t010 and w37/m1151/t011.
+
+## Unblocked — 2027-01-02
+
+Both parts of the gate held. Production's pin `c711b4595f5b` contains `718e51003d` (`git merge-base --is-ancestor`), and the scheduled monitor run of 2026-12-31 had ended at 06:28Z.
+
+## Closed — 2027-01-02
+
+1. **Met.** On pin `c711b4595f5b` the four native services built on 24.24.0, 24.24.0, 3.14.11 and 4.1.0 and answered 200 ([t007](done/t007.md)).
+2. **Met** on 2026-12-28 (above). Read again on 2027-01-02: no line, patch or pnpm pin is behind, and no line is missing. The inventory has since gained the Key Value images, whose pins are behind: [w37/107](../../107.md).
+3. **Met, and the parked check read it too strictly.** The workflow closed issue 256 on 2026-12-28. Its scheduled run of 2026-12-31 ([52915836912](https://github.com/bex-co/bex/actions/runs/52915836912)) did open an issue, [741](https://github.com/bex-co/bex/issues/741), where "Check that releases it" asked for none. It lists two pins, both moved by pnpm 10.34.11, which was published 8 hours earlier: a release, which rule 1 reports at once, and no rebuild. `9c81ebbaed` moved the pnpm pins the next day, and production runs them. The next scheduled run, 2027-01-07, rewrites the issue for the Key Value images.
+4. **Met.** `ClusterBuilderImageStale` has no series on 2027-01-02, nor in the four days before it.
+
+Render parity is settled as far as public pages go; what stays unread is in [t008](done/t008.md).
