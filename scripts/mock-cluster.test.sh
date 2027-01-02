@@ -34,6 +34,7 @@ printf '{"credsStore":"osxkeychain","currentContext":"desktop-linux","auths":{"r
 
 LOCK_DIR="$tmp/lock"
 WL_KUBECONFIG="$tmp/bex.kubeconfig"
+PINNED_DIR="$tmp/pinned"
 
 echo "lock ownership:"
 
@@ -151,13 +152,15 @@ echo "components the local Argo also ships (w1/127):"
 helm_calls="$tmp/helm-calls"
 : >"$helm_calls"
 helm() { echo "helm $*" >>"$helm_calls"; }
+fetch_pinned_chart() { echo "$2/$1.tgz"; }
 kubectl() { [ "$*" = "-n argocd get application kubelet-csr-approver" ]; }
 install_kubelet_csr_approver >/dev/null
 check "an Argo-managed approver gets no Helm install" "$(wc -l <"$helm_calls" | tr -d ' ')" "0"
 # 7. A bare mock has no Argo: the approver is installed, with the DNS bypass.
 kubectl() { return 1; }
 install_kubelet_csr_approver >/dev/null
-check "a bare mock installs the approver once" "$(wc -l <"$helm_calls" | tr -d ' ')" "1"
+check "a bare mock installs the approver once, from production's archive" \
+  "$(wc -l <"$helm_calls" | tr -d ' '):$(grep -c "^helm upgrade --install kubelet-csr-approver $PINNED_DIR/kubelet-csr-approver.tgz -n kube-system " "$helm_calls")" "1:1"
 check "the bare-mock install carries the CAPD DNS bypass" "$(grep -c 'bypassDnsResolution=true' "$helm_calls")" "1"
 # 8. metrics-server follows the same rule.
 : >"$helm_calls"
@@ -166,8 +169,11 @@ install_metrics_server >/dev/null
 check "an Argo-managed metrics-server gets no Helm install" "$(wc -l <"$helm_calls" | tr -d ' ')" "0"
 kubectl() { return 1; }
 install_metrics_server >/dev/null
-check "a bare mock installs metrics-server once" "$(grep -c 'install metrics-server' "$helm_calls")" "1"
-unset -f helm kubectl
+check "a bare mock installs metrics-server once, from production's archive" \
+  "$(wc -l <"$helm_calls" | tr -d ' '):$(grep -c "^helm upgrade --install metrics-server $PINNED_DIR/metrics-server.tgz -n kube-system " "$helm_calls")" "1:1"
+unset -f helm kubectl fetch_pinned_chart
+# shellcheck source=lib/helm-pinned.sh
+. scripts/lib/helm-pinned.sh
 
 echo "local-path provisioner (w22/146):"
 # 8b. Every dev-N's CNPG databases and Loki bind through this one provisioner.
@@ -175,15 +181,24 @@ echo "local-path provisioner (w22/146):"
 #     on the cluster gets a volume and no released one is deleted.
 lp_calls="$tmp/local-path-calls"
 : >"$lp_calls"
-kubectl() { echo "kubectl $*" >>"$lp_calls"; }
+kubectl() { echo "kubectl $*" >>"$lp_calls"; [ "$*" != "apply -f -" ] || cat >"$tmp/lp-applied"; }
+fetch_pinned_manifest() { echo "fetch $1" >>"$lp_calls"; echo "$tmp/lp.yaml"; }
+printf 'kind: Pod\n        image: docker.io/library/busybox\n' >"$tmp/lp.yaml"
 install_local_path_provisioner
-lp_version="$(grep -oE 'local-path-provisioner/v[0-9]+\.[0-9]+\.[0-9]+/deploy/' "$lp_calls" | grep -oE 'v[0-9.]+[0-9]')"
-check "one pinned release manifest is applied" "$(printf '%s\n' "$lp_version" | grep -c .)" "1"
+check "the pinned manifest is applied" "$(grep -cE '^(fetch local-path-storage|kubectl apply -f -)$' "$lp_calls"):$(head -1 "$tmp/lp-applied")" "2:kind: Pod"
+check "its helper pods run the pinned busybox" "$(grep -c "^        image: docker.io/library/$BUSYBOX_IMAGE\$" "$tmp/lp-applied")" "1"
+lp_version="$(manifest_pin local-path-storage | grep -oE '/v[0-9]+\.[0-9]+\.[0-9]+/' | tr -d /)"
 check "the pinned release is v0.0.38 or later" \
   "$(awk -F'[v.]' '{print ($2 > 0 || $3 > 0 || $4 >= 38) ? "fixed" : "deadlocks"}' <<<"$lp_version")" "fixed"
 check "it stays on the control-plane node and is the default StorageClass" \
   "$(grep -c '"nodeSelector":{"node-role.kubernetes.io/control-plane":""}' "$lp_calls"):$(grep -c 'is-default-class=true' "$lp_calls")" "1:1"
-unset -f kubectl
+printf 'kind: Pod\n        image: docker.io/library/other\n' >"$tmp/lp.yaml"
+: >"$lp_calls"
+check "a manifest whose helper image is not the one pinned here is refused" \
+  "$(install_local_path_provisioner 2>/dev/null && echo applied || echo refused):$(grep -c '^kubectl' "$lp_calls" || true)" "refused:0"
+unset -f kubectl fetch_pinned_manifest
+# shellcheck source=lib/manifests-pinned.sh
+. scripts/lib/manifests-pinned.sh
 
 echo "build boundary on a Calico mock:"
 # 9. A fresh CAPD mock has no cilium.io CRDs: the boundary must apply without
@@ -261,11 +276,12 @@ export HELM_ENV_LOG="$tmp/helm-env"
 BEX_HELM_ISOLATED_DIR="$tmp/helm-registry"
 docker_config=$DOCKER_CONFIG
 kubectl() { return 1; }
-PATH="$fakebin:$PATH" install_kubelet_csr_approver >/dev/null
+# The stand-in downloads nothing, so the install stops at the missing archive.
+PATH="$fakebin:$PATH" install_kubelet_csr_approver >/dev/null 2>&1 || true
 unset -f kubectl
 reg="$(sed -n 's/^HELM_REGISTRY_CONFIG=//p' "$HELM_ENV_LOG" | head -1)"
 dcfg="$(sed -n 's/^DOCKER_CONFIG=//p' "$HELM_ENV_LOG" | head -1)"
-check "the OCI chart install ran through the isolated helm" "$(grep -c 'ARGS=upgrade --install kubelet-csr-approver oci://' "$HELM_ENV_LOG")" "1"
+check "the chart was fetched through the isolated helm" "$(grep -c 'ARGS=pull kubelet-csr-approver ' "$HELM_ENV_LOG")" "1"
 check "helm's registry config is the private file" "$reg" "$tmp/helm-registry/config.json"
 check "helm's Docker-config fallback is the same private file" "$dcfg/config.json" "$reg"
 check "the private config names no credential store or helper" \
@@ -275,7 +291,7 @@ check "the private config counts as configured (blocks native-store detection)" 
 check "the private config dir is owner-only" "$(mode_of "$dcfg")" "700"
 check "helm's isolation leaves the caller's DOCKER_CONFIG alone" "$DOCKER_CONFIG" "$docker_config"
 check "the autoscaler installer's helm is isolated too" \
-  "$(grep -c 'KUBECONFIG="$MGMT_KUBECONFIG" helm_isolated bash scripts/install-autoscaler.sh "$MGMT"' scripts/mock-cluster.sh)" "1"
+  "$(grep -c 'KUBECONFIG="$MGMT_KUBECONFIG" CHARTS_DIR="$PINNED_DIR" helm_isolated bash scripts/install-autoscaler.sh "$MGMT"' scripts/mock-cluster.sh)" "1"
 # A directory another user owns is refused rather than trusted.
 if [ "$(id -u)" != 0 ] && [ -d /var/empty ] && [ ! -O /var/empty ]; then
   set +e
@@ -314,6 +330,7 @@ install_traefik >/dev/null 2>&1; rc=$?
 set -e
 check "a sha256 mismatch is refused" "$rc" "1"
 check "a mismatched archive never reaches helm upgrade" "$(grep -c '^helm upgrade' "$tcalls" || true)" "0"
+check "a mismatched archive is not kept" "$(find "$PINNED_DIR" -name 'traefik-*')" ""
 # 16. The verified archive installs with the production base values, after
 #     the namespace exemption and the plugin ConfigMaps.
 printf 'fake-chart-bytes' >"$tmp/fake.tgz"
@@ -328,6 +345,14 @@ check "the plugin ConfigMaps are applied before the release" \
   "$(awk '/apply -k deploy\/gitops\/charts\/traefik-plugins/{p=NR} /^helm upgrade/{h=NR} END{print (p && h && p<h) ? "ordered" : "unordered"}' "$tcalls")" "ordered"
 check "every traefik.io CRD the operator writes is waited for" \
   "$(grep -c 'wait --for=condition=established crd/.*traefik.io' "$tcalls")" "4"
+# 16a. An archive on disk is used again while it matches, and only then.
+: >"$tcalls"
+install_traefik >/dev/null
+check "a verified archive is not fetched twice" "$(grep -c '^helm pull' "$tcalls" || true):$(grep -c '^helm upgrade' "$tcalls")" "0:1"
+printf 'changed' >"$PINNED_DIR/traefik-41.0.0.tgz"
+install_traefik >/dev/null
+check "one that changed on disk is fetched again" \
+  "$(grep -c '^helm pull' "$tcalls"):$(cat "$PINNED_DIR/traefik-41.0.0.tgz")" "1:fake-chart-bytes"
 # 17. Argo owns Traefik once the local app-of-apps runs: no bootstrap install.
 kubectl() { echo "kubectl $*" >>"$tcalls"; [ "$*" = "-n argocd get application traefik" ]; }
 : >"$tcalls"
@@ -374,6 +399,29 @@ check "the operator prerequisites include the CNPG CRD" \
 check "the bring-up requires the Traefik stage" "$(grep -c '^require "Traefik edge' scripts/mock-cluster.sh)" "1"
 check "the end-state verification checks Traefik CRDs and the edge" \
   "$(grep -cE 'check "Traefik (CRDs established|edge Available)' scripts/mock-cluster.sh)" "2"
+
+echo "nothing a local cluster installs floats:"
+# 17aa. Charts come from the lock, manifests from manifests-pinned.sh and
+#       busybox by digest, so a local cluster changes only when its pins do.
+local_installers="scripts/mock-cluster.sh scripts/dev-env.sh scripts/install-autoscaler.sh scripts/lib/capd-drill.sh"
+# shellcheck disable=SC2086 # one path per word
+check "no installer takes a chart or a manifest by name or URL" \
+  "$(grep -nE 'helm repo |oci://|--repo |apply -f +"?https?:|raw\.githubusercontent|releases/download' $local_installers | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)" ""
+# shellcheck disable=SC2086
+check "no installer names a busybox without its digest" \
+  "$(grep -noE 'busybox:[0-9][^[:space:]]*' $local_installers | grep -vE '@sha256:[0-9a-f]{64}$' || true)" ""
+check "every manifest is pinned by sha256" \
+  "$(for name in calico cert-manager local-path-storage; do manifest_pin "$name"; done | grep -cE '^https://[^ ]+ [0-9a-f]{64}$')" "3"
+check "cert-manager is production's version" \
+  "$(manifest_pin cert-manager | sed -E 's#.*/download/(v[0-9.]+)/.*#\1#')" "$(helm_pin cert-manager | awk '{print $1}')"
+acalls="$tmp/autoscaler-calls"; : >"$acalls"
+cat >"$fakebin/helm" <<'FAKE'
+#!/bin/sh
+echo "helm $*" >>"$ACALLS"
+[ "$1" != pull ] || for dest in "$@"; do [ ! -d "$dest" ] || printf other >"$dest/cluster-autoscaler-9.58.0.tgz"; done
+FAKE
+check "the autoscaler's installer refuses an archive that misses the lock" \
+  "$(ACALLS="$acalls" PATH="$fakebin:$PATH" bash scripts/install-autoscaler.sh ctx 2>/dev/null && echo installed || echo refused):$(cut -d' ' -f1,2 "$acalls")" "refused:helm pull"
 
 echo "node readiness tolerates a replaced machine (w2/m289):"
 # 17b. A Node that vanishes mid-wait (MachineHealthCheck replacement) must not
@@ -796,12 +844,12 @@ helm_pin() { echo "0.1.121 https://zotregistry.dev/helm-charts $(sha256_of "$tmp
 : >"$zcalls"
 install_zot >/dev/null
 check "the verified archive installs as release zot in bex-registry with values, waiting" \
-  "$(grep -cE '^helm upgrade --install zot .*/zot-0\.1\.121\.tgz -n bex-registry -f .*/values\.yaml .*--wait' "$zcalls")" "1"
+  "$(grep -cE '^helm upgrade --install zot .*/zot-0\.1\.121\.tgz -n bex-registry -f .*/zot-values\.yaml .*--wait' "$zcalls")" "1"
 check "a missing zot-config is seeded with the canonical config (port 5000)" "$(grep -c 'apply -f - zot-config:5000$' "$zcalls")" "1"
 check "credentials exist before the release and serving is proven after it" \
   "$(grep -oE '^(ensure-creds|helm upgrade|serving)' "$zcalls" | tr '\n' ' ')" "ensure-creds helm upgrade serving "
 check "an existing Zot keeps the claim size it was created with" \
-  "$(grep -cE '^helm upgrade .*/values\.yaml --set pvc\.storage=100Gi --wait' "$zcalls")" "1"
+  "$(grep -cE '^helm upgrade .*/zot-values\.yaml --set pvc\.storage=100Gi --wait' "$zcalls")" "1"
 check "kept credentials leave a running Zot alone" \
   "$(grep -c 'rollout restart statefulset/zot' "$zcalls" || true)" "0"
 ensure_registry_credentials() { echo ensure-creds >>"$zcalls"; REGISTRY_CREDS_ROTATED=1; }
@@ -814,7 +862,7 @@ install_zot >/dev/null
 check "a first install starts on the fresh credentials with no bounce" \
   "$(grep -c 'rollout restart statefulset/zot' "$zcalls" || true)" "0"
 check "a first install takes production's claim size" \
-  "$(grep -cE '^helm upgrade .*/values\.yaml --wait' "$zcalls") $(grep -c 'pvc.storage' "$zcalls" || true)" "1 0"
+  "$(grep -cE '^helm upgrade .*/zot-values\.yaml --wait' "$zcalls") $(grep -c 'pvc.storage' "$zcalls" || true)" "1 0"
 zsts_absent=; zsts_read_rc=1; : >"$zcalls"
 set +e; install_zot >/dev/null 2>&1; rc=$?; set -e
 check "an unreadable claim size stops before helm upgrade" "$rc $(grep -c '^helm upgrade' "$zcalls" || true)" "1 0"
@@ -1328,9 +1376,40 @@ check "a host whose sysctls cannot be read (macOS) is not refused here" \
 #     checkout is touched, with every cluster tool stubbed to record its call.
 #     At 128 each entry point that makes nodes stops in seconds with nothing
 #     touched; at 1024 the bring-up goes on to its first Docker call.
+#     The network is two stubs that serve the same bytes for every chart and
+#     manifest, and the copy's pins are those bytes' sha256.
 e2e="$tmp/repo"
-mkdir -p "$e2e/scripts" "$e2e/stub"
-cp -R scripts/mock-cluster.sh scripts/lib "$e2e/scripts/"
+mkdir -p "$e2e/scripts" "$e2e/stub" "$e2e/deploy"
+cp -R scripts/mock-cluster.sh scripts/lib scripts/ci-fetch-verified.sh "$e2e/scripts/"
+printf 'served' >"$tmp/served"
+served=$(sha256_of "$tmp/served")
+awk -F'|' -v OFS='|' -v sha="$served" '!/^#/ { $4 = sha } 1' deploy/helm-artifacts.lock >"$tmp/served.lock"
+sed -E "s/ [0-9a-f]{64}\"\$/ $served\"/" scripts/lib/manifests-pinned.sh >"$tmp/served-manifests.sh"
+cat >"$e2e/stub/curl" <<'FAKE'
+#!/bin/sh
+while [ $# -gt 0 ]; do
+  [ "$1" != -o ] || printf served >"$2"
+  shift
+done
+FAKE
+cat >"$e2e/stub/helm" <<'FAKE'
+#!/bin/sh
+chart=$2
+while [ $# -gt 0 ]; do
+  case $1 in --destination) dest=$2 ;; --version) version=$2 ;; esac
+  shift
+done
+printf served >"$dest/$chart-$version.tgz"
+FAKE
+chmod +x "$e2e/stub/curl" "$e2e/stub/helm"
+# pins [NAME] gives the copy the served bytes' pins, all but NAME's.
+pins() {
+  local zeros
+  zeros=$(printf '0%.0s' {1..64})
+  awk -F'|' -v OFS='|' -v name="${1:-}" -v sha="$zeros" '$1 == name { $4 = sha } 1' "$tmp/served.lock" >"$e2e/deploy/helm-artifacts.lock"
+  sed "/^  ${1:-none})\$/,/;;/s/ $served\"/ $zeros\"/" "$tmp/served-manifests.sh" >"$e2e/scripts/lib/manifests-pinned.sh"
+}
+pins
 e2e_calls="$tmp/e2e-calls"
 for t in docker kind kubectl clusterctl; do
   printf '#!/bin/sh\necho "%s $*" >>"%s"\nexit 97\n' "$t" "$e2e_calls" >"$e2e/stub/$t"
@@ -1373,6 +1452,25 @@ check "at 1024 the bring-up proceeds to Docker (the stub's 97)" "$rc" "97"
 check "at 1024 the bring-up's first call is unchanged (the restart check)" \
   "$(head -1 "$e2e_calls")" "docker inspect -f {{.State.Status}} bex-mgmt-control-plane"
 check "at 1024 nothing mentions inotify" "$(grep -c inotify <<<"$out" || true)" "0"
+check "its first change is creating the mgmt cluster" "$(grep -vE '^(docker (inspect|ps)|kind get) ' "$e2e_calls" | head -1 | cut -d' ' -f1-3)" "kind create cluster"
+# 22a. A chart or manifest that misses its pin stops the run before it changes
+#      anything: before the mgmt cluster is made, and before reprovision deletes.
+pinned="$({ ls "$e2e/infra/local/.pinned" || true; } | sed -E 's/-(v?[0-9]+\.[0-9.]+\.tgz|[0-9a-f]{12}\.yaml)$//' | sort | tr '\n' ' ')"
+check "every chart and manifest the bring-up installs was fetched first" "$pinned" \
+  "$(grep -hoE 'fetch_pinned_(chart|manifest) [a-z][a-z-]+ ' scripts/mock-cluster.sh scripts/install-autoscaler.sh | cut -d' ' -f2 | sort -u | tr '\n' ' ')"
+for name in $pinned; do
+  pins "$name"
+  for args in "" reprovision; do
+    : >"$e2e_calls"
+    set +e
+    # shellcheck disable=SC2086 # "" means no argument
+    out=$(run_e2e $args); rc=$?
+    set -e
+    check "a wrong sha256 for $name stops mock-cluster.sh${args:+ $args} before it changes anything" \
+      "$rc:$(grep -c '^error: the pinned charts and manifests did not succeed' <<<"$out"):$(grep -cvE '^docker (inspect|ps) ' "$e2e_calls" || true)" "1:1:0"
+  done
+done
+pins
 # 23. A Machine that has not joined: the node's containerd journal names the
 #     limit. A fake Docker host with a control plane, a joined platform worker
 #     and a tenant worker whose CRI plugin failed.

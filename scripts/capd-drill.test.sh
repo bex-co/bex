@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Self-test for the kubeconfig files of scripts/lib/capd-drill.sh, with kind,
-# kubectl and docker stubbed on PATH: under umask 022 each is private to its
-# owner at every step, and a command that fails leaves the last good one.
+# Self-test for the files of scripts/lib/capd-drill.sh, with kind, kubectl,
+# docker and curl stubbed on PATH: under umask 022 each kubeconfig is private to
+# its owner at every step, a command that fails leaves the last good one, and a
+# Calico manifest that misses its pin is not applied.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,7 +22,7 @@ check() { # desc command...
 mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
 export -f mode
 
-for command in kind kubectl docker mv; do
+for command in kind kubectl docker mv curl; do
   cat >"$bin/$command" <<'STUB'
 #!/usr/bin/env bash
 for file in "$STATE"/*; do
@@ -32,6 +33,7 @@ case "${0##*/}" in
   kubectl) printf 'server: https://192.0.2.1:6443\n' | base64 ;;
   docker) echo 127.0.0.1:32768 ;;
   mv) exec /bin/mv "$@" ;;
+  curl) for out; do [ "${prev:-}" != -o ] || echo "another manifest" >"$out"; prev=$out; done ;;
 esac
 STUB
   chmod +x "$bin/$command"
@@ -60,6 +62,11 @@ check "a missing management cluster is refused" refused refresh_mgmt
 check "the refusal says what to run" grep -q 'run scripts/mock-cluster.sh first' "$work/output"
 check "the last good file stays" grep -qx 'mgmt credential' "$state/mgmt.kubeconfig"
 check "nothing else is left" files "mgmt.kubeconfig workload.kubeconfig"
+
+unset KIND_FAILS
+check "a Calico manifest that misses its pin is refused" refused cluster_api_up
+check "the refusal says so" grep -q 'no Calico manifest matches its pin' "$work/output"
+check "and the cluster was not waited for or changed" files "mgmt.kubeconfig workload.kubeconfig"
 
 if [ "$fails" -gt 0 ]; then
   echo "FAIL: $fails check(s)" >&2

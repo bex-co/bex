@@ -129,6 +129,7 @@ derive() {
   AGENT_HOST_API_PORT=8091
   KUBECONFIG_FILE="$ENVDIR/.kubeconfig"
   AGENTDIR="$ENVDIR/.agent"
+  CHARTS_DIR="$ENVDIR/charts"
 
   # Optional per-workstream override, sourced after derivation so it can only
   # add to or adjust the shared defaults — never silently replace the identity
@@ -536,20 +537,27 @@ apply_retrying_webhook() {
   return 1
 }
 
+# fetch_charts fetches every chart `up` installs, so one that misses its pin in
+# deploy/helm-artifacts.lock stops the run before it changes the cluster.
+fetch_charts() {
+  local chart charts="kratos hydra"
+  [ "${DEV_ENV_OBSERVABILITY:-1}" != 1 ] || charts="$charts loki alloy"
+  kubectl get crd clusters.postgresql.cnpg.io >/dev/null 2>&1 || charts="$charts cloudnative-pg"
+  echo "==> charts, as deploy/helm-artifacts.lock pins them ($charts)"
+  for chart in $charts; do
+    fetch_pinned_chart "$chart" "$CHARTS_DIR" >/dev/null || exit 1
+  done
+}
+
 install_pinned_cnpg() {
-  local dir chart image repository tag rc=0
+  local chart image repository tag
   echo "    CNPG operator absent — installing cloudnative-pg $(helm_pin cloudnative-pg | awk '{print $1}') from deploy/helm-artifacts.lock"
   image=$(cnpg_operator_image) || exit 1
   read -r repository tag <<<"$image"
-  dir=$(mktemp -d "${TMPDIR:-/tmp}/bex-cnpg-chart.XXXXXX")
-  if chart=$(fetch_pinned_chart cloudnative-pg "$dir"); then
+  chart=$(fetch_pinned_chart cloudnative-pg "$CHARTS_DIR") &&
     helm upgrade --install cnpg "$chart" -n cnpg-system --create-namespace \
-      --set image.repository="$repository" --set image.tag="$tag" >/dev/null || rc=$?
-  else
-    rc=1
-  fi
-  rm -rf "$dir"
-  [ "$rc" -eq 0 ] || { echo "error: installing the lock-pinned CNPG operator (release cnpg, namespace cnpg-system) failed" >&2; exit 1; }
+      --set image.repository="$repository" --set image.tag="$tag" >/dev/null ||
+    { echo "error: installing the lock-pinned CNPG operator (release cnpg, namespace cnpg-system) failed" >&2; exit 1; }
 }
 
 # ensure_tenant_storage_class — with BEX_DATASTORE_STORAGE_CLASS unset, as on
@@ -630,16 +638,17 @@ ensure_observability() {
       { echo "error: the Argo-managed Loki is not ready ('kubectl -n argocd get application loki')." >&2; exit 1; }
     return
   fi
-  helm repo add grafana https://grafana.github.io/helm-charts >/dev/null 2>&1 || true
-  helm repo update grafana >/dev/null
+  local loki alloy
+  loki=$(fetch_pinned_chart loki "$CHARTS_DIR") || exit 1
+  alloy=$(fetch_pinned_chart alloy "$CHARTS_DIR") || exit 1
   render "$TEMPLATES/values/loki.values.yaml" >"$ENVDIR/.rendered-loki.values.yaml"
   render "$TEMPLATES/values/log-shipper.values.yaml" >"$ENVDIR/.rendered-log-shipper.values.yaml"
-  helm upgrade --install loki grafana/loki --version '6.*' -n monitoring --create-namespace \
+  helm upgrade --install loki "$loki" -n monitoring --create-namespace \
     -f "$ENVDIR/.rendered-loki.values.yaml" >/dev/null
   # The shipper's rights are production's, from the same file: its chart makes
   # none. Applied first, so a shipper that had the chart's role never lacks both.
   kubectl apply -f deploy/gitops/base/log-shipper-rbac.yaml >/dev/null
-  helm upgrade --install log-shipper grafana/alloy --version '1.*' -n monitoring \
+  helm upgrade --install log-shipper "$alloy" -n monitoring \
     -f "$ENVDIR/.rendered-log-shipper.values.yaml" >/dev/null
   # 900s, not 180s: on a fresh cluster the PVC provisioning and first image
   # pulls took 4-10 minutes and failed `up` (w2/m289). Reruns are instant.
@@ -946,6 +955,7 @@ cmd_up() {
   preflight
   refresh_kubeconfig
   require_shared_platform
+  fetch_charts
 
   # A stale dashboard/.env (written by `yarn local-bex`) silently breaks every
   # SSR GraphQL query: a .env VITE_SSR_API_URL beats an UNSET shell var, so a
@@ -1032,18 +1042,18 @@ cmd_up() {
     --from-literal=oidcPairwiseSalt="$(openssl rand -hex 8)" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
-  echo "==> helm repo"
-  helm repo add ory https://k8s.ory.sh/helm/charts >/dev/null 2>&1 || true
-  helm repo update ory >/dev/null
+  local kratos hydra
+  kratos=$(fetch_pinned_chart kratos "$CHARTS_DIR") || exit 1
+  hydra=$(fetch_pinned_chart hydra "$CHARTS_DIR") || exit 1
 
   echo "==> kratos + hydra (helm upgrade --install)"
   render "$TEMPLATES/values/kratos.values.yaml" >"$ENVDIR/.rendered-kratos.values.yaml"
   render "$TEMPLATES/values/hydra.values.yaml" >"$ENVDIR/.rendered-hydra.values.yaml"
-  helm upgrade --install kratos ory/kratos --version 0.62.1 -n "$DEV_AUTH_NS" \
+  helm upgrade --install kratos "$kratos" -n "$DEV_AUTH_NS" \
     -f deploy/gitops/base/values/kratos.values.yaml \
     -f deploy/gitops/base/values/kratos-email-templates.values.yaml \
     -f "$ENVDIR/.rendered-kratos.values.yaml" --wait --timeout 5m
-  helm upgrade --install hydra ory/hydra --version 0.62.1 -n "$DEV_AUTH_NS" \
+  helm upgrade --install hydra "$hydra" -n "$DEV_AUTH_NS" \
     -f deploy/gitops/base/values/hydra.values.yaml -f "$ENVDIR/.rendered-hydra.values.yaml" --wait --timeout 5m
 
   ensure_observability

@@ -6,7 +6,6 @@
 # shellcheck disable=SC2154 # state is the sourcing script's
 MGMT_KUBECONFIG="$state/mgmt.kubeconfig"
 WL_KUBECONFIG="$state/workload.kubeconfig"
-CALICO=https://raw.githubusercontent.com/projectcalico/calico/v3.28.2/manifests/calico.yaml
 # shellcheck disable=SC2034 # the drills' workload image
 AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.53
 
@@ -17,6 +16,8 @@ wl() { kubectl --kubeconfig "$WL_KUBECONFIG" --request-timeout="${WL_TIMEOUT:-10
 
 # shellcheck source=scripts/lib/private-file.sh
 . "$(dirname "${BASH_SOURCE[0]}")/private-file.sh"
+# shellcheck source=scripts/lib/manifests-pinned.sh
+. "$(dirname "${BASH_SOURCE[0]}")/manifests-pinned.sh"
 
 refresh_mgmt() {
   mkdir -p "$state"
@@ -65,11 +66,13 @@ approve_serving_certs() {
 # cluster_api_up waits for the drill cluster's API and installs Calico, without
 # which no node turns Ready.
 cluster_api_up() {
+  local calico
+  calico=$(fetch_pinned_manifest calico "$state") || die "no Calico manifest matches its pin"
   log "waiting for the control plane (several minutes)"
   wait_for 1200 "the kubeconfig secret" mgmt -n "$DRILL_NS" get secret "$DRILL_CLUSTER-kubeconfig"
   wait_for 600 "the load balancer" docker port "$DRILL_CLUSTER-lb" 6443/tcp
   publish_kubeconfig
   wait_for 600 "the API" wl get --raw /readyz
   log "installing Calico"
-  wl apply -f "$CALICO" >/dev/null
+  wl apply -f "$calico" >/dev/null
 }

@@ -21,25 +21,34 @@ helm_pin() {
 
 sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
 
-# fetch_pinned_chart CHART DIR pulls CHART's locked archive into DIR, refuses
-# it unless its sha256 matches the lock, and prints the archive's path.
+# fetch_pinned_chart CHART DIR puts CHART's locked archive in DIR, refuses it
+# unless its sha256 matches the lock, and prints the archive's path. One already
+# there that matches is used as it is, so a script can fetch every chart before
+# it changes a cluster and install each later.
 fetch_pinned_chart() {
-  local chart=$1 dir=$2 version repo sha got
+  local chart=$1 dir=$2 version repo sha got archive
   read -r version repo sha <<<"$(helm_pin "$chart")" || true
   if [ -z "${sha:-}" ]; then
     echo "error: deploy/helm-artifacts.lock has no $chart|VERSION|REPO|SHA256 line" >&2
     return 1
   fi
+  archive="$dir/$chart-$version.tgz"
+  if [ -f "$archive" ] && [ "$(sha256_of "$archive")" = "$sha" ]; then
+    printf '%s\n' "$archive"
+    return 0
+  fi
+  mkdir -p "$dir" || return 1
   if ! helm pull "$chart" --repo "$repo" --version "$version" --destination "$dir" >/dev/null; then
     echo "error: could not fetch the $chart $version chart from $repo" >&2
     return 1
   fi
-  got=$(sha256_of "$dir/$chart-$version.tgz")
+  got=$(sha256_of "$archive")
   if [ "$got" != "$sha" ]; then
+    rm -f "$archive"
     echo "error: $chart $version archive sha256 $got does not match deploy/helm-artifacts.lock ($sha)" >&2
     return 1
   fi
-  printf '%s\n' "$dir/$chart-$version.tgz"
+  printf '%s\n' "$archive"
 }
 
 # cnpg_operator_image prints "REPOSITORY TAG" for the CloudNativePG operator

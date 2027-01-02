@@ -58,11 +58,17 @@ controller:
   tolerations:
     - operator: Exists # tail on every node (control-plane included)
 alloy:
+  # Production's chart sets HOSTNAME only. Empty, this selects no pod and nothing ships.
+  extraEnv:
+    - name: K8S_NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
   configMap:
     content: |-
       // Node-scoped, as in prod (w3/m13): each replica tails only its own
       // node's pods, so a line ships once and its pod's line cap (below) is
-      // one bucket, not one per node. The chart sets K8S_NODE_NAME itself.
+      // one bucket, not one per node.
       discovery.kubernetes "pods" {
         role = "pod"
         selectors {

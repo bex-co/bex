@@ -168,7 +168,7 @@ assert "nothing is said when no App is staged" "! grep -q 'is not used' '$tmp/ap
 echo "==> what up writes in a new dev-N directory is never committable"
 # dev-1 to dev-10 carry a .gitignore of their own; a directory up creates does not.
 for f in .kubeconfig .kubeconfig.tmp.a1B2c3 .pids/bex-api.pid logs/bex-api.log bin/bex-api .agent/ssh_host_ed25519_key \
-  .rendered-kratos.values.yaml .github-app-dev.pem override.env; do
+  .rendered-kratos.values.yaml charts/kratos-0.62.1.tgz .github-app-dev.pem override.env; do
   assert "git ignores dev-36/$f" "git check-ignore -q '.pm/w36/dev-36/$f'"
 done
 
@@ -313,8 +313,9 @@ SETTINGS
 # shellcheck disable=SC2329,SC2034 # called, and read, by ensure_observability
 (
   eval "$(sed -n '/^ensure_observability()/,/^}/p' scripts/dev-env.sh)"
-  TEMPLATES=scripts/dev-env ENVDIR="$tmp" N=10
+  TEMPLATES=scripts/dev-env ENVDIR="$tmp" CHARTS_DIR="$tmp/charts" N=10
   render() { :; }
+  fetch_pinned_chart() { echo "$2/$1.tgz"; }
   helm() { echo "helm $*"; } >>"$tmp/observability-calls"
   kubectl() { [ "$3" = get ] || echo "kubectl $*"; } >>"$tmp/observability-calls"
   ensure_observability >/dev/null
@@ -322,6 +323,17 @@ SETTINGS
 # A shipper without the role tails nothing and says so only in its own log.
 assert "up applies production's role for the shipper before it installs its chart" \
   "grep -E '^kubectl apply|^helm upgrade --install log-shipper' '$tmp/observability-calls' | cut -d' ' -f1-4 | paste -sd'|' | grep -qx 'kubectl apply -f deploy/gitops/base/log-shipper-rbac.yaml|helm upgrade --install log-shipper'"
+
+assert "Loki and the shipper install from production's archives" \
+  "[ \"\$(grep -cE '^helm upgrade --install (loki $tmp/charts/loki|log-shipper $tmp/charts/alloy)\.tgz -n monitoring' '$tmp/observability-calls')\" = 2 ]"
+# Production's chart does not set the node's name, and a shipper that reads it
+# empty selects no pod: it runs, and ships nothing.
+# shellcheck disable=SC2034 # read by the assertions below
+shipper_reads="$(grep -oE 'sys\.env\("[A-Z0-9_]+"\)' scripts/dev-env/values/log-shipper.values.yaml | cut -d'"' -f2 | sort -u)"
+# shellcheck disable=SC2034
+shipper_sets="$(yq '.alloy.extraEnv[].name' scripts/dev-env/values/log-shipper.values.yaml | sort -u)"
+assert "the shipper's values set every variable its config reads" \
+  "[ -n \"\$shipper_reads\" ] && [ -z \"\$(comm -23 <(echo \"\$shipper_reads\") <(echo \"\$shipper_sets\"))\" ]"
 
 echo "==> Prometheus feeds the disk-usage sweeper (w2/m255 t009)"
 prom_tmpl="scripts/dev-env/prometheus/prometheus.yaml"
@@ -880,6 +892,7 @@ assert "ensure_cnpg installs through install_pinned_cnpg" \
 cn_tmp=$(mktemp -d)
 # shellcheck source=lib/helm-pinned.sh
 . scripts/lib/helm-pinned.sh
+CHARTS_DIR="$cn_tmp/charts"
 eval "$(awk '/^install_pinned_cnpg\(\)/,/^}$/' scripts/dev-env.sh)"
 helm() {
   echo "helm $*" >>"$cn_tmp/calls"
@@ -914,6 +927,50 @@ assert "production's operator image is bex's CloudNativePG build (w21/m606)" \
 assert "the release name matches mock-cluster.sh's" "grep -q 'helm upgrade --install cnpg \"\$chart\" -n cnpg-system' scripts/mock-cluster.sh"
 unset -f helm helm_pin install_pinned_cnpg
 rm -rf "$cn_tmp"
+
+echo "==> every chart is fetched and checked before up changes the cluster"
+assert "up fetches the charts before its first write to the cluster" \
+  "awk '/^cmd_up\\(\\)/,/^}\$/' scripts/dev-env.sh | awk '/^  fetch_charts\$/{f=NR} /kubectl (label|create|apply)|helm upgrade|^  ensure_/ && !w {w=NR} END{exit !(f && w && f<w)}'"
+ch_tmp=$(mktemp -d)
+CHARTS_DIR="$ch_tmp/charts"
+# shellcheck source=lib/helm-pinned.sh
+. scripts/lib/helm-pinned.sh
+eval "$(awk '/^fetch_charts\(\)/,/^}$/' scripts/dev-env.sh)"
+helm() { # pull CHART --repo R --version V --destination DIR
+  echo "$2" >>"$ch_tmp/pulled"
+  printf served >"$8/$2-$6.tgz"
+}
+kubectl() { return 1; } # no CNPG on the cluster
+printf served >"$ch_tmp/served"
+served_sha=$(sha256_of "$ch_tmp/served")
+ch_bad=""
+helm_pin() { # every pin is the served bytes', but for $ch_bad
+  local sha=$served_sha
+  [ "$1" != "$ch_bad" ] || sha=0
+  echo "1.0.0 https://charts.invalid $sha"
+}
+# ch_run prints fetch_charts' exit status, then the charts it pulled.
+ch_run() {
+  local rc=0
+  rm -rf "$CHARTS_DIR" "$ch_tmp/pulled"
+  (fetch_charts) >/dev/null 2>&1 || rc=$?
+  echo "$rc:$(sort "$ch_tmp/pulled" | paste -sd' ' -)"
+}
+assert "up's charts are kratos, hydra, loki and alloy, and CNPG's where it is absent" \
+  "[ '$(ch_run)' = '0:alloy cloudnative-pg hydra kratos loki' ]"
+assert "without the log store, neither loki nor alloy" \
+  "[ '$(DEV_ENV_OBSERVABILITY=0 ch_run)' = '0:cloudnative-pg hydra kratos' ]"
+for ch_bad in kratos hydra loki alloy cloudnative-pg; do
+  assert "a $ch_bad archive that misses the lock's sha256 stops up" "[[ '$(ch_run)' == 1:* ]]"
+done
+# shellcheck disable=SC2034 # read by the assertion below
+ch_installed="$(grep -oE 'helm upgrade --install [^ ]+ +[^ ]+' scripts/dev-env.sh | awk '{print $5}' | sort -u | paste -sd' ' -)"
+assert "each chart up installs is an archive of the lock's, or this repository's" \
+  "[ \"\$ch_installed\" = '\"\$alloy\" \"\$chart\" \"\$hydra\" \"\$kratos\" \"\$loki\" deploy/gitops/charts/opensandbox-controller' ]"
+unset -f helm kubectl helm_pin fetch_charts ch_run
+rm -rf "$ch_tmp"
+# shellcheck source=lib/helm-pinned.sh
+. scripts/lib/helm-pinned.sh
 
 echo "==> status checks the cluster first: a moved API port, a NotReady node (w10/069)"
 for fn in published_api_port kubeconfig_api_port set_kubeconfig_port status_cluster; do

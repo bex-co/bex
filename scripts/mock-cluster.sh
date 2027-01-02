@@ -57,8 +57,27 @@ isolate_docker
 # Production's chart pins (deploy/helm-artifacts.lock), sha-checked.
 # shellcheck source=lib/helm-pinned.sh
 . scripts/lib/helm-pinned.sh
+# The manifests it applies besides, pinned the same way.
+# shellcheck source=lib/manifests-pinned.sh
+. scripts/lib/manifests-pinned.sh
 # shellcheck source=lib/private-file.sh
 . scripts/lib/private-file.sh
+# The helper pods' image: the one production's backup Jobs run.
+BUSYBOX_IMAGE=busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
+
+# fetch_pinned fetches every chart and manifest the bring-up installs, so one
+# that misses its pin stops the run before it changes a cluster. Each installer
+# below takes its file from PINNED_DIR, checked again.
+PINNED_DIR=infra/local/.pinned
+fetch_pinned() {
+  local name
+  for name in calico local-path-storage cert-manager; do
+    fetch_pinned_manifest "$name" "$PINNED_DIR" >/dev/null || return 1
+  done
+  for name in kubelet-csr-approver metrics-server traefik cloudnative-pg zot cluster-autoscaler; do
+    fetch_pinned_chart "$name" "$PINNED_DIR" >/dev/null || return 1
+  done
+}
 
 # --- Single-writer lock (w7/m148 t001) ---------------------------------------
 # Bring-up and scale are read-modify-write against ONE shared mgmt cluster:
@@ -398,8 +417,9 @@ install_kubelet_csr_approver() {
   if argo_manages kubelet-csr-approver; then
     return 0
   fi
-  KUBECONFIG="$WL_KUBECONFIG" helm upgrade --install kubelet-csr-approver \
-    oci://ghcr.io/postfinance/charts/kubelet-csr-approver --version 1.2.7 \
+  local chart
+  chart=$(fetch_pinned_chart kubelet-csr-approver "$PINNED_DIR") || return 1
+  KUBECONFIG="$WL_KUBECONFIG" helm upgrade --install kubelet-csr-approver "$chart" \
     -n kube-system \
     --set providerRegex='^bex(-[a-z0-9]+)+$' \
     --set allowedDnsNames=1 \
@@ -421,9 +441,9 @@ install_metrics_server() {
   if argo_manages metrics-server; then
     return 0
   fi
-  KUBECONFIG="$WL_KUBECONFIG" helm upgrade --install metrics-server \
-    metrics-server --repo https://kubernetes-sigs.github.io/metrics-server/ \
-    --version 3.12.2 \
+  local chart
+  chart=$(fetch_pinned_chart metrics-server "$PINNED_DIR") || return 1
+  KUBECONFIG="$WL_KUBECONFIG" helm upgrade --install metrics-server "$chart" \
     -n kube-system \
     --set 'args[0]=--kubelet-preferred-address-types=InternalIP\,Hostname\,ExternalIP' \
     --set 'args[1]=--kubelet-certificate-authority=/etc/kubernetes/pki/kubelet-ca/ca.crt' \
@@ -482,7 +502,7 @@ spec:
       tolerations: [{operator: Exists}]
       containers:
         - name: mount
-          image: busybox:1.36
+          image: $BUSYBOX_IMAGE
           securityContext: {privileged: true}
           resources: {requests: {cpu: 1m, memory: 8Mi}}
           command: [nsenter, -t, "1", -m, -n, --, sh, -c]
@@ -515,7 +535,7 @@ spec:
   securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: probe
-      image: busybox:1.36
+      image: $BUSYBOX_IMAGE
       command: ["true"]
       securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
       resources: {requests: {cpu: 1m, memory: 8Mi}}
@@ -597,12 +617,8 @@ install_traefik() {
   if argo_manages traefik; then
     return 0
   fi
-  local dir chart
-  dir=$(mktemp -d "${TMPDIR:-/tmp}/bex-traefik-chart.XXXXXX")
-  if ! chart=$(fetch_pinned_chart traefik "$dir"); then
-    rm -rf "$dir"
-    return 1
-  fi
+  local chart
+  chart=$(fetch_pinned_chart traefik "$PINNED_DIR") || return 1
   # hostNetwork + NET_BIND_SERVICE is outside this cluster's default
   # PodSecurity baseline, so the edge namespace is exempted like
   # local-path-storage. The plugin ConfigMaps must exist first: the values
@@ -612,11 +628,9 @@ install_traefik() {
     wl_kubectl apply -k deploy/gitops/charts/traefik-plugins >/dev/null &&
     KUBECONFIG="$WL_KUBECONFIG" helm upgrade --install traefik "$chart" -n traefik \
       -f "$TRAEFIK_VALUES" --wait --timeout 5m >/dev/null; }; then
-    rm -rf "$dir"
     echo "error: installing traefik (namespace, plugins or helm release) failed" >&2
     return 1
   fi
-  rm -rf "$dir"
   traefik_crds_established
 }
 
@@ -637,21 +651,15 @@ install_cnpg() {
   if argo_manages cnpg-operator || cnpg_installed; then
     return 0
   fi
-  local dir chart image repository tag
+  local chart image repository tag
   image=$(cnpg_operator_image) || return 1
   read -r repository tag <<<"$image"
-  dir=$(mktemp -d "${TMPDIR:-/tmp}/bex-cnpg-chart.XXXXXX")
-  if ! chart=$(fetch_pinned_chart cloudnative-pg "$dir"); then
-    rm -rf "$dir"
-    return 1
-  fi
+  chart=$(fetch_pinned_chart cloudnative-pg "$PINNED_DIR") || return 1
   if ! KUBECONFIG="$WL_KUBECONFIG" helm upgrade --install cnpg "$chart" -n cnpg-system --create-namespace \
     --wait --timeout 5m --set image.repository="$repository" --set image.tag="$tag" >/dev/null; then
-    rm -rf "$dir"
     echo "error: installing the CNPG operator (release cnpg, namespace cnpg-system) failed" >&2
     return 1
   fi
-  rm -rf "$dir"
   wl_kubectl wait --for=condition=established crd/clusters.postgresql.cnpg.io --timeout=60s >/dev/null
 }
 
@@ -829,7 +837,7 @@ install_zot() {
   if argo_manages zot; then
     return 0
   fi
-  local dir chart values pvc_size
+  local chart values pvc_size
   wl_kubectl create namespace "$ZOT_NS" --dry-run=client -o yaml | wl_kubectl apply -f - >/dev/null || return 1
   ensure_registry_credentials || return 1
   if ! wl_kubectl -n "$ZOT_NS" get secret zot-config >/dev/null 2>&1; then
@@ -846,19 +854,14 @@ install_zot() {
   # refuse the whole upgrade (w1/311). Empty on a first install.
   pvc_size=$(wl_kubectl -n "$ZOT_NS" get statefulset zot --ignore-not-found \
     -o jsonpath='{.spec.volumeClaimTemplates[0].spec.resources.requests.storage}') || return 1
-  dir=$(mktemp -d "${TMPDIR:-/tmp}/bex-zot-chart.XXXXXX")
-  values="$dir/values.yaml"
-  if ! chart=$(fetch_pinned_chart zot "$dir") || ! zot_values >"$values"; then
-    rm -rf "$dir"
-    return 1
-  fi
+  chart=$(fetch_pinned_chart zot "$PINNED_DIR") || return 1
+  values="$PINNED_DIR/zot-values.yaml"
+  zot_values >"$values" || return 1
   if ! KUBECONFIG="$WL_KUBECONFIG" helm upgrade --install zot "$chart" -n "$ZOT_NS" \
     -f "$values" ${pvc_size:+--set "pvc.storage=$pvc_size"} --wait --timeout 5m >/dev/null; then
-    rm -rf "$dir"
     echo "error: installing Zot (release zot, namespace $ZOT_NS) failed" >&2
     return 1
   fi
-  rm -rf "$dir"
   zot_restart_if_rotated || return 1
   zot_serving || {
     echo "error: Zot is installed but a node's 127.0.0.1:30500 does not answer 401 anonymous / 200 bex-builder" >&2
@@ -1756,17 +1759,17 @@ wait_for_provisioning() {
 # never bind on a fresh cluster — install local-path-provisioner and mark it the
 # default StorageClass (scripts/dev-env.sh fail-fasts on exactly this; w1/043).
 # Same OrbStack+Calico caveat as the coredns pin: the provisioner watches the
-# apiserver, so keep it on the control-plane node.
-#
-# v0.0.38 or later: v0.0.30 to v0.0.37 deadlock on their config lock. A provision
-# read-locks it and locks it again inside (getPathOnNode -> isSharedFilesystem);
-# when the 30-second config refresh asks for the write lock in between, every
-# provision and delete on the cluster waits forever, and the provisioner logs
-# `Provisioning` and makes no volume (dev-22's bex-db, w22/146).
-LOCAL_PATH_VERSION=v0.0.39
+# apiserver, so keep it on the control-plane node. Its helper pods name
+# busybox with no tag; they get the pinned image.
 install_local_path_provisioner() {
-  wl_kubectl apply -f \
-    "https://raw.githubusercontent.com/rancher/local-path-provisioner/$LOCAL_PATH_VERSION/deploy/local-path-storage.yaml" >/dev/null
+  local manifest
+  manifest=$(fetch_pinned_manifest local-path-storage "$PINNED_DIR") || return 1
+  manifest=$(sed "s#image: docker.io/library/busybox\$#image: docker.io/library/$BUSYBOX_IMAGE#" "$manifest") || return 1
+  if ! grep -qF "image: docker.io/library/$BUSYBOX_IMAGE" <<<"$manifest"; then
+    echo "error: the local-path manifest no longer names docker.io/library/busybox; pin its helper pods' image here" >&2
+    return 1
+  fi
+  wl_kubectl apply -f - <<<"$manifest" >/dev/null
   # The cluster's default PodSecurity is baseline, which forbids the hostPath
   # helper pods local-path uses to mkdir/rm volume dirs — exempt its namespace.
   wl_kubectl label ns local-path-storage \
@@ -1823,6 +1826,7 @@ reprovision)
   # host that cannot hold the cluster cannot rebuild it: refuse before deleting.
   inotify_preflight "$(local_node_count)" || exit 1
   acquire_lock
+  require "the pinned charts and manifests" fetch_pinned
   require "deleting the local clusters" reprovision_clusters
   ;;
 '') inotify_preflight "$(local_node_count)" || exit 1 ;;
@@ -1838,6 +1842,7 @@ esac
 # 0. A Docker restart can leave the clusters stopped, renumbered or without an
 # apiserver certificate; put them back first (or say why not and exit).
 recover_after_docker_restart
+require "the pinned charts and manifests" fetch_pinned
 
 # 1. infra cluster (kind) with the docker socket mounted (CAPD needs it).
 # --kubeconfig keeps kind from writing (and switching) ~/.kube/config (t003).
@@ -1909,8 +1914,8 @@ publish_kubeconfig
 # entrypoint regenerates its apiserver certificate itself after an address
 # change instead of deleting it (w2/m295 t001).
 require "control-plane /kind/kubeadm.conf" seed_kind_kubeadm_conf
-KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f \
-  https://raw.githubusercontent.com/projectcalico/calico/v3.28.2/manifests/calico.yaml >/dev/null
+calico=$(fetch_pinned_manifest calico "$PINNED_DIR")
+wl_kubectl apply -f "$calico" >/dev/null
 # Required, and deliberately ordered after the Calico apply above: nodes cannot
 # go Ready until a CNI is installed, so this must not move earlier (t003).
 require "node readiness (post-CNI)" wait_nodes_ready 300
@@ -1956,7 +1961,7 @@ spec:
       tolerations: [{operator: Exists}]
       containers:
         - name: snat
-          image: busybox:1.36
+          image: $BUSYBOX_IMAGE
           securityContext: {privileged: true}
           resources: {requests: {cpu: 1m, memory: 8Mi}}
           command: [nsenter, -t, "1", -m, -n, --, sh, -c]
@@ -2031,8 +2036,8 @@ KUBECONFIG="$WL_KUBECONFIG" kubectl get csr -o name 2>/dev/null \
 # cert-manager-issued webhook-server-cert Secret, so without it the manager pod
 # wedges in ContainerCreating on a missing mount (w1/043). Control-plane-pinned
 # for the same OrbStack+Calico apiserver-reachability reason as coredns above.
-KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f \
-  https://github.com/cert-manager/cert-manager/releases/download/v1.20.3/cert-manager.yaml >/dev/null
+cert_manager=$(fetch_pinned_manifest cert-manager "$PINNED_DIR")
+wl_kubectl apply -f "$cert_manager" >/dev/null
 for d in cert-manager cert-manager-cainjector cert-manager-webhook; do
   KUBECONFIG="$WL_KUBECONFIG" kubectl -n cert-manager patch deploy "$d" --type merge -p \
     '{"spec":{"template":{"spec":{"nodeSelector":{"node-role.kubernetes.io/control-plane":""},
@@ -2103,7 +2108,7 @@ require "render-v1 seccomp profile" \
 # 5. cluster-autoscaler beside CAPI (w1/m3) — same installer as prod CI.
 #    Why on the mgmt cluster: infra/clusterapi/autoscaler-values.yaml.
 #    Its helm reads the private mgmt kubeconfig and the isolated registry config.
-KUBECONFIG="$MGMT_KUBECONFIG" helm_isolated bash scripts/install-autoscaler.sh "$MGMT"
+KUBECONFIG="$MGMT_KUBECONFIG" CHARTS_DIR="$PINNED_DIR" helm_isolated bash scripts/install-autoscaler.sh "$MGMT"
 
 verify_substrate
 
