@@ -109,14 +109,27 @@ import (
 // Rollback: the 52df93d108 19 digest (081e9a99…) with the projection held off
 // pg_duckdb again (one more restart; a database whose owner created pg_duckdb
 // keeps its catalog entries and cannot use them until it returns).
+//
+// 13-19 re-adopted 2027-01-01 from pg-operand-image.yml run 53133117681
+// (9d755d18fd), gated on both architectures: the PostGIS family's install and
+// update scripts, which run as the bootstrap superuser, name pg_catalog for
+// every catalog operator and function in their code (postgis-qualify.pl, pinned
+// by postgis-qualify.pin; owner_lures=PASS on every major). PostGIS keeps the
+// versions the replaced digests carry; 13-15 move to pg_similarity's Debian
+// revision 1.0-10 (was 1.0-9), as 16-18 carry, and every other package is
+// unchanged. The export and restore helpers are bexExportImages', so its
+// entries go. Every managed cluster restarts once (no preload hold). Rollback:
+// this map as of 751a1c1786 (52df93d108 for 13-15, f52e1cb7cf for 16-18,
+// 7b9c362944 for 19) with bexExportImages' 8036373033 entries back, one more
+// restart.
 var bexOperandImages = map[string]string{
-	"13": "ghcr.io/bex-co/bex-operator:13.22-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:22cd1c153bbc5fa8b8ff6f1f21528a98f7e079092e07881255500662e44f8181",
-	"14": "ghcr.io/bex-co/bex-operator:14.25-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:ca387e66e53b2341e2ce2b853d5dc023324a483407c906c417355f996c3e34b4",
-	"15": "ghcr.io/bex-co/bex-operator:15.20-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:eff50cbf7fbc9339632007ee0cf88b9419c7e6a62b8e52e14bc880c2ba26ab25",
-	"16": "ghcr.io/bex-co/bex-operator:16.16-postgres-f52e1cb7cf038c36aa954bcbd0a656e6a4b6adf8@sha256:1ecfff5cdc294801e94091d47c0d8c0b2f9e5794eda9b73667df6bda4546f38b",
-	"17": "ghcr.io/bex-co/bex-operator:17.12-postgres-f52e1cb7cf038c36aa954bcbd0a656e6a4b6adf8@sha256:ab9e9a71b5eef857514e3736c2d50364d973afeeb8e666e4ed01671e59442edc",
-	"18": "ghcr.io/bex-co/bex-operator:18.7-postgres-f52e1cb7cf038c36aa954bcbd0a656e6a4b6adf8@sha256:f86e57c02b136aaf118956fdeef539abf55cbfd0a92f76b94c861eb0729257b3",
-	"19": "ghcr.io/bex-co/bex-operator:19.0-postgres-7b9c3629444757ac6f25aa60a404dfcd3cecf9ce@sha256:6958d9d692c77523eda6bb94a7705aa29cb57c259345a297ec87a5fa26a69800",
+	"13": "ghcr.io/bex-co/bex-operator:13.22-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:9b553cc8726b878e0e6ca54c21c1b86d1d234ac0fa0c8b568e91dba24fefab6d",
+	"14": "ghcr.io/bex-co/bex-operator:14.25-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:dc20dbb609eb9bb968b7c23a1d9f4f39be11bb659896f73853cc216572e432d3",
+	"15": "ghcr.io/bex-co/bex-operator:15.20-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:0f11945c807ed4f5631d70960a7dfe97e5cec07ea4ac16abf0494dbc7e9cf2aa",
+	"16": "ghcr.io/bex-co/bex-operator:16.16-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:9ee050af2a961f7a126124177d9a950a6c9b25a23445b18e9e01fd4bddc59a2e",
+	"17": "ghcr.io/bex-co/bex-operator:17.12-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:b96b6df412eba032b266f505bd09af585e27ad6e0ac62149fdf76bdbffa6ed16",
+	"18": "ghcr.io/bex-co/bex-operator:18.7-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:f6134626d90810079f8852f3ee9cfca7006ce3c4fa4babe90a5f3fbf2cae09e7",
+	"19": "ghcr.io/bex-co/bex-operator:19.0-postgres-9d755d18fd47d1d755d3bb5cd0f14f6a58b8b74a@sha256:9aeef7f39f535e7ff11b16909e324bdb3bc14655852db080c56b252226564fa1",
 }
 
 const (
