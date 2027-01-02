@@ -139,7 +139,7 @@ func resolvePython(t *testing.T, hub *fakeHub, version string) ([]NativeChoice, 
 // the wait begins, and then installs that version, not the line's patch.
 func TestAnUnreviewedVersionWaitsOutDockerHub(t *testing.T) {
 	hub := newFakeHub(t)
-	digest, served := serve(t, "3.11.9-bookworm", []string{"PYTHON_VERSION=3.11.9"})
+	digest, served := serve(t, "3.11.9-slim-bookworm", []string{"PYTHON_VERSION=3.11.9"})
 	refusals := 0
 	hub.answer = func(w http.ResponseWriter, r *http.Request) {
 		if hub.now().Sub(fakeHubEpoch) < 7*time.Minute {
@@ -153,13 +153,13 @@ func TestAnUnreviewedVersionWaitsOutDockerHub(t *testing.T) {
 		served(w, r)
 	}
 	choices, err := resolvePython(t, hub, "3.11.9")
-	if err != nil || choices[0].Image != "python:3.11.9-bookworm@"+digest || choices[0].note != "" {
+	if err != nil || choices[0].Image != "python:3.11.9-slim-bookworm@"+digest || choices[0].note != "" {
 		t.Fatalf("resolved to %+v, %v", choices, err)
 	}
 	if refusals != 1 || hub.at[1] != 7*time.Minute {
 		t.Errorf("asked at %v after a Retry-After of 7 minutes", hub.at)
 	}
-	want := "==> Waiting for Docker Hub: it rate-limited the read of python:3.11.9-bookworm (HTTP 429); " +
+	want := "==> Waiting for Docker Hub: it rate-limited the read of python:3.11.9-slim-bookworm (HTTP 429); " +
 		"bex retries it automatically for up to 15 minutes\n"
 	if hub.log.String() != want {
 		t.Errorf("log %q, want %q", hub.log.String(), want)
@@ -168,7 +168,9 @@ func TestAnUnreviewedVersionWaitsOutDockerHub(t *testing.T) {
 
 // Without a Retry-After the pauses double from 30 s to 5 minutes. The whole
 // build's wait ends 15 minutes after the first refusal, whatever is read next,
-// and only then does the line's reviewed patch stand in.
+// and only then does the line's reviewed patch stand in. The wait is for the
+// slim image (slimImage); the full one is then asked for once, and the log
+// names that one.
 func TestTheWaitForDockerHubEndsForTheWholeBuild(t *testing.T) {
 	hub := newFakeHub(t)
 	choices, err := resolvePython(t, hub, "3.11.9")
@@ -183,7 +185,7 @@ func TestTheWaitForDockerHubEndsForTheWholeBuild(t *testing.T) {
 		}
 		return at
 	}
-	if want := minutes(0, 0.5, 1.5, 3.5, 7.5, 12.5, 15); !slices.Equal(hub.at, want) {
+	if want := minutes(0, 0.5, 1.5, 3.5, 7.5, 12.5, 15, 15); !slices.Equal(hub.at, want) {
 		t.Errorf("asked at %v, want %v", hub.at, want)
 	}
 	left, err := os.ReadFile(hub.resolver.wait.file)
@@ -191,7 +193,7 @@ func TestTheWaitForDockerHubEndsForTheWholeBuild(t *testing.T) {
 		t.Errorf("the later phases read %q, %v; want the wait's end and each pause, %q", left, err, want)
 	}
 	// Another read is asked once and waits no more.
-	if _, _, err := hub.resolver.ResolveTag(t.Context(), nativeRubyRuntime, "3.3.1-bookworm"); !isRateLimited(err) || len(hub.at) != 8 {
+	if _, _, err := hub.resolver.ResolveTag(t.Context(), nativeRubyRuntime, "3.3.1-bookworm"); !isRateLimited(err) || len(hub.at) != 9 {
 		t.Errorf("a later read: %v after %d requests, want one refusal", err, len(hub.at))
 	}
 	if strings.Count(hub.log.String(), "Waiting") != 1 {

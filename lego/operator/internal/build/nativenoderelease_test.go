@@ -203,6 +203,9 @@ func TestResolveNativeBuildInstallsAnyNodeRelease(t *testing.T) {
 				}
 				choices, dockerfile := resolveExact(t, fake, nativeNodeRuntime, tc.env, tc.files)
 				image := tc.image + "@" + exactDigest
+				if slim := tc.image + "-slim"; base != "" && fake.digests[slim] != "" {
+					image = slim + "@" + exactDigest // the common base has the compilers (w33/050)
+				}
 				if choices[0].Image != image || shown(choices[0].Narration()) != tc.log+nodeDocs {
 					t.Fatalf("choice %+v narration %q; want %s and %q", choices[0], shown(choices[0].Narration()), image, tc.log+nodeDocs)
 				}

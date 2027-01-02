@@ -199,6 +199,33 @@ func TestEveryDatedDefaultResolvesWhileDockerHubRefuses(t *testing.T) {
 	resolveRefused(t, o, dates[0], nil, nil)
 }
 
+// A service that names a version bex pins an image of gets that image, and no
+// look for a smaller one: the pin is what the nodes' ready copy holds
+// (w33/050).
+func TestANamedVersionWithAPinnedImageKeepsIt(t *testing.T) {
+	named := 0
+	for ref, digest := range nativeImages().digests {
+		repo, tag, _ := strings.Cut(ref, ":")
+		version, _, _ := strings.Cut(tag, "-")
+		file := map[string]string{nativePythonRuntime: ".python-version", nativeNodeRuntime: ".nvmrc", nativeRubyRuntime: ".ruby-version"}[repo]
+		if file == "" || !fullVersion.MatchString(version) {
+			continue
+		}
+		named++
+		t.Run(ref, func(t *testing.T) {
+			o := nativeOptions()
+			o.Runtime = repo
+			choices, _ := resolveRefused(t, o, time.Time{}, nil, map[string]string{file: version})
+			if want := ref + "@" + digest; choices[0].Image != want {
+				t.Errorf("resolved to %s, want %s", choices[0].Image, want)
+			}
+		})
+	}
+	if named == 0 {
+		t.Error("native-images.json pins no exact release")
+	}
+}
+
 // A version bex has not reviewed keeps its official image, by the digest it was
 // resolved to, beside copies of everything bex pins. The customer's own build
 // command is theirs, whatever image it names.

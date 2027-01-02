@@ -17,6 +17,7 @@ limitations under the License.
 package build
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -187,19 +188,25 @@ func TestExactVersionPinsTheRequestedPatch(t *testing.T) {
 		name, runtime string
 		env           map[string]string
 		files         map[string]string
-		tag           string
-		metadata      []string
+		// full is the release's full image; slim the smaller one of the same
+		// runtime a build takes in its place (w33/050), "" where it takes none.
+		full, slim string
+		metadata   []string
 	}{
-		{"python env", "python", map[string]string{"PYTHON_VERSION": "3.11.9"}, nil, "python:3.11.9-bookworm", []string{"PYTHON_VERSION=3.11.9"}},
-		{"node env", "node", map[string]string{"NODE_VERSION": "18.18.0"}, nil, "node:18.18.0-bookworm", []string{"NODE_VERSION=18.18.0"}},
-		{"nvmrc", "node", nil, map[string]string{".nvmrc": "v20.1.0\n"}, "node:20.1.0-bookworm", []string{"NODE_VERSION=20.1.0"}},
-		{"python file", "python", nil, map[string]string{".python-version": "3.12.1\n"}, "python:3.12.1-bookworm", []string{"PYTHON_VERSION=3.12.1"}},
-		{"ruby file", "ruby", nil, map[string]string{".ruby-version": "3.3.1\n"}, "ruby:3.3.1-bookworm", []string{"RUBY_VERSION=3.3.1"}},
+		{"python env", "python", map[string]string{"PYTHON_VERSION": "3.11.9"}, nil, "python:3.11.9-bookworm", "python:3.11.9-slim-bookworm", []string{"PYTHON_VERSION=3.11.9"}},
+		{"python on bullseye", "python", map[string]string{"PYTHON_VERSION": "3.7.16"}, nil, "python:3.7.16-bullseye", "python:3.7.16-slim-bullseye", []string{"PYTHON_VERSION=3.7.16"}},
+		{"node env", "node", map[string]string{"NODE_VERSION": "18.18.0"}, nil, "node:18.18.0-bookworm", "node:18.18.0-bookworm-slim", []string{"NODE_VERSION=18.18.0"}},
+		{"nvmrc", "node", nil, map[string]string{".nvmrc": "v20.1.0\n"}, "node:20.1.0-bookworm", "node:20.1.0-bookworm-slim", []string{"NODE_VERSION=20.1.0"}},
+		// nativeCommonSourceGuard knows Node's older Debians by the full tag.
+		{"node on bullseye", "node", map[string]string{"NODE_VERSION": "14.17.0"}, nil, "node:14.17.0-bullseye", "", []string{"NODE_VERSION=14.17.0"}},
+		{"python file", "python", nil, map[string]string{".python-version": "3.12.1\n"}, "python:3.12.1-bookworm", "python:3.12.1-slim-bookworm", []string{"PYTHON_VERSION=3.12.1"}},
+		{"ruby file", "ruby", nil, map[string]string{".ruby-version": "3.3.1\n"}, "ruby:3.3.1-bookworm", "ruby:3.3.1-slim-bookworm", []string{"RUBY_VERSION=3.3.1"}},
+		{"ruby on bullseye", "ruby", nil, map[string]string{".ruby-version": "3.0.6\n"}, "ruby:3.0.6-bullseye", "ruby:3.0.6-slim-bullseye", []string{"RUBY_VERSION=3.0.6"}},
 		// Bundler refuses any other patch than the one these name (w9/133).
-		{"ruby lockfile", "ruby", nil, map[string]string{"Gemfile.lock": "RUBY VERSION\n   ruby 3.3.1p55\n", "Gemfile": "ruby '3.3.1'"}, "ruby:3.3.1-bookworm", []string{"RUBY_VERSION=3.3.1"}},
-		{"ruby Gemfile", "ruby", nil, map[string]string{"Gemfile": "ruby '3.3.1'"}, "ruby:3.3.1-bookworm", []string{"RUBY_VERSION=3.3.1"}},
-		{"ruby .tool-versions", "ruby", nil, map[string]string{".tool-versions": "nodejs 24.1.0\nruby 3.3.1\n"}, "ruby:3.3.1-bookworm", []string{"RUBY_VERSION=3.3.1"}},
-		{"elixir env", "elixir", map[string]string{"ELIXIR_VERSION": "1.17.0"}, nil, "elixir:1.17.0", []string{"ELIXIR_VERSION=v1.17.0", "OTP_VERSION=27.0"}},
+		{"ruby lockfile", "ruby", nil, map[string]string{"Gemfile.lock": "RUBY VERSION\n   ruby 3.3.1p55\n", "Gemfile": "ruby '3.3.1'"}, "ruby:3.3.1-bookworm", "ruby:3.3.1-slim-bookworm", []string{"RUBY_VERSION=3.3.1"}},
+		{"ruby Gemfile", "ruby", nil, map[string]string{"Gemfile": "ruby '3.3.1'"}, "ruby:3.3.1-bookworm", "ruby:3.3.1-slim-bookworm", []string{"RUBY_VERSION=3.3.1"}},
+		{"ruby .tool-versions", "ruby", nil, map[string]string{".tool-versions": "nodejs 24.1.0\nruby 3.3.1\n"}, "ruby:3.3.1-bookworm", "ruby:3.3.1-slim-bookworm", []string{"RUBY_VERSION=3.3.1"}},
+		{"elixir env", "elixir", map[string]string{"ELIXIR_VERSION": "1.17.0"}, nil, "elixir:1.17.0", "", []string{"ELIXIR_VERSION=v1.17.0", "OTP_VERSION=27.0"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -207,32 +214,90 @@ func TestExactVersionPinsTheRequestedPatch(t *testing.T) {
 			if tc.runtime == nativeElixirRuntime {
 				history = commonOTPSyntheticHistory("bookworm")
 			}
-			fake := &fakeExact{digests: map[string]string{tc.tag: exactDigest},
-				envByImage: map[string]fakeExactMetadata{tc.tag + "@" + exactDigest: {tc.metadata, history}}}
+			fake := &fakeExact{digests: map[string]string{}, envByImage: map[string]fakeExactMetadata{}}
+			for tag, digest := range map[string]string{tc.full: "sha256:" + strings.Repeat("f", 64), tc.slim: exactDigest} {
+				fake.digests[tag], fake.envByImage[tag+"@"+digest] = digest, fakeExactMetadata{tc.metadata, history}
+			}
+			tag := cmp.Or(tc.slim, tc.full)
+			image := tag + "@" + fake.digests[tag]
 			choices, dockerfile := resolveExact(t, fake, tc.runtime, tc.env, tc.files)
-			// The exact tag is looked up first. A supplied or common base then
-			// reads that image's environment; companions read their own after.
-			wantAsked := []string{tc.tag}
-			if nativeCommonBase != "" {
-				wantAsked = append(wantAsked, "env "+tc.tag+"@"+exactDigest)
-			}
-			asked := fake.asked
-			if nativeCommonBase != "" && len(asked) > len(wantAsked) {
-				asked = asked[:len(wantAsked)]
-			}
-			if !slices.Equal(asked, wantAsked) {
-				t.Fatalf("asked %v, want %v", fake.asked, wantAsked)
+			// The image's tag is looked up first and alone, then its environment
+			// is read; companions read their own after.
+			if want := []string{tag, "env " + image}; len(fake.asked) < 2 || !slices.Equal(fake.asked[:2], want) {
+				t.Fatalf("asked %v, want %v", fake.asked, want)
 			}
 			reviewed, err := ResolveNativeVersion(tc.runtime, tc.env, files(tc.files))
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertExactNativePrimary(t, dockerfile, reviewed.Image, tc.tag+"@"+exactDigest, tc.metadata)
-			_, version, _ := strings.Cut(strings.SplitN(tc.tag, "-", 2)[0], ":")
-			if choices[0].Line != version || choices[0].Image != tc.tag+"@"+exactDigest || !strings.Contains(shown(choices[0].Narration()), version) {
+			assertExactNativePrimary(t, dockerfile, reviewed.Image, image, tc.metadata)
+			_, version, _ := strings.Cut(strings.SplitN(tag, "-", 2)[0], ":")
+			if choices[0].Line != version || choices[0].Image != image || !strings.Contains(shown(choices[0].Narration()), version) {
 				t.Errorf("narration %q does not name %s", shown(choices[0].Narration()), version)
 			}
 		})
+	}
+}
+
+// slimRefusing is a registry that does not answer for a slim tag.
+type slimRefusing struct {
+	*fakeExact
+	slimErr error
+}
+
+func (r slimRefusing) ResolveTag(ctx context.Context, repo, tag string) (string, bool, error) {
+	digest, found, err := r.fakeExact.ResolveTag(ctx, repo, tag)
+	if strings.Contains(tag, "-slim") {
+		return "", false, r.slimErr
+	}
+	return digest, found, err
+}
+
+// A release whose slim image is not there, or cannot be looked up, installs
+// from its full image, and the log says nothing of it (w33/050). A build with
+// no common base runs on the official image itself, so it never takes the slim
+// one, which has no compilers.
+func TestExactVersionTakesTheFullImageWithoutASlimOne(t *testing.T) {
+	common := nativeCommonBase
+	t.Cleanup(func() { nativeCommonBase = common })
+	for _, service := range []struct{ runtime, file, version, full, slim string }{
+		{nativePythonRuntime, ".python-version", "3.12.8", "3.12.8-bookworm", "3.12.8-slim-bookworm"},
+		{nativeRubyRuntime, ".ruby-version", "3.3.6", "3.3.6-bookworm", "3.3.6-slim-bookworm"},
+		{nativeNodeRuntime, ".nvmrc", "20.11.1", "20.11.1-bookworm", "20.11.1-bookworm-slim"},
+		// No reviewed line carries it (pinNodeRelease).
+		{nativeNodeRuntime, ".nvmrc", "25.8.1", "25.8.1-bookworm", "25.8.1-bookworm-slim"},
+	} {
+		for name, tc := range map[string]struct {
+			base  string
+			slim  error
+			asked []string
+		}{
+			"no slim tag":         {common, nil, []string{service.slim, service.full}},
+			"a failed lookup":     {common, errors.New("registry answered 500"), []string{service.slim, service.full}},
+			"a rate limit":        {common, &RateLimitedError{What: service.slim}, []string{service.slim, service.full}},
+			"without common base": {"", nil, []string{service.full}},
+		} {
+			t.Run(service.runtime+" "+service.version+"/"+name, func(t *testing.T) {
+				nativeCommonBase = tc.base
+				o := nativeOptions()
+				o.Runtime = service.runtime
+				bundle, dockerfile, source := writeResolveFixture(t, o, nil, map[string]string{service.file: service.version})
+				registry := slimRefusing{&fakeExact{digests: map[string]string{service.runtime + ":" + service.full: exactDigest}}, tc.slim}
+				choices, err := ResolveNativeBuildExact(t.Context(), registry, time.Time{}, service.runtime, bundle, dockerfile, source, "")
+				if err != nil || choices[0].Image != service.runtime+":"+service.full+"@"+exactDigest || choices[0].Line != service.version || choices[0].note != "" {
+					t.Fatalf("resolved to %+v, %v; want %s and no note", choices, err, service.full)
+				}
+				var asked []string
+				for _, entry := range registry.asked {
+					if tag, ok := strings.CutPrefix(entry, service.runtime+":"); ok {
+						asked = append(asked, tag)
+					}
+				}
+				if !slices.Equal(asked, tc.asked) {
+					t.Errorf("looked up %v, want %v", asked, tc.asked)
+				}
+			})
+		}
 	}
 }
 

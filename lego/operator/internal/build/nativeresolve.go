@@ -864,7 +864,8 @@ func pinBunRelease(ctx context.Context, exact ExactImageResolver, bun NativeChoi
 }
 
 // pinExactVersion swaps the line's reviewed image for the official image of the
-// exact version the service pinned (w8/175), pinned by digest like the line's.
+// exact version the service pinned (w8/175), pinned by digest like the line's:
+// the slim one where a build can take it (slimImage), else the full one.
 // A tag that does not exist or a registry that cannot be reached keeps the
 // reviewed patch and says so in the build log; the build never fails on it.
 func pinExactVersion(ctx context.Context, exact ExactImageResolver, choice NativeChoice) NativeChoice {
@@ -875,6 +876,10 @@ func pinExactVersion(ctx context.Context, exact ExactImageResolver, choice Nativ
 	}
 	repo, tag, ok := exactImage(choice)
 	if !ok {
+		return choice
+	}
+	if image := slimImage(ctx, exact, repo, tag); image != "" {
+		choice.Image, choice.Line = image, choice.Exact
 		return choice
 	}
 	digest, found, err := exact.ResolveTag(ctx, repo, tag)
@@ -894,6 +899,50 @@ func pinExactVersion(ctx context.Context, exact ExactImageResolver, choice Nativ
 		choice.Line = choice.Exact
 	}
 	return choice
+}
+
+// slimImage is the digest-pinned slim image of the release whose full image is
+// repo:tag (w33/050). A build copies only the release's /usr/local onto the
+// common base, and the two images have the same one, but a full image is about
+// 380 MB to download and a slim one 45 to 80. It is "" when slimTag names none,
+// when the tag does not exist and when the lookup failed: the caller then asks
+// for the full image, and says in its words what went wrong.
+func slimImage(ctx context.Context, exact ExactImageResolver, repo, tag string) string {
+	slim := slimTag(repo, tag)
+	if slim == "" {
+		return ""
+	}
+	digest, found, err := exact.ResolveTag(ctx, repo, slim)
+	if err != nil || !found {
+		return ""
+	}
+	return repo + ":" + slim + "@" + digest
+}
+
+// slimTag is the slim variant of a full image's tag: 3.12.8-slim-bookworm of
+// 3.12.8-bookworm for Python and Ruby, 20.11.1-bookworm-slim of
+// 20.11.1-bookworm for Node. It is "" for
+//   - an image bex pins (shippedDigest), which needs no lookup, has bex's copy
+//     and may be on the nodes' ready copy;
+//   - a build with no common base, which runs on the official image itself and
+//     needs its compilers;
+//   - Node on an older Debian, which nativeCommonSourceGuard knows by the end
+//     of the full image's tag.
+func slimTag(repo, tag string) string {
+	if nativeCommonBase == "" || shippedDigest(repo, tag) != "" {
+		return ""
+	}
+	switch repo {
+	case nativePythonRuntime, nativeRubyRuntime:
+		if i := strings.LastIndex(tag, "-"); i > 0 {
+			return tag[:i] + "-slim" + tag[i:]
+		}
+	case nativeNodeRuntime:
+		if strings.HasSuffix(tag, "-bookworm") {
+			return tag + "-slim"
+		}
+	}
+	return ""
 }
 
 // lookupFailure says in the build log why a lookup gave no answer.
@@ -926,12 +975,12 @@ func withOlderVariant(choice NativeChoice, repo, tag, donor string) NativeChoice
 // (render.com/docs/node-version, w8/398): the version itself (`.nvmrc`
 // 25.8.1), or the newest release of the line a range reached that satisfies
 // it when that line's final release does not. It comes from its official
-// image, pinned by digest like the lines' images, or from an older Debian
-// variant's (Node 15, 17 and 19 have no bookworm images, w8/309; a release
-// before 14 may come from stretch or wheezy, w8/401). A release with no image,
-// or only an image in Docker's retired v1 format, which the builder cannot
-// pull, fails by name rather than on another Node; so does a registry that
-// cannot be read.
+// image, slim where a build can take that one (slimImage), pinned by digest
+// like the lines' images, or from an older Debian variant's (Node 15, 17 and
+// 19 have no bookworm images, w8/309; a release before 14 may come from
+// stretch or wheezy, w8/401). A release with no image, or only an image in
+// Docker's retired v1 format, which the builder cannot pull, fails by name
+// rather than on another Node; so does a registry that cannot be read.
 func pinNodeRelease(ctx context.Context, exact ExactImageResolver, choice NativeChoice, readFile func(string) ([]byte, bool)) (NativeChoice, error) {
 	what := choice.Source
 	if !strings.Contains(what, "=") {
@@ -958,6 +1007,10 @@ func pinNodeRelease(ctx context.Context, exact ExactImageResolver, choice Native
 	tag := choice.Exact + suffix
 	if !tagPattern.MatchString(tag) {
 		return NativeChoice{}, &UnsupportedVersionError{Msg: fmt.Sprintf("%s is not a Node release; set a published Node release or a supported Node line (%s)", what, supported)}
+	}
+	if image := slimImage(ctx, exact, repo, tag); image != "" {
+		choice.Image, choice.Line = image, choice.Exact
+		return choice, nil
 	}
 	variants := nodeVariantsFor(choice.Exact)
 	v1Image := ""
