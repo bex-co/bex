@@ -28,11 +28,13 @@ metadata:
   annotations:
     # The root app's last wave, as build-image-prewarm's (w27/013).
     argocd.argoproj.io/sync-wave: "10"
-    bex.co/native-ready-key: "6f4cea4428ce9e46f3841087b78264b1645e64e04647d834eaccb63c36c40818"
+    bex.co/native-ready-key: "19c5bef7857b601f83a123d95d6a8cfc3e2f1fc39a7cac1c86af51d5727eb37f"
     # The operators the copy was made for, a hash of how they start from it
     # (their BuildKit and their seed) and the toolchains it holds whole.
     bex.co/native-ready-holds: |
-      operator 70522ace30fe
+      operator 10db8e346101
+      operator 88f25c15bf4a
+      operator f692c8cc4887
       start 06df452e7020bef7e89746c93955a0b5ea57dcf0b6536018616fe7acb1142e5a
       toolchain b191c3b1571a50fdb7272ced5b5e2d800f80bb44d041b695a514b610500c46c6
       toolchain 544d4a88330671eaa23da33859c428960b72cab08482f668212a0efd7a7f0dca
@@ -44,6 +46,7 @@ metadata:
       toolchain 64aa0e91f637f08a172e6bbc86aaa8ae38f394c10c4866b2b8ade56d2b5fd61c
       toolchain 9c8c2371276d279a41b55fdd78fe24c98710093b2723302e25d1b1addce43e09
       toolchain 339cebbf6524ea64fee8f729e76dc885649b8c361c79fb9ad5aa9f26d47fd27f
+      toolchain 1a3b26a751bb3fda9733a71a4a76de994112fe995f53516277e388e0769be9c0
   labels:
     app: native-ready
 spec:
@@ -110,5 +113,5 @@ spec:
       volumes:
         - name: native-ready
           image:
-            reference: ghcr.io/bex-co/bex-cnb-run@sha256:b6341168f08e3ad013b4b8fa0f81aa4ed184d41dd867d9aacc6c0565fcbcea42
+            reference: ghcr.io/bex-co/bex-cnb-run@sha256:c40c388199b65adbf5aa53206d9e3c4218105c86f3a83017ce742ed07781067d
             pullPolicy: IfNotPresent
