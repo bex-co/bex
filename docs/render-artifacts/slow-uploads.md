@@ -125,7 +125,7 @@ Once production's edge ran the build (bex.16 with `readHeaderTimeout` and `readG
 | 1 KiB every 5 s for 55 s, polled every second | the origin saw nothing until 0.08 s after the last byte, then 12,288 B at once |
 | 64 MiB at full speed | the origin saw the request 0.11 s after the client's last byte, then read it in 3.7 s |
 
-A 1 KiB/5 s trickle sized for 6,600 s started at 14:56:26Z. An edge roll, someone else's Traefik change whose pods started at 15:31:05Z, ended it at 2,167.8 s (15:32:34Z) with `close_notify`, 1.1 s after its last byte and before any answer; the origin saw none of it, as the hold kept the body from the app. That is [w37/m1149](../../.pm/w37/m1149/README.md)'s 10 s drain, not the 10,800 s read budget, which the edge pods' flags carried (`readTimeout=10800s`). The trickle is rerun once the edge keeps an upload across a roll, or in a stretch with no roll.
+A 1 KiB/5 s trickle sized for 6,600 s started at 14:56:26Z. An edge roll, someone else's Traefik change whose pods started at 15:31:05Z, ended it at 2,167.8 s (15:32:34Z) with `close_notify`, 1.1 s after its last byte and before any answer; the origin saw none of it, as the hold kept the body from the app. That is [w37/m1149](../../.pm/w37/blocked/m1149/README.md)'s 10 s drain, not the 10,800 s read budget, which the edge pods' flags carried (`readTimeout=10800s`). The trickle is rerun once the edge keeps an upload across a roll, or in a stretch with no roll.
 
 The fixture lived 66 minutes, from 14:46Z, and answered `404` once deleted at 15:52Z.
 
@@ -135,9 +135,20 @@ Production's pin `774949a27ce0` carried `138b5afdcb`, so the fixture's redirect 
 
 A 1 KiB/5 s trickle sized for 6,600 s (`Content-Length` 1,352,704) started at 19:23:57Z, with `GET /status` every 60 s on its own connection. It ended at 4,520.16 s (20:39:17Z) with an EOF and no answer, 0.16 s after its last byte, with 926,720 B sent. All 77 polls showed no record of it at the origin, and the instance never restarted.
 
-The cause was another edge roll, bex.19 (w8-routine/530), committed at 20:21:53Z. Its pods started at 20:37:59Z and were Ready by 20:38:10Z, and the old pods were stopped from 20:38:07Z. Their 60 s `preStop` and 10 s HTTP drain ended at 20:39:17Z. bex held this upload 4,520 s, which still falls short of 6,000 s. A 6,600 s upload waits for [w37/m1149](../../.pm/w37/m1149/README.md): the edge rolled at 14:50Z, 15:31Z, 19:21Z and 20:37Z that day.
+The cause was another edge roll, bex.19 (w8-routine/530), committed at 20:21:53Z. Its pods started at 20:37:59Z and were Ready by 20:38:10Z, and the old pods were stopped from 20:38:07Z. Their 60 s `preStop` and 10 s HTTP drain ended at 20:39:17Z. bex held this upload 4,520 s, which still falls short of 6,000 s. A 6,600 s upload waits for [w37/m1149](../../.pm/w37/blocked/m1149/README.md): the edge rolled at 14:50Z, 15:31Z, 19:21Z and 20:37Z that day.
 
 The fixture lived 80 minutes and answered `404` once deleted at 20:40:31Z.
+
+### Past 6,000 seconds, and across an edge roll (w37/m1149, 2027-01-02)
+
+Production's edge has drained HTTP requests for 16,800 s since 08:42:48Z ([ADR022 § An edge roll's drain](../ADR022-tenant-isolation.md#an-edge-rolls-drain-w37m1149-2026-12-26)). The fixture was `srv-dcsbf7ef0b8c73b4l1p0` ((disposable), Free, the same image) in `bex-canary`, created 08:38:54Z and deleted 12:25:29Z (`404`).
+
+- **A steady upload past 6,000 s passes.** A 1 KiB/5 s trickle of 1,372,160 B, sent by the fixture itself to its public host so that no home network lay on its way, got its `200` at 6,695.1 s. The origin saw nothing of it until it was whole, and then every byte in 0.09 s. No edge roll fell inside it.
+- **An upload an edge roll catches keeps going.** A 1 KiB/5 s trickle sized for 10,000 s started at 08:44:40Z from the machine the other runs used. Another change, bex.77, rolled the edge at 09:31:01Z, 2,781 s in, and the trickle's pod got `SIGTERM` at 09:32:09Z. The 10 s drain would have cut it at 09:32:19Z, and the upload went on for 52 minutes more on the draining pod, past 6,000 s. It got no answer: that machine lost its network at about 10:24:50Z, and the edge ended the silent request by its 15 s gap. The pod, which held nothing else, had drained and been scraped by 10:25:30Z.
+- **A WebSocket** on another old pod, whose `SIGTERM` came at 09:32:07Z, ended at 09:32:17Z, 10 s into the drain. The client's next connection opened in the same second, and every new connection after the roll reached a new pod.
+- **The hours are billed.** `egressquery`'s own `Health` for the fixture read 1 for HTTP and WebSocket egress in every hour from 08:00Z to 12:00Z, the ones with a roll and the one a draining pod left in among them.
+
+A `200` to an upload that a roll caught is still to be seen ([w37/m1149](../../.pm/w37/blocked/m1149/README.md)).
 
 ## How a cut ends (w8-routine/543)
 
@@ -163,9 +174,9 @@ So Render's edge ends an HTTP/1.1 request it cuts at 15 s with no TLS close once
 1. Render's edge holds a body until it is whole, and the app then reads it at once. bex streams it to the app as it arrives. An app whose own body read has a deadline (Gunicorn's sync worker, 30 s by default) meets a slow client only on bex.
 2. Render's edge ends a request whose client sends nothing for 15 s, with no answer, at any stage. bex keeps a silent request until its 6,000 s deadline, or until the edge load balancer drops a flow idle for an hour.
 3. Render passed on an upload that took 6,235 s. bex's whole-request deadline would cut it at 6,000 s.
-4. An edge roll ends bex's in-flight requests 10 s after the old pod's preStop minute, and the edge rolled five times on 2026-12-26 by 07:30Z.
+4. An edge roll ended bex's in-flight requests 10 s after the old pod's preStop minute, and the edge rolled five times on 2026-12-26 by 07:30Z. Since 2027-01-02 an old pod lets them finish for 16,800 s.
 
-[w37/m1148](../../.pm/w37/blocked/m1148/README.md) builds items 1–3. [w37/m1149](../../.pm/w37/m1149/README.md) builds item 4.
+[w37/m1148](../../.pm/w37/blocked/m1148/README.md) builds items 1–3. [w37/m1149](../../.pm/w37/blocked/m1149/README.md) built item 4.
 
 ## The wait for an answer (w37/063)
 
@@ -249,7 +260,7 @@ So once an answer has started, Render's edge waits 6,000 s at most between two r
 
 ### bex on production (2026-12-29)
 
-Walked twice for [w37/071](../../.pm/w37/blocked/071.md) with a Free web service in `bex-canary` (`srv-dcpmj7jl746c738q447g`, (disposable), deleted afterwards, `404`), the same image, Docker Command and script, straight to one edge pod over `kubectl port-forward` with the host's SNI and through the edge load balancer, with `GET /status` every 60 s, which read `200` and one process start throughout. An edge roll cut each walk before its 6,000 s: the first, on `bex.40` from 08:23:51Z, at 2,894 s, when another change's pin rolled the edge at 09:10:30Z; the second, on `bex.42` from 09:40:08Z, at 2,494–2,507 s, when another change to the edge's values rolled it at 10:20:31Z. Until each roll nothing ended early: every silent answer and WebSocket was still open, and every answer and WebSocket that kept sending had passed each piece. The edge runs `bex.42` with the 6,000 s gap, and the walk waits for a stretch of 110 minutes with no edge roll ([w37/m1149](../../.pm/w37/m1149/README.md) lets a roll finish what is in flight). Through the load balancer its 3,600 s idle close comes first, as [§ The wait for an answer](#bex-on-production-2026-12-28) found for an answer that has not started.
+Walked twice for [w37/071](../../.pm/w37/blocked/071.md) with a Free web service in `bex-canary` (`srv-dcpmj7jl746c738q447g`, (disposable), deleted afterwards, `404`), the same image, Docker Command and script, straight to one edge pod over `kubectl port-forward` with the host's SNI and through the edge load balancer, with `GET /status` every 60 s, which read `200` and one process start throughout. An edge roll cut each walk before its 6,000 s: the first, on `bex.40` from 08:23:51Z, at 2,894 s, when another change's pin rolled the edge at 09:10:30Z; the second, on `bex.42` from 09:40:08Z, at 2,494–2,507 s, when another change to the edge's values rolled it at 10:20:31Z. Until each roll nothing ended early: every silent answer and WebSocket was still open, and every answer and WebSocket that kept sending had passed each piece. The edge runs `bex.42` with the 6,000 s gap, and the walk waits for a stretch of 110 minutes with no edge roll ([w37/m1149](../../.pm/w37/blocked/m1149/README.md) lets a roll finish what is in flight). Through the load balancer its 3,600 s idle close comes first, as [§ The wait for an answer](#bex-on-production-2026-12-28) found for an answer that has not started.
 
 ## A connection with no request on it (w8-routine/567)
 
