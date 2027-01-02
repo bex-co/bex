@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { a11yViolations } from "@/test/axe";
 import { serverRendered } from "@/test/hydration";
@@ -304,8 +304,91 @@ describe("NewSandboxGroupPage (w3/156)", () => {
     );
   });
 
+  // w3-routine/388: the focus a browser gives a field in the server's HTML puts
+  // the caret before its text, so what was typed next went in front of the name.
+  it.each([
+    ["untouched", 0, "My Sandboxes!"],
+    ["moved", 2, "My! Sandboxes"],
+  ])(
+    "typing goes on after the offered name once hydrated, the caret %s",
+    async (_, caret, typed) => {
+      const user = userEvent.setup();
+      const { getByLabelText, hydrate } = serverRendered(
+        <NewSandboxGroupPage />,
+      );
+      const name = getByLabelText<HTMLInputElement>("Name");
+      name.focus();
+      name.setSelectionRange(caret, caret);
+
+      await hydrate();
+      await user.keyboard("!");
+      expect(name).toHaveValue(typed);
+    },
+  );
+
+  // w3-routine/388: only the press said so, once bex-api had refused it.
+  it("marks a name one of the groups has as it is typed, and a press on it sends nothing", async () => {
+    groupsState.groups = named("nightly", "default");
+    const user = userEvent.setup();
+    const { container } = render(<NewSandboxGroupPage />);
+    const name = screen.getByLabelText("Name");
+    const line = "There's an error above. Please fix it to continue.";
+
+    await fillName(user, "nightl");
+    expect(name).not.toHaveAccessibleDescription();
+    await user.type(name, "y");
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveAccessibleDescription("Name already in use");
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(await a11yViolations(container)).toEqual([]);
+
+    await expectPressMarksFields({
+      user,
+      button: () =>
+        screen.getByRole("button", { name: "Create Sandbox Group" }),
+      create: createState.create,
+      fields: { Name: { says: "Name already in use", fill: "nightly-2" } },
+      line,
+    });
+    await user.type(name, "{Enter}");
+    expect(createState.create).toHaveBeenCalledExactlyOnceWith(
+      "nightly-2",
+      null,
+    );
+  });
+
+  // As bex-api compares them: trimmed, whole and in their case.
+  it.each([
+    ["  nightly ", true],
+    ["Nightly", false],
+    ["nightly 2", false],
+  ])("beside a group named nightly, %j is taken: %s", async (typed, taken) => {
+    groupsState.groups = named("nightly");
+    const user = userEvent.setup();
+    render(<NewSandboxGroupPage />);
+    await fillName(user, typed);
+    expect(screen.getByLabelText("Name")).toHaveAttribute(
+      "aria-invalid",
+      String(taken),
+    );
+  });
+
+  it("marks a taken name typed before the groups arrived once they do", async () => {
+    groupsState.loading = true;
+    const user = userEvent.setup();
+    const { rerender } = render(<NewSandboxGroupPage />);
+    const name = screen.getByLabelText("Name");
+    await user.type(name, "nightly");
+    expect(name).not.toHaveAccessibleDescription();
+
+    groupsState.loading = false;
+    groupsState.groups = named("nightly");
+    rerender(<NewSandboxGroupPage />);
+    expect(name).toHaveAccessibleDescription("Name already in use");
+  });
+
   // The create reads the groups again, and the new one is now among them.
-  it("keeps the name it created the group with while the page leaves", async () => {
+  it("keeps the name it created the group with, unmarked, while the page leaves", async () => {
     createState.create.mockImplementation(async (name: string) => {
       groupsState.groups = named(name);
       return { id: "sbg-new" };
@@ -316,7 +399,23 @@ describe("NewSandboxGroupPage (w3/156)", () => {
       screen.getByRole("button", { name: "Create Sandbox Group" }),
     );
     await waitFor(() => expect(navigate).toHaveBeenCalled());
-    expect(screen.getByLabelText("Name")).toHaveValue("My Sandboxes");
+    const name = screen.getByLabelText("Name");
+    expect(name).toHaveValue("My Sandboxes");
+    expect(name).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("marks nothing while the create is still under way", () => {
+    groupsState.groups = named("My Sandboxes");
+    createState.busy = true;
+    const { rerender } = render(<NewSandboxGroupPage />);
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "My Sandboxes" } });
+    expect(name).toHaveAttribute("aria-invalid", "false");
+
+    createState.busy = false;
+    rerender(<NewSandboxGroupPage />);
+    expect(name).toHaveAccessibleDescription("Name already in use");
   });
 
   // w3-routine/m836: the button was off until there was a name, where Render's

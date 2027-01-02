@@ -57,8 +57,8 @@ const DEFAULT_NAME = "My Sandboxes";
 /**
  * The name Render's form opens with, in English in every language: "My
  * Sandboxes", or the first of "My Sandboxes 2", "My Sandboxes 3" and so on that
- * no group of the workspace has. Whole names count, in their case, which is
- * also how bex-api tells two names apart.
+ * no group of the workspace has. Whole names count, in their case, here and in
+ * the mark on a typed one: bex-api tells two names apart the same way.
  */
 function firstFreeName(groups: readonly SandboxGroupItem[]): string {
   const taken = new Set(groups.map((group) => group.name));
@@ -95,12 +95,12 @@ const PREVIEW_ROWS = [
  * Render's "New Sandbox Group" create page (`/sandbox-group/new`,
  * `/project/<id>/sandbox-group/new`, and
  * `/project/<id>/environment/<envId>/sandbox-group/new`, w3/156): a Name
- * field (autofocused, and filled in with a free name, w3-routine/387), the
- * shared Project/Environment pickers, Create Sandbox Group and Cancel actions,
- * inline error states, and from `lg` up a preview of the group's Sandboxes view
- * beside the form. Creating a group toasts "Sandbox Group Created" and lands on
- * its Sandboxes page, as Render's does (w1/170); a refused create stays here
- * with its error inline.
+ * field (autofocused, filled in with a free name, w3-routine/387, and marked
+ * while it holds a taken one, w3-routine/388), the shared Project/Environment
+ * pickers, Create Sandbox Group and Cancel actions, inline error states, and
+ * from `lg` up a preview of the group's Sandboxes view beside the form. Creating
+ * a group toasts "Sandbox Group Created" and lands on its Sandboxes page, as
+ * Render's does (w1/170); a refused create stays here with its error inline.
  */
 export function NewSandboxGroupPage({
   initialProjectId = null,
@@ -126,12 +126,18 @@ export function NewSandboxGroupPage({
   // What the customer typed or pressed with; until then the field offers a name.
   const [ownName, setOwnName] = useState<string | null>(null);
   const name = ownName ?? (groupsLoading ? "" : firstFreeName(groups));
-  // A name typed in the server's HTML, before React took the field over: the
-  // next render would put the offered one in its place.
+  // The server's HTML has the field before React does. A name typed there would
+  // be replaced by the offered one at the next render, and the browser's focus
+  // there puts the caret before the offered name instead of after it.
   const nameField = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
-    const typed = nameField.current?.value;
-    if (typed && typed !== name) setOwnName(typed);
+    const field = nameField.current;
+    if (!field) return;
+    const { value } = field;
+    if (value && value !== name) setOwnName(value);
+    else if (document.activeElement === field && field.selectionEnd === 0) {
+      field.setSelectionRange(value.length, value.length);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- as it mounts only
   }, []);
   const [projectId, setProjectId] = useState<string | null>(initialProjectId);
@@ -141,14 +147,19 @@ export function NewSandboxGroupPage({
 
   const trimmed = name.trim();
   const working = busy || landing;
-  const press = useCreatePress(trimmed !== "");
-  // Render's form marks it as soon as it is emptied.
+  // Not from the press until the page leaves: the new group is then among them.
+  const nameTaken = !working && groups.some((group) => group.name === trimmed);
+  const press = useCreatePress(trimmed !== "" && !nameTaken);
+  // Render's form marks both as they are typed, with its line under the
+  // buttons. A refusal is bex-api's, for a group made elsewhere meanwhile.
   const nameMissing = trimmed === "" && (ownName !== null || press.pressed);
-  const nameError = nameMissing
+  const nameToFix = nameMissing
     ? t("common.createRequired")
-    : refusal?.kind === "name"
-      ? refusal.message
+    : nameTaken
+      ? t("sandboxGroups.errorNameTaken")
       : null;
+  const nameError =
+    nameToFix ?? (refusal?.kind === "name" ? refusal.message : null);
   const environmentRefusal =
     refusal?.kind === "environment" ? refusal.message : null;
   const limitRefusal = refusal?.kind === "limit" ? refusal.message : null;
@@ -316,7 +327,7 @@ export function NewSandboxGroupPage({
                 </Button>
               </HydrationFieldset>
             </div>
-            {nameMissing ? (
+            {nameToFix ? (
               <p role="alert" className="text-destructive text-sm">
                 {t("sandboxGroups.createFieldError")}
               </p>
