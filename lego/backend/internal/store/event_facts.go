@@ -800,7 +800,12 @@ type serviceStep struct {
 // checkpoint's lock and the unlocked check before it (recordsNothing) both
 // decide through it, so the check cannot skip what the write would record.
 func nextServiceStep(cp serviceCheckpoint, o ObservedServiceState) serviceStep {
+	flagRead := o.Suspended
 	o = deferStaleSuspension(o, cp.Suspended, cp.ChangedAt)
+	if suspendedOnItsWayDown(cp, o, flagRead) {
+		o = clearAvailability(o)
+		o.ServicePhase = cp.Phase
+	}
 	o, startingSince := resumedStart(cp, o)
 	o = heldAvailability(cp.Phase, cp.Availability, o)
 	if !o.AvailabilityObserved {
@@ -1193,6 +1198,27 @@ func suspendUndone(previousPhase string, previousSuspended bool, o ObservedServi
 	return previousSuspended && !o.Suspended && previousPhase != hibernated && o.ServicePhase != hibernated
 }
 
+// suspendedOnItsWayDown reports that o shows a suspended service up which cp
+// already has stopped by that suspension, and that it is no wake to report
+// (w8-routine/651). flagRead is the suspension flag the pass read itself.
+//
+//   - Its instance was ready before cp last changed. A Suspend came just as a
+//     resumed instance got ready: one pass read the status from before that and
+//     recorded the Resume and the Suspend, and this one reads the status from
+//     before the stop.
+//   - The flag is cp's and not the pass's own (deferStaleSuspension), so the
+//     pass cannot tell a resumed service from this one. The next pass can.
+//
+// An instance ready after cp last changed is a wake that no pass has reported,
+// whatever the flag says now: the Suspend that followed it failed to log, or
+// the platform lifted a hold, which it never logs.
+func suspendedOnItsWayDown(cp serviceCheckpoint, o ObservedServiceState, flagRead bool) bool {
+	if !cp.hibernated() || !cp.Suspended || !o.Suspended || o.ServicePhase != string(appv1alpha1.PhaseRunning) {
+		return false
+	}
+	return !flagRead || o.Availability == "healthy" && !o.ReadyTransitionAt.After(cp.ChangedAt)
+}
+
 // checkpointServiceSuspended pins the recorded suspend reason to whatever phase
 // checkpointServicePhase kept. When a Hibernated baseline is held through the
 // transient startup phases, the reason it hibernated must be held with it —
@@ -1559,15 +1585,19 @@ func countChangesBy(changes []suspensionChange, at time.Time) int {
 
 // pendingWakeAt is when the wake the pass itself reports completed, zero when it
 // reports none. A pass that sees the service Running over a checkpoint that has
-// it stopped reports a wake that completed. Its Ready time says when; with none,
-// it is taken to follow the last Resume logged, the one that most likely started
-// it, and a Suspend after that Resume came to a service already up.
+// it stopped reports a wake that completed, unless its instance was ready before
+// the checkpoint last changed (suspendedOnItsWayDown). Its Ready time says when;
+// with none, it is taken to follow the last Resume logged, the one that most
+// likely started it, and a Suspend after that Resume came to a service already up.
 func pendingWakeAt(cp serviceCheckpoint, obs ObservedServiceState, changes []suspensionChange) (at time.Time) {
 	if !cp.hibernated() || obs.ServicePhase != string(appv1alpha1.PhaseRunning) {
 		return at
 	}
 	if !obs.ReadyTransitionAt.IsZero() {
-		return obs.ReadyTransitionAt
+		if obs.ReadyTransitionAt.After(cp.ChangedAt) {
+			at = obs.ReadyTransitionAt
+		}
+		return at
 	}
 	for _, change := range changes {
 		if !change.Suspended {

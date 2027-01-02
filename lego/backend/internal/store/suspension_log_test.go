@@ -302,6 +302,119 @@ func exerciseSuspensionLog(t *testing.T, st suspensionStore, newApp func(t *test
 		want(t, got, event{suspended, 12}, event{resumed, 20}, event{suspended, 35})
 	})
 
+	// pass is an observation with a time for each thing it read. up is when the
+	// instance of a service that is up got ready.
+	pass := func(appID string, phase appv1alpha1.AppPhase, up, specRead, statusRead, recorded time.Time, suspended bool) ObservedServiceState {
+		obs := inPhase(appID, phase, recorded, suspended)
+		obs.SpecReadAt, obs.StatusReadAt, obs.ReadyTransitionAt = specRead, statusRead, up
+		if phase == appv1alpha1.PhaseRunning {
+			obs.Availability = "healthy"
+		}
+		return obs
+	}
+	const (
+		stopped = appv1alpha1.PhaseHibernated
+		waking  = appv1alpha1.PhaseDeploying
+		up      = appv1alpha1.PhaseRunning
+	)
+
+	// w8-routine/651, seed 20693 of the model test.
+	t.Run("a Suspend just as the resumed instance gets ready is not followed by a second resume", func(t *testing.T) {
+		b := base()
+		// The model gives half its passes no Ready time.
+		for _, ready := range []time.Time{at(b, 33), {}} {
+			appID := newApp(t, b)
+			var got []event
+			note := func(obs ObservedServiceState) { got = append(got, events(b, record(t, obs))...) }
+			logChange(t, appID, true, at(b, 10))
+			note(pass(appID, stopped, time.Time{}, at(b, 12), at(b, 13), at(b, 14), true))
+			logChange(t, appID, false, at(b, 20))
+			note(pass(appID, waking, time.Time{}, at(b, 28), at(b, 28), at(b, 30), false))
+			// Ready at +33, Suspend at +34. The operator reports both late: one
+			// pass still reads the start, and the next the instance up.
+			logChange(t, appID, true, at(b, 34))
+			note(pass(appID, waking, time.Time{}, at(b, 34), at(b, 34), at(b, 34), true))
+			note(pass(appID, up, ready, at(b, 43), at(b, 43), at(b, 43), true))
+			note(pass(appID, stopped, time.Time{}, at(b, 61), at(b, 62), at(b, 64), true))
+			want(t, got, event{suspended, 13}, event{resumed, 20}, event{suspended, 34})
+			// The next Resume is reported as any other.
+			logChange(t, appID, false, at(b, 70))
+			note(pass(appID, up, at(b, 80), at(b, 81), at(b, 82), at(b, 83), false))
+			want(t, got[3:], event{resumed, 80})
+		}
+	})
+
+	// w8-routine/651, seed 772970 of the model test.
+	t.Run("actions after that Suspend do not report its wake again", func(t *testing.T) {
+		b := base()
+		appID := newApp(t, b)
+		var got []event
+		note := func(obs ObservedServiceState) { got = append(got, events(b, record(t, obs))...) }
+		logChange(t, appID, true, at(b, 10))
+		note(pass(appID, stopped, time.Time{}, at(b, 12), at(b, 13), at(b, 14), true))
+		logChange(t, appID, false, at(b, 20))
+		logChange(t, appID, true, at(b, 34))
+		note(pass(appID, waking, time.Time{}, at(b, 34), at(b, 34), at(b, 35), true))
+		// The instance, ready at +33, is still up after another Resume and Suspend.
+		logChange(t, appID, false, at(b, 40))
+		logChange(t, appID, true, at(b, 42))
+		note(pass(appID, up, at(b, 33), at(b, 43), at(b, 43), at(b, 44), true))
+		note(pass(appID, stopped, time.Time{}, at(b, 61), at(b, 62), at(b, 64), true))
+		want(t, got, event{suspended, 13}, event{resumed, 20}, event{suspended, 34}, event{resumed, 40}, event{suspended, 42})
+	})
+
+	// w8-routine/651, seed 98100 of the model test.
+	t.Run("a wake read with an outdated flag is left to the next pass", func(t *testing.T) {
+		b := base()
+		appID := newApp(t, b)
+		var got []event
+		note := func(obs ObservedServiceState) { got = append(got, events(b, record(t, obs))...) }
+		logChange(t, appID, true, at(b, 31))
+		logChange(t, appID, false, at(b, 45))
+		// Records the stop at +49, after the other replica's pass read the spec.
+		note(pass(appID, stopped, time.Time{}, at(b, 43), at(b, 44), at(b, 49), true))
+		note(pass(appID, up, at(b, 50), at(b, 47), at(b, 52), at(b, 53), false))
+		note(pass(appID, up, at(b, 50), at(b, 71), at(b, 72), at(b, 74), false))
+		want(t, got, event{suspended, 44}, event{resumed, 50})
+	})
+
+	// What the two cases above hold back must stay a wake no pass has reported.
+	// Of the actions at +20 and +34 only one is logged.
+	for _, tc := range []struct {
+		name          string
+		suspendLogged bool
+		cron          bool // has no instance, so no Ready time
+		resumedAt     int
+	}{
+		{"a Suspend that failed to log does not hide the resume before it", false, false, 33},
+		{"a Suspend does not hide the wake of a hold the platform lifted", true, false, 33},
+		{"a cron job's Suspend that failed to log does not hide the resume before it", false, true, 36},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := base()
+			appID := newApp(t, b)
+			var got []event
+			note := func(obs ObservedServiceState) { got = append(got, events(b, record(t, obs))...) }
+			logChange(t, appID, true, at(b, 10))
+			note(pass(appID, stopped, time.Time{}, at(b, 12), at(b, 13), at(b, 14), true))
+			if tc.suspendLogged {
+				logChange(t, appID, true, at(b, 34))
+			} else {
+				logChange(t, appID, false, at(b, 20))
+			}
+			woken := pass(appID, up, at(b, 33), at(b, 35), at(b, 36), at(b, 37), true)
+			if tc.cron {
+				woken.Availability, woken.AvailabilityObserved, woken.ReadyTransitionAt = "", false, time.Time{}
+			}
+			note(woken)
+			note(pass(appID, stopped, time.Time{}, at(b, 44), at(b, 45), at(b, 46), true))
+			want(t, got, event{suspended, 13}, event{resumed, tc.resumedAt}, event{suspended, 45})
+			if n := pending(t, appID); n != 0 {
+				t.Errorf("%d logged changes left", n)
+			}
+		})
+	}
+
 	t.Run("an action accepted after the pass read the status waits for a later pass", func(t *testing.T) {
 		b := base()
 		appID := newApp(t, b)
