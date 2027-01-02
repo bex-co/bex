@@ -64,6 +64,7 @@ var _ = Describe("A static site's first deploy with a save during its build (w8/
 			},
 			StaticServerService: "bex-static-server", StaticServerPort: 8080,
 			ActivatorService: "bex-activator", ActivatorNamespace: "bex-system", ActivatorPort: 8888,
+			middlewareGrace: -1,
 		}
 		credential := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "static-s3", Namespace: ns},

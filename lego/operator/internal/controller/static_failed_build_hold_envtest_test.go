@@ -57,7 +57,7 @@ var _ = Describe("A built static site after a failed build (w32/003)", func() {
 			StaticStore: publish.Store{
 				Bucket: "bex-static", Endpoint: "https://s3.example.com", Secret: "static-s3",
 			},
-			StaticServerService: "bex-static-server", StaticServerPort: 8080,
+			StaticServerService: "bex-static-server", StaticServerPort: 8080, middlewareGrace: -1,
 		}
 	}
 	reconcileN := func(n int) {

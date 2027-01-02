@@ -151,7 +151,7 @@ var _ = Describe("Settings over a refused image release (w32/m419)", func() {
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes,
 			BaseDomain: "onbex.co", ActivatorService: "bex-activator", ActivatorPort: 8888,
 			MaintenanceService: "bex-activator", MaintenancePort: 8888,
-			HTTPClient: refusingImageRegistry(status, f.reads),
+			HTTPClient: refusingImageRegistry(status, f.reads), middlewareGrace: -1,
 		}
 		portMode := appv1alpha1.PortModeWebImageV1
 		if serviceType == appv1alpha1.TypePrivateService {

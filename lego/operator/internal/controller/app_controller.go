@@ -453,6 +453,9 @@ type AppReconciler struct {
 	// unnamedMiddlewares is when each Middleware its App no longer needs was
 	// first found named by no Ingress of the App (deleteOwnedMiddlewares).
 	unnamedMiddlewares sync.Map // client.ObjectKey -> time.Time
+	// middlewareGrace overrides firstRuleReadGrace and the wait of
+	// deleteOwnedMiddlewares (tests); zero uses them, and below zero is no wait.
+	middlewareGrace time.Duration
 	// unreadyRuns remembers when a serving instance stopped being ready while
 	// its process still ran, for the exit that follows (recordInstanceExits).
 	unreadyRuns unreadyRuns
@@ -5774,7 +5777,7 @@ func (r *AppReconciler) ensureIPAllowListMiddlewares(ctx context.Context, app *a
 		r.unnamedMiddlewares.Delete(client.ObjectKeyFromObject(mw))
 		age := time.Since(mw.GetCreationTimestamp().Time)
 		if prior == "" {
-			if wait := firstRuleReadGrace - age; wait > 0 {
+			if wait := cmp.Or(r.middlewareGrace, firstRuleReadGrace) - age; wait > 0 {
 				if open, err := r.routesWithout(ctx, app, svc, mw.GetName()); err != nil {
 					return nil, nil, err
 				} else if open {
@@ -5875,7 +5878,7 @@ func (r *AppReconciler) deleteOwnedMiddlewares(ctx context.Context, app *appv1al
 		}
 		if has {
 			since, _ := r.unnamedMiddlewares.LoadOrStore(key, time.Now())
-			if wait := middlewareReadGrace - time.Since(since.(time.Time)); wait > 0 {
+			if wait := cmp.Or(r.middlewareGrace, middlewareReadGrace) - time.Since(since.(time.Time)); wait > 0 {
 				r.wakeAppAfter(app, wait)
 				continue
 			}
